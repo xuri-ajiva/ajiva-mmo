@@ -1,18 +1,18 @@
 using System.Buffers;
 using System.IO.Pipelines;
-using Interception;
-using System.Net.Quic;
+using Common.Networking.AjivaQuic;
 using Common.Networking.Rpc;
+using Interception;
 using Microsoft.Extensions.Logging;
 
-namespace Common.Networking.AjivaQuic;
+namespace Common.Networking.Link;
 
 /// <summary>
-/// Outbound bytes that callers have queued on one connection but QUIC has not taken yet, shared by all of the
+/// Outbound bytes that callers have queued on one connection but the transport has not taken yet, shared by all of the
 /// connection's outbound streams. Grows when the peer reads slower than this side sends.
 /// </summary>
 [ExcludeFromInterception]
-public sealed class QSendBuffer(i64 limit)
+public sealed class LinkSendBuffer(i64 limit)
 {
     private i64 _buffered;
 
@@ -25,28 +25,28 @@ public sealed class QSendBuffer(i64 limit)
 }
 
 /// <summary>
-/// One QUIC stream with pipes in front of it. Outbound data is written by callers and pumped to QUIC on a
-/// background task; inbound data is pumped from QUIC into <see cref="Reader"/>.
+/// One transport stream with pipes in front of it. Outbound data is written by callers and pumped to the transport
+/// on a background task; inbound data is pumped from the transport into <see cref="Reader"/>.
 /// </summary>
 /// <remarks>
 /// Writing never blocks: outbound data is queued without back-pressure and accounted in a
-/// <see cref="QSendBuffer"/>; a peer that falls too far behind gets disconnected instead of stalling the caller.
-/// Inbound data keeps back-pressure (the pump simply stops reading, which QUIC flow control passes on to the peer).
+/// <see cref="LinkSendBuffer"/>; a peer that falls too far behind gets disconnected instead of stalling the caller.
+/// Inbound data keeps back-pressure (the pump simply stops reading, which the transport's flow control passes on to the peer).
 /// </remarks>
 [ExcludeFromInterception]
-public sealed class QStream : IAsyncDisposable
+public sealed class LinkStream : IAsyncDisposable
 {
-    /// <summary>Inbound pipe back-pressure: the pump stops reading QUIC once this much is waiting for dispatch.</summary>
+    /// <summary>Inbound pipe back-pressure: the pump stops reading the transport once this much is waiting for dispatch.</summary>
     private const i32 InboundPauseThreshold = 1024 * 1024;
 
     /// <summary>
-    /// Pipe segment size. Bigger segments allow bigger QUIC reads under load (fewer allocating
-    /// QuicStream.ReadAsync calls) and fewer messages split across segments.
+    /// Pipe segment size. Bigger segments allow bigger transport reads under load (fewer allocating
+    /// ReadAsync calls) and fewer messages split across segments.
     /// </summary>
     private const i32 SegmentSize = 16 * 1024;
 
     /// <summary>
-    /// Smallest free space a QUIC read is given. Deliberately much smaller than <see cref="SegmentSize"/>: a
+    /// Smallest free space a transport read is given. Deliberately much smaller than <see cref="SegmentSize"/>: a
     /// <c>GetMemory</c> hint larger than the space left starts a new segment, so a big hint would rent a fresh
     /// segment for every small read. ReadAsync returns as soon as any data is there, so this never delays a message.
     /// </summary>
@@ -65,11 +65,11 @@ public sealed class QStream : IAsyncDisposable
         minimumSegmentSize: SegmentSize,
         useSynchronizationContext: false);
 
-    private readonly QuicStream _stream;
+    private readonly LinkTransportStream _transport;
     private readonly ILogger _logger;
-    private readonly Action<QStream, Exception?> _onTerminated;
-    private readonly Action<QStream>? _onSendBufferFull;
-    private readonly QSendBuffer _sendBuffer;
+    private readonly Action<LinkStream, Exception?> _onTerminated;
+    private readonly Action<LinkStream>? _onSendBufferFull;
+    private readonly LinkSendBuffer _sendBuffer;
     private readonly CancellationToken _token;
     private readonly Pipe? _outbound, _inbound;
     private readonly Lock _writeLock = new();
@@ -86,14 +86,14 @@ public sealed class QStream : IAsyncDisposable
     /// Called (outside any lock, on the sending thread) when a write would exceed <paramref name="sendBuffer"/>.
     /// The write is rejected and the stream is closed; the owner is expected to close the connection.
     /// </param>
-    public QStream(QuicStream stream, ILogger logger, Action<QStream, Exception?> onTerminated,
-        CancellationToken token, QSendBuffer? sendBuffer = null, Action<QStream>? onSendBufferFull = null)
+    public LinkStream(LinkTransportStream stream, ILogger logger, Action<LinkStream, Exception?> onTerminated,
+        CancellationToken token, LinkSendBuffer? sendBuffer = null, Action<LinkStream>? onSendBufferFull = null)
     {
-        _stream = stream;
+        _transport = stream;
         _logger = logger;
         _onTerminated = onTerminated;
         _onSendBufferFull = onSendBufferFull;
-        _sendBuffer = sendBuffer ?? new QSendBuffer(i64.MaxValue);
+        _sendBuffer = sendBuffer ?? new LinkSendBuffer(i64.MaxValue);
         _token = token;
 
         if (stream.CanWrite)
@@ -109,7 +109,7 @@ public sealed class QStream : IAsyncDisposable
         }
     }
 
-    public i64 Id => _stream.Id;
+    public i64 Id => _transport.Id;
     public bool IsClosed => _closed;
 
     /// <summary>Inbound data. Only valid for streams that can read.</summary>
@@ -214,7 +214,7 @@ public sealed class QStream : IAsyncDisposable
     }
 
     // Both pumps are one long-running async method each, so their state machine is allocated once per stream
-    // (PipeReader.CopyToAsync / Stream.CopyToAsync allocate per awaited write/read). QUIC reads and writes get
+    // (PipeReader.CopyToAsync / Stream.CopyToAsync allocate per awaited write/read). Transport reads and writes get
     // CancellationToken.None on purpose: a cancellable token makes QuicStream box its registration state on
     // every operation. They are unblocked by the connection closing or the stream being disposed instead;
     // _token is only used for the pipe side and to tell a shutdown from a failure.
@@ -223,6 +223,7 @@ public sealed class QStream : IAsyncDisposable
     {
         Exception? error = null;
         var reader = _outbound!.Reader;
+        var stream = _transport.Stream;
         try
         {
             while (true)
@@ -234,11 +235,11 @@ public sealed class QStream : IAsyncDisposable
                 try
                 {
                     foreach (var segment in buffer)
-                        await _stream.WriteAsync(segment, CancellationToken.None);
+                        await stream.WriteAsync(segment, CancellationToken.None);
                 }
                 finally
                 {
-                    // QuicStream sends from the caller's memory; only release it once every write completed.
+                    // QUIC sends from the caller's memory; only release it once every write completed.
                     reader.AdvanceTo(buffer.End);
                     _sendBuffer.Add(-length);
                 }
@@ -246,7 +247,7 @@ public sealed class QStream : IAsyncDisposable
                 if (result.IsCompleted || result.IsCanceled) break;
             }
 
-            _stream.CompleteWrites();
+            _transport.CompleteWrites();
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested)
         {
@@ -269,12 +270,13 @@ public sealed class QStream : IAsyncDisposable
     {
         Exception? error = null;
         var writer = _inbound!.Writer;
+        var stream = _transport.Stream;
         try
         {
             while (true)
             {
                 var memory = writer.GetMemory(MinReadSize);
-                var read = await _stream.ReadAsync(memory, CancellationToken.None);
+                var read = await stream.ReadAsync(memory, CancellationToken.None);
                 if (read == 0) break; // peer finished the stream
 
                 writer.Advance(read);
@@ -318,16 +320,16 @@ public sealed class QStream : IAsyncDisposable
         _closed = true;
         try
         {
-            await _stream.DisposeAsync();
+            await _transport.DisposeAsync();
         }
         catch (Exception e)
         {
             _logger.LogDebug(e, "Error disposing stream {StreamId}", Id);
         }
 
-        // Disposing the QUIC stream unblocks the pumps; don't wait forever if it doesn't.
+        // Disposing the transport stream unblocks the pumps; don't wait forever if it doesn't.
         await Task.WhenAny(Completion, Task.Delay(TimeSpan.FromSeconds(2)));
     }
 
-    public override string ToString() => $"QStream({Id})";
+    public override string ToString() => $"LinkStream({Id})";
 }

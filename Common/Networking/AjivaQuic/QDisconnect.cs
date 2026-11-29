@@ -1,4 +1,4 @@
-using System.Net.Quic;
+using Common.Networking.Link;
 using Common.Networking.Rpc;
 
 namespace Common.Networking.AjivaQuic;
@@ -8,7 +8,7 @@ public enum QDisconnectReason
     /// <summary>This side closed the connection.</summary>
     LocalClose,
 
-    /// <summary>The peer closed the connection; see <see cref="QDisconnectInfo.ErrorCode"/>.</summary>
+    /// <summary>The peer closed the connection; see <see cref="LinkDisconnectInfo.ErrorCode"/>.</summary>
     RemoteClose,
 
     /// <summary>The peer stopped responding (idle / keep-alive timeout).</summary>
@@ -17,17 +17,17 @@ public enum QDisconnectReason
     /// <summary>The peer sent data that violates the RPC protocol.</summary>
     ProtocolError,
 
-    /// <summary>Network or QUIC failure.</summary>
+    /// <summary>Network or transport failure.</summary>
     TransportError,
 
     /// <summary>
     /// The peer did not read fast enough: this side's queued outbound data passed
-    /// <see cref="QConnectionStreamHandler.SendBufferLimit"/>, so this side closed the connection.
+    /// <see cref="LinkConnection.SendBufferLimit"/>, so this side closed the connection.
     /// </summary>
     SendBufferFull,
 }
 
-/// <summary>Application error codes sent in the QUIC CONNECTION_CLOSE frame.</summary>
+/// <summary>Application error codes the closing side sends to its peer.</summary>
 public static class QCloseCodes
 {
     public const i64 Normal = 0;
@@ -40,22 +40,14 @@ public static class QCloseCodes
     public const i64 SendBufferFull = 5;
 }
 
-public sealed record QDisconnectInfo(QDisconnectReason Reason, i64? ErrorCode = null, Exception? Exception = null)
+public sealed record LinkDisconnectInfo(QDisconnectReason Reason, i64? ErrorCode = null, Exception? Exception = null)
 {
-    public static QDisconnectInfo From(Exception exception) => exception switch
+    /// <summary>Transport-independent classification. Transports map their own exceptions first
+    /// (<see cref="ILinkTransportConnection.Classify"/>) and fall back to this.</summary>
+    public static LinkDisconnectInfo From(Exception exception) => exception switch
     {
-        QuicException quic => quic.QuicError switch
-        {
-            QuicError.ConnectionAborted or QuicError.StreamAborted =>
-                new QDisconnectInfo(QDisconnectReason.RemoteClose, quic.ApplicationErrorCode, quic),
-            QuicError.ConnectionIdle or QuicError.ConnectionTimeout =>
-                new QDisconnectInfo(QDisconnectReason.Timeout, null, quic),
-            QuicError.OperationAborted =>
-                new QDisconnectInfo(QDisconnectReason.LocalClose, null, quic),
-            _ => new QDisconnectInfo(QDisconnectReason.TransportError, null, quic),
-        },
-        RpcProtocolException => new QDisconnectInfo(QDisconnectReason.ProtocolError, QCloseCodes.ProtocolError, exception),
-        _ => new QDisconnectInfo(QDisconnectReason.TransportError, null, exception),
+        RpcProtocolException => new LinkDisconnectInfo(QDisconnectReason.ProtocolError, QCloseCodes.ProtocolError, exception),
+        _ => new LinkDisconnectInfo(QDisconnectReason.TransportError, null, exception),
     };
 
     public override string ToString()

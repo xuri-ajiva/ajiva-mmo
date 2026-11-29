@@ -1,9 +1,9 @@
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Microsoft.Extensions.Logging;
 
 namespace Common.Networking.Rpc;
 
-/// <summary>Owns the per-system QUIC streams of one connection.</summary>
+/// <summary>Owns the per-system Link streams of one connection.</summary>
 public interface IStreamHandler
 {
     /// <summary>
@@ -11,7 +11,7 @@ public interface IStreamHandler
     /// Throws <see cref="RpcConnectionClosedException"/> when the connection is gone and
     /// <see cref="RpcSystemNotAvailableException"/> when the system was not negotiated.
     /// </summary>
-    QStream GetStreamFor<T>() where T : IRpcSystem;
+    LinkStream GetStreamFor<T>() where T : IRpcSystem;
 
     /// <summary>Outbound bytes queued on this connection that the transport has not taken yet.</summary>
     i64 SendBufferedBytes { get; }

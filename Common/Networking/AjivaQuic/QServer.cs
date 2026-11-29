@@ -1,6 +1,8 @@
 ﻿using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Quic;
+using Common.Networking.Link;
+using Common.Networking.Quic;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
@@ -276,7 +278,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
 {
     private readonly QuicConnection _connection;
     private readonly IServiceScope _scope;
-    private readonly QConnectionStreamHandler _streamHandler;
+    private readonly LinkConnection _streamHandler;
     private i32 _disposed;
 
     internal QServerConnection(QuicConnection connection, RpcSystemRegistry registry, ILogger logger,
@@ -285,7 +287,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
         _connection = connection;
         _scope = scope;
         RemoteEndPoint = connection.RemoteEndPoint;
-        _streamHandler = new QConnectionStreamHandler(registry, logger);
+        _streamHandler = new LinkConnection(registry, logger);
         _streamHandler.Closed += info =>
         {
             LastDisconnect = info;
@@ -297,7 +299,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
     internal Lock EventLock { get; } = new();
     public override IStreamHandler StreamHandler => _streamHandler;
     public IPEndPoint RemoteEndPoint { get; }
-    public QDisconnectInfo? LastDisconnect { get; private set; }
+    public LinkDisconnectInfo? LastDisconnect { get; private set; }
     public bool IsClosed => _streamHandler.IsClosed;
 
     /// <summary>Per-connection DI scope, disposed with the connection.</summary>
@@ -306,7 +308,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
     internal async Task InitAsync(CancellationToken token)
     {
         State = ConnectionState.Connecting;
-        await _streamHandler.InitAsync(_connection, isClient: false, token);
+        await _streamHandler.InitAsync(new QuicTransportConnection(_connection), isClient: false, token);
         if (!_streamHandler.IsClosed)
             State = ConnectionState.Connected;
     }

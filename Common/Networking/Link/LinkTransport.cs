@@ -1,0 +1,63 @@
+using System.Net;
+using Common.Networking.AjivaQuic;
+
+namespace Common.Networking.Link;
+
+/// <summary>
+/// One established connection of some transport (QUIC, later TCP and WebSocket), before Link runs on it.
+/// <see cref="LinkConnection"/> talks only to this interface.
+/// </summary>
+public interface ILinkTransportConnection : IAsyncDisposable
+{
+    IPEndPoint? RemoteEndPoint { get; }
+    IPEndPoint? LocalEndPoint { get; }
+
+    /// <summary>
+    /// True when the transport has cheap independent streams (QUIC): every system and direction gets its own stream.
+    /// Otherwise all calls share the control stream.
+    /// </summary>
+    bool SupportsStreams { get; }
+
+    /// <summary>Client side: opens the bidirectional stream the handshake runs on.</summary>
+    ValueTask<LinkTransportStream> OpenControlStreamAsync(CancellationToken token);
+
+    /// <summary>Server side: accepts the client's control stream.</summary>
+    ValueTask<LinkTransportStream> AcceptControlStreamAsync(CancellationToken token);
+
+    /// <summary>Opens a write-only stream. Requires <see cref="SupportsStreams"/>.</summary>
+    ValueTask<LinkTransportStream> OpenOutboundStreamAsync(CancellationToken token);
+
+    /// <summary>
+    /// Waits for the peer's next write-only stream. Requires <see cref="SupportsStreams"/>. Throws when the
+    /// connection ends; <see cref="Classify"/> tells why.
+    /// </summary>
+    ValueTask<LinkTransportStream> AcceptInboundStreamAsync(CancellationToken token);
+
+    /// <summary>Ends the connection and tells the peer <paramref name="errorCode"/> (see <see cref="QCloseCodes"/>).</summary>
+    ValueTask CloseAsync(i64 errorCode, CancellationToken token);
+
+    /// <summary>Maps an exception thrown by this transport to the reason the connection ended.</summary>
+    LinkDisconnectInfo Classify(Exception exception);
+}
+
+/// <summary>
+/// One stream of a transport. Reads and writes go straight to <see cref="Stream"/>; this type adds the
+/// half-close that <see cref="System.IO.Stream"/> lacks.
+/// </summary>
+public abstract class LinkTransportStream(Stream stream, i64 id) : IAsyncDisposable
+{
+    public Stream Stream { get; } = stream;
+
+    /// <summary>Identifies the stream in logs and errors.</summary>
+    public i64 Id { get; } = id;
+
+    public bool CanRead => Stream.CanRead;
+    public bool CanWrite => Stream.CanWrite;
+
+    /// <summary>Tells the peer nothing more will be written. Data already written is still delivered.</summary>
+    public abstract void CompleteWrites();
+
+    public virtual ValueTask DisposeAsync() => Stream.DisposeAsync();
+
+    public override string ToString() => $"{GetType().Name}({Id})";
+}

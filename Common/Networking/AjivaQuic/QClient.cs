@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Quic;
+using Common.Networking.Link;
+using Common.Networking.Quic;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
@@ -28,16 +30,16 @@ public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : 
     public i64 SendBufferedBytes => StreamHandler.SendBufferedBytes;
 
     /// <summary>
-    /// True while more than <see cref="QConnectionStreamHandler.SendCongestionThreshold"/> is queued for this peer:
+    /// True while more than <see cref="LinkConnection.SendCongestionThreshold"/> is queued for this peer:
     /// it reads slower than we send. Skip or merge non-essential updates (e.g. positions) for it until this clears;
-    /// if the queue keeps growing past <see cref="QConnectionStreamHandler.SendBufferLimit"/> the peer is disconnected.
+    /// if the queue keeps growing past <see cref="LinkConnection.SendBufferLimit"/> the peer is disconnected.
     /// </summary>
-    public bool IsSendCongested => SendBufferedBytes > QConnectionStreamHandler.SendCongestionThreshold;
+    public bool IsSendCongested => SendBufferedBytes > LinkConnection.SendCongestionThreshold;
     public ILogger Logger => logger;
     protected RpcSystemRegistry Registry => registry;
 
     /// <summary>Raised once per connection when it ends, whichever side ended it. Runs on a thread-pool thread.</summary>
-    public event Action<QClientBase, QDisconnectInfo>? Disconnected;
+    public event Action<QClientBase, LinkDisconnectInfo>? Disconnected;
 
     /// <summary>
     /// A proxy for calling <typeparamref name="TProxy"/> on the peer. Proxies are cached and stay valid across
@@ -46,7 +48,7 @@ public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : 
     public TProxy GetProxy<TProxy>() where TProxy : IRpcSystem
         => (TProxy)_proxies.GetOrAdd(typeof(TProxy), _ => registry.CreateProxy<TProxy>(this));
 
-    protected void RaiseDisconnected(QDisconnectInfo info)
+    protected void RaiseDisconnected(LinkDisconnectInfo info)
     {
         try
         {
@@ -63,11 +65,11 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
     : QClientBase(registry, logger), IQClient, IAsyncDisposable
 {
     private readonly SemaphoreSlim _connectLock = new(1, 1);
-    private QConnectionStreamHandler? _handler;
+    private LinkConnection? _handler;
     private volatile bool _continuous;
 
     public override IStreamHandler StreamHandler => (IStreamHandler?)_handler ?? NotConnectedStreamHandler.Instance;
-    public QDisconnectInfo? LastDisconnect { get; private set; }
+    public LinkDisconnectInfo? LastDisconnect { get; private set; }
     public IPEndPoint? RemoteEndPoint => _handler?.RemoteEndPoint ?? options.RemoteEndPoint as IPEndPoint;
 
     /// <summary>Connects and negotiates RPC systems. Does nothing if already connected or connecting.</summary>
@@ -88,13 +90,13 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
             State = ConnectionState.Connecting;
 
             QuicConnection? connection = null;
-            QConnectionStreamHandler? handler = null;
+            LinkConnection? handler = null;
             try
             {
                 connection = await QuicConnection.ConnectAsync(options, token);
-                handler = new QConnectionStreamHandler(Registry, Logger);
+                handler = new LinkConnection(Registry, Logger);
                 handler.Closed += info => OnHandlerClosed(handler, info);
-                await handler.InitAsync(connection, isClient: true, token);
+                await handler.InitAsync(new QuicTransportConnection(connection), isClient: true, token);
 
                 _handler = handler;
                 State = ConnectionState.Connected;
@@ -141,7 +143,7 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
             await handler.CloseAsync(QCloseCodes.Normal);
             State = ConnectionState.Disconnected;
 
-            var info = handler.DisconnectInfo ?? new QDisconnectInfo(QDisconnectReason.LocalClose, QCloseCodes.Normal);
+            var info = handler.DisconnectInfo ?? new LinkDisconnectInfo(QDisconnectReason.LocalClose, QCloseCodes.Normal);
             LastDisconnect = info;
             RaiseDisconnected(info);
         }
@@ -151,7 +153,7 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
         }
     }
 
-    private void OnHandlerClosed(QConnectionStreamHandler handler, QDisconnectInfo info)
+    private void OnHandlerClosed(LinkConnection handler, LinkDisconnectInfo info)
     {
         // Ignore handlers that are not (or no longer) the current connection, e.g. a local DisconnectAsync.
         if (Interlocked.CompareExchange(ref _handler, null, handler) != handler) return;
@@ -162,7 +164,7 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
         _ = DisposeHandlerAsync(handler);
     }
 
-    private async Task DisposeHandlerAsync(QConnectionStreamHandler handler)
+    private async Task DisposeHandlerAsync(LinkConnection handler)
     {
         try
         {
@@ -197,7 +199,7 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
     {
         public static readonly NotConnectedStreamHandler Instance = new();
 
-        public QStream GetStreamFor<T>() where T : IRpcSystem
+        public LinkStream GetStreamFor<T>() where T : IRpcSystem
             => throw new RpcConnectionClosedException("Not connected.");
 
         public i64 SendBufferedBytes => 0;

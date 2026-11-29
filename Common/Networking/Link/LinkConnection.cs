@@ -1,30 +1,30 @@
-using Interception;
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Quic;
+using Common.Networking.AjivaQuic;
 using Common.Networking.Rpc;
 using Common.Rpc;
+using Interception;
 using Microsoft.Extensions.Logging;
 
-namespace Common.Networking.AjivaQuic;
+namespace Common.Networking.Link;
 
 /// <summary>
-/// RPC side of one QUIC connection: runs the handshake, opens one unidirectional stream per system the peer
+/// Link side of one transport connection: runs the handshake, opens one outbound stream per system the peer
 /// implements, accepts the peer's streams, dispatches incoming calls and tracks the connection's lifetime.
 /// </summary>
 /// <remarks>
 /// The connection ends exactly once; <see cref="Closed"/> then fires with the reason. Owners must still call
-/// <see cref="DisposeAsync"/> (or <see cref="CloseAsync"/>) to release the QUIC resources.
+/// <see cref="DisposeAsync"/> (or <see cref="CloseAsync"/>) to release the transport.
 /// </remarks>
 [ExcludeFromInterception]
-public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
+public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 {
     public static TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>
-    /// Most outbound data one connection may have queued (sent by callers, not yet taken by QUIC). Sending past it
+    /// Most outbound data one connection may have queued (sent by callers, not yet taken by the transport). Sending past it
     /// closes the connection with <see cref="QCloseCodes.SendBufferFull"/> instead of blocking the caller. The default
     /// fits one maximum-size payload with room to spare; lower it on servers with many connections. Read when a
     /// connection is created.
@@ -42,11 +42,11 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
     private readonly RpcSystemRegistry _registry;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly QSendBuffer _sendBuffer = new(SendBufferLimit);
-    private readonly ConcurrentDictionary<Type, QStream> _outbound = new();
+    private readonly LinkSendBuffer _sendBuffer = new(SendBufferLimit);
+    private readonly ConcurrentDictionary<Type, LinkStream> _outbound = new();
     private readonly ConcurrentDictionary<i64, InboundChannel> _inbound = new();
     private readonly ConcurrentBag<Task> _tasks = [];
-    private readonly TaskCompletionSource<QDisconnectInfo> _closed =
+    private readonly TaskCompletionSource<LinkDisconnectInfo> _closed =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly Lock _modeLock = new();
@@ -55,13 +55,13 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
     private IRpcContext? _continuousContext;
     private bool _warnedPollWhileContinuous;
 
-    private QuicConnection? _connection;
-    private QuicStream? _controlStream;
+    private ILinkTransportConnection? _transport;
+    private LinkTransportStream? _controlStream;
     private IReadOnlyDictionary<u32, SystemMappings> _mappings = new Dictionary<u32, SystemMappings>();
     private bool _isClient;
     private i32 _closeStarted;
     private volatile bool _discardInbound;
-    private QDisconnectInfo? _disconnectInfo;
+    private LinkDisconnectInfo? _disconnectInfo;
     private Task? _closeTask;
 
     private enum PollMode
@@ -71,34 +71,37 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
         Continuous,
     }
 
-    public QConnectionStreamHandler(RpcSystemRegistry registry, ILogger logger)
+    public LinkConnection(RpcSystemRegistry registry, ILogger logger)
     {
         _registry = registry;
         _logger = logger;
     }
 
     /// <summary>Raised once, on a thread-pool thread, when the connection ends for any reason.</summary>
-    public event Action<QDisconnectInfo>? Closed;
+    public event Action<LinkDisconnectInfo>? Closed;
 
     public bool IsClosed => Volatile.Read(ref _closeStarted) != 0;
 
-    /// <summary>Outbound bytes queued on this connection that QUIC has not taken yet.</summary>
+    /// <summary>Outbound bytes queued on this connection that the transport has not taken yet.</summary>
     public i64 SendBufferedBytes => _sendBuffer.Buffered;
-    public QDisconnectInfo? DisconnectInfo => _disconnectInfo;
+    public LinkDisconnectInfo? DisconnectInfo => _disconnectInfo;
 
     /// <summary>Completes with the disconnect reason when the connection ends.</summary>
-    public Task<QDisconnectInfo> Completion => _closed.Task;
+    public Task<LinkDisconnectInfo> Completion => _closed.Task;
 
     public IReadOnlyCollection<SystemMappings> Mappings => _mappings.Values.ToArray();
-    public IPEndPoint? RemoteEndPoint => _connection?.RemoteEndPoint;
-    public IPEndPoint? LocalEndPoint => _connection?.LocalEndPoint;
+    public IPEndPoint? RemoteEndPoint => _transport?.RemoteEndPoint;
+    public IPEndPoint? LocalEndPoint => _transport?.LocalEndPoint;
 
     #region Setup
 
-    public async Task InitAsync(QuicConnection connection, bool isClient, CancellationToken token)
+    /// <summary>Takes ownership of <paramref name="transport"/> and runs the handshake on it.</summary>
+    public async Task InitAsync(ILinkTransportConnection transport, bool isClient, CancellationToken token)
     {
-        if (_connection is not null) throw new InvalidOperationException("Handler is already initialized.");
-        _connection = connection;
+        if (_transport is not null) throw new InvalidOperationException("Connection is already initialized.");
+        if (!transport.SupportsStreams)
+            throw new NotSupportedException("Transports without independent streams are not supported yet.");
+        _transport = transport;
         _isClient = isClient;
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
@@ -108,20 +111,18 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
             List<SystemMappings> mappings;
             if (isClient)
             {
-                _controlStream = await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional, timeout.Token);
-                mappings = await RpcHandshake.OfferAsync(_controlStream, _registry, timeout.Token);
+                _controlStream = await transport.OpenControlStreamAsync(timeout.Token);
+                mappings = await RpcHandshake.OfferAsync(_controlStream.Stream, _registry, timeout.Token);
             }
             else
             {
-                _controlStream = await connection.AcceptInboundStreamAsync(timeout.Token);
-                if (_controlStream.Type != QuicStreamType.Bidirectional)
-                    throw new RpcProtocolException("The first stream must be the bidirectional RPC control stream.");
-                mappings = await RpcHandshake.AcceptAsync(_controlStream, _registry, _logger, timeout.Token);
+                _controlStream = await transport.AcceptControlStreamAsync(timeout.Token);
+                mappings = await RpcHandshake.AcceptAsync(_controlStream.Stream, _registry, _logger, timeout.Token);
             }
 
             _mappings = mappings.ToDictionary(m => m.Id);
             _logger.LogInformation("RPC handshake with {Remote} done, {Count} systems negotiated: {Systems}",
-                connection.RemoteEndPoint, mappings.Count, string.Join(", ", mappings.Select(m => $"{m.SystemHash} [{m.Flags}]")));
+                transport.RemoteEndPoint, mappings.Count, string.Join(", ", mappings.Select(m => $"{m.SystemHash} [{m.Flags}]")));
 
             Track(AcceptLoopAsync());
             await OpenOutboundStreamsAsync(timeout.Token);
@@ -142,11 +143,11 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
             if (!mapping.Flags.HasFlag(peerImplements)) continue;
             if (!_registry.TryGetProxy(mapping.SystemHash, out var descriptor)) continue;
 
-            var quicStream = await _connection!.OpenOutboundStreamAsync(QuicStreamType.Unidirectional, token);
+            var transportStream = await _transport!.OpenOutboundStreamAsync(token);
             BinaryPrimitives.WriteUInt32LittleEndian(header, mapping.Id);
-            await quicStream.WriteAsync(header, token);
+            await transportStream.Stream.WriteAsync(header, token);
 
-            _outbound[descriptor.SystemType] = new QStream(quicStream, _logger, OnStreamTerminated, _lifetime.Token,
+            _outbound[descriptor.SystemType] = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
                 _sendBuffer, OnSendBufferFull);
         }
     }
@@ -155,10 +156,10 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
     {
         while (true)
         {
-            QuicStream quicStream;
+            LinkTransportStream transportStream;
             try
             {
-                quicStream = await _connection!.AcceptInboundStreamAsync(_lifetime.Token);
+                transportStream = await _transport!.AcceptInboundStreamAsync(_lifetime.Token);
             }
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
             {
@@ -167,36 +168,35 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
             catch (Exception e)
             {
                 // This is where a peer close, idle timeout or network loss shows up first.
-                BeginClose(QDisconnectInfo.From(e));
+                var info = Classify(e);
+                if (info.Reason == QDisconnectReason.ProtocolError) Fail(info);
+                else BeginClose(info);
                 return;
             }
 
-            Track(BindInboundStreamAsync(quicStream));
+            Track(BindInboundStreamAsync(transportStream));
         }
     }
 
-    private async Task BindInboundStreamAsync(QuicStream quicStream)
+    private async Task BindInboundStreamAsync(LinkTransportStream transportStream)
     {
         try
         {
-            if (quicStream.Type != QuicStreamType.Unidirectional)
-                throw new RpcProtocolException("Peer opened an unexpected bidirectional stream.");
-
             var header = new u8[4];
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
             {
                 timeout.CancelAfter(StreamBindTimeout);
                 try
                 {
-                    await quicStream.ReadExactlyAsync(header, timeout.Token);
+                    await transportStream.Stream.ReadExactlyAsync(header, timeout.Token);
                 }
                 catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
                 {
-                    throw new RpcProtocolException($"Peer did not identify stream {quicStream.Id} within {StreamBindTimeout}.");
+                    throw new RpcProtocolException($"Peer did not identify stream {transportStream.Id} within {StreamBindTimeout}.");
                 }
                 catch (EndOfStreamException e)
                 {
-                    throw new RpcProtocolException($"Peer closed stream {quicStream.Id} before identifying it.", e);
+                    throw new RpcProtocolException($"Peer closed stream {transportStream.Id} before identifying it.", e);
                 }
             }
 
@@ -209,7 +209,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
                 !_registry.TryGetImplementation(mapping.SystemHash, out var implementation))
                 throw new RpcProtocolException($"Peer opened a stream for '{mapping.SystemHash}', which this side does not implement.");
 
-            var stream = new QStream(quicStream, _logger, OnStreamTerminated, _lifetime.Token);
+            var stream = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token);
             var channel = new InboundChannel(stream, implementation, id);
             lock (_modeLock)
             {
@@ -231,13 +231,13 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
-            await DisposeQuietly(quicStream);
+            await DisposeQuietly(transportStream);
         }
         catch (Exception e)
         {
-            await DisposeQuietly(quicStream);
+            await DisposeQuietly(transportStream);
             if (!IsClosed)
-                Fail(QDisconnectInfo.From(e));
+                Fail(Classify(e));
         }
     }
 
@@ -245,14 +245,14 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
 
     #region IStreamHandler
 
-    public QStream GetStreamFor<T>() where T : IRpcSystem
+    public LinkStream GetStreamFor<T>() where T : IRpcSystem
     {
         if (IsClosed)
             throw new RpcConnectionClosedException($"Connection to {RemoteEndPoint} is closed ({_disconnectInfo}).",
                 _disconnectInfo?.Exception);
         if (_outbound.TryGetValue(typeof(T), out var stream))
             return stream;
-        if (_connection is null)
+        if (_transport is null)
             throw new RpcConnectionClosedException("Connection is not established yet.");
 
         throw new RpcSystemNotAvailableException(
@@ -328,7 +328,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
         catch (Exception e)
         {
             EndChannel(channel, 0);
-            Fail(QDisconnectInfo.From(e));
+            Fail(Classify(e));
         }
     }
 
@@ -367,7 +367,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
         {
             EndChannel(channel, 0);
             if (!IsClosed)
-                Fail(QDisconnectInfo.From(e));
+                Fail(Classify(e));
         }
     }
 
@@ -398,7 +398,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
             return;
         }
 
-        BeginClose(new QDisconnectInfo(QDisconnectReason.RemoteClose, QCloseCodes.Normal));
+        BeginClose(new LinkDisconnectInfo(QDisconnectReason.RemoteClose, QCloseCodes.Normal));
     }
 
     /// <summary>Dispatches every complete message in <paramref name="buffer"/> and slices off what was consumed.</summary>
@@ -498,20 +498,23 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
 
     #region Lifetime
 
-    private void OnStreamTerminated(QStream stream, Exception? error)
+    private LinkDisconnectInfo Classify(Exception exception)
+        => _transport?.Classify(exception) ?? LinkDisconnectInfo.From(exception);
+
+    private void OnStreamTerminated(LinkStream stream, Exception? error)
     {
         // A clean end of an inbound stream is handled by its channel; failures end the connection.
         if (error is not null && !IsClosed)
-            BeginClose(QDisconnectInfo.From(error));
+            BeginClose(Classify(error));
     }
 
-    private void OnSendBufferFull(QStream stream)
+    private void OnSendBufferFull(LinkStream stream)
     {
         if (IsClosed) return;
-        Fail(new QDisconnectInfo(QDisconnectReason.SendBufferFull, QCloseCodes.SendBufferFull));
+        Fail(new LinkDisconnectInfo(QDisconnectReason.SendBufferFull, QCloseCodes.SendBufferFull));
     }
 
-    private void Fail(QDisconnectInfo info)
+    private void Fail(LinkDisconnectInfo info)
     {
         BeginClose(info);
         var code = info.Reason switch
@@ -523,7 +526,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
         _ = CloseAsync(code);
     }
 
-    private void BeginClose(QDisconnectInfo info)
+    private void BeginClose(LinkDisconnectInfo info)
     {
         if (Interlocked.Exchange(ref _closeStarted, 1) != 0) return;
         _disconnectInfo = info;
@@ -583,7 +586,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
 
     private async Task CloseCoreAsync(i64 errorCode)
     {
-        if (!IsClosed && _connection is not null)
+        if (!IsClosed && _transport is not null)
         {
             // We are leaving: stop handling incoming calls, but let calls we already queued reach the peer.
             _discardInbound = true;
@@ -592,13 +595,13 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
             await Task.WhenAny(Task.WhenAll(_outbound.Values.Select(s => s.Completion)), Task.Delay(GracefulCloseTimeout));
         }
 
-        BeginClose(new QDisconnectInfo(QDisconnectReason.LocalClose, errorCode));
+        BeginClose(new LinkDisconnectInfo(QDisconnectReason.LocalClose, errorCode));
 
-        if (_connection is not null)
+        if (_transport is not null)
         {
             try
             {
-                await _connection.CloseAsync(errorCode).AsTask().WaitAsync(GracefulCloseTimeout);
+                await _transport.CloseAsync(errorCode, CancellationToken.None).AsTask().WaitAsync(GracefulCloseTimeout);
             }
             catch (Exception e)
             {
@@ -620,11 +623,11 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
         if (_controlStream is not null)
             await DisposeQuietly(_controlStream);
 
-        if (_connection is not null)
+        if (_transport is not null)
         {
             try
             {
-                await _connection.DisposeAsync();
+                await _transport.DisposeAsync();
             }
             catch (Exception e)
             {
@@ -635,7 +638,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
 
     private void Track(Task task) => _tasks.Add(task);
 
-    private async Task DisposeQuietly(QuicStream stream)
+    private async Task DisposeQuietly(LinkTransportStream stream)
     {
         try
         {
@@ -649,12 +652,12 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
 
     #endregion
 
-    public override string ToString() => $"RPC connection {RemoteEndPoint}";
+    public override string ToString() => $"Link connection {RemoteEndPoint}";
 
     [ExcludeFromInterception]
-    private sealed class InboundChannel(QStream stream, RpcImplementationRegistration registration, u32 mappingId)
+    private sealed class InboundChannel(LinkStream stream, RpcImplementationRegistration registration, u32 mappingId)
     {
-        public QStream Stream { get; } = stream;
+        public LinkStream Stream { get; } = stream;
         public IRpcSystemDescriptor Descriptor { get; } = registration.Descriptor;
         public IRpcSystem Implementation { get; } = registration.Implementation;
         public u32 MappingId { get; } = mappingId;
