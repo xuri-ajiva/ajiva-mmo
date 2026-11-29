@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
-using Xunit.Abstractions;
 
 namespace WgslGenerator.Tests;
 
@@ -20,6 +19,17 @@ public class SourceGeneratorWithAttributesTests
         _testOutputHelper = testOutputHelper;
     }
 
+    private static string FindRepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "ajiva-mmo.slnx")))
+                return dir.FullName;
+        }
+
+        throw new DirectoryNotFoundException("Could not find ajiva-mmo.slnx above " + AppContext.BaseDirectory);
+    }
+
     [Fact]
     public void GenerateReportMethod()
     {
@@ -29,11 +39,12 @@ public class SourceGeneratorWithAttributesTests
         // Source generators should be tested using 'GeneratorDriver'.
         var driver = CSharpGeneratorDriver.Create(generator);
 
-        var basePath = "../../../../../Client/Wgsl/";
+        var repositoryRoot = FindRepositoryRoot();
+        var basePath = Path.Combine(repositoryRoot, "Client.Renderer", "Wgsl");
         // We need to create a compilation with the required source code.
         var compilation = CSharpCompilation.Create(nameof(SourceGeneratorWithAttributesTests),
             [
-                CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/Compositor.wgsl.cs")),
+                CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/DeferredShader.wgsl.cs")),
                 //CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/TempleShader.wgsl.cs")),
                 //CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/PbrDeferredLightingShader.wgsl.cs")),
                 //CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/ObjectSamplingShader.wgsl.cs")),
@@ -53,10 +64,10 @@ public class SourceGeneratorWithAttributesTests
         List<SyntaxTree> syntaxTrees =
         [
             CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/DeferredShader.wgsl.cs")),
-            CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/../Wgsl/BuiltIn.cs")),
-            CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/../Wgsl/BuiltIn.g.cs")),
-            CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/../Wgsl/IWgslShader.cs")),
-            CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/../GlobalUsings.cs")),
+            CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/BuiltIn.cs")),
+            CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/BuiltIn.g.cs")),
+            CSharpSyntaxTree.ParseText(File.ReadAllText($"{basePath}/IWgslShader.cs")),
+            CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(repositoryRoot, "Common", "GlobalUsings.cs"))),
         ];
         syntaxTrees.AddRange(result.GeneratedTrees);
 
@@ -100,16 +111,19 @@ public class SourceGeneratorWithAttributesTests
             // load assembly
             var assembly = System.Reflection.Assembly.Load(str.ToArray());
             // get type
-            var type = assembly.GetType("Client.Renderer.DeferredShader");
-            var shaderSourceFiled = type?.GetField("ShaderSource");
-            var shaderCode = shaderSourceFiled?.GetValue(null);
+            var type = assembly.GetType("Client.Wgsl.DeferredShader");
+            Assert.NotNull(type);
+            var shader = Activator.CreateInstance(type);
+            var shaderCode = type.GetProperty("ShaderSource")?.GetValue(shader) as string;
+            _testOutputHelper.WriteLine(shaderCode ?? "<no shader source>");
             end = Stopwatch.GetTimestamp();
             _testOutputHelper.WriteLine($"Assembly: {TimeSpan.FromTicks(end - start)}");
             Assert.NotNull(shaderCode);
         }
         else
         {
-            Assert.Fail("Emit failed");
+            var errors = emit.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error);
+            Assert.Fail("Emit failed:" + Environment.NewLine + string.Join(Environment.NewLine, errors));
         }
     }
 }

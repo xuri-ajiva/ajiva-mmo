@@ -1,9 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
-        <Nullable>enable</Nullable>
-        <ImplicitUsings>enable</ImplicitUsings>
         <InvariantGlobalization>true</InvariantGlobalization>
         <!--
                 <PublishAot>true</PublishAot>
@@ -12,7 +9,6 @@
         <NoDefaultLaunchSettingsFile>True</NoDefaultLaunchSettingsFile>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <RootNamespace>Client</RootNamespace>
-        <LangVersion>preview</LangVersion>
         <Features>InterceptorsPreview</Features>
         <InterceptorsPreviewNamespaces>$(InterceptorsPreviewNamespaces);Microsoft.AspNetCore.Http.Generated;Client.Generated;System.Runtime.CompilerServices;Interception</InterceptorsPreviewNamespaces>
         <OutputType>Library</OutputType>
