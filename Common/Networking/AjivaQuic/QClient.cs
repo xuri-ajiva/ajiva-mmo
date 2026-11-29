@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Quic;
 using Common.Networking.Link;
-using Common.Networking.Quic;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
@@ -61,8 +59,8 @@ public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : 
     }
 }
 
-public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegistry registry, ILogger<QClient> logger)
-    : QClientBase(registry, logger), IQClient, IAsyncDisposable
+public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRegistry registry,
+    ILogger<QClient> logger) : QClientBase(registry, logger), IQClient, IAsyncDisposable
 {
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private LinkConnection? _handler;
@@ -70,11 +68,20 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
 
     public override IStreamHandler StreamHandler => (IStreamHandler?)_handler ?? NotConnectedStreamHandler.Instance;
     public LinkDisconnectInfo? LastDisconnect { get; private set; }
-    public IPEndPoint? RemoteEndPoint => _handler?.RemoteEndPoint ?? options.RemoteEndPoint as IPEndPoint;
 
-    /// <summary>Connects and negotiates RPC systems. Does nothing if already connected or connecting.</summary>
+    /// <summary>Where <see cref="ConnectAsync"/> connects to when it is not given an address.</summary>
+    public Uri? Address { get; private set; } = address;
+
+    public IPEndPoint? RemoteEndPoint => _handler?.RemoteEndPoint;
+
+    /// <summary>
+    /// Connects and negotiates RPC systems. Does nothing if already connected or connecting.
+    /// </summary>
+    /// <param name="address">
+    /// A <see cref="LinkAddress"/> such as <c>quic://host:port</c>; it replaces <see cref="Address"/>.
+    /// </param>
     [ExcludeFromInterception]
-    public async ValueTask ConnectAsync(Instrumentation instrumentation, string? ipEndpoint = null,
+    public async ValueTask ConnectAsync(Instrumentation instrumentation, string? address = null,
         CancellationToken token = default)
     {
         await _connectLock.WaitAsync(token);
@@ -82,21 +89,22 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
         {
             if (State != ConnectionState.Disconnected) return;
 
-            if (ipEndpoint is not null)
-                options.RemoteEndPoint = IPEndPoint.Parse(ipEndpoint.Replace("localhost", "127.0.0.1")
-                    .TrimStart("http://").TrimStart("https://").TrimStart("udp://"));
+            if (address is not null)
+                Address = LinkAddress.Parse(address);
+            var target = Address ?? throw new InvalidOperationException("No address to connect to.");
+            var transport = transports.Get(target.Scheme);
 
-            Logger.LogInformation("Connecting to server at {EndPoint}", options.RemoteEndPoint);
+            Logger.LogInformation("Connecting to server at {Address}", target);
             State = ConnectionState.Connecting;
 
-            QuicConnection? connection = null;
+            ILinkTransportConnection? connection = null;
             LinkConnection? handler = null;
             try
             {
-                connection = await QuicConnection.ConnectAsync(options, token);
+                connection = await transport.ConnectAsync(target, token);
                 handler = new LinkConnection(Registry, Logger);
                 handler.Closed += info => OnHandlerClosed(handler, info);
-                await handler.InitAsync(new QuicTransportConnection(connection), isClient: true, token);
+                await handler.InitAsync(connection, isClient: true, token);
 
                 _handler = handler;
                 State = ConnectionState.Connected;
@@ -111,7 +119,7 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
                     await handler.CloseAsync(QCloseCodes.HandshakeFailed);
                 else if (connection is not null)
                     await connection.DisposeAsync();
-                Logger.LogError(e, "Failed to connect to server at {EndPoint}", options.RemoteEndPoint);
+                Logger.LogError(e, "Failed to connect to server at {Address}", target);
                 throw;
             }
 
@@ -193,7 +201,7 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
     }
 
     public override string ToString()
-        => $"{nameof(State)}: {State}, Remote: {RemoteEndPoint}";
+        => $"{nameof(State)}: {State}, Address: {Address}";
 
     private sealed class NotConnectedStreamHandler : IStreamHandler
     {

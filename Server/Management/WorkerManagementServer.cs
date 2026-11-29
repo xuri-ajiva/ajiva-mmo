@@ -175,7 +175,7 @@ public partial class WorkerManagementServer(
         }
     }
 
-    public void OnClientConnected(System.Net.Quic.QuicListener server, IQConnection connection)
+    public void OnClientConnected(QServer server, IQConnection connection)
     {
         var context = new ServerContext(connection);
         _connectionContexts[connection] = context;
@@ -195,7 +195,7 @@ public partial class WorkerManagementServer(
         }
     }
 
-    public void OnConnectionFailed(System.Net.Quic.QuicListener server, IPEndPoint? connection,
+    public void OnConnectionFailed(QServer server, IPEndPoint? connection,
         Exception exception)
     {
         logger.LogWarning(exception, "Server connection failed: {RemoteEndPoint}", connection);

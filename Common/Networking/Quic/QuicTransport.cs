@@ -1,11 +1,85 @@
 using System.Net;
 using System.Net.Quic;
+using System.Net.Security;
+using System.Security.Authentication;
 using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Interception;
 
 namespace Common.Networking.Quic;
+
+/// <summary>
+/// QUIC with TLS 1.3. The server uses a self-signed certificate and clients accept any certificate, so this
+/// encrypts but does not authenticate the server yet.
+/// </summary>
+[ExcludeFromInterception]
+public sealed class QuicTransport : ILinkTransport
+{
+    public const string SchemeName = "quic";
+    private static readonly List<SslApplicationProtocol> ApplicationProtocols = [new("ajiva-quic")];
+
+    public string Scheme => SchemeName;
+
+    public async ValueTask<ILinkTransportListener> ListenAsync(IPEndPoint endPoint, CancellationToken token)
+    {
+        var connectionOptions = ConnectionOptions<QuicServerConnectionOptions>();
+        connectionOptions.ServerAuthenticationOptions = new SslServerAuthenticationOptions
+        {
+            ApplicationProtocols = ApplicationProtocols,
+            ServerCertificate = CertificateHelper.GenerateManualCertificate(),
+            ClientCertificateRequired = false,
+            AllowTlsResume = true,
+            AllowRenegotiation = false,
+        };
+
+        var listener = await QuicListener.ListenAsync(new QuicListenerOptions
+        {
+            ListenEndPoint = endPoint,
+            ListenBacklog = 100,
+            ApplicationProtocols = ApplicationProtocols,
+            ConnectionOptionsCallback = (_, _, _) => ValueTask.FromResult(connectionOptions),
+        }, token);
+        return new QuicTransportListener(listener);
+    }
+
+    public async ValueTask<ILinkTransportConnection> ConnectAsync(Uri address, CancellationToken token)
+    {
+        var options = ConnectionOptions<QuicClientConnectionOptions>();
+        options.RemoteEndPoint = LinkAddress.ToEndPoint(address);
+        options.ClientAuthenticationOptions = new SslClientAuthenticationOptions
+        {
+            ApplicationProtocols = ApplicationProtocols,
+            RemoteCertificateValidationCallback = (_, _, _, _) => true,
+            TargetHost = address.IdnHost,
+            EnabledSslProtocols = SslProtocols.Tls13,
+        };
+        return new QuicTransportConnection(await QuicConnection.ConnectAsync(options, token));
+    }
+
+    private static TOptions ConnectionOptions<TOptions>() where TOptions : QuicConnectionOptions, new() => new()
+    {
+        DefaultCloseErrorCode = QCloseCodes.Normal,
+        DefaultStreamErrorCode = QCloseCodes.Normal,
+        IdleTimeout = LinkConnection.IdleTimeout,
+        KeepAliveInterval = LinkConnection.IdleTimeout / 3,
+        HandshakeTimeout = TimeSpan.FromSeconds(15),
+        // One control stream per connection, plus one unidirectional stream per system and direction.
+        MaxInboundBidirectionalStreams = 4,
+        MaxInboundUnidirectionalStreams = 256,
+    };
+}
+
+[ExcludeFromInterception]
+public sealed class QuicTransportListener(QuicListener listener) : ILinkTransportListener
+{
+    public IPEndPoint LocalEndPoint => listener.LocalEndPoint;
+
+    public async ValueTask<ILinkTransportConnection> AcceptAsync(CancellationToken token)
+        => new QuicTransportConnection(await listener.AcceptConnectionAsync(token));
+
+    public ValueTask DisposeAsync() => listener.DisposeAsync();
+}
 
 /// <summary>
 /// Link over one QUIC connection: a bidirectional control stream for the handshake, then one unidirectional

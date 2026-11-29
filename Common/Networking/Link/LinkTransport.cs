@@ -4,6 +4,33 @@ using Common.Networking.AjivaQuic;
 namespace Common.Networking.Link;
 
 /// <summary>
+/// A way to establish Link connections (QUIC, later TCP and WebSocket). <see cref="LinkTransports"/> picks one
+/// by the scheme of an address such as <c>quic://host:port</c>.
+/// </summary>
+public interface ILinkTransport
+{
+    /// <summary>The URI scheme that selects this transport, in lower case.</summary>
+    string Scheme { get; }
+
+    ValueTask<ILinkTransportListener> ListenAsync(IPEndPoint endPoint, CancellationToken token);
+
+    /// <summary>Connects to <paramref name="address"/>, including the transport's own handshake (for example TLS).</summary>
+    ValueTask<ILinkTransportConnection> ConnectAsync(Uri address, CancellationToken token);
+}
+
+public interface ILinkTransportListener : IAsyncDisposable
+{
+    IPEndPoint LocalEndPoint { get; }
+
+    /// <summary>
+    /// Waits for the next connection that completed the transport's handshake. Throws
+    /// <see cref="OperationCanceledException"/> or <see cref="ObjectDisposedException"/> once the listener is
+    /// shut down; any other exception is a single failed connection, and the listener keeps working.
+    /// </summary>
+    ValueTask<ILinkTransportConnection> AcceptAsync(CancellationToken token);
+}
+
+/// <summary>
 /// One established connection of some transport (QUIC, later TCP and WebSocket), before Link runs on it.
 /// <see cref="LinkConnection"/> talks only to this interface.
 /// </summary>

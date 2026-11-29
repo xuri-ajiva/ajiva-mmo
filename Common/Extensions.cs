@@ -2,7 +2,7 @@ using System.Diagnostics.Metrics;
 using System.Net;
 using System.Net.Quic;
 using System.Net.Security;
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -25,7 +25,7 @@ public static class Extensions
     {
         builder.Services.AddServiceDiscovery();
         builder.Services.AddSerilog();
-        builder.Services.AddSingleton<QFactory>();
+        builder.Services.AddLinkTransports();
 
         builder.ConfigureOpenTelemetry();
         return builder;

@@ -1,5 +1,4 @@
 ﻿using System.Net;
-using System.Net.Quic;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
 using Common.SpacialPartitioning;
@@ -32,7 +31,7 @@ public partial class GatewayServer
         }
     }
 
-    public void OnClientConnected(QuicListener server, IQConnection connection)
+    public void OnClientConnected(QServer server, IQConnection connection)
     {
         while (!_clients.TryAdd(connection, new ClientInfo(connection)))
         {
@@ -56,7 +55,7 @@ public partial class GatewayServer
         logger.LogInformation("Client disconnected from {EndPoint}", connection.RemoteEndPoint);
     }
 
-    public void OnConnectionFailed(QuicListener server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
     {
         logger.LogWarning(exception, "Connection failed: {RemoteEndPoint}", connection);
     }

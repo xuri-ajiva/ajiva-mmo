@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics;
 using System.Net;
-using System.Net.Quic;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
 using Common.SpacialPartitioning;
@@ -114,7 +113,7 @@ public partial class ClusterServer
     }
 
 
-    public void OnClientConnected(QuicListener server, IQConnection connection)
+    public void OnClientConnected(QServer server, IQConnection connection)
     {
         while (!Connections.TryAdd(connection, new ManagementConnectionContext(connection)))
         {
@@ -141,7 +140,7 @@ public partial class ClusterServer
         }
     }
 
-    public void OnConnectionFailed(QuicListener server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
     {
         logger.LogWarning(exception, "Connection failed: {RemoteEndPoint}", connection);
     }

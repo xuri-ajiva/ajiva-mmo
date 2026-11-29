@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics;
 using System.Net;
-using System.Net.Quic;
 using System.Numerics;
 using Common;
 using Common.Ecs;
@@ -35,12 +34,12 @@ public partial class NetworkSystem : IServerPacketHandler<ConnectionContext>, QS
         RemovePlayer(context);
     }
 
-    public void OnConnectionFailed(QuicListener server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
     {
         logger.LogCritical(exception, "Server connection failed: {@Client}", connection);
     }
 
-    public void OnClientConnected(QuicListener server, IQConnection connection)
+    public void OnClientConnected(QServer server, IQConnection connection)
     {
         Instrumentation.Instance = instrumentation;
         using var activity = Instrumentation.NamedTrace("ClientConnected", ActivityKind.Server);

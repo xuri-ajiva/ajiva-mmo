@@ -1,8 +1,6 @@
 ﻿using System.Collections.Concurrent;
 using System.Net;
-using System.Net.Quic;
 using Common.Networking.Link;
-using Common.Networking.Quic;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
@@ -15,25 +13,26 @@ namespace Common.Networking.AjivaQuic;
 public interface QServerEventListener
 {
     /// <summary>A client finished the RPC handshake. Always paired with exactly one <see cref="OnClientDisconnected"/>.</summary>
-    void OnClientConnected(QuicListener server, QServerConnection connection);
+    void OnClientConnected(QServer server, QServerConnection connection);
 
     /// <summary>A connected client went away, for any reason (see <see cref="QServerConnection.LastDisconnect"/>).</summary>
     void OnClientDisconnected(QServerConnection connection);
 
     /// <summary>A connection attempt failed before the client was connected.</summary>
-    void OnConnectionFailed(QuicListener server, IPEndPoint? connection, Exception exception);
+    void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception);
 }
 
-public sealed class QServer(QuicListenerOptions options, IServiceProvider provider, ILogger<QServer> logger)
-    : IAsyncDisposable, IQServer
+public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServiceProvider provider,
+    ILogger<QServer> logger) : IAsyncDisposable, IQServer
 {
-    private QuicListener? _server;
+    private IPEndPoint _endPoint = endPoint;
+    private ILinkTransportListener? _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<QServerConnection, byte> _connections = new();
     private readonly ConcurrentDictionary<Task, byte> _pendingAccepts = new();
     private Task? _listenTask;
     private i32 _disposed;
-    public IPEndPoint? LocalEndPoint => _server?.LocalEndPoint;
+    public IPEndPoint? LocalEndPoint => _listener?.LocalEndPoint;
     private readonly TaskCompletionSource _readyHandle = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private QServerEventListener? _eventListener;
 
@@ -64,8 +63,8 @@ public sealed class QServer(QuicListenerOptions options, IServiceProvider provid
         foreach (var connection in _connections.Keys)
             RemoveConnection(connection);
 
-        if (_server is not null)
-            await _server.DisposeAsync();
+        if (_listener is not null)
+            await _listener.DisposeAsync();
         _cts.Dispose();
     }
 
@@ -94,24 +93,24 @@ public sealed class QServer(QuicListenerOptions options, IServiceProvider provid
     {
         try
         {
-            _server = await QuicListener.ListenAsync(options, cancellationToken: _cts.Token);
-            logger.LogInformation("Server started and listening for connections in {EntryPoint}",
-                _server.LocalEndPoint);
+            _listener = await transport.ListenAsync(_endPoint, _cts.Token);
+            logger.LogInformation("Server started and listening for {Scheme} connections on {EntryPoint}",
+                transport.Scheme, _listener.LocalEndPoint);
             _readyHandle.TrySetResult();
         }
         catch (Exception e)
         {
-            logger.LogError(e, "Failed to start listener on {EndPoint}", options.ListenEndPoint);
+            logger.LogError(e, "Failed to start {Scheme} listener on {EndPoint}", transport.Scheme, _endPoint);
             _readyHandle.TrySetException(e);
             return;
         }
 
         while (!_cts.IsCancellationRequested)
         {
-            QuicConnection connection;
+            ILinkTransportConnection connection;
             try
             {
-                connection = await _server.AcceptConnectionAsync(_cts.Token);
+                connection = await _listener.AcceptAsync(_cts.Token);
             }
             catch (OperationCanceledException) when (_cts.IsCancellationRequested)
             {
@@ -123,20 +122,38 @@ public sealed class QServer(QuicListenerOptions options, IServiceProvider provid
             }
             catch (Exception e)
             {
-                // A single client failing the QUIC/TLS handshake must not stop the listener.
-                logger.LogWarning(e, "Incoming connection failed during the QUIC handshake");
+                // A single client failing the transport handshake (for example TLS) must not stop the listener.
+                logger.LogWarning(e, "Incoming {Scheme} connection failed during the transport handshake", transport.Scheme);
                 NotifyFailed(null, e);
                 continue;
             }
 
-            // Run the RPC handshake off the accept loop so one slow client can't block everyone else.
-            var accept = AcceptConnectionAsync(connection);
-            _pendingAccepts.TryAdd(accept, 0);
-            _ = accept.ContinueWith(t => _pendingAccepts.TryRemove(t, out _), TaskScheduler.Default);
+            // Off the accept loop, so one slow client can't block everyone else.
+            _ = AddConnectionAsync(connection);
         }
     }
 
-    private async Task AcceptConnectionAsync(QuicConnection connection)
+    /// <summary>
+    /// Runs the RPC handshake on a connection and, if it succeeds, adds it to this server. The listener uses this
+    /// for every accepted connection; connections accepted elsewhere (for example a WebSocket accepted by ASP.NET
+    /// Core) are handed in the same way. The server owns <paramref name="connection"/> from then on. Completes
+    /// when the client is connected or has been rejected.
+    /// </summary>
+    public Task AddConnectionAsync(ILinkTransportConnection connection)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            _ = connection.DisposeAsync();
+            throw new ObjectDisposedException(nameof(QServer));
+        }
+
+        var accept = AcceptConnectionAsync(connection);
+        _pendingAccepts.TryAdd(accept, 0);
+        _ = accept.ContinueWith(t => _pendingAccepts.TryRemove(t, out _), TaskScheduler.Default);
+        return accept;
+    }
+
+    private async Task AcceptConnectionAsync(ILinkTransportConnection connection)
     {
         var endPoint = connection.RemoteEndPoint;
         logger.LogInformation("Connection accepted from {EndPoint}", endPoint);
@@ -176,7 +193,7 @@ public sealed class QServer(QuicListenerOptions options, IServiceProvider provid
                 logger.LogInformation("Client {EndPoint} connected", endPoint);
                 try
                 {
-                    _eventListener?.OnClientConnected(_server!, qConnection);
+                    _eventListener?.OnClientConnected(this, qConnection);
                 }
                 catch (Exception e)
                 {
@@ -194,8 +211,7 @@ public sealed class QServer(QuicListenerOptions options, IServiceProvider provid
     {
         try
         {
-            if (_server is not null)
-                _eventListener?.OnConnectionFailed(_server, endPoint, exception);
+            _eventListener?.OnConnectionFailed(this, endPoint, exception);
         }
         catch (Exception e)
         {
@@ -247,9 +263,10 @@ public sealed class QServer(QuicListenerOptions options, IServiceProvider provid
         _cts.Cancel();
     }
 
+    /// <summary>Changes where <see cref="Start"/> listens. Has no effect once the server is started.</summary>
     public void SetEndpoint(IPEndPoint endPoint)
     {
-        options.ListenEndPoint = endPoint;
+        _endPoint = endPoint;
     }
 
     /// <summary>Snapshot of the currently connected clients; safe to enumerate while clients come and go.</summary>
@@ -276,12 +293,12 @@ public sealed class QServer(QuicListenerOptions options, IServiceProvider provid
 /// <summary>One connected client, as seen by the server.</summary>
 public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposable
 {
-    private readonly QuicConnection _connection;
+    private readonly ILinkTransportConnection _connection;
     private readonly IServiceScope _scope;
     private readonly LinkConnection _streamHandler;
     private i32 _disposed;
 
-    internal QServerConnection(QuicConnection connection, RpcSystemRegistry registry, ILogger logger,
+    internal QServerConnection(ILinkTransportConnection connection, RpcSystemRegistry registry, ILogger logger,
         IServiceScope scope) : base(registry, logger)
     {
         _connection = connection;
@@ -298,7 +315,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
 
     internal Lock EventLock { get; } = new();
     public override IStreamHandler StreamHandler => _streamHandler;
-    public IPEndPoint RemoteEndPoint { get; }
+    public IPEndPoint? RemoteEndPoint { get; }
     public LinkDisconnectInfo? LastDisconnect { get; private set; }
     public bool IsClosed => _streamHandler.IsClosed;
 
@@ -308,7 +325,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
     internal async Task InitAsync(CancellationToken token)
     {
         State = ConnectionState.Connecting;
-        await _streamHandler.InitAsync(new QuicTransportConnection(_connection), isClient: false, token);
+        await _streamHandler.InitAsync(_connection, isClient: false, token);
         if (!_streamHandler.IsClosed)
             State = ConnectionState.Connected;
     }

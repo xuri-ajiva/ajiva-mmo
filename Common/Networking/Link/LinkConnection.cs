@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using Common.Networking.AjivaQuic;
 using Common.Networking.Rpc;
@@ -22,6 +23,14 @@ namespace Common.Networking.Link;
 public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 {
     public static TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// How long a silent peer is tolerated before the connection is considered lost. Transports send keep-alives
+    /// at a third of this, so a healthy but idle connection never times out. Raised while a debugger is attached
+    /// so breakpoints don't drop connections. Read when a transport opens a connection.
+    /// </summary>
+    public static TimeSpan IdleTimeout { get; set; } =
+        Debugger.IsAttached ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Most outbound data one connection may have queued (sent by callers, not yet taken by the transport). Sending past it
@@ -99,10 +108,10 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     public async Task InitAsync(ILinkTransportConnection transport, bool isClient, CancellationToken token)
     {
         if (_transport is not null) throw new InvalidOperationException("Connection is already initialized.");
-        if (!transport.SupportsStreams)
-            throw new NotSupportedException("Transports without independent streams are not supported yet.");
         _transport = transport;
         _isClient = isClient;
+        if (!transport.SupportsStreams)
+            throw new NotSupportedException("Transports without independent streams are not supported yet.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         timeout.CancelAfter(HandshakeTimeout);
