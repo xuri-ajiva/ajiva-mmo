@@ -23,6 +23,16 @@ public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : 
     public bool IsConnected => State == ConnectionState.Connected;
     public bool IsNotConnected => !IsConnected;
     public abstract IStreamHandler StreamHandler { get; }
+
+    /// <summary>Outbound bytes queued for this peer that the transport has not taken yet.</summary>
+    public i64 SendBufferedBytes => StreamHandler.SendBufferedBytes;
+
+    /// <summary>
+    /// True while more than <see cref="QConnectionStreamHandler.SendCongestionThreshold"/> is queued for this peer:
+    /// it reads slower than we send. Skip or merge non-essential updates (e.g. positions) for it until this clears;
+    /// if the queue keeps growing past <see cref="QConnectionStreamHandler.SendBufferLimit"/> the peer is disconnected.
+    /// </summary>
+    public bool IsSendCongested => SendBufferedBytes > QConnectionStreamHandler.SendCongestionThreshold;
     public ILogger Logger => logger;
     protected RpcSystemRegistry Registry => registry;
 
@@ -189,6 +199,8 @@ public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegist
 
         public QStream GetStreamFor<T>() where T : IRpcSystem
             => throw new RpcConnectionClosedException("Not connected.");
+
+        public i64 SendBufferedBytes => 0;
 
         public void Poll(IRpcContext context)
         {

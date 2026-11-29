@@ -19,6 +19,12 @@ public enum QDisconnectReason
 
     /// <summary>Network or QUIC failure.</summary>
     TransportError,
+
+    /// <summary>
+    /// The peer did not read fast enough: this side's queued outbound data passed
+    /// <see cref="QConnectionStreamHandler.SendBufferLimit"/>, so this side closed the connection.
+    /// </summary>
+    SendBufferFull,
 }
 
 /// <summary>Application error codes sent in the QUIC CONNECTION_CLOSE frame.</summary>
@@ -29,6 +35,9 @@ public static class QCloseCodes
     public const i64 ServerShutdown = 2;
     public const i64 HandshakeFailed = 3;
     public const i64 Kicked = 4;
+
+    /// <summary>The closing side's send buffer limit was exceeded because this side did not read fast enough.</summary>
+    public const i64 SendBufferFull = 5;
 }
 
 public sealed record QDisconnectInfo(QDisconnectReason Reason, i64? ErrorCode = null, Exception? Exception = null)

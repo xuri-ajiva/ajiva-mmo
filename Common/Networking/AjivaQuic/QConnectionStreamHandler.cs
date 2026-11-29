@@ -22,6 +22,17 @@ namespace Common.Networking.AjivaQuic;
 public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
 {
     public static TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Most outbound data one connection may have queued (sent by callers, not yet taken by QUIC). Sending past it
+    /// closes the connection with <see cref="QCloseCodes.SendBufferFull"/> instead of blocking the caller. The default
+    /// fits one maximum-size payload with room to spare; lower it on servers with many connections. Read when a
+    /// connection is created.
+    /// </summary>
+    public static i64 SendBufferLimit { get; set; } = 2L * RpcLimits.MaxPayloadBytes;
+
+    /// <summary>Queued outbound data above which <see cref="QClientBase.IsSendCongested"/> reports true.</summary>
+    public static i64 SendCongestionThreshold { get; set; } = 1024 * 1024;
     private static readonly TimeSpan StreamBindTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GracefulCloseTimeout = TimeSpan.FromSeconds(2);
 
@@ -31,6 +42,7 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
     private readonly RpcSystemRegistry _registry;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly QSendBuffer _sendBuffer = new(SendBufferLimit);
     private readonly ConcurrentDictionary<Type, QStream> _outbound = new();
     private readonly ConcurrentDictionary<i64, InboundChannel> _inbound = new();
     private readonly ConcurrentBag<Task> _tasks = [];
@@ -69,6 +81,9 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
     public event Action<QDisconnectInfo>? Closed;
 
     public bool IsClosed => Volatile.Read(ref _closeStarted) != 0;
+
+    /// <summary>Outbound bytes queued on this connection that QUIC has not taken yet.</summary>
+    public i64 SendBufferedBytes => _sendBuffer.Buffered;
     public QDisconnectInfo? DisconnectInfo => _disconnectInfo;
 
     /// <summary>Completes with the disconnect reason when the connection ends.</summary>
@@ -131,7 +146,8 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
             BinaryPrimitives.WriteUInt32LittleEndian(header, mapping.Id);
             await quicStream.WriteAsync(header, token);
 
-            _outbound[descriptor.SystemType] = new QStream(quicStream, _logger, OnStreamTerminated, _lifetime.Token);
+            _outbound[descriptor.SystemType] = new QStream(quicStream, _logger, OnStreamTerminated, _lifetime.Token,
+                _sendBuffer, OnSendBufferFull);
         }
     }
 
@@ -489,10 +505,21 @@ public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
             BeginClose(QDisconnectInfo.From(error));
     }
 
+    private void OnSendBufferFull(QStream stream)
+    {
+        if (IsClosed) return;
+        Fail(new QDisconnectInfo(QDisconnectReason.SendBufferFull, QCloseCodes.SendBufferFull));
+    }
+
     private void Fail(QDisconnectInfo info)
     {
         BeginClose(info);
-        var code = info.Reason == QDisconnectReason.ProtocolError ? QCloseCodes.ProtocolError : QCloseCodes.Normal;
+        var code = info.Reason switch
+        {
+            QDisconnectReason.ProtocolError => QCloseCodes.ProtocolError,
+            QDisconnectReason.SendBufferFull => QCloseCodes.SendBufferFull,
+            _ => QCloseCodes.Normal,
+        };
         _ = CloseAsync(code);
     }
 

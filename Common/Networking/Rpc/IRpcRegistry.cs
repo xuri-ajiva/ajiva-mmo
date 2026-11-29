@@ -13,6 +13,9 @@ public interface IStreamHandler
     /// </summary>
     QStream GetStreamFor<T>() where T : IRpcSystem;
 
+    /// <summary>Outbound bytes queued on this connection that the transport has not taken yet.</summary>
+    i64 SendBufferedBytes { get; }
+
     /// <summary>Dispatches all fully received calls on the calling thread.</summary>
     void Poll(IRpcContext context);
 

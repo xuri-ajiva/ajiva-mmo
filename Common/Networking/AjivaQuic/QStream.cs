@@ -8,13 +8,36 @@ using Microsoft.Extensions.Logging;
 namespace Common.Networking.AjivaQuic;
 
 /// <summary>
+/// Outbound bytes that callers have queued on one connection but QUIC has not taken yet, shared by all of the
+/// connection's outbound streams. Grows when the peer reads slower than this side sends.
+/// </summary>
+[ExcludeFromInterception]
+public sealed class QSendBuffer(i64 limit)
+{
+    private i64 _buffered;
+
+    /// <summary>Queuing more than this closes the connection with <see cref="QCloseCodes.SendBufferFull"/>.</summary>
+    public i64 Limit { get; } = limit;
+
+    public i64 Buffered => Volatile.Read(ref _buffered);
+
+    internal i64 Add(i64 bytes) => Interlocked.Add(ref _buffered, bytes);
+}
+
+/// <summary>
 /// One QUIC stream with pipes in front of it. Outbound data is written by callers and pumped to QUIC on a
 /// background task; inbound data is pumped from QUIC into <see cref="Reader"/>.
 /// </summary>
+/// <remarks>
+/// Writing never blocks: outbound data is queued without back-pressure and accounted in a
+/// <see cref="QSendBuffer"/>; a peer that falls too far behind gets disconnected instead of stalling the caller.
+/// Inbound data keeps back-pressure (the pump simply stops reading, which QUIC flow control passes on to the peer).
+/// </remarks>
 [ExcludeFromInterception]
 public sealed class QStream : IAsyncDisposable
 {
-    private const i32 PauseThreshold = 1024 * 1024;
+    /// <summary>Inbound pipe back-pressure: the pump stops reading QUIC once this much is waiting for dispatch.</summary>
+    private const i32 InboundPauseThreshold = 1024 * 1024;
 
     /// <summary>
     /// Pipe segment size. Bigger segments allow bigger QUIC reads under load (fewer allocating
@@ -29,15 +52,24 @@ public sealed class QStream : IAsyncDisposable
     /// </summary>
     private const i32 MinReadSize = 512;
 
-    private static readonly PipeOptions PipeOptions = new(
-        pauseWriterThreshold: PauseThreshold,
-        resumeWriterThreshold: PauseThreshold / 2,
+    private static readonly PipeOptions InboundPipeOptions = new(
+        pauseWriterThreshold: InboundPauseThreshold,
+        resumeWriterThreshold: InboundPauseThreshold / 2,
+        minimumSegmentSize: SegmentSize,
+        useSynchronizationContext: false);
+
+    /// <summary>No pause threshold: FlushAsync always completes synchronously, so senders are never blocked.</summary>
+    private static readonly PipeOptions OutboundPipeOptions = new(
+        pauseWriterThreshold: 0,
+        resumeWriterThreshold: 0,
         minimumSegmentSize: SegmentSize,
         useSynchronizationContext: false);
 
     private readonly QuicStream _stream;
     private readonly ILogger _logger;
     private readonly Action<QStream, Exception?> _onTerminated;
+    private readonly Action<QStream>? _onSendBufferFull;
+    private readonly QSendBuffer _sendBuffer;
     private readonly CancellationToken _token;
     private readonly Pipe? _outbound, _inbound;
     private readonly Lock _writeLock = new();
@@ -49,23 +81,30 @@ public sealed class QStream : IAsyncDisposable
     /// Called once per direction when the transport ends: with <c>null</c> when the peer finished the stream
     /// cleanly, otherwise with the failure. Not called for shutdowns caused by <paramref name="token"/>.
     /// </param>
+    /// <param name="sendBuffer">Budget for queued outbound data, usually shared by all streams of a connection.</param>
+    /// <param name="onSendBufferFull">
+    /// Called (outside any lock, on the sending thread) when a write would exceed <paramref name="sendBuffer"/>.
+    /// The write is rejected and the stream is closed; the owner is expected to close the connection.
+    /// </param>
     public QStream(QuicStream stream, ILogger logger, Action<QStream, Exception?> onTerminated,
-        CancellationToken token)
+        CancellationToken token, QSendBuffer? sendBuffer = null, Action<QStream>? onSendBufferFull = null)
     {
         _stream = stream;
         _logger = logger;
         _onTerminated = onTerminated;
+        _onSendBufferFull = onSendBufferFull;
+        _sendBuffer = sendBuffer ?? new QSendBuffer(i64.MaxValue);
         _token = token;
 
         if (stream.CanWrite)
         {
-            _outbound = new Pipe(PipeOptions);
+            _outbound = new Pipe(OutboundPipeOptions);
             _writerTask = Task.Run(PumpOutAsync, CancellationToken.None);
         }
 
         if (stream.CanRead)
         {
-            _inbound = new Pipe(PipeOptions);
+            _inbound = new Pipe(InboundPipeOptions);
             _readerTask = Task.Run(PumpInAsync, CancellationToken.None);
         }
     }
@@ -79,7 +118,10 @@ public sealed class QStream : IAsyncDisposable
     /// <summary>Completes when both pumps have stopped.</summary>
     public Task Completion => Task.WhenAll(_writerTask, _readerTask);
 
-    /// <summary>Writes one framed call and waits for back-pressure. Thread safe.</summary>
+    /// <summary>
+    /// Queues one framed call. Never blocks. Thread safe. Throws <see cref="RpcConnectionClosedException"/> when the
+    /// stream is closed or when queuing it would exceed the send buffer limit (which also closes the stream).
+    /// </summary>
     public void WriteMessage(u16 methodId, scoped ref SerializedMessage message)
     {
         if (_outbound is null) throw new InvalidOperationException("Stream is read-only.");
@@ -88,25 +130,65 @@ public sealed class QStream : IAsyncDisposable
         if (length > RpcLimits.MaxPayloadBytes)
             throw new RpcException($"RPC payload of {length} bytes exceeds the {RpcLimits.MaxPayloadBytes} byte limit.");
 
-        using var scope = _writeLock.EnterScope();
-        ThrowIfClosed();
+        var frameBytes = MessageHeader.Size + (i64)length;
+        var overflow = false;
+        using (_writeLock.EnterScope())
+        {
+            ThrowIfClosed();
+            if (_sendBuffer.Add(frameBytes) > _sendBuffer.Limit)
+            {
+                _sendBuffer.Add(-frameBytes);
+                _closed = true;
+                overflow = true;
+            }
+            else
+            {
+                WriteFrame(methodId, ref message, frameBytes);
+            }
+        }
+
+        if (!overflow) return;
+
         try
         {
-            var writer = _outbound.Writer;
-            MessageHeader.Write(writer, methodId, (u32)length);
+            _onSendBufferFull?.Invoke(this);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error while handling a full send buffer on stream {StreamId}", Id);
+        }
+
+        throw new RpcConnectionClosedException(
+            $"Send buffer limit of {_sendBuffer.Limit} bytes exceeded on stream {Id}: the peer is not reading fast enough. The connection is being closed.");
+    }
+
+    private void WriteFrame(u16 methodId, scoped ref SerializedMessage message, i64 frameBytes)
+    {
+        try
+        {
+            var writer = _outbound!.Writer;
+            MessageHeader.Write(writer, methodId, (u32)message.Length);
             foreach (var memory in message)
                 writer.Write(memory.Span);
 
-            var flush = writer.FlushAsync(_token);
-            var result = flush.IsCompletedSuccessfully ? flush.Result : flush.AsTask().GetAwaiter().GetResult();
-            if (result.IsCompleted || result.IsCanceled)
+            // Without a pause threshold this completes synchronously; it only wakes the pump.
+            var flush = writer.FlushAsync();
+            if (!flush.IsCompleted)
             {
+                _ = flush.AsTask(); // not expected; observe it rather than leave the pipe's awaitable pending
+                return;
+            }
+
+            if (flush.Result.IsCompleted)
+            {
+                _sendBuffer.Add(-frameBytes);
                 _closed = true;
                 throw new RpcConnectionClosedException($"Stream {Id} was closed while sending.");
             }
         }
         catch (Exception e) when (e is not RpcException)
         {
+            _sendBuffer.Add(-frameBytes);
             _closed = true;
             throw new RpcConnectionClosedException($"Stream {Id} was closed while sending.", e);
         }
@@ -117,23 +199,10 @@ public sealed class QStream : IAsyncDisposable
     {
         if (_outbound is null) return;
 
-        // A writer may be stuck on back-pressure towards a dead peer; don't wait on it forever.
-        if (!_writeLock.TryEnter(TimeSpan.FromSeconds(1)))
-        {
-            _closed = true;
-            return;
-        }
-
-        try
-        {
-            if (_closed) return;
-            _closed = true;
-            _outbound.Writer.Complete();
-        }
-        finally
-        {
-            _writeLock.Exit();
-        }
+        using var scope = _writeLock.EnterScope();
+        if (_closed) return;
+        _closed = true;
+        _outbound.Writer.Complete();
     }
 
     /// <summary>Fails pending and future writes immediately, without flushing.</summary>
@@ -160,6 +229,8 @@ public sealed class QStream : IAsyncDisposable
             {
                 var result = await reader.ReadAsync(_token);
                 var buffer = result.Buffer;
+                // Read before AdvanceTo: afterwards the segments go back to the pipe's pool and Length is garbage.
+                var length = buffer.Length;
                 try
                 {
                     foreach (var segment in buffer)
@@ -169,6 +240,7 @@ public sealed class QStream : IAsyncDisposable
                 {
                     // QuicStream sends from the caller's memory; only release it once every write completed.
                     reader.AdvanceTo(buffer.End);
+                    _sendBuffer.Add(-length);
                 }
 
                 if (result.IsCompleted || result.IsCanceled) break;
