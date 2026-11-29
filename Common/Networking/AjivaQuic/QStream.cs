@@ -16,9 +16,23 @@ public sealed class QStream : IAsyncDisposable
 {
     private const i32 PauseThreshold = 1024 * 1024;
 
+    /// <summary>
+    /// Pipe segment size. Bigger segments allow bigger QUIC reads under load (fewer allocating
+    /// QuicStream.ReadAsync calls) and fewer messages split across segments.
+    /// </summary>
+    private const i32 SegmentSize = 16 * 1024;
+
+    /// <summary>
+    /// Smallest free space a QUIC read is given. Deliberately much smaller than <see cref="SegmentSize"/>: a
+    /// <c>GetMemory</c> hint larger than the space left starts a new segment, so a big hint would rent a fresh
+    /// segment for every small read. ReadAsync returns as soon as any data is there, so this never delays a message.
+    /// </summary>
+    private const i32 MinReadSize = 512;
+
     private static readonly PipeOptions PipeOptions = new(
         pauseWriterThreshold: PauseThreshold,
         resumeWriterThreshold: PauseThreshold / 2,
+        minimumSegmentSize: SegmentSize,
         useSynchronizationContext: false);
 
     private readonly QuicStream _stream;
@@ -130,12 +144,36 @@ public sealed class QStream : IAsyncDisposable
         if (_closed) throw new RpcConnectionClosedException($"Stream {Id} is closed.");
     }
 
+    // Both pumps are one long-running async method each, so their state machine is allocated once per stream
+    // (PipeReader.CopyToAsync / Stream.CopyToAsync allocate per awaited write/read). QUIC reads and writes get
+    // CancellationToken.None on purpose: a cancellable token makes QuicStream box its registration state on
+    // every operation. They are unblocked by the connection closing or the stream being disposed instead;
+    // _token is only used for the pipe side and to tell a shutdown from a failure.
+
     private async Task PumpOutAsync()
     {
         Exception? error = null;
+        var reader = _outbound!.Reader;
         try
         {
-            await _outbound!.Reader.CopyToAsync(_stream, _token);
+            while (true)
+            {
+                var result = await reader.ReadAsync(_token);
+                var buffer = result.Buffer;
+                try
+                {
+                    foreach (var segment in buffer)
+                        await _stream.WriteAsync(segment, CancellationToken.None);
+                }
+                finally
+                {
+                    // QuicStream sends from the caller's memory; only release it once every write completed.
+                    reader.AdvanceTo(buffer.End);
+                }
+
+                if (result.IsCompleted || result.IsCanceled) break;
+            }
+
             _stream.CompleteWrites();
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested)
@@ -158,9 +196,19 @@ public sealed class QStream : IAsyncDisposable
     private async Task PumpInAsync()
     {
         Exception? error = null;
+        var writer = _inbound!.Writer;
         try
         {
-            await _stream.CopyToAsync(_inbound!.Writer, _token);
+            while (true)
+            {
+                var memory = writer.GetMemory(MinReadSize);
+                var read = await _stream.ReadAsync(memory, CancellationToken.None);
+                if (read == 0) break; // peer finished the stream
+
+                writer.Advance(read);
+                var flush = await writer.FlushAsync(_token);
+                if (flush.IsCompleted || flush.IsCanceled) break;
+            }
         }
         catch (OperationCanceledException) when (_token.IsCancellationRequested)
         {

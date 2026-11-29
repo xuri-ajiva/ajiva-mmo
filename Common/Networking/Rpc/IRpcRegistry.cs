@@ -52,19 +52,24 @@ public interface IRpcSystemDescriptor
     string MethodIdToString(u16 methodId);
 }
 
+/// <remarks>
+/// Backed by a thread-static, not an AsyncLocal: setting an AsyncLocal allocates a new ExecutionContext on every
+/// dispatched call. Dispatch is synchronous, so the context is valid for the synchronous part of a handler only;
+/// a handler that awaits must capture it first (or take an <see cref="IRpcContext"/> parameter).
+/// </remarks>
 public static class RpcContext
 {
-    private static readonly AsyncLocal<IRpcContext?> AsyncLocalCurrent = new();
+    [ThreadStatic] private static IRpcContext? _current;
 
-    /// <summary>The connection whose call is currently being dispatched.</summary>
-    public static IRpcContext Current => AsyncLocalCurrent.Value ??
+    /// <summary>The connection whose call is currently being dispatched on this thread.</summary>
+    public static IRpcContext Current => _current ??
                                          throw new InvalidOperationException(
-                                             "No IRpcContext is active; RpcContext.Current is only available while an RPC call is being dispatched.");
+                                             "No IRpcContext is active; RpcContext.Current is only available synchronously while an RPC call is being dispatched (capture it before awaiting).");
 
     public static IRpcContext? CurrentInternal
     {
-        get => AsyncLocalCurrent.Value;
-        set => AsyncLocalCurrent.Value = value;
+        get => _current;
+        set => _current = value;
     }
 }
 
