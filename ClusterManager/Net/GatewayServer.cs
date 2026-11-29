@@ -4,6 +4,7 @@ using Common.Config;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
 using NetworkPackets;
+using Server.Common.Config;
 
 namespace ClusterManager.Net;
 

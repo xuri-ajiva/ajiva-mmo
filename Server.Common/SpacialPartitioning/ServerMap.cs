@@ -1,8 +1,9 @@
 ﻿using System.Collections.Concurrent;
 using System.Net;
+using Common.SpacialPartitioning;
 using MemoryPack;
 
-namespace Common.SpacialPartitioning;
+namespace Server.Common.SpacialPartitioning;
 
 /// <summary>
 /// Information about a game server in the cluster

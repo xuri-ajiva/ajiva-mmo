@@ -2,6 +2,7 @@ using Common;
 using Common.Config;
 using Serilog;
 using Server;
+using Server.Common.Config;
 
 var builder = Host.CreateApplicationBuilder(args);
 

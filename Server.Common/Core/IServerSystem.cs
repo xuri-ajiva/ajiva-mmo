@@ -1,7 +1,7 @@
 ﻿using Common;
 using Common.Systems;
 
-namespace Server.Core;
+namespace Server.Common.Core;
 
 public interface ISystemManager : IAsyncDisposable
 {

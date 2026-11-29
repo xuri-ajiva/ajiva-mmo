@@ -7,6 +7,9 @@ using Common.Networking.AjivaQuic;
 using Common.SpacialPartitioning;
 using NetworkPackets;
 using Server.Core;
+using Server.Common.Networking;
+using Server.Common.SpacialPartitioning;
+using Server.Common.Management;
 
 namespace Server.Management;
 

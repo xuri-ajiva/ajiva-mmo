@@ -1,6 +1,6 @@
 ﻿using Common.Systems;
 
-namespace Server.Core;
+namespace Server.Common.Core;
 
 /// <summary>
 /// Simple system manager that handles initialization and disposal of server systems

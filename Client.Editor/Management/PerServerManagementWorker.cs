@@ -5,6 +5,8 @@ using Common.Networking;
 using Common.Networking.AjivaQuic;
 using Common.SpacialPartitioning;
 using NetworkPackets;
+using Server.Common.Networking;
+using Server.Common.SpacialPartitioning;
 
 namespace Client.Networking;
 

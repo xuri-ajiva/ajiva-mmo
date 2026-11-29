@@ -1,6 +1,6 @@
-﻿using Common.Networking;
+﻿using Server.Common.Networking;
 
-namespace Server.Management.Transactions;
+namespace Server.Common.Management.Transactions;
 
 public interface IServerTransaction
 {

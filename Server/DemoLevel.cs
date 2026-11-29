@@ -5,6 +5,7 @@ using Common.Ecs;
 using Common.Networking;
 using Common.SpacialPartitioning;
 using Serilog;
+using Server.Common.SpacialPartitioning;
 
 namespace Server;
 

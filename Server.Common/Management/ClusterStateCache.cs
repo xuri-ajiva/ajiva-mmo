@@ -1,6 +1,7 @@
 ﻿using Common.SpacialPartitioning;
+using Server.Common.SpacialPartitioning;
 
-namespace Server.Management;
+namespace Server.Common.Management;
 
 public class ClusterStateCache(ILogger<ClusterStateCache> logger)
 {

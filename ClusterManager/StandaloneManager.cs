@@ -3,6 +3,7 @@ using Common.Config;
 using Serilog;
 using ClusterManager;
 using ClusterManager.Net;
+using Server.Common.Config;
 
 var builder = Host.CreateApplicationBuilder(args);
 

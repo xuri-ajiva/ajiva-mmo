@@ -10,6 +10,7 @@ using MemoryPack;
 using MemoryPack.Internal;
 using NetworkPackets;
 using Server.Core;
+using Server.Common.Core;
 
 namespace Server.Systems;
 

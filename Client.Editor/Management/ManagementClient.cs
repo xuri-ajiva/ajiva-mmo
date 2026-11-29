@@ -12,6 +12,8 @@ using Common.Rpc;
 using Common.SpacialPartitioning;
 using NetworkPackets;
 using Polly;
+using Server.Common.Networking;
+using Server.Common.Rpc;
 
 namespace Client.Editor.Management;
 

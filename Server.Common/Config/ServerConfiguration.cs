@@ -1,4 +1,4 @@
-﻿namespace Common.Config;
+namespace Server.Common.Config;
 
 public class ServerConfiguration
 {

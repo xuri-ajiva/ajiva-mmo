@@ -1,10 +1,11 @@
 ﻿using MemoryPack;
 using NetworkPackets;
+using Common.Networking;
 using Common.SpacialPartitioning;
 using Common.Ecs;
 using System.Numerics;
 
-namespace Common.Networking;
+namespace Server.Common.Networking;
 
 [NetworkPacketGroup("WorkerManagement")]
 public partial class WorkerManagement
@@ -63,9 +64,6 @@ public partial class WorkerManagement
         u64 ExecutionTick
     );
 }
-
-[MemoryPackable]
-public partial record struct PrefabId(u32 Id);
 
 [MemoryPackable]
 public partial record struct TransactionId(Guid Id);

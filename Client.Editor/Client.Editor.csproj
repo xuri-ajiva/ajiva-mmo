@@ -16,6 +16,7 @@
         <Compile Include="../Common/GlobalUsings.cs"/>
         <ProjectReference Include="..\Client.Desktop\Client.Desktop.csproj" />
         <ProjectReference Include="..\Common\Common.csproj"/>
+        <ProjectReference Include="..\Server.Common\Server.Common.csproj"/>
         <ProjectReference Include="..\Client.Common\Client.Common.csproj"/>
         <ProjectReference Include="..\Client\Client.csproj"/>
         <ProjectReference Include="..\Client.Renderer\Client.Renderer.csproj"/>

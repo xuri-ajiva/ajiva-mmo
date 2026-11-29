@@ -1,20 +1,8 @@
 ﻿using System.Collections.Concurrent;
+using Common.SpacialPartitioning;
 using MemoryPack;
 
-namespace Common.SpacialPartitioning;
-
-/// <summary>
-/// Identifies a server in the cluster
-/// </summary>
-[MemoryPackable]
-public readonly partial record struct ServerId(u16 Value)
-{
-    public static readonly ServerId Invalid = new(0);
-    public override string ToString() => $"Server({Value})";
-
-    public static implicit operator u16(ServerId serverId) => serverId.Value;
-    public static implicit operator ServerId(u16 value) => new(value);
-}
+namespace Server.Common.SpacialPartitioning;
 
 /// <summary>
 /// Represents a region assignment in the cluster - which server owns which chunks
