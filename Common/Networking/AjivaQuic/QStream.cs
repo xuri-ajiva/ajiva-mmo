@@ -1,164 +1,213 @@
-using System.Diagnostics;
-using System.Diagnostics.Metrics;
+using System.Buffers;
 using System.IO.Pipelines;
-using System.Net.Quic;
 using Interception;
+using System.Net.Quic;
+using Common.Networking.Rpc;
 using Microsoft.Extensions.Logging;
 
 namespace Common.Networking.AjivaQuic;
 
-public class QStream : IDisposable
+/// <summary>
+/// One QUIC stream with pipes in front of it. Outbound data is written by callers and pumped to QUIC on a
+/// background task; inbound data is pumped from QUIC into <see cref="Reader"/>.
+/// </summary>
+[ExcludeFromInterception]
+public sealed class QStream : IAsyncDisposable
 {
-    private readonly Instrumentation _instrumentation;
-    private readonly ILogger _logger;
-    private readonly CancellationToken _token;
-    private readonly Pipe _outboundPipe, _inboundPipe;
-    private readonly SemaphoreSlim _dataAvailableSignal = new(1, 1);
-    private readonly Lock _writeLock = new();
+    private const i32 PauseThreshold = 1024 * 1024;
 
-    private readonly Histogram<f64>? _inMeter, _outMeter;
+    private static readonly PipeOptions PipeOptions = new(
+        pauseWriterThreshold: PauseThreshold,
+        resumeWriterThreshold: PauseThreshold / 2,
+        useSynchronizationContext: false);
+
     private readonly QuicStream _stream;
-    private readonly QConnectionStreamHandler _streamHandler;
-    private readonly Task _readerTask, _writerTask;
-    public i64 Id => _stream.Id;
+    private readonly ILogger _logger;
+    private readonly Action<QStream, Exception?> _onTerminated;
+    private readonly CancellationToken _token;
+    private readonly Pipe? _outbound, _inbound;
+    private readonly Lock _writeLock = new();
+    private readonly Task _writerTask = Task.CompletedTask, _readerTask = Task.CompletedTask;
+    private volatile bool _closed;
+    private i32 _disposed;
 
-    public QStream(QuicStream stream,
-        QConnectionStreamHandler streamHandler,
-        Instrumentation instrumentation,
-        ILogger logger,
-        CancellationToken token = default)
+    /// <param name="onTerminated">
+    /// Called once per direction when the transport ends: with <c>null</c> when the peer finished the stream
+    /// cleanly, otherwise with the failure. Not called for shutdowns caused by <paramref name="token"/>.
+    /// </param>
+    public QStream(QuicStream stream, ILogger logger, Action<QStream, Exception?> onTerminated,
+        CancellationToken token)
     {
         _stream = stream;
-        _streamHandler = streamHandler;
-        _instrumentation = instrumentation;
         _logger = logger;
+        _onTerminated = onTerminated;
         _token = token;
-        /*
-        _inMeter = instrumentation.Meter?.CreateHistogram<f64>(
-            "QStream_ReadMessages_Duration_" + stream.Id, "ms", "Duration of ReadMessages call");
-        _outMeter = instrumentation.Meter?.CreateHistogram<f64>("QStream_Flush_Duration_" + stream.Id, "ms",
-            "Duration of Flush call");
-            */
-
-        const i32 pauseThreshold = 1024 * 1024;
-        var options = new PipeOptions(pauseWriterThreshold: pauseThreshold, resumeWriterThreshold: pauseThreshold / 2);
-        _outboundPipe = new Pipe(options);
-        _inboundPipe = new Pipe(options);
-        /*_readerTask = ReadOutPipeAsync(token);
-        _writerTask = WriteInPipeAsync(token);*/
 
         if (stream.CanWrite)
         {
-            _writerTask = Task.Run(() => WrapAsync(_outboundPipe.Reader.CopyToAsync(_stream, cancellationToken: token)),
-                token);
+            _outbound = new Pipe(PipeOptions);
+            _writerTask = Task.Run(PumpOutAsync, CancellationToken.None);
         }
 
         if (stream.CanRead)
         {
-            _readerTask = Task.Run(() => WrapAsync(_stream.CopyToAsync(_inboundPipe.Writer, cancellationToken: token)),
-                token);
+            _inbound = new Pipe(PipeOptions);
+            _readerTask = Task.Run(PumpInAsync, CancellationToken.None);
         }
     }
 
-    private async Task? WrapAsync(Task task)
+    public i64 Id => _stream.Id;
+    public bool IsClosed => _closed;
+
+    /// <summary>Inbound data. Only valid for streams that can read.</summary>
+    public PipeReader Reader => _inbound?.Reader ?? throw new InvalidOperationException("Stream is write-only.");
+
+    /// <summary>Completes when both pumps have stopped.</summary>
+    public Task Completion => Task.WhenAll(_writerTask, _readerTask);
+
+    /// <summary>Writes one framed call and waits for back-pressure. Thread safe.</summary>
+    public void WriteMessage(u16 methodId, scoped ref SerializedMessage message)
     {
+        if (_outbound is null) throw new InvalidOperationException("Stream is read-only.");
+
+        var length = message.Length;
+        if (length > RpcLimits.MaxPayloadBytes)
+            throw new RpcException($"RPC payload of {length} bytes exceeds the {RpcLimits.MaxPayloadBytes} byte limit.");
+
+        using var scope = _writeLock.EnterScope();
+        ThrowIfClosed();
         try
         {
-            await task;
-        }
-        catch (QuicException e) when (_streamHandler.IsQuicErrAbort(e))
-        {
-            //
-        }
-        catch (OperationCanceledException)
-        {
-            if (!_token.IsCancellationRequested)
-                _streamHandler.CloseIfOpen();
-        }
-        catch (Exception e)
-        {
-            _logger.LogError(e, "Error in QStream {StreamId}", Id);
-        }
-    }
+            var writer = _outbound.Writer;
+            MessageHeader.Write(writer, methodId, (u32)length);
+            foreach (var memory in message)
+                writer.Write(memory.Span);
 
-    private async Task WriteInPipeAsync(CancellationToken token)
-    {
-        await _stream.CopyToAsync(_inboundPipe.Writer, cancellationToken: token);
-    }
-
-    public PipeWriter Writer => _outboundPipe.Writer;
-    public PipeReader Reader => _inboundPipe.Reader;
-
-    public QStreamWriterGuard AcquireWriter()
-    {
-        _writeLock.Enter();
-        return new QStreamWriterGuard(this, _outboundPipe.Writer);
-    }
-
-    internal void ReleaseWriter()
-    {
-        _writeLock.Exit();
-    }
-
-    [TraceInterception]
-    private async Task ReadOutPipeAsync(CancellationToken token)
-    {
-        await _outboundPipe.Reader.CopyToAsync(_stream, token);
-        return;
-
-        while (true)
-        {
-            var startingTimestamp = Stopwatch.GetTimestamp();
-
-            var readResult = await _outboundPipe.Reader.ReadAsync(token);
-
-            foreach (var memory in readResult.Buffer)
+            var flush = writer.FlushAsync(_token);
+            var result = flush.IsCompletedSuccessfully ? flush.Result : flush.AsTask().GetAwaiter().GetResult();
+            if (result.IsCompleted || result.IsCanceled)
             {
-                await _stream.WriteAsync(memory, token);
-                _outboundPipe.Writer.Advance(memory.Length);
+                _closed = true;
+                throw new RpcConnectionClosedException($"Stream {Id} was closed while sending.");
             }
-
-            await _stream.FlushAsync(token);
-            _outMeter?.Record(Stopwatch.GetElapsedTime(startingTimestamp).TotalMilliseconds);
-
-            if (readResult.IsCompleted || readResult.IsCanceled) break;
+        }
+        catch (Exception e) when (e is not RpcException)
+        {
+            _closed = true;
+            throw new RpcConnectionClosedException($"Stream {Id} was closed while sending.", e);
         }
     }
 
-    public void Close()
+    /// <summary>Stops accepting writes; already buffered data is still sent, then the stream is finished.</summary>
+    public void CompleteWrites()
     {
-        _stream.Close();
-    }
+        if (_outbound is null) return;
 
-    public void Close(SerializedMessage msg)
-    {
-        //todo remove
-        Debugger.Break();
-        _stream.Close();
-    }
+        // A writer may be stuck on back-pressure towards a dead peer; don't wait on it forever.
+        if (!_writeLock.TryEnter(TimeSpan.FromSeconds(1)))
+        {
+            _closed = true;
+            return;
+        }
 
-    public void Dispose()
-    {
-        _readerTask.Dispose();
-        _writerTask.Dispose();
-        _dataAvailableSignal.Dispose();
-        _stream.Dispose();
-    }
-}
-
-public readonly struct QStreamWriterGuard(QStream stream, PipeWriter writer) : IDisposable
-{
-    public PipeWriter Writer { get; } = writer;
-
-    public void Dispose()
-    {
         try
         {
-            Writer.FlushAsync().AsTask().Wait();
+            if (_closed) return;
+            _closed = true;
+            _outbound.Writer.Complete();
         }
         finally
         {
-            stream.ReleaseWriter();
+            _writeLock.Exit();
         }
     }
+
+    /// <summary>Fails pending and future writes immediately, without flushing.</summary>
+    internal void MarkClosed() => _closed = true;
+
+    private void ThrowIfClosed()
+    {
+        if (_closed) throw new RpcConnectionClosedException($"Stream {Id} is closed.");
+    }
+
+    private async Task PumpOutAsync()
+    {
+        Exception? error = null;
+        try
+        {
+            await _outbound!.Reader.CopyToAsync(_stream, _token);
+            _stream.CompleteWrites();
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            error = e;
+        }
+        finally
+        {
+            _closed = true;
+            await _outbound!.Reader.CompleteAsync(error);
+        }
+
+        if (error is not null && !_token.IsCancellationRequested)
+            Notify(error);
+    }
+
+    private async Task PumpInAsync()
+    {
+        Exception? error = null;
+        try
+        {
+            await _stream.CopyToAsync(_inbound!.Writer, _token);
+        }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            error = e;
+        }
+        finally
+        {
+            // Complete cleanly even on failure so the reader can still dispatch what already arrived;
+            // the failure itself is reported through the termination callback.
+            await _inbound!.Writer.CompleteAsync();
+        }
+
+        if (!_token.IsCancellationRequested)
+            Notify(error);
+    }
+
+    private void Notify(Exception? error)
+    {
+        try
+        {
+            _onTerminated(this, error);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "Error while handling termination of stream {StreamId}", Id);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _closed = true;
+        try
+        {
+            await _stream.DisposeAsync();
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug(e, "Error disposing stream {StreamId}", Id);
+        }
+
+        // Disposing the QUIC stream unblocks the pumps; don't wait forever if it doesn't.
+        await Task.WhenAny(Completion, Task.Delay(TimeSpan.FromSeconds(2)));
+    }
+
+    public override string ToString() => $"QStream({Id})";
 }

@@ -22,13 +22,13 @@ namespace TestRpc;
 [RpcSystem("chat.client", 1)]
 public partial interface IChatClientSystem : IRpcSystem
 {
-    void ReceiveMessage(i64 timestampSend, string from, string text);
+    void ReceiveMessage(i64 timestampSend, string from, string text, bool silent);
 }
 
 [RpcSystem("chat.server", 1)]
 public partial interface IChatServerSystem : IRpcSystem
 {
-    void SendMessage(i64 timestamp, string from, string text);
+    void SendMessage(i64 timestamp, string from, string text, bool silent);
 }
 
 [RpcSystem("ping.pong", 1)]
@@ -165,7 +165,10 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
         Debug.Assert(chunkData == PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0),
             new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)), new Vector3(5, 10, 15)));
         Debug.Assert(IpEndpoints.SequenceEqual(new[] { "asd" }));
+        Interlocked.Increment(ref TestCallsPassed);
     }
+
+    public static i32 TestCallsPassed;
 }
 
 // Chat Server Implementation
@@ -176,19 +179,27 @@ public class ChatServer : IChatServerSystem
     private QServer? _server;
     public ChatServer(ILogger<ChatServer> logger) => _logger = logger;
 
-    public void SendMessage(i64 timestamp, string from, string text)
+    public void SendMessage(i64 timestamp, string from, string text, bool silent)
     {
         _messages.Add((from, timestamp, text));
         var now = Stopwatch.GetTimestamp();
         var latencyMs = (now - timestamp) / (double)Stopwatch.Frequency * 1000;
-        _logger.LogInformation("[SERVER] {From}: {Text} (latency: {Latency:F2}ms)", from, text, latencyMs);
+        if (!silent)
+            _logger.LogInformation("[SERVER] {From}: {Text} (latency: {Latency:F2}ms)", from, text, latencyMs);
 
         if (_server is { } server)
         {
             foreach (var connection in server.GetConnections())
             {
-                connection.GetProxy<IChatClientSystem>()
-                    .ReceiveMessage(timestamp, from, text);
+                try
+                {
+                    connection.GetProxy<IChatClientSystem>()
+                        .ReceiveMessage(timestamp, from, text, silent);
+                }
+                catch (RpcConnectionClosedException)
+                {
+                    // Client left while we were broadcasting.
+                }
             }
         }
     }
@@ -206,19 +217,32 @@ public class ChatClient : IChatClientSystem
 
     public ChatClient(ILogger<ChatClient> logger) => _logger = logger;
 
-    public void ReceiveMessage(i64 timestampSend, string from, string text)
+    public void ReceiveMessage(i64 timestampSend, string from, string text, bool silent)
     {
         var now = Stopwatch.GetTimestamp();
         var latencyMs = (now - timestampSend) / (double)Stopwatch.Frequency * 1000;
-        _logger.LogInformation("[CLIENT] {From}: {Text} (latency: {Latency:F2}ms)", from, text, latencyMs);
+        if (!silent) _logger.LogInformation("[CLIENT] {From}: {Text} (latency: {Latency:F2}ms)", from, text, latencyMs);
     }
 }
 
 class Program
 {
-    static async Task Main()
+    static async Task<i32> Main(string[] args)
     {
-        Console.Clear();
+        if (args.Length > 0 && args[0] == "--selftest")
+            return await SelfTest.RunAsync();
+        if (args.Length > 0 && args[0] == "--allocbench")
+            return await AllocBench.RunAsync();
+        if (args.Length > 1 && args[0] == "--selftest-child")
+            return await SelfTest.RunChildAsync(i32.Parse(args[1]));
+
+        await RunInteractiveAsync();
+        return 0;
+    }
+
+    static async Task RunInteractiveAsync()
+    {
+        if (!Console.IsOutputRedirected) Console.Clear();
         Console.WriteLine("╔════════════════════════════════════════════════╗");
         Console.WriteLine("║    RPC Chat using QFactory Infrastructure      ║");
         Console.WriteLine("╚════════════════════════════════════════════════╝\n");
@@ -254,8 +278,8 @@ class Program
         // Register RPC systems
         services.AddAsRpcSystem<IChatServerSystem, ChatServer>();
         services.AddAsRpcSystem<IPingPongSystem, PingPongImple>();
-        services.AddIPingPongSystem();
-        services.AddIChatClientSystem();
+        services.AddPingPongSystemProxy();
+        services.AddChatClientSystemProxy();
         services.AddSingleton<RpcSystemRegistry>();
 
         // Add QFactory
@@ -304,7 +328,7 @@ class Program
                 if (!string.IsNullOrWhiteSpace(input))
                 {
                     var timestamp = Stopwatch.GetTimestamp();
-                    serverImpl.SendMessage(timestamp, "SERVER", input);
+                    serverImpl.SendMessage(timestamp, "SERVER", input, false);
                 }
             }
         }
@@ -332,8 +356,8 @@ class Program
 
         // Build services with RPC infrastructure
         var services = new ServiceCollection();
-        services.AddIChatServerSystem();
-        services.AddIPingPongSystem();
+        services.AddChatServerSystemProxy();
+        services.AddPingPongSystemProxy();
         services.AddLogging(builder => builder.AddConsole().SetMinimumLevel(LogLevel.Information));
 
         // Register RPC systems and proxies
@@ -416,7 +440,7 @@ class Program
                 if (!string.IsNullOrWhiteSpace(input))
                 {
                     var timestamp = Stopwatch.GetTimestamp();
-                    clientImpl.SendMessage(timestamp, clientName, input);
+                    clientImpl.SendMessage(timestamp, clientName, input, false);
                 }
             }
 
@@ -449,8 +473,8 @@ class Program
 
         // Build services with RPC infrastructure
         var services = new ServiceCollection();
-        services.AddIChatServerSystem();
-        services.AddIPingPongSystem();
+        services.AddChatServerSystemProxy();
+        services.AddPingPongSystemProxy();
         services.AddLogging(builder => builder.AddConsole().SetMinimumLevel(LogLevel.Information));
 
         // Register RPC systems and proxies
@@ -488,7 +512,7 @@ class Program
                     {
                         var message = $"Hello from {name} - {++count}";
                         var timestamp = Stopwatch.GetTimestamp();
-                        clientImpl.SendMessage(timestamp, name, message);
+                        clientImpl.SendMessage(timestamp, name, message, true);
                         await Task.Delay(1000);
                     }
                 }, logger));

@@ -1,16 +1,29 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Common.Networking.Rpc;
 
-public static class ServiceExtension
+public static class RpcServiceCollectionExtensions
 {
-    extension(IServiceCollection servies)
+    /// <summary>
+    /// Registers <typeparamref name="TImple"/> as this side's implementation of <typeparamref name="TSystem"/>.
+    /// One class may implement several systems; call this once per system and the same singleton is used.
+    /// </summary>
+    public static IServiceCollection AddAsRpcSystem<TSystem, TImple>(this IServiceCollection services)
+        where TSystem : class, IRpcSystem where TImple : class, TSystem
     {
-        public void AddAsRpcSystem<TSystem, TImple>() where TSystem : class, IRpcSystem where TImple : class, TSystem
-        {
-            servies.AddSingleton<TImple>();
-            servies.AddSingleton<TSystem>(provider => provider.GetRequiredService<TImple>());
-            servies.AddSingleton<IRpcSystem>(provider => provider.GetRequiredService<TImple>());
-        }
+        var descriptor = RpcSystemDescriptors.Get<TSystem>();
+        services.TryAddSingleton<TImple>();
+        services.AddSingleton<TSystem>(provider => provider.GetRequiredService<TImple>());
+        services.AddSingleton(provider =>
+            new RpcImplementationRegistration(descriptor, provider.GetRequiredService<TImple>()));
+        return services;
+    }
+
+    /// <summary>Used by the generated <c>Add{Name}Proxy()</c> extensions.</summary>
+    public static IServiceCollection AddRpcProxy(IServiceCollection services, IRpcSystemDescriptor descriptor)
+    {
+        services.AddSingleton(new RpcProxyRegistration(descriptor));
+        return services;
     }
 }

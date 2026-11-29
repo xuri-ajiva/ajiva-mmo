@@ -7,43 +7,37 @@ namespace AjivaGenerator.Network;
 /// </summary>
 public static class RpcGeneratorRules
 {
+    private const string Category = "RpcSystem";
+
     public static readonly DiagnosticDescriptor MustImplementIRpcSystemRule = new(
         "RPC001",
         "Interface must implement IRpcSystem",
         "Type '{0}' marked with [RpcSystem] must implement IRpcSystem interface",
-        "RpcSystem",
+        Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor UnsupportedParameterTypeRule = new(
         "RPC002",
         "Unsupported parameter type for RPC method",
-        "Method '{0}' has parameter '{1}' with unsupported type '{2}'",
-        "RpcSystem",
+        "Method '{0}' has parameter '{1}' with unsupported type '{2}': {3}",
+        Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor InvalidReturnTypeRule = new(
         "RPC003",
         "Invalid return type for RPC method",
-        "Method '{0}' has invalid return type '{1}'",
-        "RpcSystem",
+        "Method '{0}' has invalid return type '{1}'; RPC methods are fire-and-forget and must return void",
+        Category,
         DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
-
-    public static readonly DiagnosticDescriptor OptionalIRpcContextWarning = new(
-        "RPC004",
-        "IRpcContext parameter usage",
-        "Method '{0}' includes IRpcContext parameter which will not be serialized over the network",
-        "RpcSystem",
-        DiagnosticSeverity.Info,
         isEnabledByDefault: true);
 
     public static readonly DiagnosticDescriptor NoMethodsWarning = new(
         "RPC005",
         "RPC system has no methods",
         "RPC system '{0}' has no methods defined",
-        "RpcSystem",
+        Category,
         DiagnosticSeverity.Warning,
         isEnabledByDefault: true);
 
@@ -51,8 +45,71 @@ public static class RpcGeneratorRules
         "RPC006",
         "Unexpected attribute format",
         "The [RpcSystem] attribute on type '{0}' is invalid: {1}",
-        "RpcSystem",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnsupportedParameterModifierRule = new(
+        "RPC007",
+        "Unsupported parameter modifier",
+        "Method '{0}' parameter '{1}' uses '{2}'; RPC parameters must be passed by value",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor GenericMethodRule = new(
+        "RPC008",
+        "Generic RPC methods are not supported",
+        "Method '{0}' is generic; RPC methods cannot have type parameters",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnsupportedMemberRule = new(
+        "RPC009",
+        "Unsupported member in RPC system",
+        "RPC system '{0}' declares {1} '{2}'; only abstract void methods are allowed",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor UnsupportedInterfaceShapeRule = new(
+        "RPC010",
+        "Unsupported RPC system interface",
+        "RPC system '{0}' is not supported: {1}",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor DuplicateSystemNameRule = new(
+        "RPC011",
+        "Duplicate RPC system name",
+        "RPC system name '{0}' version {1} is used by both '{2}' and '{3}'",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor TooManyNullableParametersRule = new(
+        "RPC012",
+        "Too many nullable parameters",
+        "Method '{0}' has {1} nullable value type parameters; at most 64 are supported",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor NotMemoryPackableWarning = new(
+        "RPC013",
+        "Parameter type may not be serializable",
+        "Method '{0}' parameter '{1}' has type '{2}' which is not [MemoryPackable]; make sure a MemoryPack formatter is registered for it",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor TooManyMethodsRule = new(
+        "RPC014",
+        "Too many RPC methods",
+        "RPC system '{0}' has {1} methods; at most 65535 are supported",
+        Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 }
-

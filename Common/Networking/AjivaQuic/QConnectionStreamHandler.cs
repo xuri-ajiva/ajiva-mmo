@@ -1,373 +1,657 @@
-﻿using System.Buffers;
-using System.Diagnostics;
+using Interception;
+using System.Buffers;
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Quic;
-using System.Runtime.InteropServices;
-using Common.Helpers;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Microsoft.Extensions.Logging;
 
 namespace Common.Networking.AjivaQuic;
 
-public class QConnectionStreamHandler(RpcSystemRegistry registry, ILogger logger)
-    : IStreamHandler
+/// <summary>
+/// RPC side of one QUIC connection: runs the handshake, opens one unidirectional stream per system the peer
+/// implements, accepts the peer's streams, dispatches incoming calls and tracks the connection's lifetime.
+/// </summary>
+/// <remarks>
+/// The connection ends exactly once; <see cref="Closed"/> then fires with the reason. Owners must still call
+/// <see cref="DisposeAsync"/> (or <see cref="CloseAsync"/>) to release the QUIC resources.
+/// </remarks>
+[ExcludeFromInterception]
+public sealed class QConnectionStreamHandler : IStreamHandler, IAsyncDisposable
 {
-    private readonly List<Task> _tasks = [];
-    private readonly Dictionary<Type, QStream> _inboundStreams = [], _outBoundStreams = [];
-    private readonly Lock _streamLock = new();
-    private CancellationTokenSource _token;
-    private QuicConnection _connection;
-    private Instrumentation _instrumentation;
-    private QuicStream _controlStream;
-    private List<SystemMappings> _systemMapping;
+    public static TimeSpan HandshakeTimeout { get; set; } = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan StreamBindTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan GracefulCloseTimeout = TimeSpan.FromSeconds(2);
 
-    public void Poll(IRpcContext context)
+    /// <summary>Messages up to this size are dispatched straight from the pipe; bigger ones are accumulated.</summary>
+    private const i32 InlineThreshold = 256 * 1024;
+
+    private readonly RpcSystemRegistry _registry;
+    private readonly ILogger _logger;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly ConcurrentDictionary<Type, QStream> _outbound = new();
+    private readonly ConcurrentDictionary<i64, InboundChannel> _inbound = new();
+    private readonly ConcurrentBag<Task> _tasks = [];
+    private readonly TaskCompletionSource<QDisconnectInfo> _closed =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private readonly Lock _modeLock = new();
+    private readonly Lock _closeLock = new();
+    private PollMode _mode;
+    private IRpcContext? _continuousContext;
+    private bool _warnedPollWhileContinuous;
+
+    private QuicConnection? _connection;
+    private QuicStream? _controlStream;
+    private IReadOnlyDictionary<u32, SystemMappings> _mappings = new Dictionary<u32, SystemMappings>();
+    private bool _isClient;
+    private i32 _closeStarted;
+    private volatile bool _discardInbound;
+    private QDisconnectInfo? _disconnectInfo;
+    private Task? _closeTask;
+
+    private enum PollMode
     {
-        using var sl = _streamLock.EnterScope();
-        foreach (var qStream in _inboundStreams)
+        None,
+        Manual,
+        Continuous,
+    }
+
+    public QConnectionStreamHandler(RpcSystemRegistry registry, ILogger logger)
+    {
+        _registry = registry;
+        _logger = logger;
+    }
+
+    /// <summary>Raised once, on a thread-pool thread, when the connection ends for any reason.</summary>
+    public event Action<QDisconnectInfo>? Closed;
+
+    public bool IsClosed => Volatile.Read(ref _closeStarted) != 0;
+    public QDisconnectInfo? DisconnectInfo => _disconnectInfo;
+
+    /// <summary>Completes with the disconnect reason when the connection ends.</summary>
+    public Task<QDisconnectInfo> Completion => _closed.Task;
+
+    public IReadOnlyCollection<SystemMappings> Mappings => _mappings.Values.ToArray();
+    public IPEndPoint? RemoteEndPoint => _connection?.RemoteEndPoint;
+    public IPEndPoint? LocalEndPoint => _connection?.LocalEndPoint;
+
+    #region Setup
+
+    public async Task InitAsync(QuicConnection connection, bool isClient, CancellationToken token)
+    {
+        if (_connection is not null) throw new InvalidOperationException("Handler is already initialized.");
+        _connection = connection;
+        _isClient = isClient;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+        timeout.CancelAfter(HandshakeTimeout);
+        try
         {
-            var system = registry.GetSystem(qStream.Key);
+            List<SystemMappings> mappings;
+            if (isClient)
+            {
+                _controlStream = await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional, timeout.Token);
+                mappings = await RpcHandshake.OfferAsync(_controlStream, _registry, timeout.Token);
+            }
+            else
+            {
+                _controlStream = await connection.AcceptInboundStreamAsync(timeout.Token);
+                if (_controlStream.Type != QuicStreamType.Bidirectional)
+                    throw new RpcProtocolException("The first stream must be the bidirectional RPC control stream.");
+                mappings = await RpcHandshake.AcceptAsync(_controlStream, _registry, _logger, timeout.Token);
+            }
+
+            _mappings = mappings.ToDictionary(m => m.Id);
+            _logger.LogInformation("RPC handshake with {Remote} done, {Count} systems negotiated: {Systems}",
+                connection.RemoteEndPoint, mappings.Count, string.Join(", ", mappings.Select(m => $"{m.SystemHash} [{m.Flags}]")));
+
+            Track(AcceptLoopAsync());
+            await OpenOutboundStreamsAsync(timeout.Token);
+        }
+        catch (OperationCanceledException e) when (timeout.IsCancellationRequested && !token.IsCancellationRequested &&
+                                                   !_lifetime.IsCancellationRequested)
+        {
+            throw new TimeoutException($"RPC handshake did not complete within {HandshakeTimeout}.", e);
+        }
+    }
+
+    private async Task OpenOutboundStreamsAsync(CancellationToken token)
+    {
+        var peerImplements = _isClient ? RpcSystemSideFlags.ServerHasImple : RpcSystemSideFlags.ClientHasImple;
+        var header = new u8[4];
+        foreach (var mapping in _mappings.Values)
+        {
+            if (!mapping.Flags.HasFlag(peerImplements)) continue;
+            if (!_registry.TryGetProxy(mapping.SystemHash, out var descriptor)) continue;
+
+            var quicStream = await _connection!.OpenOutboundStreamAsync(QuicStreamType.Unidirectional, token);
+            BinaryPrimitives.WriteUInt32LittleEndian(header, mapping.Id);
+            await quicStream.WriteAsync(header, token);
+
+            _outbound[descriptor.SystemType] = new QStream(quicStream, _logger, OnStreamTerminated, _lifetime.Token);
+        }
+    }
+
+    private async Task AcceptLoopAsync()
+    {
+        while (true)
+        {
+            QuicStream quicStream;
             try
             {
-                PollStream(system, qStream.Value, context);
+                quicStream = await _connection!.AcceptInboundStreamAsync(_lifetime.Token);
+            }
+            catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception e)
             {
-                Console.WriteLine(e);
-                throw;
+                // This is where a peer close, idle timeout or network loss shows up first.
+                BeginClose(QDisconnectInfo.From(e));
+                return;
             }
+
+            Track(BindInboundStreamAsync(quicStream));
+        }
+    }
+
+    private async Task BindInboundStreamAsync(QuicStream quicStream)
+    {
+        try
+        {
+            if (quicStream.Type != QuicStreamType.Unidirectional)
+                throw new RpcProtocolException("Peer opened an unexpected bidirectional stream.");
+
+            var header = new u8[4];
+            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token))
+            {
+                timeout.CancelAfter(StreamBindTimeout);
+                try
+                {
+                    await quicStream.ReadExactlyAsync(header, timeout.Token);
+                }
+                catch (OperationCanceledException) when (!_lifetime.IsCancellationRequested)
+                {
+                    throw new RpcProtocolException($"Peer did not identify stream {quicStream.Id} within {StreamBindTimeout}.");
+                }
+                catch (EndOfStreamException e)
+                {
+                    throw new RpcProtocolException($"Peer closed stream {quicStream.Id} before identifying it.", e);
+                }
+            }
+
+            var id = BinaryPrimitives.ReadUInt32LittleEndian(header);
+            if (!_mappings.TryGetValue(id, out var mapping))
+                throw new RpcProtocolException($"Peer opened a stream for unknown system id {id}.");
+
+            var weImplement = _isClient ? RpcSystemSideFlags.ClientHasImple : RpcSystemSideFlags.ServerHasImple;
+            if (!mapping.Flags.HasFlag(weImplement) ||
+                !_registry.TryGetImplementation(mapping.SystemHash, out var implementation))
+                throw new RpcProtocolException($"Peer opened a stream for '{mapping.SystemHash}', which this side does not implement.");
+
+            var stream = new QStream(quicStream, _logger, OnStreamTerminated, _lifetime.Token);
+            var channel = new InboundChannel(stream, implementation, id);
+            lock (_modeLock)
+            {
+                if (IsClosed)
+                {
+                    channel.Ended = true;
+                }
+                else
+                {
+                    if (_inbound.Values.Any(c => c.MappingId == id) || !_inbound.TryAdd(stream.Id, channel))
+                        throw new RpcProtocolException($"Peer opened a second stream for '{mapping.SystemHash}'.");
+                    if (_mode == PollMode.Continuous)
+                        StartChannelLoop(channel, _continuousContext!);
+                }
+            }
+
+            if (channel.Ended)
+                await stream.DisposeAsync();
+        }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
+        {
+            await DisposeQuietly(quicStream);
+        }
+        catch (Exception e)
+        {
+            await DisposeQuietly(quicStream);
+            if (!IsClosed)
+                Fail(QDisconnectInfo.From(e));
+        }
+    }
+
+    #endregion
+
+    #region IStreamHandler
+
+    public QStream GetStreamFor<T>() where T : IRpcSystem
+    {
+        if (IsClosed)
+            throw new RpcConnectionClosedException($"Connection to {RemoteEndPoint} is closed ({_disconnectInfo}).",
+                _disconnectInfo?.Exception);
+        if (_outbound.TryGetValue(typeof(T), out var stream))
+            return stream;
+        if (_connection is null)
+            throw new RpcConnectionClosedException("Connection is not established yet.");
+
+        throw new RpcSystemNotAvailableException(
+            $"RPC system '{typeof(T).Name}' is not available on this connection: the peer does not implement it, or it is not registered as a proxy on this side.");
+    }
+
+    public void Poll(IRpcContext context)
+    {
+        lock (_modeLock)
+        {
+            if (_mode == PollMode.Continuous)
+            {
+                if (!_warnedPollWhileContinuous)
+                {
+                    _warnedPollWhileContinuous = true;
+                    _logger.LogWarning("Poll() ignored: connection {Remote} already dispatches continuously", RemoteEndPoint);
+                }
+
+                return;
+            }
+
+            _mode = PollMode.Manual;
+            foreach (var channel in _inbound.Values)
+                PollChannel(channel, context);
         }
     }
 
     public void PollContinuously(IRpcContext context)
     {
-        //todo setup for new streams aswell
-        using var sl = _streamLock.EnterScope();
-        foreach (var keyValuePair in _inboundStreams)
+        lock (_modeLock)
         {
-            var thread = AsyncHelper.Run(async () =>
-            {
-                while (!_token.IsCancellationRequested)
-                {
-                    try
-                    {
-                        await PollStreamAsync(registry.GetSystem(keyValuePair.Key), keyValuePair.Value, context);
-                    }
-                    catch (QuicException e) when (IsQuicErrAbort(e))
-                    {
-                        return;
-                    }
-                    catch (OperationCanceledException) when (_token.IsCancellationRequested)
-                    {
-                        return;
-                    }
-                    catch (Exception e)
-                    {
-                        logger.LogError(e, "Error in PollContinuously for stream {Stream}", keyValuePair.Value);
-                        throw;
-                    }
-                }
-            }, logger, _token.Token);
-            _tasks.Add(thread);
+            if (_mode == PollMode.Continuous) return;
+            _mode = PollMode.Continuous;
+            _continuousContext = context;
+            foreach (var channel in _inbound.Values)
+                StartChannelLoop(channel, context);
         }
     }
 
+    #endregion
 
-    internal bool IsQuicErrAbort(QuicException e)
+    #region Inbound dispatch
+
+    private void PollChannel(InboundChannel channel, IRpcContext context)
     {
-        switch (e.QuicError)
+        if (channel.Ended) return;
+        var reader = channel.Stream.Reader;
+        try
         {
-            case QuicError.InternalError:
-            case QuicError.ConnectionAborted:
-            case QuicError.StreamAborted:
-            case QuicError.ConnectionIdle:
-            case QuicError.OperationAborted:
-                logger.LogDebug(e, "QuicException with error code {ErrorCode} indicates a connection abort",
-                    e.QuicError);
-                CloseIfOpen();
-                return true;
-            case QuicError.ConnectionTimeout:
-            case QuicError.ConnectionRefused:
-            case QuicError.TransportError:
-                CloseIfOpen();
-                // wtf happened here
-                logger.LogError(e, "QuicException with error code {ErrorCode} indicates an unexpected issue",
-                    e.QuicError);
-                return true;
-            default:
-                break;
-        }
-
-        return false;
-    }
-
-    internal void CloseIfOpen()
-    {
-        if (!_token.IsCancellationRequested)
-        {
-            _token.Cancel();
-        }
-    }
-
-    public static void PollStream<T>(T imple, QStream stream, IRpcContext context) where T : IRpcSystem
-    {
-        Span<u8> buffer = stackalloc u8[32768];
-
-        while (stream.Reader.TryRead(out var result))
-        {
-            var readOnlySequence = result.Buffer;
-
-            if (!MessageHeader.TryReadFrom(readOnlySequence, out var header, out var bytesRead))
+            while (reader.TryRead(out var result))
             {
-                stream.Reader.AdvanceTo(readOnlySequence.Start);
-                return;
-            }
-
-            if (readOnlySequence.Length < bytesRead + header.PayloadLength)
-            {
-                stream.Reader.AdvanceTo(readOnlySequence.Start);
-                return;
-            }
-
-            var reder = new SequenceReader<u8>(readOnlySequence.Slice(bytesRead, header.PayloadLength));
-            if (header.PayloadLength <= buffer.Length)
-            {
-                var payload = buffer[..(i32)header.PayloadLength];
-                reder.TryCopyTo(payload);
-                imple.Dispatch(context, header.MethodId, payload);
-            }
-            else
-            {
-                var payload = ArrayPool<u8>.Shared.Rent((i32)header.PayloadLength);
+                var buffer = result.Buffer;
+                var before = buffer.Length;
                 try
                 {
-                    reder.TryCopyTo(payload.AsSpan(0, (i32)header.PayloadLength));
-                    imple.Dispatch(context, header.MethodId, payload);
+                    if (_discardInbound) buffer = buffer.Slice(buffer.End);
+                    else ProcessBuffer(channel, ref buffer, context);
                 }
                 finally
                 {
-                    ArrayPool<u8>.Shared.Return(payload);
+                    reader.AdvanceTo(buffer.Start, buffer.End);
                 }
-            }
 
-            stream.Reader.AdvanceTo(readOnlySequence.GetPosition(bytesRead + header.PayloadLength));
-        }
-    }
-
-    public static async Task PollStreamAsync<T>(T imple, QStream stream, IRpcContext context) where T : IRpcSystem
-    {
-        var headerBytes = new u8[MessageHeader.SizeOf];
-        var streamReader = stream.Reader.AsStream();
-
-        while (true)
-        {
-            await streamReader.ReadExactlyAsync(headerBytes);
-            var header = MemoryMarshal.Read<MessageHeader>(headerBytes);
-
-            var payload = ArrayPool<u8>.Shared.Rent((i32)header.PayloadLength);
-            try
-            {
-                await streamReader.ReadExactlyAsync(payload.AsMemory(0, (i32)header.PayloadLength));
-                imple.Dispatch(context, header.MethodId, payload);
-            }
-            finally
-            {
-                ArrayPool<u8>.Shared.Return(payload);
-            }
-        }
-    }
-
-    public async ValueTask Init(QuicConnection connection, Instrumentation instrumentation, bool isClient,
-        CancellationTokenSource token)
-    {
-        _connection = connection;
-        _instrumentation = instrumentation;
-        _token = token;
-        if (isClient)
-        {
-            _controlStream = await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional, token.Token);
-            _systemMapping = await registry.OfferAwaitableSystems(_controlStream, token.Token);
-        }
-        else
-        {
-            _controlStream = await connection.AcceptInboundStreamAsync(token.Token);
-            _systemMapping = await registry.DecideSystemsAndStreams(_controlStream, token.Token);
-        }
-
-        AcceptStreams();
-
-        await OpenMySystemStreams(isClient ? RpcSystemSideFlags.ServerHasImple : RpcSystemSideFlags.ClientHasImple);
-    }
-
-    private async ValueTask OpenMySystemStreams(RpcSystemSideFlags impleFlags)
-    {
-        logger.LogInformation("Opening Streams for as " + impleFlags);
-        foreach (var mapping in _systemMapping)
-        {
-            if ((mapping.Flags & impleFlags) != impleFlags) continue;
-            logger.LogInformation("Opening Stream for " + mapping.SystemHash);
-            var stream = await _connection.OpenOutboundStreamAsync(
-                mapping.Flags == RpcSystemSideFlags.Both ? QuicStreamType.Bidirectional : QuicStreamType.Unidirectional,
-                _token.Token);
-            var streamSystemType = registry.BindSystemToStream(mapping, stream, _token.Token);
-            _outBoundStreams.Add(streamSystemType, new QStream(stream, this, _instrumentation, logger, _token.Token));
-        }
-    }
-
-    public QStream GetStreamFor<T>() where T : IRpcSystem
-    {
-        if (_outBoundStreams.TryGetValue(typeof(T), out var stream))
-            return stream;
-        throw new InvalidOperationException($"No stream found for system {typeof(T)}");
-    }
-
-    public IPEndPoint RemoteEndPoint => _connection.RemoteEndPoint;
-    public IPEndPoint LocalEndPoint => _connection.LocalEndPoint;
-
-    private void AcceptStreams()
-    {
-        _tasks.Add(AsyncHelper.Run(async () =>
-        {
-            while (!_token.IsCancellationRequested)
-            {
-                try
+                if (result.IsCompleted)
                 {
-                    var stream = await _connection.AcceptInboundStreamAsync(_token.Token);
-                    logger.LogInformation("New Stream accepted");
-                    HandleNewStreamAsync(stream);
-                }
-                catch (QuicException e) when (IsQuicErrAbort(e))
-                {
+                    EndChannel(channel, buffer.Length);
                     return;
                 }
-                catch (OperationCanceledException)
-                {
-                    if (!_token.IsCancellationRequested)
-                        CloseIfOpen();
-                }
-                catch (Exception e)
-                {
-                    logger.LogError(e, "Error accepting new stream");
-                    throw;
-                }
-            }
-        }, logger, _token.Token));
-    }
 
-    private void HandleNewStreamAsync(QuicStream stream)
-    {
-        try
-        {
-            var streamSystemType = registry.ResolveStreamSystem(stream, _systemMapping);
-            using var sl = _streamLock.EnterScope();
-            _inboundStreams.Add(streamSystemType,
-                new QStream(stream, this, _instrumentation, logger, token: _token.Token));
+                if (buffer.Length == before) return; // waiting for more data
+            }
         }
         catch (Exception e)
         {
-            Debug.WriteLine(e, "Error accepting new stream");
-            registry.LogError(e, stream, _systemMapping);
-            stream.Close();
+            EndChannel(channel, 0);
+            Fail(QDisconnectInfo.From(e));
         }
     }
 
+    private void StartChannelLoop(InboundChannel channel, IRpcContext context)
+        => Track(Task.Run(() => RunChannelAsync(channel, context)));
 
-    /*
-    private void RunThreadLoop(Func<Task> action)
+    private async Task RunChannelAsync(InboundChannel channel, IRpcContext context)
     {
-        var thread = Task.Factory.StartNew(async () =>
+        var reader = channel.Stream.Reader;
+        try
         {
-            //Instrumentation.Instance = instrumentation;
-            var mater = _instrumentation.Meter?.CreateHistogram<f64>("QConnection_Loop_Out_Duration",
-                "ms", "Duration of one loop in QConnection thread");
-            while (!_token.IsCancellationRequested)
+            while (true)
             {
-                var sw = Stopwatch.StartNew();
+                // No cancellation token: the pipe completes when the stream ends or the connection closes,
+                // and whatever arrived before that is still dispatched.
+                var result = await reader.ReadAsync();
+                var buffer = result.Buffer;
                 try
                 {
-                    await action();
-                }
-                catch (QuicException e)
-                {
-                    switch (e.QuicError)
-                    {
-                        case QuicError.InternalError:
-                        case QuicError.ConnectionAborted:
-                        case QuicError.StreamAborted:
-                        case QuicError.ConnectionIdle:
-                        case QuicError.OperationAborted:
-                            _token.Cancel();
-                            return;
-                        case QuicError.ConnectionTimeout:
-                        case QuicError.ConnectionRefused:
-                        case QuicError.TransportError:
-                            // wtf happened here
-                            Debug.WriteLine(e, "CONFUSION01");
-                            return;
-                        default:
-                            break;
-                    }
-                }
-                catch (OperationCanceledException)
-                {
-                    if (_token.IsCancellationRequested)
-                        return;
-                    throw;
-                }
-                catch (Exception e)
-                {
-                    // TODO Handle some how etc
-                    Debug.WriteLine(e);
+                    if (_discardInbound) buffer = buffer.Slice(buffer.End);
+                    else ProcessBuffer(channel, ref buffer, context);
                 }
                 finally
                 {
-                    sw.Stop();
-                    mater?.Record(sw.Elapsed.TotalMilliseconds);
+                    reader.AdvanceTo(buffer.Start, buffer.End);
+                }
+
+                if (result.IsCompleted)
+                {
+                    EndChannel(channel, buffer.Length);
+                    return;
                 }
             }
-        });
-        _tasks.Add(thread);
+        }
+        catch (Exception e)
+        {
+            EndChannel(channel, 0);
+            if (!IsClosed)
+                Fail(QDisconnectInfo.From(e));
+        }
     }
 
-    public async ValueTask DisposeAsync()
+    private void EndChannel(InboundChannel channel, i64 leftoverBytes)
     {
-        await _token.CancelAsync();
-        foreach (var qStream in _streams)
-        {
-            qStream.Value.Close();
-        }
+        if (channel.Ended) return;
+        channel.Ended = true;
+        if ((leftoverBytes > 0 || channel.HasPartial) && !IsClosed)
+            _logger.LogWarning("Stream {StreamId} for {System} ended in the middle of a message", channel.Stream.Id,
+                channel.Descriptor.SystemType.Name);
+        channel.ReleasePartial();
+        channel.Stream.Reader.Complete();
 
-        Task.WaitAll(_tasks);
+        // The peer finished its stream: it is shutting down. The connection close normally follows right away;
+        // if it doesn't, close our side after a grace period.
+        if (!IsClosed)
+            Track(CloseAfterGraceAsync());
+    }
 
-        foreach (var qStream in _streams)
-        {
-            qStream.Value.Dispose();
-        }
-
-        await _connection.DisposeAsync();
-        _token.Dispose();
-        _tasks.Clear();
-    }*/
-
-    public override string ToString() => $"{_connection}: {_connection.RemoteEndPoint}";
-
-    /*
-    public void Close(SerializedMessage msg)
+    private async Task CloseAfterGraceAsync()
     {
-        ctx.Cancel();
-
-        Task.WaitAll(_tasks);
-
-        foreach (var qStream in _streams)
+        try
         {
-            qStream.Value.Close(msg);
-            qStream.Value.Dispose();
+            await Task.Delay(GracefulCloseTimeout, _lifetime.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
         }
 
-        var disposeAsync = _connection.DisposeAsync();
-        ctx.Dispose();
-        _tasks.Clear();
-        disposeAsync.AsTask().GetAwaiter().GetResult();
-    }*/
+        BeginClose(new QDisconnectInfo(QDisconnectReason.RemoteClose, QCloseCodes.Normal));
+    }
+
+    /// <summary>Dispatches every complete message in <paramref name="buffer"/> and slices off what was consumed.</summary>
+    private void ProcessBuffer(InboundChannel channel, ref ReadOnlySequence<u8> buffer, IRpcContext context)
+    {
+        while (true)
+        {
+            if (channel.Partial is { } partial)
+            {
+                var take = (i32)Math.Min(channel.PartialLength - channel.PartialFilled, buffer.Length);
+                buffer.Slice(0, take).CopyTo(partial.AsSpan(channel.PartialFilled));
+                channel.PartialFilled += take;
+                buffer = buffer.Slice(take);
+                if (channel.PartialFilled < channel.PartialLength) return;
+
+                try
+                {
+                    Dispatch(channel, context, channel.PartialMethod, partial.AsSpan(0, channel.PartialLength));
+                }
+                finally
+                {
+                    channel.ReleasePartial();
+                }
+
+                continue;
+            }
+
+            if (!MessageHeader.TryRead(buffer, out var header)) return;
+            if (header.PayloadLength > RpcLimits.MaxPayloadBytes)
+                throw new RpcProtocolException(
+                    $"Peer sent a {header.PayloadLength} byte message for {channel.Descriptor.SystemType.Name}; the limit is {RpcLimits.MaxPayloadBytes}.");
+
+            var length = (i32)header.PayloadLength;
+            var total = MessageHeader.Size + length;
+            if (buffer.Length >= total)
+            {
+                var payload = buffer.Slice(MessageHeader.Size, length);
+                if (payload.IsSingleSegment)
+                {
+                    Dispatch(channel, context, header.MethodId, payload.FirstSpan);
+                }
+                else
+                {
+                    var rented = ArrayPool<u8>.Shared.Rent(length);
+                    try
+                    {
+                        payload.CopyTo(rented);
+                        Dispatch(channel, context, header.MethodId, rented.AsSpan(0, length));
+                    }
+                    finally
+                    {
+                        ArrayPool<u8>.Shared.Return(rented);
+                    }
+                }
+
+                buffer = buffer.Slice(total);
+                continue;
+            }
+
+            if (length > InlineThreshold)
+            {
+                // Too big to wait for in the pipe (it would hit back-pressure); collect it piece by piece.
+                channel.BeginPartial(header.MethodId, length);
+                buffer = buffer.Slice(MessageHeader.Size);
+                continue;
+            }
+
+            return;
+        }
+    }
+
+    private void Dispatch(InboundChannel channel, IRpcContext context, u16 methodId, ReadOnlySpan<u8> payload)
+    {
+        try
+        {
+            channel.Descriptor.Dispatch(channel.Implementation, context, methodId, payload);
+        }
+        catch (RpcProtocolException)
+        {
+            throw;
+        }
+        catch (RpcConnectionClosedException e)
+        {
+            // The handler tried to call back while this (or the target) connection was going away.
+            _logger.LogDebug(e, "RPC call {Method} on {System} could not call back: connection closed",
+                channel.Descriptor.MethodIdToString(methodId), channel.Descriptor.SystemType.Name);
+        }
+        catch (Exception e)
+        {
+            // A throwing handler must not take the connection down; framing is intact, so carry on.
+            _logger.LogError(e, "RPC call {Method} on {System} from {Remote} threw",
+                channel.Descriptor.MethodIdToString(methodId), channel.Descriptor.SystemType.Name, RemoteEndPoint);
+        }
+    }
+
+    #endregion
+
+    #region Lifetime
+
+    private void OnStreamTerminated(QStream stream, Exception? error)
+    {
+        // A clean end of an inbound stream is handled by its channel; failures end the connection.
+        if (error is not null && !IsClosed)
+            BeginClose(QDisconnectInfo.From(error));
+    }
+
+    private void Fail(QDisconnectInfo info)
+    {
+        BeginClose(info);
+        var code = info.Reason == QDisconnectReason.ProtocolError ? QCloseCodes.ProtocolError : QCloseCodes.Normal;
+        _ = CloseAsync(code);
+    }
+
+    private void BeginClose(QDisconnectInfo info)
+    {
+        if (Interlocked.Exchange(ref _closeStarted, 1) != 0) return;
+        _disconnectInfo = info;
+
+        // After a clean remote close, still dispatch what already arrived; otherwise drop it.
+        if (info.Reason != QDisconnectReason.RemoteClose)
+            _discardInbound = true;
+
+        if (info.Reason is QDisconnectReason.LocalClose ||
+            info is { Reason: QDisconnectReason.RemoteClose, ErrorCode: QCloseCodes.Normal or null })
+            _logger.LogInformation("Connection {Remote} closed: {Reason}", RemoteEndPoint, info);
+        else
+            _logger.LogWarning(info.Exception, "Connection {Remote} lost: {Reason}", RemoteEndPoint, info);
+
+        foreach (var stream in _outbound.Values)
+            stream.MarkClosed();
+
+        try
+        {
+            _lifetime.Cancel();
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug(e, "Error cancelling connection lifetime");
+        }
+
+        _closed.TrySetResult(info);
+
+        var handlers = Closed;
+        if (handlers is not null)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    handlers(info);
+                }
+                catch (Exception e)
+                {
+                    _logger.LogError(e, "Error in connection closed handler");
+                }
+            });
+        }
+    }
+
+    /// <summary>
+    /// Closes the connection: flushes pending calls (briefly), tells the peer <paramref name="errorCode"/>
+    /// and releases everything. Safe to call any number of times and after a remote close.
+    /// </summary>
+    public Task CloseAsync(i64 errorCode = QCloseCodes.Normal)
+    {
+        lock (_closeLock)
+            return _closeTask ??= CloseCoreAsync(errorCode);
+    }
+
+    public ValueTask DisposeAsync() => new(CloseAsync());
+
+    private async Task CloseCoreAsync(i64 errorCode)
+    {
+        if (!IsClosed && _connection is not null)
+        {
+            // We are leaving: stop handling incoming calls, but let calls we already queued reach the peer.
+            _discardInbound = true;
+            foreach (var stream in _outbound.Values)
+                stream.CompleteWrites();
+            await Task.WhenAny(Task.WhenAll(_outbound.Values.Select(s => s.Completion)), Task.Delay(GracefulCloseTimeout));
+        }
+
+        BeginClose(new QDisconnectInfo(QDisconnectReason.LocalClose, errorCode));
+
+        if (_connection is not null)
+        {
+            try
+            {
+                await _connection.CloseAsync(errorCode).AsTask().WaitAsync(GracefulCloseTimeout);
+            }
+            catch (Exception e)
+            {
+                _logger.LogDebug(e, "Error closing connection {Remote}", RemoteEndPoint);
+            }
+        }
+
+        await Task.WhenAny(Task.WhenAll(_tasks), Task.Delay(GracefulCloseTimeout));
+
+        foreach (var channel in _inbound.Values)
+        {
+            channel.ReleasePartial();
+            await channel.Stream.DisposeAsync();
+        }
+
+        foreach (var stream in _outbound.Values)
+            await stream.DisposeAsync();
+
+        if (_controlStream is not null)
+            await DisposeQuietly(_controlStream);
+
+        if (_connection is not null)
+        {
+            try
+            {
+                await _connection.DisposeAsync();
+            }
+            catch (Exception e)
+            {
+                _logger.LogDebug(e, "Error disposing connection");
+            }
+        }
+    }
+
+    private void Track(Task task) => _tasks.Add(task);
+
+    private async Task DisposeQuietly(QuicStream stream)
+    {
+        try
+        {
+            await stream.DisposeAsync();
+        }
+        catch (Exception e)
+        {
+            _logger.LogDebug(e, "Error disposing stream {StreamId}", stream.Id);
+        }
+    }
+
+    #endregion
+
+    public override string ToString() => $"RPC connection {RemoteEndPoint}";
+
+    [ExcludeFromInterception]
+    private sealed class InboundChannel(QStream stream, RpcImplementationRegistration registration, u32 mappingId)
+    {
+        public QStream Stream { get; } = stream;
+        public IRpcSystemDescriptor Descriptor { get; } = registration.Descriptor;
+        public IRpcSystem Implementation { get; } = registration.Implementation;
+        public u32 MappingId { get; } = mappingId;
+        public bool Ended { get; set; }
+
+        public u8[]? Partial { get; private set; }
+        public i32 PartialLength { get; private set; }
+        public i32 PartialFilled { get; set; }
+        public u16 PartialMethod { get; private set; }
+        public bool HasPartial => Partial is not null;
+
+        public void BeginPartial(u16 methodId, i32 length)
+        {
+            Partial = ArrayPool<u8>.Shared.Rent(length);
+            PartialLength = length;
+            PartialFilled = 0;
+            PartialMethod = methodId;
+        }
+
+        public void ReleasePartial()
+        {
+            if (Partial is null) return;
+            ArrayPool<u8>.Shared.Return(Partial);
+            Partial = null;
+        }
+    }
 }

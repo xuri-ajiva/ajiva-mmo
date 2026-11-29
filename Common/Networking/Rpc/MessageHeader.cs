@@ -1,36 +1,33 @@
 ﻿using System.Buffers;
-using System.IO.Pipelines;
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+using System.Buffers.Binary;
 
 namespace Common.Networking.Rpc;
 
-[StructLayout(LayoutKind.Sequential, Pack = 1)]
-public struct MessageHeader
+/// <summary>Frame header in front of every call: method id (u16) and payload length (u32), little endian.</summary>
+public readonly record struct MessageHeader(u16 MethodId, u32 PayloadLength)
 {
-    public u16 MethodId;
-    public u32 PayloadLength;
-    public static i32 SizeOf = Unsafe.SizeOf<MessageHeader>();
+    public const i32 Size = 6;
 
-    public void WriteTo(PipeWriter bufferWriter)
+    public static void Write(IBufferWriter<u8> writer, u16 methodId, u32 payloadLength)
     {
-        // TODO use VAR INT encoding
-        /*bufferWriter.PackVarU64(MethodId);
-        bufferWriter.PackVarU64(PayloadLength);*/
-        Span<u8> buffer = stackalloc u8[SizeOf];
-        MemoryMarshal.Write(buffer, in this);
-        bufferWriter.Write(buffer);
+        var span = writer.GetSpan(Size);
+        BinaryPrimitives.WriteUInt16LittleEndian(span, methodId);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[2..], payloadLength);
+        writer.Advance(Size);
     }
 
-    public static bool TryReadFrom(ReadOnlySequence<u8> readOnlySequence,
-        out MessageHeader messageHeader, out i32 bytesRead)
+    public static bool TryRead(in ReadOnlySequence<u8> sequence, out MessageHeader header)
     {
-        messageHeader = default;
-        bytesRead = 0;
-        if (readOnlySequence.Length < SizeOf) return false;
-        Span<u8> buffer = stackalloc u8[SizeOf];
-        readOnlySequence.Slice(0, SizeOf).CopyTo(buffer);
-        bytesRead = SizeOf;
-        return MemoryMarshal.TryRead(buffer, out messageHeader);
+        if (sequence.Length < Size)
+        {
+            header = default;
+            return false;
+        }
+
+        Span<u8> buffer = stackalloc u8[Size];
+        sequence.Slice(0, Size).CopyTo(buffer);
+        header = new MessageHeader(BinaryPrimitives.ReadUInt16LittleEndian(buffer),
+            BinaryPrimitives.ReadUInt32LittleEndian(buffer[2..]));
+        return true;
     }
 }

@@ -1,4 +1,5 @@
 ﻿using System.Net;
+using System.Diagnostics;
 using System.Net.Quic;
 using System.Net.Security;
 using Common.Rpc;
@@ -14,16 +15,25 @@ public class QFactory(IServiceProvider provider)
     private static readonly List<SslApplicationProtocol> ApplicationProtocols = [new(ApplicationProtocol)];
 
 
+    /// <summary>
+    /// How long a silent peer is tolerated before the connection is considered lost. Keep-alives are sent at a
+    /// third of this, so a healthy but idle connection never times out. Raised while a debugger is attached so
+    /// breakpoints don't drop connections.
+    /// </summary>
+    public static TimeSpan IdleTimeout { get; set; } =
+        Debugger.IsAttached ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(30);
+
     private static TOptions DefaultQuicConnectionOptions<TOptions>()
         where TOptions : QuicConnectionOptions, new() => new()
     {
-        DefaultCloseErrorCode = 0,
-        DefaultStreamErrorCode = 0,
-        IdleTimeout = TimeSpan.FromHours(1),
-        HandshakeTimeout = TimeSpan.FromMinutes(1),
-        MaxInboundBidirectionalStreams = 8,
-        MaxInboundUnidirectionalStreams = 8,
-        KeepAliveInterval = TimeSpan.FromMinutes(1)
+        DefaultCloseErrorCode = QCloseCodes.Normal,
+        DefaultStreamErrorCode = QCloseCodes.Normal,
+        IdleTimeout = IdleTimeout,
+        KeepAliveInterval = IdleTimeout / 3,
+        HandshakeTimeout = TimeSpan.FromSeconds(15),
+        // One control stream per connection, plus one unidirectional stream per RPC system and direction.
+        MaxInboundBidirectionalStreams = 4,
+        MaxInboundUnidirectionalStreams = 256,
     };
 
     public QServer CreateServer(i32 port) => CreateServer(new IPEndPoint(IPAddress.Any, port));

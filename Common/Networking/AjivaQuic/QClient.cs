@@ -1,4 +1,5 @@
-﻿using System.Net;
+using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Quic;
 using Common.Networking.Rpc;
 using Common.Rpc;
@@ -7,80 +8,194 @@ using Microsoft.Extensions.Logging;
 
 namespace Common.Networking.AjivaQuic;
 
-public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger, QuicConnection? connection)
-    : IRpcContext
+/// <summary>An RPC endpoint on one connection: the client itself, or one client as seen by the server.</summary>
+public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : IRpcContext
 {
-    protected QuicConnection? Connection = connection;
-    private readonly Dictionary<Type, object> _proxies = [];
-    public ConnectionState State { get; protected set; } = ConnectionState.Disconnected;
+    private readonly ConcurrentDictionary<Type, IRpcSystem> _proxies = new();
+    private volatile ConnectionState _state = ConnectionState.Disconnected;
+
+    public ConnectionState State
+    {
+        get => _state;
+        protected set => _state = value;
+    }
+
     public bool IsConnected => State == ConnectionState.Connected;
     public bool IsNotConnected => !IsConnected;
     public abstract IStreamHandler StreamHandler { get; }
     public ILogger Logger => logger;
+    protected RpcSystemRegistry Registry => registry;
 
+    /// <summary>Raised once per connection when it ends, whichever side ended it. Runs on a thread-pool thread.</summary>
+    public event Action<QClientBase, QDisconnectInfo>? Disconnected;
+
+    /// <summary>
+    /// A proxy for calling <typeparamref name="TProxy"/> on the peer. Proxies are cached and stay valid across
+    /// reconnects; calls throw <see cref="RpcConnectionClosedException"/> while disconnected.
+    /// </summary>
     public TProxy GetProxy<TProxy>() where TProxy : IRpcSystem
-    {
-        if (_proxies.TryGetValue(typeof(TProxy), out var proxy))
-        {
-            return (TProxy)proxy;
-        }
+        => (TProxy)_proxies.GetOrAdd(typeof(TProxy), _ => registry.CreateProxy<TProxy>(this));
 
-        var proxyT = registry.CreateProxy<TProxy>(this);
-        _proxies[typeof(TProxy)] = proxyT;
-        return proxyT;
+    protected void RaiseDisconnected(QDisconnectInfo info)
+    {
+        try
+        {
+            Disconnected?.Invoke(this, info);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Error in Disconnected handler");
+        }
     }
 }
 
-public class QClient(QuicClientConnectionOptions options, RpcSystemRegistry registry, ILogger<QClient> logger)
-    : QClientBase(registry, logger, null!), IQClient
+public sealed class QClient(QuicClientConnectionOptions options, RpcSystemRegistry registry, ILogger<QClient> logger)
+    : QClientBase(registry, logger), IQClient, IAsyncDisposable
 {
-    private CancellationTokenSource? _cts;
-    private readonly QConnectionStreamHandler _streamHandler = new(registry, logger);
-    public override IStreamHandler StreamHandler => _streamHandler;
+    private readonly SemaphoreSlim _connectLock = new(1, 1);
+    private QConnectionStreamHandler? _handler;
+    private volatile bool _continuous;
 
+    public override IStreamHandler StreamHandler => (IStreamHandler?)_handler ?? NotConnectedStreamHandler.Instance;
+    public QDisconnectInfo? LastDisconnect { get; private set; }
+    public IPEndPoint? RemoteEndPoint => _handler?.RemoteEndPoint ?? options.RemoteEndPoint as IPEndPoint;
+
+    /// <summary>Connects and negotiates RPC systems. Does nothing if already connected or connecting.</summary>
     [ExcludeFromInterception]
     public async ValueTask ConnectAsync(Instrumentation instrumentation, string? ipEndpoint = null,
         CancellationToken token = default)
     {
-        if (State != ConnectionState.Disconnected) return;
-        _cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        if (ipEndpoint is not null)
-            options.RemoteEndPoint =
-                IPEndPoint.Parse(ipEndpoint.Replace("localhost", "127.0.0.1")
-                    .TrimStart("http://").TrimStart("https://").TrimStart("udp://"));
-
-        Logger.LogInformation("Connecting to server at {EndPoint}", options.RemoteEndPoint);
+        await _connectLock.WaitAsync(token);
         try
         {
+            if (State != ConnectionState.Disconnected) return;
+
+            if (ipEndpoint is not null)
+                options.RemoteEndPoint = IPEndPoint.Parse(ipEndpoint.Replace("localhost", "127.0.0.1")
+                    .TrimStart("http://").TrimStart("https://").TrimStart("udp://"));
+
+            Logger.LogInformation("Connecting to server at {EndPoint}", options.RemoteEndPoint);
             State = ConnectionState.Connecting;
-            Connection = await QuicConnection.ConnectAsync(options, _cts.Token);
-            await _streamHandler.Init(Connection, instrumentation, true, _cts);
-            State = ConnectionState.Connected;
+
+            QuicConnection? connection = null;
+            QConnectionStreamHandler? handler = null;
+            try
+            {
+                connection = await QuicConnection.ConnectAsync(options, token);
+                handler = new QConnectionStreamHandler(Registry, Logger);
+                handler.Closed += info => OnHandlerClosed(handler, info);
+                await handler.InitAsync(connection, isClient: true, token);
+
+                _handler = handler;
+                State = ConnectionState.Connected;
+                if (_continuous)
+                    handler.PollContinuously(this);
+            }
+            catch (Exception e)
+            {
+                _handler = null;
+                State = ConnectionState.Disconnected;
+                if (handler is not null)
+                    await handler.CloseAsync(QCloseCodes.HandshakeFailed);
+                else if (connection is not null)
+                    await connection.DisposeAsync();
+                Logger.LogError(e, "Failed to connect to server at {EndPoint}", options.RemoteEndPoint);
+                throw;
+            }
+
+            // The connection may already have dropped between the handshake and publishing the handler.
+            if (handler.DisconnectInfo is { } early)
+                OnHandlerClosed(handler, early);
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
+    }
+
+    /// <summary>Gracefully closes the connection (queued calls are flushed briefly). Safe to call repeatedly.</summary>
+    public async Task DisconnectAsync()
+    {
+        await _connectLock.WaitAsync();
+        try
+        {
+            var handler = Interlocked.Exchange(ref _handler, null);
+            if (handler is null)
+            {
+                State = ConnectionState.Disconnected;
+                return;
+            }
+
+            State = ConnectionState.Disconnecting;
+            Logger.LogInformation("Disconnecting from server at {EndPoint}", handler.RemoteEndPoint);
+            await handler.CloseAsync(QCloseCodes.Normal);
+            State = ConnectionState.Disconnected;
+
+            var info = handler.DisconnectInfo ?? new QDisconnectInfo(QDisconnectReason.LocalClose, QCloseCodes.Normal);
+            LastDisconnect = info;
+            RaiseDisconnected(info);
+        }
+        finally
+        {
+            _connectLock.Release();
+        }
+    }
+
+    private void OnHandlerClosed(QConnectionStreamHandler handler, QDisconnectInfo info)
+    {
+        // Ignore handlers that are not (or no longer) the current connection, e.g. a local DisconnectAsync.
+        if (Interlocked.CompareExchange(ref _handler, null, handler) != handler) return;
+
+        State = ConnectionState.Disconnected;
+        LastDisconnect = info;
+        RaiseDisconnected(info);
+        _ = DisposeHandlerAsync(handler);
+    }
+
+    private async Task DisposeHandlerAsync(QConnectionStreamHandler handler)
+    {
+        try
+        {
+            await handler.DisposeAsync();
         }
         catch (Exception e)
         {
-            State = ConnectionState.Disconnected;
-            Logger.LogError(e, "Failed to connect to server at {EndPoint}", options.RemoteEndPoint);
-            throw;
+            Logger.LogDebug(e, "Error releasing closed connection");
         }
     }
 
-    public async Task DisconnectAsync()
+    /// <summary>Dispatch incoming calls on background tasks (now and after every reconnect).</summary>
+    public void HandlePacketsAsync()
     {
-        if (State != ConnectionState.Connected || Connection is null)
-            State = ConnectionState.Disconnecting;
-        Logger.LogInformation("Disconnecting from server at {EndPoint}", options.RemoteEndPoint);
-        if (_cts is not null)
-            await _cts.CancelAsync();
-        if (Connection is not null)
-            await Connection.DisposeAsync();
-        State = ConnectionState.Disconnected;
+        _continuous = true;
+        _handler?.PollContinuously(this);
+    }
+
+    /// <summary>Dispatch incoming calls that have arrived so far on the calling thread.</summary>
+    public void HandlePackets() => _handler?.Poll(this);
+
+    public async ValueTask DisposeAsync()
+    {
+        await DisconnectAsync();
+        _connectLock.Dispose();
     }
 
     public override string ToString()
-    {
-        return $"{nameof(State)}: {State}, {nameof(IsConnected)}: {IsConnected}, {nameof(Connection)}: {Connection}";
-    }
+        => $"{nameof(State)}: {State}, Remote: {RemoteEndPoint}";
 
-    public void HandlePacketsAsync() => _streamHandler.PollContinuously(this);
+    private sealed class NotConnectedStreamHandler : IStreamHandler
+    {
+        public static readonly NotConnectedStreamHandler Instance = new();
+
+        public QStream GetStreamFor<T>() where T : IRpcSystem
+            => throw new RpcConnectionClosedException("Not connected.");
+
+        public void Poll(IRpcContext context)
+        {
+        }
+
+        public void PollContinuously(IRpcContext context)
+        {
+        }
+    }
 }
