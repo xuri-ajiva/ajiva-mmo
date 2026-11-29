@@ -266,7 +266,7 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
             RefKind.Ref => "ref " + p.Name,
             RefKind.Out => "out " + p.Name,
             RefKind.In => "in " + p.Name,
-            RefKind.RefReadOnlyParameter => "ref readonly " + p.Name,
+            RefKind.RefReadOnlyParameter => "in " + p.Name,
             _ => "" //throw new ArgumentOutOfRangeException()
         };
     }
