@@ -47,6 +47,9 @@ public partial class NetworkSystem(
 
     public IPEndPoint? LocalEndPoint => _server.LocalEndPoint;
 
+    /// <summary>Connected players. Read on the tick thread.</summary>
+    public i32 PlayerCount => _connectionContexts.Count;
+
     public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
 
     public void Tick(UpdateInfo info)

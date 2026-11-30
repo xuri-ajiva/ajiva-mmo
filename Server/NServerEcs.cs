@@ -3,11 +3,13 @@ using System.Diagnostics.CodeAnalysis;
 using Common;
 using Common.Ecs;
 using Common.SpacialPartitioning;
+using Server.Common.Core;
 
 namespace Server;
 
 public class NServerEcs
 {
+    private readonly ServerMetrics _metrics;
     public DenseStore<NetState> NetState;
     public DenseStore<Position> Position;
     public DirtyTrackedStore<Rotation, DenseStore<Rotation>, DenseStore<Rotation>.Iterator> Rotation;
@@ -34,12 +36,15 @@ public class NServerEcs
         _entityIdFreeList = new FreeList(1);
     }
 
-    public NServerEcs()
+    public NServerEcs(ServerMetrics metrics)
     {
+        _metrics = metrics;
         ClearAllEntities();
     }
 
     private FreeList _entityIdFreeList= new(1);
+
+    public i32 EntityCount => _entityIdFreeList.Count;
 
     public EntityId CreateEntity() => new(_entityIdFreeList.GetFreeId());
 
@@ -97,7 +102,9 @@ public class NServerEcs
         using var trace = Instrumentation.NamedTrace("DoLocked");
         try
         {
+            var waitStarted = Stopwatch.GetTimestamp();
             _semaphore.Wait();
+            _metrics.WorldLockAcquired(waitStarted);
             trace?.AddEvent(new ActivityEvent("Acquired Lock"));
             action();
             trace?.AddEvent(new ActivityEvent("Finished Action"));

@@ -28,6 +28,7 @@ public class ServerRunner
         services.AddClusterRegistryProxy();
         
         services.AddSingleton<ClusterStateCache>();
+        services.AddSingleton<ServerMetrics>();
         services.AddSingleton<NServerEcs>();
 
         services.AddScoped<GameServerInstanceConfig>();

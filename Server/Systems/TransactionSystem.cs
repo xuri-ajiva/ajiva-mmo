@@ -23,7 +23,8 @@ public class TransactionSystem(
     NServerEcs world,
     ILogger<TransactionSystem> logger,
     IServiceProvider provider,
-    GameServerInstanceConfig config)
+    GameServerInstanceConfig config,
+    ServerMetrics metrics)
     : IServerSystem, IWorkerSpawn, IAsyncDisposable
 {
     /// <summary>Ticks between finishing the preparation and the earliest tick this worker offers to execute at.</summary>
@@ -77,6 +78,7 @@ public class TransactionSystem(
         if (!_pending.Remove(transaction, out var pending)) return;
         pending.Cancellation.Cancel();
         pending.Cancellation.Dispose();
+        metrics.Transaction(TransactionOutcome.Aborted);
         logger.LogInformation("Aborted transaction {TransactionId}", transaction);
     }
 
@@ -103,6 +105,7 @@ public class TransactionSystem(
                 logger.LogWarning("Transaction {TransactionId} executes at tick {Tick}, {Late} ticks after the agreed tick",
                     id, tick, tick - executeTick);
             pending.Transaction.Execute(tick);
+            metrics.TransactionExecuted(tick - executeTick);
             logger.LogInformation("Completed transaction {TransactionId} at tick {Tick}", id, tick);
             (done ??= []).Add(id);
         }
@@ -130,6 +133,7 @@ public class TransactionSystem(
             {
                 pending.Coordinator.Prepared(id, config.Id, readyTick);
                 pending.ReadyTick = readyTick;
+                metrics.Transaction(TransactionOutcome.Prepared);
                 return true;
             }
 
@@ -137,10 +141,12 @@ public class TransactionSystem(
             var reason = error?.Message ?? "preparation was cancelled";
             logger.LogWarning(error, "Transaction {TransactionId} failed to prepare", id);
             pending.Coordinator.Failed(id, config.Id, reason);
+            metrics.Transaction(TransactionOutcome.Failed);
         }
         catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
         {
             logger.LogWarning(e, "Coordinator of transaction {TransactionId} is gone; dropping it", id);
+            metrics.Transaction(TransactionOutcome.Dropped);
         }
 
         return false;

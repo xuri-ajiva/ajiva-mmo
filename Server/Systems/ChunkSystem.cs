@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Common;
 using Common.Ecs;
@@ -19,7 +20,8 @@ namespace Server.Systems;
 public class ChunkSystem(
     ILogger<ChunkSystem> logger,
     NServerEcs world,
-    GameServerInstanceConfig config)
+    GameServerInstanceConfig config,
+    ServerMetrics metrics)
     : IServerSystem
 {
     private ServerId _serverId = ServerId.Invalid;
@@ -150,6 +152,7 @@ public class ChunkSystem(
         var dirtyChunks = world.Grid.GetDirtyChunks().ToList();
 
         if (dirtyChunks.Count == 0) return;
+        i64 sent = 0, sentBytes = 0;
         foreach (var (chunkCoord, chunk) in dirtyChunks)
         {
             //if (chunk.Entities.Count == 0) continue; we still need to delta removed entities
@@ -182,26 +185,32 @@ public class ChunkSystem(
                         baselineBuilt = true;
                     }
 
-                    SendChunkUpdate(context, _baseline, chunkCoord);
+                    if (SendChunkUpdate(context, _baseline, chunkCoord))
+                        (sent, sentBytes) = (sent + 1, sentBytes + _baseline.DataBytes);
                     continue;
                 }
 
-                SendChunkUpdate(context, _delta, chunkCoord);
+                if (SendChunkUpdate(context, _delta, chunkCoord))
+                    (sent, sentBytes) = (sent + 1, sentBytes + _delta.DataBytes);
             }
         }
+
+        metrics.ChunkUpdatesSent(sent, sentBytes);
 
         // Clear dirty flags after sending updates
         world.Grid.ClearDirtyFlags();
     }
 
-    private void SendChunkUpdate(ConnectionContext context, ChunkUpdateBuffer update, ChunkCoord chunkCoord)
+    private bool SendChunkUpdate(ConnectionContext context, ChunkUpdateBuffer update, ChunkCoord chunkCoord)
     {
         try
         {
             update.SendTo(context.World, chunkCoord);
+            return true;
         }
         catch (RpcException e) when (HandleSendFailure(context, e))
         {
+            return false;
         }
     }
 
@@ -322,6 +331,12 @@ public class ChunkSystem(
             Scales.Clear();
             ScaleIndices.Clear();
         }
+
+        public i64 DataBytes =>
+            (i64)(Added.Count + Removed.Count) * Unsafe.SizeOf<NetEntId>() +
+            (i64)Positions.Count * Unsafe.SizeOf<PositionChunkData>() +
+            (i64)Rotations.Count * Unsafe.SizeOf<RotationChunkData>() + RotationIndices.Count +
+            (i64)Scales.Count * Unsafe.SizeOf<ScaleChunkData>() + ScaleIndices.Count;
 
         public void SendTo(IWorldStream world, ChunkCoord coord) => world.ChunkUpdate(coord,
             CollectionsMarshal.AsSpan(Added), CollectionsMarshal.AsSpan(Removed),

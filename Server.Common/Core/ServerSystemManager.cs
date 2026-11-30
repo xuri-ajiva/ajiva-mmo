@@ -1,13 +1,15 @@
-﻿using Common.Systems;
+﻿using System.Diagnostics;
+using Common.Systems;
 
 namespace Server.Common.Core;
 
 /// <summary>
 /// Simple system manager that handles initialization and disposal of server systems
 /// </summary>
-public class ServerSystemManager(ILogger<IAsyncDisposable> logger) : ISystemManager
+public class ServerSystemManager(ILogger<IAsyncDisposable> logger, ServerMetrics metrics) : ISystemManager
 {
     private readonly List<IServerSystem> _systems = [];
+    private readonly List<string> _systemNames = [];
     private readonly CancellationTokenSource _cancellationTokenSource = new();
 
     private bool _isInitialized;
@@ -19,6 +21,7 @@ public class ServerSystemManager(ILogger<IAsyncDisposable> logger) : ISystemMana
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _systems.Add(system);
+        _systemNames.Add(system.GetType().Name);
         logger.LogInformation("Registered system: {System}", system);
     }
 
@@ -137,11 +140,16 @@ public class ServerSystemManager(ILogger<IAsyncDisposable> logger) : ISystemMana
 
     public void Tick(UpdateInfo info)
     {
-        foreach (var system in _systems)
+        var measure = metrics.MeasuresSystemTicks;
+        for (var i = 0; i < _systems.Count; i++)
         {
+            var system = _systems[i];
+            var started = measure ? Stopwatch.GetTimestamp() : 0;
             try
             {
                 system.Tick(info);
+                if (measure)
+                    metrics.SystemTicked(_systemNames[i], started);
             }
             catch (Exception ex)
             {

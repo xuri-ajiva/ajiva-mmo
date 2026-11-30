@@ -37,10 +37,12 @@ public class GameServerInstance(
     IServiceProvider serviceProvider,
     ISystemManager systemManager,
     GameServerInstanceConfig config,
-    Instrumentation instrumentation) : IAsyncDisposable
+    Instrumentation instrumentation,
+    ServerMetrics metrics) : IAsyncDisposable
 {
     // Systems
     private NetworkSystem _networkSystem = null!;
+    private NServerEcs _world = null!;
     private ManagementSystem _managementSystem = null!;
     internal TransactionSystem TransactionSystem = null!;
 
@@ -67,8 +69,8 @@ public class GameServerInstance(
 
         config.Validate();
 
-        var ecs = serviceProvider.GetRequiredService<NServerEcs>();
-        ecs.Grid = new SpacialGrid(config.GridInfo);
+        _world = serviceProvider.GetRequiredService<NServerEcs>();
+        _world.Grid = new SpacialGrid(config.GridInfo);
 
         systemManager.RegisterSystem(_networkSystem = serviceProvider.GetRequiredService<NetworkSystem>());
         systemManager.RegisterSystem(_managementSystem = serviceProvider.GetRequiredService<ManagementSystem>());
@@ -87,6 +89,7 @@ public class GameServerInstance(
     private void RunTick(UpdateInfo info)
     {
         systemManager.Tick(info);
+        metrics.SetWorldSize(_networkSystem.PlayerCount, _world.EntityCount);
     }
 
     /// <summary>
@@ -120,6 +123,7 @@ public class GameServerInstance(
         if (!_isRunning) return;
         _highResolutionTicker.Stop();
         await systemManager.StopAsync();
+        metrics.SetWorldSize(0, 0);
         _isRunning = false;
     }
 
