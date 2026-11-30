@@ -32,7 +32,9 @@ public partial class ClusterServer(
         gatewayServer.Cluster = this;
         _managementServer = factory.CreateServer(configuration.ManagementPort)
             .Serve<IClusterRegistry>(LinkRole.Cluster, Peer)
-            .Serve<IClusterObservation>(LinkRole.Cluster | LinkRole.Management, Peer);
+            .Serve<IClusterObservation>(LinkRole.Cluster | LinkRole.Management, Peer)
+            .Calls<IClusterWorker>(LinkRole.Cluster)
+            .Calls<IClusterMapListener>(LinkRole.Cluster | LinkRole.Management);
         _managementServer.Start(this);
         await _managementServer.WaitForReady();
         await gatewayServer.StartAsync();

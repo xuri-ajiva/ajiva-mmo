@@ -160,7 +160,7 @@ public static class RpcHandshake
         foreach (var (hash, offer) in offers)
         {
             var flags = RpcSystemSideFlags.None;
-            if (offer.HasFlag(OfferFlags.Implements) && registry.HasProxy(hash))
+            if (offer.HasFlag(OfferFlags.Implements) && access.Called.Calls(hash, peerAccess) && registry.HasProxy(hash))
                 flags |= RpcSystemSideFlags.ClientHasImple;
             if (offer.HasFlag(OfferFlags.Calls))
             {
@@ -178,10 +178,12 @@ public static class RpcHandshake
                 mappings.Add(new SystemMappings((u32)mappings.Count, hash, flags));
         }
 
-        foreach (var proxy in registry.Proxies)
+        foreach (var (hash, roles) in access.Called.Systems)
         {
-            if (!offers.TryGetValue(proxy.SystemHash, out var offer) || !offer.HasFlag(OfferFlags.Implements))
-                logger.LogWarning("Server can call RPC system {SystemHash}, but the client does not implement it", proxy.SystemHash);
+            if ((roles & peerAccess.Roles) == 0) continue;
+            if (!offers.TryGetValue(hash, out var offer) || !offer.HasFlag(OfferFlags.Implements))
+                logger.LogWarning("Server calls RPC system {SystemHash} on {Roles} peers, but client {Remote} ({Access}) does not implement it",
+                    hash, roles, peer.RemoteEndPoint, peerAccess);
         }
 
         var writer = new ArrayBufferWriter<u8>();

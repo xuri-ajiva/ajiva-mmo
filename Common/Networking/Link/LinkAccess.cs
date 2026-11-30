@@ -192,8 +192,32 @@ public sealed class LinkServedSystems
     }
 }
 
+/// <summary>
+/// The systems a server calls on its peers (their callbacks), each with the roles of the peers it calls it on. A
+/// client's implementation is only mapped for a system the server calls on that client.
+/// </summary>
+public sealed class LinkCalledSystems
+{
+    private readonly Dictionary<string, LinkRole> _byHash = new(StringComparer.Ordinal);
+
+    public IReadOnlyDictionary<string, LinkRole> Systems => _byHash;
+
+    public void Add(string systemHash, LinkRole roles)
+    {
+        if (roles == LinkRole.None || (roles & ~LinkRole.All) != 0)
+            throw new ArgumentException($"A called system needs at least one known role, got {roles}.", nameof(roles));
+        if (!_byHash.TryAdd(systemHash, roles))
+            throw new InvalidOperationException($"RPC system '{systemHash}' is already called.");
+    }
+
+    /// <summary>Whether this server calls <paramref name="systemHash"/> on a peer with <paramref name="access"/>.</summary>
+    public bool Calls(string systemHash, LinkAccess access)
+        => _byHash.TryGetValue(systemHash, out var roles) && (roles & access.Roles) != 0;
+}
+
 /// <summary>Everything the server side of the handshake needs to decide what a peer gets.</summary>
-public sealed record LinkServerAccess(LinkServedSystems Served, ILinkAccessPolicy Policy, ILinkTokenValidator Validator)
+public sealed record LinkServerAccess(LinkServedSystems Served, LinkCalledSystems Called, ILinkAccessPolicy Policy,
+    ILinkTokenValidator Validator)
 {
     /// <exception cref="LinkAccessDeniedException">The token is invalid or the policy rejects the peer.</exception>
     public LinkAccess Resolve(LinkPeerInfo peer, LinkAccessToken? token)

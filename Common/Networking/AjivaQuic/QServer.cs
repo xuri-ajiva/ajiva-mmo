@@ -41,6 +41,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     private readonly Lock _accessLock = new();
     private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles, bool Gated,
         Func<QServerConnection, IRpcSystem>? PerConnection)> _toServe = [];
+    private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles)> _toCall = [];
     private ILinkAccessPolicy? _policy;
     private LinkServerAccess? _access;
 
@@ -69,6 +70,26 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     /// <summary>Like <see cref="Serve{TSystem}(LinkRole, Func{QServerConnection, TSystem})"/>, but token-gated.</summary>
     public QServer ServeGated<TSystem>(LinkRole roles, Func<QServerConnection, TSystem> create) where TSystem : IRpcSystem
         => Serve<TSystem>(roles, true, connection => create(connection));
+
+    /// <summary>
+    /// This server calls <typeparamref name="TSystem"/> (a callback the peer implements) on peers holding any of
+    /// <paramref name="roles"/>. A peer's implementation is only mapped for systems its server calls on it, and the
+    /// server warns when a peer lacks one it should have. The process needs the system's proxy
+    /// (<c>Add{Name}Proxy()</c>). Configure before <see cref="Start"/>.
+    /// </summary>
+    public QServer Calls<TSystem>(LinkRole roles) where TSystem : IRpcSystem
+    {
+        var descriptor = RpcSystemDescriptors.Get<TSystem>();
+        lock (_accessLock)
+        {
+            ThrowIfAccessFrozen();
+            if (_toCall.Any(s => s.Descriptor.SystemHash == descriptor.SystemHash))
+                throw new InvalidOperationException($"RPC system '{descriptor.SystemHash}' is already called.");
+            _toCall.Add((descriptor, roles));
+        }
+
+        return this;
+    }
 
     /// <summary>Replaces the process-wide <see cref="ILinkAccessPolicy"/> for this server. Configure before <see cref="Start"/>.</summary>
     public QServer UseAccessPolicy(ILinkAccessPolicy policy)
@@ -128,7 +149,18 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
                 served.Add(descriptor.SystemHash, roles, gated, new RpcImplementationRegistration(descriptor, implementation));
             }
 
-            _access = new LinkServerAccess(served,
+            var registry = provider.GetRequiredService<RpcSystemRegistry>();
+            var called = new LinkCalledSystems();
+            foreach (var (descriptor, roles) in _toCall)
+            {
+                if (!registry.HasProxy(descriptor.SystemHash))
+                    throw new InvalidOperationException(
+                        $"Server calls RPC system '{descriptor.SystemType}', but the process has no proxy for it. " +
+                        "Register it with the generated Add{Name}Proxy().");
+                called.Add(descriptor.SystemHash, roles);
+            }
+
+            _access = new LinkServerAccess(served, called,
                 _policy ?? provider.GetRequiredService<ILinkAccessPolicy>(),
                 provider.GetRequiredService<ILinkTokenValidator>());
             return _access;

@@ -29,7 +29,9 @@ public partial class NetworkSystem(
 
     private readonly QServer _server = qFactory.CreateServer(0, services)
         .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, logger))
-        .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, logger));
+        .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, logger))
+        .Calls<IWorldStream>(PlayerRoles)
+        .Calls<ILatencyClient>(PlayerRoles);
     internal readonly Dictionary<QServerConnection, ConnectionContext> _connectionContexts = new();
     private ChunkSystem _chunkSystem = null!;
 

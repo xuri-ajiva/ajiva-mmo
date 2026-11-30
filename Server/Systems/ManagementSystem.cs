@@ -24,7 +24,8 @@ public sealed class ManagementSystem(
     : IServerSystem, QServerEventListener, IAsyncDisposable
 {
     private readonly QServer _server = qFactory.CreateServer(0, services)
-        .Serve<IWorkerSpawn>(LinkRole.Management);
+        .Serve<IWorkerSpawn>(LinkRole.Management)
+        .Calls<ISpawnCoordinator>(LinkRole.Management);
 
     public IPEndPoint? LocalEndPoint => _server.LocalEndPoint;
 

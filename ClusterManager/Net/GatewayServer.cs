@@ -15,7 +15,8 @@ public partial class GatewayServer(
     private const string LevelName = "Sponza";
 
     private readonly QServer _gatewayServer = factory.CreateServer(configuration.EntryPort)
-        .Serve<IGateway>(LinkRole.Public | LinkRole.Management);
+        .Serve<IGateway>(LinkRole.Public | LinkRole.Management)
+        .Calls<IGatewayClient>(LinkRole.Public | LinkRole.Management);
 
     private readonly SpacialGridInfo _gridInfo = new(configuration.GridSize);
 
