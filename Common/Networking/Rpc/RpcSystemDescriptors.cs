@@ -10,11 +10,25 @@ namespace Common.Networking.Rpc;
 public static class RpcSystemDescriptors
 {
     private static readonly ConcurrentDictionary<Type, IRpcSystemDescriptor> ByType = new();
+    private static readonly ConcurrentDictionary<RpcSystemId, IRpcSystemDescriptor> ById = new();
 
+    /// <exception cref="InvalidOperationException">
+    /// Another system already has this <see cref="IRpcSystemDescriptor.SystemId"/>, or the id doesn't match the
+    /// signature (the generator and <see cref="RpcSystemId.FromSignature"/> disagree).
+    /// </exception>
     [EditorBrowsable(EditorBrowsableState.Never)]
     public static void Register(IRpcSystemDescriptor descriptor)
     {
         ArgumentNullException.ThrowIfNull(descriptor);
+        var existing = ById.GetOrAdd(descriptor.SystemId, descriptor);
+        if (existing != descriptor && existing.SystemSignature != descriptor.SystemSignature)
+            throw new InvalidOperationException(
+                $"RPC systems '{existing.SystemType}' and '{descriptor.SystemType}' have the same system id {descriptor.SystemId}. " +
+                "Bump the version of one of them or change one of its methods.");
+        if (RpcSystemId.FromSignature(descriptor.SystemSignature) != descriptor.SystemId)
+            throw new InvalidOperationException(
+                $"RPC system '{descriptor.SystemType}' has id {descriptor.SystemId}, but its signature hashes to " +
+                $"{RpcSystemId.FromSignature(descriptor.SystemSignature)}; the generator and RpcSystemId.FromSignature disagree.");
         ByType.TryAdd(descriptor.SystemType, descriptor);
     }
 

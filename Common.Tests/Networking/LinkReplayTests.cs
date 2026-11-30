@@ -41,7 +41,7 @@ public class LinkReplayTests
         public T GetProxy<T>() where T : IRpcSystem => registry.CreateProxy<T>(this);
 
         public IRpcOutbound GetStreamFor<T>() where T : IRpcSystem
-            => new RecordingOutbound(new Discard(), target, RpcSystemDescriptors.Get<T>().SystemHash);
+            => new RecordingOutbound(new Discard(), target, RpcSystemDescriptors.Get<T>().SystemSignature);
 
         public i64 SendBufferedBytes => 0;
         public void Poll(IRpcContext context) { }
@@ -68,7 +68,7 @@ public class LinkReplayTests
         var recorder = new LinkRecorder(buffer, ownsOutput: false);
         var gateway = recorder.AddConnection("gateway");
         var game = recorder.AddConnection("game-1");
-        var world = RpcSystemDescriptors.Get<IReplayWorld>().SystemHash;
+        var world = RpcSystemDescriptors.Get<IReplayWorld>().SystemSignature;
 
         var first = Call<IReplayWorld>(registry, p => p.Chunk(1, [10, 11]));
         recorder.RecordReceived(game, world, first.MethodId, first.Bytes);
@@ -142,15 +142,15 @@ public class LinkReplayTests
         var world = new ReplayWorld();
         var registry = Registry(world);
         var replay = LinkReplay.Load(await RecordAsync(registry), registry, NullLogger.Instance);
-        var answer = RpcSystemDescriptors.Get<IReplayAnswer>().SystemHash;
+        var answer = RpcSystemDescriptors.Get<IReplayAnswer>().SystemSignature;
 
         replay.Start(realTime: false);
         replay.Poll();
 
         var recordedAck = Assert.Single(replay.Recorded, c => !c.Received);
-        Assert.Equal((answer, 1), (recordedAck.SystemHash, recordedAck.Connection));
+        Assert.Equal((answer, 1), (recordedAck.SystemSignature, recordedAck.Connection));
         Assert.Equal(Ack(registry, 99), recordedAck.Payload);
-        Assert.All(replay.Sent, s => Assert.Equal((answer, 1), (s.SystemHash, s.Connection)));
+        Assert.All(replay.Sent, s => Assert.Equal((answer, 1), (s.SystemSignature, s.Connection)));
         Assert.Equal([Ack(registry, 1), Ack(registry, 2)], replay.Sent.Select(s => s.Payload));
     }
 

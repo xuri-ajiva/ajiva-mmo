@@ -121,6 +121,14 @@ public static class RpcGeneratorRules
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
+    public static readonly DiagnosticDescriptor DuplicateSystemIdRule = new(
+        "RPC017",
+        "Two RPC systems have the same id",
+        "RPC systems '{0}' and '{1}' have the same system id {2}; bump the version of one of them or change one of its methods",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
     public static readonly DiagnosticDescriptor MutableSpanWarning = new(
         "RPC016",
         "Span parameter is a view into the received message",

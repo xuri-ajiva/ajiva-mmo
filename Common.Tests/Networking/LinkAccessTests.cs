@@ -18,7 +18,9 @@ public class LinkAccessTests
     private static LinkPeerInfo From(string address)
         => new(new IPEndPoint(IPAddress.Parse(address), 50_000), new IPEndPoint(IPAddress.Any, 3300));
 
-    private static LinkTokenClaims Claims(LinkRole roles, params string[] grants) => new(roles, grants);
+    private static RpcSystemId Id(string signature) => RpcSystemId.FromSignature(signature);
+
+    private static LinkTokenClaims Claims(LinkRole roles, params string[] grants) => new(roles, grants.Select(Id).ToArray());
 
     private static readonly LinkAccessPolicy NetworkPolicy = new([
         new LinkNetworkRule(ComputeNetwork, LinkRole.All, AddedRoles: LinkRole.Cluster),
@@ -40,7 +42,7 @@ public class LinkAccessTests
         var access = LinkAccessPolicy.TrustTokens.Decide(From("198.51.100.7"), Claims(LinkRole.Management, Debug));
 
         Assert.Equal(LinkRole.Management, access.Roles);
-        Assert.True(access.IsGranted(Debug));
+        Assert.True(access.IsGranted(Id(Debug)));
     }
 
     [Fact]
@@ -109,13 +111,13 @@ public class LinkAccessTests
     private static LinkServedSystems Served()
     {
         var served = new LinkServedSystems();
-        served.Add(Chunks, LinkRole.Public | LinkRole.Cluster, gated: false);
-        served.Add(Debug, LinkRole.Public | LinkRole.Management, gated: true);
-        served.Add(Migration, LinkRole.Cluster, gated: false);
+        served.Add(Id(Chunks), LinkRole.Public | LinkRole.Cluster, gated: false);
+        served.Add(Id(Debug), LinkRole.Public | LinkRole.Management, gated: true);
+        served.Add(Id(Migration), LinkRole.Cluster, gated: false);
         return served;
     }
 
-    private static LinkAccess Access(LinkRole roles, params string[] grants) => new(roles, grants.ToHashSet());
+    private static LinkAccess Access(LinkRole roles, params string[] grants) => new(roles, grants.Select(Id).ToHashSet());
 
     [Theory]
     [InlineData("game.unknown", LinkRole.All, LinkSystemAvailability.NotServed)]
@@ -127,19 +129,19 @@ public class LinkAccessTests
     public void Served_systems_check_serving_then_role_then_grant(string system, LinkRole roles,
         LinkSystemAvailability expected)
     {
-        Assert.Equal(expected, Served().Check(system, Access(roles)));
+        Assert.Equal(expected, Served().Check(Id(system), Access(roles)));
     }
 
     [Fact]
     public void Gated_system_is_available_with_a_grant()
     {
-        Assert.Equal(LinkSystemAvailability.Available, Served().Check(Debug, Access(LinkRole.Public, Debug)));
+        Assert.Equal(LinkSystemAvailability.Available, Served().Check(Id(Debug), Access(LinkRole.Public, Debug)));
     }
 
     [Fact]
     public void A_grant_does_not_bypass_the_role_check()
     {
-        Assert.Equal(LinkSystemAvailability.RoleNotAllowed, Served().Check(Debug, Access(LinkRole.Cluster, Debug)));
+        Assert.Equal(LinkSystemAvailability.RoleNotAllowed, Served().Check(Id(Debug), Access(LinkRole.Cluster, Debug)));
     }
 
     [Fact]
@@ -147,13 +149,14 @@ public class LinkAccessTests
     {
         var served = Served();
 
-        Assert.Throws<InvalidOperationException>(() => served.Add(Chunks, LinkRole.Public, gated: false));
-        Assert.Throws<ArgumentException>(() => served.Add("game.other", LinkRole.None, gated: false));
+        Assert.Throws<InvalidOperationException>(() => served.Add(Id(Chunks), LinkRole.Public, gated: false));
+        Assert.Throws<ArgumentException>(() => served.Add(Id("game.other"), LinkRole.None, gated: false));
     }
 
     private sealed class FakeDescriptor(string hash) : IRpcSystemDescriptor
     {
-        public string SystemHash => hash;
+        public string SystemSignature => hash;
+        public RpcSystemId SystemId => Id(hash);
         public string Name => hash;
         public IReadOnlyList<string> MethodNames => [];
         public Type SystemType => typeof(IRpcSystem);
@@ -177,16 +180,16 @@ public class LinkAccessTests
     {
         var implementation = new RpcImplementationRegistration(new FakeDescriptor(Chunks), new FakeSystem());
         var served = new LinkServedSystems();
-        served.Add(Chunks, LinkRole.Public, gated: false, implementation);
-        served.Add(Debug, LinkRole.Public, gated: false);
+        served.Add(Id(Chunks), LinkRole.Public, gated: false, implementation);
+        served.Add(Id(Debug), LinkRole.Public, gated: false);
         var connection = new FakeConnection();
 
-        Assert.True(served.Implements(Chunks));
-        Assert.True(served.TryResolveImplementation(Chunks, connection, out var found));
+        Assert.True(served.Implements(Id(Chunks)));
+        Assert.True(served.TryResolveImplementation(Id(Chunks), connection, out var found));
         Assert.Same(implementation, found);
-        Assert.False(served.Implements(Debug));
-        Assert.False(served.TryResolveImplementation(Debug, connection, out _));
-        Assert.False(served.TryResolveImplementation(Migration, connection, out _));
+        Assert.False(served.Implements(Id(Debug)));
+        Assert.False(served.TryResolveImplementation(Id(Debug), connection, out _));
+        Assert.False(served.TryResolveImplementation(Id(Migration), connection, out _));
     }
 
     [Fact]
@@ -203,10 +206,10 @@ public class LinkAccessTests
         var first = new FakeConnection();
         var second = new FakeConnection();
 
-        Assert.True(served.Implements(Chunks));
-        Assert.True(served.TryResolveImplementation(Chunks, first, out var forFirst));
-        Assert.True(served.TryResolveImplementation(Chunks, second, out var forSecond));
-        Assert.Equal(Chunks, forFirst.Descriptor.SystemHash);
+        Assert.True(served.Implements(Id(Chunks)));
+        Assert.True(served.TryResolveImplementation(Id(Chunks), first, out var forFirst));
+        Assert.True(served.TryResolveImplementation(Id(Chunks), second, out var forSecond));
+        Assert.Equal(Chunks, forFirst.Descriptor.SystemSignature);
         Assert.NotSame(forFirst.Implementation, forSecond.Implementation);
         Assert.Equal([first, second], created.Select(c => c.Connection));
     }
@@ -216,22 +219,22 @@ public class LinkAccessTests
     {
         var other = new RpcImplementationRegistration(new FakeDescriptor(Debug), new FakeSystem());
 
-        Assert.Throws<ArgumentException>(() => new LinkServedSystems().Add(Chunks, LinkRole.Public, gated: false, other));
+        Assert.Throws<ArgumentException>(() => new LinkServedSystems().Add(Id(Chunks), LinkRole.Public, gated: false, other));
     }
 
     [Fact]
     public void A_callback_is_only_called_on_peers_with_one_of_its_roles()
     {
         var called = new LinkCalledSystems();
-        called.Add(Chunks, LinkRole.Public | LinkRole.Management);
-        called.Add(Migration, LinkRole.Cluster);
+        called.Add(Id(Chunks), LinkRole.Public | LinkRole.Management);
+        called.Add(Id(Migration), LinkRole.Cluster);
 
-        Assert.True(called.Calls(Chunks, Access(LinkRole.Management)));
-        Assert.False(called.Calls(Migration, Access(LinkRole.Public | LinkRole.Management)));
-        Assert.True(called.Calls(Migration, Access(LinkRole.Cluster)));
-        Assert.False(called.Calls(Debug, Access(LinkRole.All)));
-        Assert.Throws<InvalidOperationException>(() => called.Add(Chunks, LinkRole.Public));
-        Assert.Throws<ArgumentException>(() => called.Add("game.other", LinkRole.None));
+        Assert.True(called.Calls(Id(Chunks), Access(LinkRole.Management)));
+        Assert.False(called.Calls(Id(Migration), Access(LinkRole.Public | LinkRole.Management)));
+        Assert.True(called.Calls(Id(Migration), Access(LinkRole.Cluster)));
+        Assert.False(called.Calls(Id(Debug), Access(LinkRole.All)));
+        Assert.Throws<InvalidOperationException>(() => called.Add(Id(Chunks), LinkRole.Public));
+        Assert.Throws<ArgumentException>(() => called.Add(Id("game.other"), LinkRole.None));
     }
 
     [Fact]
@@ -244,7 +247,7 @@ public class LinkAccessTests
         var fromOutside = access.Resolve(From("198.51.100.7"), token);
         var fromProxy = Assert.Throws<LinkAccessDeniedException>(() => access.Resolve(From("203.0.113.9"), token));
 
-        Assert.Equal(LinkSystemAvailability.Available, access.Served.Check(Debug, fromOutside));
+        Assert.Equal(LinkSystemAvailability.Available, access.Served.Check(Id(Debug), fromOutside));
         Assert.Contains("Management", fromProxy.Message);
     }
 }

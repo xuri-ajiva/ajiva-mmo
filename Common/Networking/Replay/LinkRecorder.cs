@@ -16,12 +16,12 @@ namespace Common.Networking.Replay;
 /// records, each starting with a kind u8:
 /// <list type="bullet">
 /// <item>1 connection: index i32, label string</item>
-/// <item>2 system: index i32, system hash string</item>
+/// <item>2 system: index i32, system signature string</item>
 /// <item>3 call: elapsed ticks i64, connection i32, system i32, direction u8 (0 received, 1 sent), method u16,
 /// payload length i32, payload</item>
 /// </list>
-/// The system hash includes the system's version and method signatures, so a replay can tell which recorded systems
-/// still match its own.
+/// The system signature includes the system's version and method signatures, so a replay can tell which recorded
+/// systems still match its own.
 /// </remarks>
 [ExcludeFromInterception]
 public sealed class LinkRecorder : IAsyncDisposable
@@ -75,24 +75,24 @@ public sealed class LinkRecorder : IAsyncDisposable
         }
     }
 
-    internal void RecordReceived(i32 connection, string systemHash, u16 methodId, ReadOnlySpan<u8> payload)
+    internal void RecordReceived(i32 connection, string systemSignature, u16 methodId, ReadOnlySpan<u8> payload)
     {
         lock (_lock)
         {
             if (_disposed) return;
-            WriteCallHeader(connection, systemHash, Received, methodId, payload.Length);
+            WriteCallHeader(connection, systemSignature, Received, methodId, payload.Length);
             _writer.Write(payload);
         }
 
         Interlocked.Increment(ref _calls);
     }
 
-    internal void RecordSent(i32 connection, string systemHash, u16 methodId, scoped ref SerializedMessage message)
+    internal void RecordSent(i32 connection, string systemSignature, u16 methodId, scoped ref SerializedMessage message)
     {
         lock (_lock)
         {
             if (_disposed) return;
-            WriteCallHeader(connection, systemHash, Sent, methodId, (i32)message.Length);
+            WriteCallHeader(connection, systemSignature, Sent, methodId, (i32)message.Length);
             foreach (var memory in message)
                 _writer.Write(memory.Span);
         }
@@ -101,15 +101,15 @@ public sealed class LinkRecorder : IAsyncDisposable
     }
 
     /// <summary>Call under <see cref="_lock"/>.</summary>
-    private void WriteCallHeader(i32 connection, string systemHash, u8 direction, u16 methodId, i32 length)
+    private void WriteCallHeader(i32 connection, string systemSignature, u8 direction, u16 methodId, i32 length)
     {
-        if (!_systems.TryGetValue(systemHash, out var system))
+        if (!_systems.TryGetValue(systemSignature, out var system))
         {
             system = _systems.Count;
-            _systems.Add(systemHash, system);
+            _systems.Add(systemSignature, system);
             _writer.Write(SystemRecord);
             _writer.Write(system);
-            _writer.Write(systemHash);
+            _writer.Write(systemSignature);
         }
 
         _writer.Write(CallRecord);
@@ -143,13 +143,13 @@ internal sealed record LinkRecordingTarget(LinkRecorder Recorder, i32 Connection
 
 /// <summary>Records each call after it was handed to the real stream.</summary>
 [ExcludeFromInterception]
-internal sealed class RecordingOutbound(IRpcOutbound inner, LinkRecordingTarget target, string systemHash) : IRpcOutbound
+internal sealed class RecordingOutbound(IRpcOutbound inner, LinkRecordingTarget target, string systemSignature) : IRpcOutbound
 {
     public LinkRecordingTarget Target => target;
 
     public void WriteMessage(u16 methodId, scoped ref SerializedMessage message)
     {
         inner.WriteMessage(methodId, ref message);
-        target.Recorder.RecordSent(target.Connection, systemHash, methodId, ref message);
+        target.Recorder.RecordSent(target.Connection, systemSignature, methodId, ref message);
     }
 }

@@ -186,7 +186,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
             _mappings = mappings.ToDictionary(m => m.Id);
             _logger.LogInformation("RPC handshake with {Remote} done, {Count} systems negotiated: {Systems}",
-                transport.RemoteEndPoint, mappings.Count, string.Join(", ", mappings.Select(m => $"{m.SystemHash} [{m.Flags}]")));
+                transport.RemoteEndPoint, mappings.Count, string.Join(", ", mappings.Select(m => $"{_registry.Describe(m.SystemId)} [{m.Flags}]")));
 
             Track(AcceptLoopAsync());
             await OpenOutboundStreamsAsync(timeout.Token);
@@ -205,7 +205,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         foreach (var mapping in _mappings.Values)
         {
             if (!mapping.Flags.HasFlag(peerImplements)) continue;
-            if (!_registry.TryGetProxy(mapping.SystemHash, out var descriptor)) continue;
+            if (!_registry.TryGetProxy(mapping.SystemId, out var descriptor)) continue;
 
             var transportStream = await _transport!.OpenOutboundStreamAsync(token);
             BinaryPrimitives.WriteUInt32LittleEndian(header, mapping.Id);
@@ -242,12 +242,12 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         }
     }
 
-    private bool TryGetImplementation(string systemHash, [NotNullWhen(true)] out RpcImplementationRegistration? implementation)
+    private bool TryGetImplementation(RpcSystemId system, [NotNullWhen(true)] out RpcImplementationRegistration? implementation)
     {
         // A server serves only what it was configured with; a client implements what its process registered.
         if (_serverAccess is not null)
-            return _serverAccess.Served.TryResolveImplementation(systemHash, _owner, out implementation);
-        var found = _registry.TryGetImplementation(systemHash, out var shared);
+            return _serverAccess.Served.TryResolveImplementation(system, _owner, out implementation);
+        var found = _registry.TryGetImplementation(system, out var shared);
         implementation = found ? shared : null;
         return found;
     }
@@ -279,8 +279,9 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 throw new RpcProtocolException($"Peer opened a stream for unknown system id {id}.");
 
             var weImplement = _isClient ? RpcSystemSideFlags.ClientHasImple : RpcSystemSideFlags.ServerHasImple;
-            if (!mapping.Flags.HasFlag(weImplement) || !TryGetImplementation(mapping.SystemHash, out var implementation))
-                throw new RpcProtocolException($"Peer opened a stream for '{mapping.SystemHash}', which this side does not implement.");
+            if (!mapping.Flags.HasFlag(weImplement) || !TryGetImplementation(mapping.SystemId, out var implementation))
+                throw new RpcProtocolException(
+                    $"Peer opened a stream for {_registry.Describe(mapping.SystemId)}, which this side does not implement.");
 
             var stream = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token);
             var channel = new InboundChannel(stream, implementation, id);
@@ -293,7 +294,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 else
                 {
                     if (_inbound.Values.Any(c => c.MappingId == id) || !_inbound.TryAdd(stream.Id, channel))
-                        throw new RpcProtocolException($"Peer opened a second stream for '{mapping.SystemHash}'.");
+                        throw new RpcProtocolException($"Peer opened a second stream for {_registry.Describe(mapping.SystemId)}.");
                     if (_mode == PollMode.Continuous)
                         StartChannelLoop(channel, _continuousContext!);
                 }
@@ -337,7 +338,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     {
         if (_recordingOutbound.TryGetValue(typeof(T), out var wrapper) && wrapper.Target == recording)
             return wrapper;
-        wrapper = new RecordingOutbound(stream, recording, RpcSystemDescriptors.Get<T>().SystemHash);
+        wrapper = new RecordingOutbound(stream, recording, RpcSystemDescriptors.Get<T>().SystemSignature);
         _recordingOutbound[typeof(T)] = wrapper;
         return wrapper;
     }
@@ -574,7 +575,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         var payload = body[header.OptionalFieldsSize..];
 
         if (_recording is { } recording)
-            recording.Recorder.RecordReceived(recording.Connection, channel.Descriptor.SystemHash, methodId, payload);
+            recording.Recorder.RecordReceived(recording.Connection, channel.Descriptor.SystemSignature, methodId, payload);
 
         using var span = trace is { } remote && _instrumentation is { } instrumentation
             ? instrumentation.BeginTrace(TraceName(channel.Descriptor, methodId), remote.ToActivityContext(),

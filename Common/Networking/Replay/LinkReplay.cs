@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace Common.Networking.Replay;
 
 /// <summary>One recorded call. <see cref="Received"/>: dispatched to the recording process; otherwise sent by it.</summary>
-public sealed record ReplayCall(TimeSpan At, i32 Connection, string SystemHash, u16 MethodId, bool Received, u8[] Payload);
+public sealed record ReplayCall(TimeSpan At, i32 Connection, string SystemSignature, u16 MethodId, bool Received, u8[] Payload);
 
 /// <summary>
 /// Plays a <see cref="LinkRecorder"/> recording back into this process's RPC implementations, without sockets or a
@@ -20,7 +20,7 @@ public sealed record ReplayCall(TimeSpan At, i32 Connection, string SystemHash, 
 /// </summary>
 /// <remarks>
 /// Received calls are dispatched by <see cref="Poll"/>, on the caller's thread, through the generated
-/// <c>Dispatch</c> of the implementation registered for the recorded system hash. Systems whose hash this process
+/// <c>Dispatch</c> of the implementation registered for the recorded system signature. Systems whose signature this process
 /// doesn't implement (another version, or not implemented at all) are skipped and listed in
 /// <see cref="SkippedSystems"/>. Only process-wide implementations (<see cref="RpcSystemRegistry"/>) are replayed,
 /// which is what clients use.
@@ -28,7 +28,7 @@ public sealed record ReplayCall(TimeSpan At, i32 Connection, string SystemHash, 
 [ExcludeFromInterception]
 public sealed class LinkReplay
 {
-    private readonly RpcSystemRegistry _registry;
+    private readonly IReadOnlyDictionary<string, RpcImplementationRegistration> _implementations;
     private readonly ILogger _logger;
     private readonly List<ReplayCall> _toDispatch;
     private readonly ConcurrentQueue<ReplayCall> _sent = new();
@@ -36,15 +36,15 @@ public sealed class LinkReplay
     private bool _started;
     private bool _realTime;
 
-    private LinkReplay(RpcSystemRegistry registry, ILogger logger, List<ReplayConnection> connections,
-        List<ReplayCall> recorded, IReadOnlySet<string> skipped)
+    private LinkReplay(IReadOnlyDictionary<string, RpcImplementationRegistration> implementations, ILogger logger,
+        List<ReplayConnection> connections, List<ReplayCall> recorded, IReadOnlySet<string> skipped)
     {
-        _registry = registry;
+        _implementations = implementations;
         _logger = logger;
         Recorded = recorded;
         SkippedSystems = skipped;
         Connections = connections;
-        _toDispatch = recorded.Where(c => c.Received && !skipped.Contains(c.SystemHash)).ToList();
+        _toDispatch = recorded.Where(c => c.Received && !skipped.Contains(c.SystemSignature)).ToList();
         foreach (var connection in connections)
             connection.Replay = this;
     }
@@ -122,11 +122,22 @@ public sealed class LinkReplay
             }
         }
 
-        var skipped = calls.Where(c => c.Received && !registry.HasImplementation(c.SystemHash))
-            .Select(c => c.SystemHash).ToHashSet(StringComparer.Ordinal);
-        foreach (var hash in skipped)
-            logger.LogWarning("Replay skips RPC system {SystemHash}: this build doesn't implement that version", hash);
-        return new LinkReplay(registry, logger, connections, calls, skipped);
+        var implementations = new Dictionary<string, RpcImplementationRegistration>(StringComparer.Ordinal);
+        var skipped = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var signature in calls.Where(c => c.Received).Select(c => c.SystemSignature).Distinct())
+        {
+            if (registry.TryGetImplementation(RpcSystemId.FromSignature(signature), out var registration) &&
+                registration.Descriptor.SystemSignature == signature)
+            {
+                implementations[signature] = registration;
+                continue;
+            }
+
+            skipped.Add(signature);
+            logger.LogWarning("Replay skips RPC system {SystemSignature}: this build doesn't implement that version", signature);
+        }
+
+        return new LinkReplay(implementations, logger, connections, calls, skipped);
     }
 
     /// <summary>
@@ -160,7 +171,7 @@ public sealed class LinkReplay
 
     private void Dispatch(ReplayCall call)
     {
-        if (!_registry.TryGetImplementation(call.SystemHash, out var registration)) return;
+        if (!_implementations.TryGetValue(call.SystemSignature, out var registration)) return;
         try
         {
             // A copy: handlers may write into Span<T> views, and a replay can be started again.
@@ -199,7 +210,7 @@ public sealed class ReplayConnection(i32 index, string label, RpcSystemRegistry 
         => (T)_proxies.GetOrAdd(typeof(T), _ => registry.CreateProxy<T>(this));
 
     public IRpcOutbound GetStreamFor<T>() where T : IRpcSystem
-        => _outbound.GetOrAdd(typeof(T), _ => new SinkOutbound(this, RpcSystemDescriptors.Get<T>().SystemHash));
+        => _outbound.GetOrAdd(typeof(T), _ => new SinkOutbound(this, RpcSystemDescriptors.Get<T>().SystemSignature));
 
     public i64 SendBufferedBytes => 0;
 
@@ -213,7 +224,7 @@ public sealed class ReplayConnection(i32 index, string label, RpcSystemRegistry 
 
     public override string ToString() => $"Replayed connection {Index} ({Label})";
 
-    private sealed class SinkOutbound(ReplayConnection connection, string systemHash) : IRpcOutbound
+    private sealed class SinkOutbound(ReplayConnection connection, string systemSignature) : IRpcOutbound
     {
         public void WriteMessage(u16 methodId, scoped ref SerializedMessage message)
         {
@@ -225,7 +236,7 @@ public sealed class ReplayConnection(i32 index, string label, RpcSystemRegistry 
                 offset += memory.Length;
             }
 
-            connection.Replay.AddSent(new ReplayCall(TimeSpan.Zero, connection.Index, systemHash, methodId, false, payload));
+            connection.Replay.AddSent(new ReplayCall(TimeSpan.Zero, connection.Index, systemSignature, methodId, false, payload));
         }
     }
 }

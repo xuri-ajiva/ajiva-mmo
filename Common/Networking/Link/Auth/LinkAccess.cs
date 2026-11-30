@@ -22,13 +22,13 @@ public enum LinkRole : u8
     All = Public | Management | Cluster,
 }
 
-/// <summary>What a token claims: the peer's roles and the gated systems (by system hash) it unlocks.</summary>
-public sealed record LinkTokenClaims(LinkRole Roles, IReadOnlyList<string> Grants);
+/// <summary>What a token claims: the peer's roles and the gated systems it unlocks.</summary>
+public sealed record LinkTokenClaims(LinkRole Roles, IReadOnlyList<RpcSystemId> Grants);
 
 /// <summary>The roles and grants a connection was given by the server's <see cref="ILinkAccessPolicy"/>.</summary>
-public sealed record LinkAccess(LinkRole Roles, IReadOnlySet<string> Grants)
+public sealed record LinkAccess(LinkRole Roles, IReadOnlySet<RpcSystemId> Grants)
 {
-    public bool IsGranted(string systemHash) => Grants.Contains(systemHash);
+    public bool IsGranted(RpcSystemId system) => Grants.Contains(system);
 
     public override string ToString() => Grants.Count == 0 ? $"{Roles}" : $"{Roles} + {Grants.Count} grants";
 }
@@ -103,7 +103,7 @@ public sealed class LinkAccessPolicy(IReadOnlyList<LinkNetworkRule> rules) : ILi
         if (roles == LinkRole.None)
             throw new LinkAccessDeniedException($"role {claimed} is not allowed from {address}");
 
-        return new LinkAccess(roles, claims is null ? EmptyGrants : claims.Grants.ToHashSet(StringComparer.Ordinal));
+        return new LinkAccess(roles, claims is null ? EmptyGrants : claims.Grants.ToHashSet());
     }
 
     private LinkNetworkRule? Match(IPAddress address)
@@ -119,7 +119,7 @@ public sealed class LinkAccessPolicy(IReadOnlyList<LinkNetworkRule> rules) : ILi
         return null;
     }
 
-    private static readonly IReadOnlySet<string> EmptyGrants = new HashSet<string>();
+    private static readonly IReadOnlySet<RpcSystemId> EmptyGrants = new HashSet<RpcSystemId>();
 }
 
 /// <summary>Why a system is or isn't mapped for a connection.</summary>
@@ -137,56 +137,55 @@ public enum LinkSystemAvailability
 /// </summary>
 public sealed class LinkServedSystems
 {
-    private readonly Dictionary<string, (LinkRole Roles, bool Gated, Func<IRpcContext, RpcImplementationRegistration>? Resolve)> _byHash =
-        new(StringComparer.Ordinal);
+    private readonly Dictionary<RpcSystemId, (LinkRole Roles, bool Gated, Func<IRpcContext, RpcImplementationRegistration>? Resolve)> _byId = [];
 
-    public IEnumerable<string> SystemHashes => _byHash.Keys;
+    public IEnumerable<RpcSystemId> Systems => _byId.Keys;
 
     /// <param name="implementation">Shared by every connection; <c>null</c> for a system that is only checked, never called.</param>
-    public void Add(string systemHash, LinkRole roles, bool gated, RpcImplementationRegistration? implementation = null)
+    public void Add(RpcSystemId system, LinkRole roles, bool gated, RpcImplementationRegistration? implementation = null)
     {
-        if (implementation is not null && implementation.Descriptor.SystemHash != systemHash)
-            throw new ArgumentException($"Implementation is for '{implementation.Descriptor.SystemHash}', not '{systemHash}'.",
+        if (implementation is not null && implementation.Descriptor.SystemId != system)
+            throw new ArgumentException($"Implementation is for {implementation.Descriptor.SystemId}, not {system}.",
                 nameof(implementation));
-        Add(systemHash, roles, gated, implementation is null ? null : _ => implementation);
+        Add(system, roles, gated, implementation is null ? null : _ => implementation);
     }
 
     /// <summary>Serves <paramref name="descriptor"/> with an implementation <paramref name="create"/> makes for each connection.</summary>
     public void AddPerConnection(IRpcSystemDescriptor descriptor, LinkRole roles, bool gated,
         Func<IRpcContext, IRpcSystem> create)
-        => Add(descriptor.SystemHash, roles, gated,
+        => Add(descriptor.SystemId, roles, gated,
             connection => new RpcImplementationRegistration(descriptor, create(connection)));
 
-    private void Add(string systemHash, LinkRole roles, bool gated,
+    private void Add(RpcSystemId system, LinkRole roles, bool gated,
         Func<IRpcContext, RpcImplementationRegistration>? resolve)
     {
         if (roles == LinkRole.None || (roles & ~LinkRole.All) != 0)
             throw new ArgumentException($"A served system needs at least one known role, got {roles}.", nameof(roles));
-        if (!_byHash.TryAdd(systemHash, (roles, gated, resolve)))
-            throw new InvalidOperationException($"RPC system '{systemHash}' is already served.");
+        if (!_byId.TryAdd(system, (roles, gated, resolve)))
+            throw new InvalidOperationException($"RPC system {system} is already served.");
     }
 
-    /// <summary>Whether this server has an implementation for <paramref name="systemHash"/>.</summary>
-    public bool Implements(string systemHash) => _byHash.TryGetValue(systemHash, out var served) && served.Resolve is not null;
+    /// <summary>Whether this server has an implementation for <paramref name="system"/>.</summary>
+    public bool Implements(RpcSystemId system) => _byId.TryGetValue(system, out var served) && served.Resolve is not null;
 
     /// <summary>
     /// The implementation for <paramref name="connection"/>: the shared one, or a new one for a per-connection system.
     /// False if the system isn't served or has no implementation.
     /// </summary>
-    public bool TryResolveImplementation(string systemHash, IRpcContext connection,
+    public bool TryResolveImplementation(RpcSystemId system, IRpcContext connection,
         [NotNullWhen(true)] out RpcImplementationRegistration? implementation)
     {
-        implementation = _byHash.TryGetValue(systemHash, out var served) ? served.Resolve?.Invoke(connection) : null;
+        implementation = _byId.TryGetValue(system, out var served) ? served.Resolve?.Invoke(connection) : null;
         return implementation is not null;
     }
 
-    public LinkSystemAvailability Check(string systemHash, LinkAccess access)
+    public LinkSystemAvailability Check(RpcSystemId system, LinkAccess access)
     {
-        if (!_byHash.TryGetValue(systemHash, out var served))
+        if (!_byId.TryGetValue(system, out var served))
             return LinkSystemAvailability.NotServed;
         if ((served.Roles & access.Roles) == 0)
             return LinkSystemAvailability.RoleNotAllowed;
-        if (served.Gated && !access.IsGranted(systemHash))
+        if (served.Gated && !access.IsGranted(system))
             return LinkSystemAvailability.NotGranted;
         return LinkSystemAvailability.Available;
     }
@@ -198,21 +197,21 @@ public sealed class LinkServedSystems
 /// </summary>
 public sealed class LinkCalledSystems
 {
-    private readonly Dictionary<string, LinkRole> _byHash = new(StringComparer.Ordinal);
+    private readonly Dictionary<RpcSystemId, LinkRole> _byId = [];
 
-    public IReadOnlyDictionary<string, LinkRole> Systems => _byHash;
+    public IReadOnlyDictionary<RpcSystemId, LinkRole> Systems => _byId;
 
-    public void Add(string systemHash, LinkRole roles)
+    public void Add(RpcSystemId system, LinkRole roles)
     {
         if (roles == LinkRole.None || (roles & ~LinkRole.All) != 0)
             throw new ArgumentException($"A called system needs at least one known role, got {roles}.", nameof(roles));
-        if (!_byHash.TryAdd(systemHash, roles))
-            throw new InvalidOperationException($"RPC system '{systemHash}' is already called.");
+        if (!_byId.TryAdd(system, roles))
+            throw new InvalidOperationException($"RPC system {system} is already called.");
     }
 
-    /// <summary>Whether this server calls <paramref name="systemHash"/> on a peer with <paramref name="access"/>.</summary>
-    public bool Calls(string systemHash, LinkAccess access)
-        => _byHash.TryGetValue(systemHash, out var roles) && (roles & access.Roles) != 0;
+    /// <summary>Whether this server calls <paramref name="system"/> on a peer with <paramref name="access"/>.</summary>
+    public bool Calls(RpcSystemId system, LinkAccess access)
+        => _byId.TryGetValue(system, out var roles) && (roles & access.Roles) != 0;
 }
 
 /// <summary>Everything the server side of the handshake needs to decide what a peer gets.</summary>

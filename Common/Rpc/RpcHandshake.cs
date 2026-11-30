@@ -17,16 +17,16 @@ namespace Common.Rpc;
 /// <remarks>
 /// All integers are little endian.
 /// Offer:  magic u32, version u16, token length u32 (0 = no token) and token bytes,
-///         count u32, then per system: flags u8 (1 = implements, 2 = calls), hash string.
+///         count u32, then per system: flags u8 (1 = implements, 2 = calls), system id u64.
 /// Answer: magic u32, version u16, status u8 (0 = accepted, 1 = rejected, 2 = access denied; both followed by a
-///         reason string), count u32, then per system: id u32, side flags u8, hash string.
+///         reason string), count u32, then per system: stream id u32, side flags u8, system id u64.
 /// Strings are a u32 byte length followed by UTF-8.
 /// </remarks>
 [ExcludeFromInterception]
 public static class RpcHandshake
 {
     public const u32 Magic = 0x4352_4A41; // "AJRC"
-    public const u16 ProtocolVersion = 2;
+    public const u16 ProtocolVersion = 3;
     private const i32 MaxSystems = 4096;
     private const i32 MaxStringBytes = 64 * 1024;
 
@@ -47,11 +47,11 @@ public static class RpcHandshake
     public static async Task<List<SystemMappings>> OfferAsync(Stream control, RpcSystemRegistry registry,
         LinkAccessToken? accessToken, CancellationToken token)
     {
-        var offers = new Dictionary<string, OfferFlags>(StringComparer.Ordinal);
+        var offers = new Dictionary<RpcSystemId, OfferFlags>();
         foreach (var implementation in registry.Implementations)
-            offers[implementation.Descriptor.SystemHash] = OfferFlags.Implements;
+            offers[implementation.Descriptor.SystemId] = OfferFlags.Implements;
         foreach (var proxy in registry.Proxies)
-            offers[proxy.SystemHash] = offers.GetValueOrDefault(proxy.SystemHash) | OfferFlags.Calls;
+            offers[proxy.SystemId] = offers.GetValueOrDefault(proxy.SystemId) | OfferFlags.Calls;
 
         var writer = new ArrayBufferWriter<u8>();
         WriteU32(writer, Magic);
@@ -67,10 +67,10 @@ public static class RpcHandshake
         }
 
         WriteU32(writer, (u32)offers.Count);
-        foreach (var (hash, flags) in offers)
+        foreach (var (system, flags) in offers)
         {
             WriteU8(writer, (u8)flags);
-            WriteString(writer, hash);
+            WriteU64(writer, system.Value);
         }
 
         await control.WriteAsync(writer.WrittenMemory, token);
@@ -94,16 +94,16 @@ public static class RpcHandshake
         {
             var id = await reader.U32Async(token);
             var flags = (RpcSystemSideFlags)await reader.U8Async(token);
-            var hash = await reader.StringAsync(token);
+            var system = new RpcSystemId(await reader.U64Async(token));
 
             if (!ids.Add(id))
                 throw new RpcProtocolException($"Server assigned stream id {id} twice.");
             if (flags == RpcSystemSideFlags.None || (flags & ~RpcSystemSideFlags.Both) != 0)
-                throw new RpcProtocolException($"Server sent invalid flags {flags} for '{hash}'.");
-            if (!offers.ContainsKey(hash))
-                throw new RpcProtocolException($"Server mapped system '{hash}' that was never offered.");
+                throw new RpcProtocolException($"Server sent invalid flags {flags} for {registry.Describe(system)}.");
+            if (!offers.ContainsKey(system))
+                throw new RpcProtocolException($"Server mapped system {system} that was never offered.");
 
-            mappings.Add(new SystemMappings(id, hash, flags));
+            mappings.Add(new SystemMappings(id, system, flags));
         }
 
         return mappings;
@@ -138,12 +138,12 @@ public static class RpcHandshake
             accessToken = new LinkAccessToken(await reader.BytesAsync((i32)tokenLength, token));
 
         var count = await reader.CountAsync(token);
-        var offers = new Dictionary<string, OfferFlags>(count, StringComparer.Ordinal);
+        var offers = new Dictionary<RpcSystemId, OfferFlags>(count);
         for (var i = 0; i < count; i++)
         {
             var flags = (OfferFlags)await reader.U8Async(token);
-            var hash = await reader.StringAsync(token);
-            offers[hash] = offers.GetValueOrDefault(hash) | flags;
+            var system = new RpcSystemId(await reader.U64Async(token));
+            offers[system] = offers.GetValueOrDefault(system) | flags;
         }
 
         LinkAccess peerAccess;
@@ -158,33 +158,34 @@ public static class RpcHandshake
         }
 
         var mappings = new List<SystemMappings>();
-        foreach (var (hash, offer) in offers)
+        foreach (var (system, offer) in offers)
         {
             var flags = RpcSystemSideFlags.None;
-            if (offer.HasFlag(OfferFlags.Implements) && access.Called.Calls(hash, peerAccess) && registry.HasProxy(hash))
+            if (offer.HasFlag(OfferFlags.Implements) && access.Called.Calls(system, peerAccess) && registry.HasProxy(system))
                 flags |= RpcSystemSideFlags.ClientHasImple;
             if (offer.HasFlag(OfferFlags.Calls))
             {
-                var availability = access.Served.Check(hash, peerAccess);
-                if (availability == LinkSystemAvailability.Available && access.Served.Implements(hash))
+                var availability = access.Served.Check(system, peerAccess);
+                if (availability == LinkSystemAvailability.Available && access.Served.Implements(system))
                     flags |= RpcSystemSideFlags.ServerHasImple;
                 else if (availability == LinkSystemAvailability.NotServed)
-                    logger.LogDebug("Client wants to call RPC system {SystemHash}, but this server does not serve it", hash);
+                    logger.LogDebug("Client wants to call RPC system {System}, but this server does not serve it",
+                        registry.Describe(system));
                 else
-                    logger.LogWarning("Client {Remote} ({Access}) may not call RPC system {SystemHash}: {Availability}",
-                        peer.RemoteEndPoint, peerAccess, hash, availability);
+                    logger.LogWarning("Client {Remote} ({Access}) may not call RPC system {System}: {Availability}",
+                        peer.RemoteEndPoint, peerAccess, registry.Describe(system), availability);
             }
 
             if (flags != RpcSystemSideFlags.None)
-                mappings.Add(new SystemMappings((u32)mappings.Count, hash, flags));
+                mappings.Add(new SystemMappings((u32)mappings.Count, system, flags));
         }
 
-        foreach (var (hash, roles) in access.Called.Systems)
+        foreach (var (system, roles) in access.Called.Systems)
         {
             if ((roles & peerAccess.Roles) == 0) continue;
-            if (!offers.TryGetValue(hash, out var offer) || !offer.HasFlag(OfferFlags.Implements))
-                logger.LogWarning("Server calls RPC system {SystemHash} on {Roles} peers, but client {Remote} ({Access}) does not implement it",
-                    hash, roles, peer.RemoteEndPoint, peerAccess);
+            if (!offers.TryGetValue(system, out var offer) || !offer.HasFlag(OfferFlags.Implements))
+                logger.LogWarning("Server calls RPC system {System} on {Roles} peers, but client {Remote} ({Access}) does not implement it",
+                    registry.Describe(system), roles, peer.RemoteEndPoint, peerAccess);
         }
 
         var writer = new ArrayBufferWriter<u8>();
@@ -196,7 +197,7 @@ public static class RpcHandshake
         {
             WriteU32(writer, mapping.Id);
             WriteU8(writer, (u8)mapping.Flags);
-            WriteString(writer, mapping.SystemHash);
+            WriteU64(writer, mapping.SystemId.Value);
         }
 
         await control.WriteAsync(writer.WrittenMemory, token);
@@ -243,6 +244,12 @@ public static class RpcHandshake
         writer.Advance(4);
     }
 
+    private static void WriteU64(ArrayBufferWriter<u8> writer, u64 value)
+    {
+        BinaryPrimitives.WriteUInt64LittleEndian(writer.GetSpan(8), value);
+        writer.Advance(8);
+    }
+
     private static void WriteString(ArrayBufferWriter<u8> writer, string value)
     {
         var length = Encoding.UTF8.GetByteCount(value);
@@ -256,7 +263,7 @@ public static class RpcHandshake
     [ExcludeFromInterception]
     private sealed class Reader(Stream stream)
     {
-        private readonly u8[] _scratch = new u8[4];
+        private readonly u8[] _scratch = new u8[8];
 
         private async ValueTask FillAsync(i32 count, CancellationToken token)
         {
@@ -286,6 +293,12 @@ public static class RpcHandshake
         {
             await FillAsync(4, token);
             return BinaryPrimitives.ReadUInt32LittleEndian(_scratch);
+        }
+
+        public async ValueTask<u64> U64Async(CancellationToken token)
+        {
+            await FillAsync(8, token);
+            return BinaryPrimitives.ReadUInt64LittleEndian(_scratch);
         }
 
         public async ValueTask<i32> CountAsync(CancellationToken token)

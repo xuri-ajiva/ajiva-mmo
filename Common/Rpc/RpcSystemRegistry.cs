@@ -9,8 +9,8 @@ namespace Common.Rpc;
 public sealed class RpcSystemRegistry
 {
     private readonly Dictionary<Type, IRpcSystemDescriptor> _proxiesByType = [];
-    private readonly Dictionary<string, IRpcSystemDescriptor> _proxiesByHash = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, RpcImplementationRegistration> _implementationsByHash = new(StringComparer.Ordinal);
+    private readonly Dictionary<RpcSystemId, IRpcSystemDescriptor> _proxiesById = [];
+    private readonly Dictionary<RpcSystemId, RpcImplementationRegistration> _implementationsById = [];
 
     public RpcSystemRegistry(ILogger<RpcSystemRegistry> logger,
         IEnumerable<RpcProxyRegistration> proxies,
@@ -21,9 +21,10 @@ public sealed class RpcSystemRegistry
             var descriptor = proxy.Descriptor;
             if (_proxiesByType.TryAdd(descriptor.SystemType, descriptor))
             {
-                if (!_proxiesByHash.TryAdd(descriptor.SystemHash, descriptor))
+                if (!_proxiesById.TryAdd(descriptor.SystemId, descriptor))
                     throw new InvalidOperationException(
-                        $"RPC systems '{_proxiesByHash[descriptor.SystemHash].SystemType}' and '{descriptor.SystemType}' have the same hash '{descriptor.SystemHash}'.");
+                        $"RPC systems '{_proxiesById[descriptor.SystemId].SystemType}' and '{descriptor.SystemType}' have the same system id {descriptor.SystemId}. " +
+                        "Bump the version of one of them or change one of its methods.");
             }
         }
 
@@ -34,27 +35,33 @@ public sealed class RpcSystemRegistry
                 throw new InvalidOperationException(
                     $"'{implementation.Implementation.GetType()}' does not implement '{descriptor.SystemType}'.");
 
-            if (!_implementationsByHash.TryAdd(descriptor.SystemHash, implementation))
+            if (!_implementationsById.TryAdd(descriptor.SystemId, implementation))
                 throw new InvalidOperationException(
                     $"RPC system '{descriptor.SystemType}' has more than one implementation registered " +
-                    $"('{_implementationsByHash[descriptor.SystemHash].Implementation.GetType()}' and '{implementation.Implementation.GetType()}').");
+                    $"('{_implementationsById[descriptor.SystemId].Implementation.GetType()}' and '{implementation.Implementation.GetType()}').");
         }
 
         logger.LogDebug("RPC registry: {ProxyCount} callable systems, {ImplementationCount} implemented systems",
-            _proxiesByHash.Count, _implementationsByHash.Count);
+            _proxiesById.Count, _implementationsById.Count);
     }
 
-    public IReadOnlyCollection<IRpcSystemDescriptor> Proxies => _proxiesByHash.Values;
-    public IReadOnlyCollection<RpcImplementationRegistration> Implementations => _implementationsByHash.Values;
+    public IReadOnlyCollection<IRpcSystemDescriptor> Proxies => _proxiesById.Values;
+    public IReadOnlyCollection<RpcImplementationRegistration> Implementations => _implementationsById.Values;
 
-    public bool HasProxy(string systemHash) => _proxiesByHash.ContainsKey(systemHash);
-    public bool HasImplementation(string systemHash) => _implementationsByHash.ContainsKey(systemHash);
+    public bool HasProxy(RpcSystemId system) => _proxiesById.ContainsKey(system);
+    public bool HasImplementation(RpcSystemId system) => _implementationsById.ContainsKey(system);
 
-    public bool TryGetProxy(string systemHash, out IRpcSystemDescriptor descriptor)
-        => _proxiesByHash.TryGetValue(systemHash, out descriptor!);
+    public bool TryGetProxy(RpcSystemId system, out IRpcSystemDescriptor descriptor)
+        => _proxiesById.TryGetValue(system, out descriptor!);
 
-    public bool TryGetImplementation(string systemHash, out RpcImplementationRegistration registration)
-        => _implementationsByHash.TryGetValue(systemHash, out registration!);
+    public bool TryGetImplementation(RpcSystemId system, out RpcImplementationRegistration registration)
+        => _implementationsById.TryGetValue(system, out registration!);
+
+    /// <summary>The system's name and id for logs, or only its id if this process doesn't know it.</summary>
+    public string Describe(RpcSystemId system)
+        => _proxiesById.TryGetValue(system, out var proxy) ? $"{proxy.Name} ({system})"
+            : _implementationsById.TryGetValue(system, out var implementation) ? $"{implementation.Descriptor.Name} ({system})"
+            : system.ToString();
 
     public TProxy CreateProxy<TProxy>(IRpcContext context) where TProxy : IRpcSystem
     {

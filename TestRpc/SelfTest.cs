@@ -446,7 +446,7 @@ public static class SelfTest
         var factory = serverProvider.GetRequiredService<LinkEndpointFactory>();
         var issuer = clientProvider.GetRequiredService<ILinkTokenIssuer>();
         var lifetime = TimeSpan.FromMinutes(5);
-        var debugHash = RpcSystemDescriptors.Get<IDebugSystem>().SystemHash;
+        var debugSystem = RpcSystemDescriptors.Get<IDebugSystem>().SystemId;
         var calls = serverRecorder.AccessCalls;
 
         await using var server = factory.CreateServer(new IPEndPoint(IPAddress.Loopback, 0), _scheme)
@@ -485,7 +485,7 @@ public static class SelfTest
                 () => server.GetConnections().Any(c => c.Access.Roles == LinkRole.Management));
         }
 
-        var debugToken = issuer.Issue(new LinkTokenClaims(LinkRole.Public, [debugHash]), lifetime);
+        var debugToken = issuer.Issue(new LinkTokenClaims(LinkRole.Public, [debugSystem]), lifetime);
         await using (var debug = await ConnectAsync(clientProvider, port, debugToken))
         {
             debug.GetProxy<IDebugSystem>().Debug("granted");
@@ -609,7 +609,7 @@ public static class SelfTest
         await Check("replay: the recording has the calls sent and received",
             () => replay.Recorded.Count(c => !c.Received) == 3 && replay.Recorded.Count(c => c.Received) == 3 &&
                   replay.Connections.Single().Label == "echo",
-            describe: () => string.Join(", ", replay.Recorded.Select(c => $"{(c.Received ? "in" : "out")} {c.SystemHash}")));
+            describe: () => string.Join(", ", replay.Recorded.Select(c => $"{(c.Received ? "in" : "out")} {c.SystemSignature}")));
 
         replay.Start(realTime: false);
         replay.Poll();

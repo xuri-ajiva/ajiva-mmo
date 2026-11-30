@@ -42,7 +42,7 @@ public sealed class LinkMetricsTests : IDisposable
             var served = new LinkServedSystems();
             served.AddPerConnection(_ping, LinkRole.Public, gated: false, context => new PingResponder(context));
             var called = new LinkCalledSystems();
-            called.Add(_pong.SystemHash, LinkRole.Public);
+            called.Add(_pong.SystemId, LinkRole.Public);
             await LinkTestPeer.ConnectAsync(clientLink, serverLink,
                 new(served, called, LinkAccessPolicy.TrustTokens, new NoLinkTokenValidator()), token);
             serverLink.PollContinuously(server);

@@ -47,7 +47,10 @@ public interface IRpcSystem;
 public interface IRpcSystemDescriptor
 {
     /// <summary>Name, version and full method signature list. Both sides must agree on it exactly.</summary>
-    string SystemHash { get; }
+    string SystemSignature { get; }
+
+    /// <summary>The signature's fixed-size identity, used in the handshake and in token grants.</summary>
+    RpcSystemId SystemId { get; }
 
     /// <summary>The name given in <c>[RpcSystem]</c>, without version or signatures.</summary>
     string Name { get; }

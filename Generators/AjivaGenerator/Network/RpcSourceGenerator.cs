@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -246,8 +247,28 @@ public class RpcSourceGenerator : IIncrementalGenerator
         var ns = symbol.ContainingNamespace.IsGlobalNamespace ? null : symbol.ContainingNamespace.ToDisplayString();
         var hintName = fullName.Replace("global::", "").Replace('<', '_').Replace('>', '_') + ".Rpc.g.cs";
 
-        return new RpcSystemModel(ns, fullName, baseName, rpcName, version, hash.ToString(), isPublic, hintName,
-            methods.ToEquatableArray(), diagnostics.ToEquatableArray(), LocationInfo.From(location));
+        var signature = hash.ToString();
+        return new RpcSystemModel(ns, fullName, baseName, rpcName, version, signature, SystemIdOf(signature), isPublic,
+            hintName, methods.ToEquatableArray(), diagnostics.ToEquatableArray(), LocationInfo.From(location));
+    }
+
+    /// <summary>SHA-256 of the signature folded to 64 bits; the same function as <c>RpcSystemId.FromSignature</c>.</summary>
+    internal static ulong SystemIdOf(string signature)
+    {
+        byte[] hash;
+        using (var sha = SHA256.Create())
+            hash = sha.ComputeHash(Encoding.UTF8.GetBytes(signature));
+
+        ulong id = 0;
+        for (var word = 0; word < 4; word++)
+        {
+            ulong value = 0;
+            for (var i = 7; i >= 0; i--)
+                value = (value << 8) | hash[word * 8 + i];
+            id ^= value;
+        }
+
+        return id;
     }
 
     private static IEnumerable<INamedTypeSymbol> ContainingTypes(INamedTypeSymbol symbol)
@@ -417,6 +438,17 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
     private static void ReportDuplicates(SourceProductionContext context, ImmutableArray<RpcSystemModel> models)
     {
+        foreach (var group in models.GroupBy(m => m.SystemId).Where(g => g.Select(m => m.Signature).Distinct().Count() > 1))
+        {
+            var all = group.ToList();
+            for (var i = 1; i < all.Count; i++)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(RpcGeneratorRules.DuplicateSystemIdRule,
+                    all[i].Location?.ToLocation(), all[0].InterfaceFullName.Replace("global::", ""),
+                    all[i].InterfaceFullName.Replace("global::", ""), group.Key.ToString("x16")));
+            }
+        }
+
         foreach (var group in models.GroupBy(m => (m.RpcName, m.Version)).Where(g => g.Count() > 1))
         {
             var all = group.ToList();
@@ -480,9 +512,10 @@ public class RpcSourceGenerator : IIncrementalGenerator
         sb.EnterScope();
         sb.AppendLine($"public static readonly {DescriptorName(m)} Instance = new();");
         sb.AppendLine();
-        sb.AppendLine($"public const string Hash = \"{m.Hash}\";");
+        sb.AppendLine($"public const string Signature = \"{m.Signature}\";");
         sb.AppendLine();
-        sb.AppendLine("public string SystemHash => Hash;");
+        sb.AppendLine("public string SystemSignature => Signature;");
+        sb.AppendLine($"public {Rpc}.RpcSystemId SystemId => new(0x{m.SystemId:X16}UL);");
         sb.AppendLine($"public string Name => {SymbolDisplay.FormatLiteral(m.RpcName, quote: true)};");
         var methodNames = string.Join(", ",
             m.Methods.Select(method => SymbolDisplay.FormatLiteral(method.Name.TrimStart('@'), quote: true)));
@@ -564,7 +597,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
         sb.AppendLine("default:");
         sb.Indent();
-        sb.AppendLine($"throw new {Rpc}.RpcProtocolException($\"Unknown method id {{methodId}} for RPC system '{{Hash}}'\");");
+        sb.AppendLine($"throw new {Rpc}.RpcProtocolException($\"Unknown method id {{methodId}} for RPC system '{{Signature}}'\");");
         sb.Unindent();
         sb.ExitScope();
         sb.ExitScope();

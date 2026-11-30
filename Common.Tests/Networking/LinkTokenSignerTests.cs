@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
+using Common.Networking.Rpc;
 using Xunit;
 
 namespace Common.Tests.Networking;
@@ -17,7 +18,8 @@ public class LinkTokenSignerTests
 
     private static LinkTokenSigner At(DateTimeOffset now, u8[]? key = null) => new(key ?? Key, new FixedTime(now));
 
-    private static readonly LinkTokenClaims Claims = new(LinkRole.Management | LinkRole.Public, ["game.debug", "ü-ñ"]);
+    private static readonly LinkTokenClaims Claims = new(LinkRole.Management | LinkRole.Public,
+        [RpcSystemId.FromSignature("game.debug"), new RpcSystemId(u64.MaxValue)]);
 
     [Fact]
     public void Issued_token_validates_with_the_same_key()

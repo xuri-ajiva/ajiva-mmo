@@ -27,7 +27,7 @@ public sealed class LinkRpcContractTests
         var served = new LinkServedSystems();
         served.AddPerConnection(ping, LinkRole.Public, gated: false, context => new PingResponder(context));
         var called = new LinkCalledSystems();
-        called.Add(pong.SystemHash, LinkRole.Public);
+        called.Add(pong.SystemId, LinkRole.Public);
 
         await ConnectAsync(clientLink, serverLink, Access(served, called), token);
         serverLink.PollContinuously(server);
@@ -82,7 +82,7 @@ public sealed class LinkRpcContractTests
         var served = new LinkServedSystems();
         served.AddPerConnection(ping, LinkRole.Management, gated: true, _ => new PingReceiver(received));
         var signer = new LinkTokenSigner(new u8[LinkTokenSigner.MinKeyBytes], TimeProvider.System);
-        var accessToken = signer.Issue(new(role, grant ? [ping.SystemHash] : []), TimeSpan.FromMinutes(1));
+        var accessToken = signer.Issue(new(role, grant ? [ping.SystemId] : []), TimeSpan.FromMinutes(1));
 
         await ConnectAsync(clientLink, serverLink, new(served, new(), LinkAccessPolicy.TrustTokens, signer),
             token, accessToken);
@@ -114,7 +114,7 @@ public sealed class LinkRpcContractTests
         await using var serverLink = server.Link;
         await using var clientLink = client.Link;
         var served = new LinkServedSystems();
-        served.Add(descriptor.SystemHash, LinkRole.Public, gated: false, new(descriptor, live));
+        served.Add(descriptor.SystemId, LinkRole.Public, gated: false, new(descriptor, live));
         await ConnectAsync(clientLink, serverLink, Access(served, new()), token);
 
         await using (var recorder = new LinkRecorder(capture, ownsOutput: false))

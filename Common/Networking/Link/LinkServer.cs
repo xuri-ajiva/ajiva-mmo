@@ -82,8 +82,8 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
         lock (_accessLock)
         {
             ThrowIfAccessFrozen();
-            if (_toCall.Any(s => s.Descriptor.SystemHash == descriptor.SystemHash))
-                throw new InvalidOperationException($"RPC system '{descriptor.SystemHash}' is already called.");
+            if (_toCall.Any(s => s.Descriptor.SystemId == descriptor.SystemId))
+                throw new InvalidOperationException($"RPC system '{descriptor.SystemType}' is already called.");
             _toCall.Add((descriptor, roles));
         }
 
@@ -109,8 +109,8 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
         lock (_accessLock)
         {
             ThrowIfAccessFrozen();
-            if (_toServe.Any(s => s.Descriptor.SystemHash == descriptor.SystemHash))
-                throw new InvalidOperationException($"RPC system '{descriptor.SystemHash}' is already served.");
+            if (_toServe.Any(s => s.Descriptor.SystemId == descriptor.SystemId))
+                throw new InvalidOperationException($"RPC system '{descriptor.SystemType}' is already served.");
             _toServe.Add((descriptor, roles, gated, perConnection));
         }
 
@@ -145,18 +145,18 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
                     throw new InvalidOperationException(
                         $"Server serves RPC system '{descriptor.SystemType}', but its service provider has no implementation. " +
                         "Register it with AddAsRpcSystem, or as a scoped service for a server created from a scope.");
-                served.Add(descriptor.SystemHash, roles, gated, new RpcImplementationRegistration(descriptor, implementation));
+                served.Add(descriptor.SystemId, roles, gated, new RpcImplementationRegistration(descriptor, implementation));
             }
 
             var registry = provider.GetRequiredService<RpcSystemRegistry>();
             var called = new LinkCalledSystems();
             foreach (var (descriptor, roles) in _toCall)
             {
-                if (!registry.HasProxy(descriptor.SystemHash))
+                if (!registry.HasProxy(descriptor.SystemId))
                     throw new InvalidOperationException(
                         $"Server calls RPC system '{descriptor.SystemType}', but the process has no proxy for it. " +
                         "Register it with the generated Add{Name}Proxy().");
-                called.Add(descriptor.SystemHash, roles);
+                called.Add(descriptor.SystemId, roles);
             }
 
             _access = new LinkServerAccess(served, called,

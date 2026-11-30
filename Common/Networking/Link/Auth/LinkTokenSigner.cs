@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
+using Common.Networking.Rpc;
 
 namespace Common.Networking.Link.Auth;
 
@@ -15,8 +16,8 @@ public interface ILinkTokenIssuer
 /// secret: the Aspire app host generates one per run and hands it to every process it launches.
 /// </summary>
 /// <remarks>
-/// Format (little endian): roles u8, expiry i64 (Unix seconds), grant count u16, then per grant a u16 byte length
-/// and UTF-8, then the 32-byte HMAC-SHA256 of everything before it.
+/// Format (little endian): roles u8, expiry i64 (Unix seconds), grant count u16, then one system id u64 per grant,
+/// then the 32-byte HMAC-SHA256 of everything before it.
 /// </remarks>
 public sealed class LinkTokenSigner : ILinkTokenIssuer, ILinkTokenValidator
 {
@@ -51,9 +52,7 @@ public sealed class LinkTokenSigner : ILinkTokenIssuer, ILinkTokenValidator
         if (claims.Grants.Count > u16.MaxValue)
             throw new ArgumentException("A token lists too many grants.", nameof(claims));
 
-        var size = HeaderBytes + MacBytes;
-        foreach (var grant in claims.Grants)
-            size += 2 + Encoding.UTF8.GetByteCount(grant);
+        var size = HeaderBytes + claims.Grants.Count * sizeof(u64) + MacBytes;
         if (size > LinkAccessToken.MaxBytes)
             throw new ArgumentException($"The token would be {size} bytes, at most {LinkAccessToken.MaxBytes} are allowed.", nameof(claims));
 
@@ -65,11 +64,8 @@ public sealed class LinkTokenSigner : ILinkTokenIssuer, ILinkTokenValidator
         var rest = span[HeaderBytes..];
         foreach (var grant in claims.Grants)
         {
-            var length = Encoding.UTF8.GetBytes(grant, rest[2..]);
-            if (length > u16.MaxValue)
-                throw new ArgumentException("A grant is too long.", nameof(claims));
-            BinaryPrimitives.WriteUInt16LittleEndian(rest, (u16)length);
-            rest = rest[(2 + length)..];
+            BinaryPrimitives.WriteUInt64LittleEndian(rest, grant.Value);
+            rest = rest[sizeof(u64)..];
         }
 
         HMACSHA256.HashData(_key, span[..^MacBytes], span[^MacBytes..]);
@@ -98,18 +94,14 @@ public sealed class LinkTokenSigner : ILinkTokenIssuer, ILinkTokenValidator
 
         var count = BinaryPrimitives.ReadUInt16LittleEndian(span[9..]);
         var rest = span[HeaderBytes..^MacBytes];
-        var grants = new string[count];
-        for (var i = 0; i < count; i++)
-        {
-            if (rest.Length < 2 || rest.Length < 2 + BinaryPrimitives.ReadUInt16LittleEndian(rest))
-                throw new LinkAccessDeniedException("access token is truncated");
-            var length = BinaryPrimitives.ReadUInt16LittleEndian(rest);
-            grants[i] = Encoding.UTF8.GetString(rest.Slice(2, length));
-            rest = rest[(2 + length)..];
-        }
-
-        if (!rest.IsEmpty)
+        if (rest.Length < count * sizeof(u64))
+            throw new LinkAccessDeniedException("access token is truncated");
+        if (rest.Length > count * sizeof(u64))
             throw new LinkAccessDeniedException("access token has trailing bytes");
+
+        var grants = new RpcSystemId[count];
+        for (var i = 0; i < count; i++)
+            grants[i] = new RpcSystemId(BinaryPrimitives.ReadUInt64LittleEndian(rest[(i * sizeof(u64))..]));
         return new LinkTokenClaims(roles, grants);
     }
 }
