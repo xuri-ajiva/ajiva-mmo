@@ -10,21 +10,20 @@ using Common.Ecs;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
 using Common.Networking.AjivaQuic.ReplaySystem;
-using Common.SpacialPartitioning;
+using Common.Networking.Rpc;
+using Common.Rpc;
 using Common.Systems;
-using NetworkPackets;
 using Polly;
 
 namespace Client.Networking;
 
-public class ClientConnectionContext(Packets.ServerType serverType)
+/// <summary>One game server connection. Its calls land on <see cref="ClientNetworkManager"/>, like every other's.</summary>
+public sealed class ClientConnectionContext(QClient client, string endpoint)
 {
-    public IQConnection? Connection => Client?.Connection;
-    public Packets.ServerType ServerType { get; init; } = serverType;
-    public string? Endpoint { get; set; }
-    public IQClient Client { get; set; } = null!;
-    public i32 ErrorCount { get; set; }
-    public static int MaxErrorCount { get; set; } = 10;
+    public QClient Client { get; } = client;
+    public string Endpoint { get; } = endpoint;
+    public IPlayerInput Input { get; } = client.GetProxy<IPlayerInput>();
+    public ILatency Latency { get; } = client.GetProxy<ILatency>();
 }
 
 /// <summary>
@@ -38,16 +37,19 @@ public partial class ClientNetworkManager(
     Instrumentation instrumentation,
     PeriodicUpdater updater,
     ClientConfiguration clientConfiguration)
-    : IHostedLifecycleService, IClientPacketHandler<ClientConnectionContext>
+    : IHostedLifecycleService
 {
+    private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(1);
+
     public GatewayHandler Gateway { get; private set; } = null!;
     public Guid ClientId { get; } = Guid.NewGuid();
 
-    private ClientConnectionContext _primaryContext = new(Packets.ServerType.GameServer);
+    private ClientConnectionContext? _primaryContext;
     private readonly ConcurrentBag<ClientConnectionContext> _clients = [];
+    private i64 _lastPing;
     public string[] GameServerEndpoints { get; private set; } = [];
 
-    public bool IsConnected => _primaryContext.Client.IsConnected;
+    public bool IsConnected => _primaryContext?.Client.IsConnected ?? false;
     public string RemoteEndPoint { get; private set; } = "Not connected";
 
     public TimeSpan LastRtt = TimeSpan.Zero;
@@ -59,7 +61,6 @@ public partial class ClientNetworkManager(
         Gateway = new GatewayHandler(logger, factory.CreateClient(), instrumentation, ClientId);
         _rttMeter = instrumentation.Meter?.CreateHistogram<f64>("client_network_rtt", "ms",
             "Round-trip time to the server");
-        _primaryContext.Client = factory.CreateClient();
         return Task.CompletedTask;
     }
 
@@ -74,14 +75,8 @@ public partial class ClientNetworkManager(
 
             using var activity = Instrumentation.NamedTrace("Client Packet Handling", ActivityKind.Client);
             foreach (var client in _clients)
-            {
-                client.Client.HandlePackets((packetType, ref reader, _) =>
-                {
-                    if (Capturer is { IsCapturing: true })
-                        Capturer.AddPacket(packetType, ref reader);
-                    PacketDispatcher(packetType, ref reader, _primaryContext);
-                });
-            }
+                client.Client.HandlePackets();
+            PingPrimary();
 
             if (cycle.Ticks % 1000 == 0)
             {
@@ -113,18 +108,14 @@ public partial class ClientNetworkManager(
         {
             logger.LogInformation(
                 "Game Client is already connected to a server at {RemoteEndPoint}, Setting as primary",
-                existingConnection.Connection?.RemoteEndPoint);
+                existingConnection.Client.RemoteEndPoint);
             //await existingConnection.Client.DisconnectAsync();
             _primaryContext = existingConnection;
-            RemoteEndPoint = existingConnection.Connection?.RemoteEndPoint.ToString() ?? "Unknown";
+            RemoteEndPoint = existingConnection.Client.RemoteEndPoint?.ToString() ?? "Unknown";
             return;
         }
 
-        existingConnection = new ClientConnectionContext(Packets.ServerType.GameServer)
-        {
-            Client = factory.CreateClient(),
-            Endpoint = address,
-        };
+        existingConnection = new ClientConnectionContext(factory.CreateClient(), address);
 
         RemoteEndPoint = address;
         await Policy.Handle<Exception>()
@@ -135,7 +126,7 @@ public partial class ClientNetworkManager(
         {
             _clients.Add(existingConnection);
             _primaryContext = existingConnection;
-            RemoteEndPoint = existingConnection.Connection?.RemoteEndPoint.ToString() ?? "Unknown";
+            RemoteEndPoint = existingConnection.Client.RemoteEndPoint?.ToString() ?? "Unknown";
         }
         else
         {
@@ -169,8 +160,31 @@ public partial class ClientNetworkManager(
 
         foreach (var context in _clients)
         {
-            new ToServerPackets.PlayerMovementPacket(new Position(position), new Rotation(rotation))
-                .Send(context.Connection!);
+            try
+            {
+                context.Input.Move(null!, new Position(position), new Rotation(rotation));
+            }
+            catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+            {
+                logger.LogDebug(e, "Could not send movement to {Server}", context.Endpoint);
+            }
+        }
+    }
+
+    /// <summary>Measures the round trip to the primary game server, on our own clock; see <see cref="Pong"/>.</summary>
+    private void PingPrimary()
+    {
+        if (_primaryContext is not { Client.IsConnected: true } primary) return;
+        var now = Stopwatch.GetTimestamp();
+        if (Stopwatch.GetElapsedTime(_lastPing, now) < PingInterval) return;
+        _lastPing = now;
+        try
+        {
+            primary.Latency.Ping(null!, now);
+        }
+        catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+        {
+            logger.LogDebug(e, "Could not ping {Server}", primary.Endpoint);
         }
     }
 
@@ -218,39 +232,23 @@ public partial class ClientNetworkManager(
         }
     }
 
+    // PROTOTYPE: capture and replay are off until they are rebuilt at dispatch level (migration step 6). Capturer
+    // stays null, so the editor's widget shows "not capturing".
     internal NetworkPacketCapturer? Capturer;
     public bool HasPacketCaptureOrReplay => Capturer is not null;
 
-    public void BeginCapture()
-    {
-        Capturer = new NetworkPacketCapturer();
-        Capturer.StartCapture();
-    }
+    public void BeginCapture() => logger.LogWarning("Network capture is not available until replay moves to RPC dispatch");
 
-    public async Task SaveCapture(string filename)
-    {
-        if (Capturer is null) return;
-        var copy = Capturer;
-        Capturer = null;
-        await copy.SaveToFileAsync(filename);
-    }
+    public Task SaveCapture(string filename) => Task.CompletedTask;
 
-    public async ValueTask BeginReplay(string filename)
+    public ValueTask BeginReplay(string filename)
     {
-        if (Capturer is not null) return;
-        Capturer = new NetworkPacketCapturer();
-        await Capturer.LoadFromFileAsync(filename);
-        _primaryContext.Client = new ReplayClient(Capturer);
-        LoadLevel("Sponza", new SpacialGridInfo(new ChunkCoord(32, 32, 32, 0)));
-        await _primaryContext.Client.ConnectAsync(instrumentation);
-        _clients.Add(_primaryContext);
+        logger.LogWarning("Network replay is not available until replay moves to RPC dispatch");
+        return ValueTask.CompletedTask;
     }
 
     public void StopReplay()
     {
-        if (Capturer is null) return;
-        _primaryContext.Client.DisconnectAsync().RunSynchronously();
-        Capturer = null;
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

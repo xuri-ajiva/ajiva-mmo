@@ -1,6 +1,7 @@
 ﻿using Common;
 using Common.Config;
 using Common.Networking.Rpc;
+using Common.Rpc;
 using Server.Core;
 using Server.Management;
 using Server.Systems;
@@ -34,6 +35,10 @@ public class ServerRunner
 
         // Server systems
         services.AddScoped<NetworkSystem>();
+        services.AddScoped<IPlayerInput>(provider => provider.GetRequiredService<NetworkSystem>());
+        services.AddScoped<ILatency>(provider => provider.GetRequiredService<NetworkSystem>());
+        services.AddWorldStreamProxy();
+        services.AddLatencyClientProxy();
         services.AddScoped<ChunkSystem>();
         services.AddScoped<GameLogicSystem>();
         services.AddScoped<SimplePhysicsSystem>();

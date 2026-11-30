@@ -1,14 +1,14 @@
 ﻿using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Common;
 using Common.Ecs;
 using Common.Networking;
+using Common.Networking.Rpc;
+using Common.Rpc;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using Interception;
-using MemoryPack;
-using MemoryPack.Internal;
-using NetworkPackets;
 using Server.Core;
 using Server.Common.Core;
 
@@ -33,6 +33,12 @@ public class ChunkSystem(
     private i32 _currentSendRangeChunks = MinSendRangeChunks;
     private i32 _rangeStep;
     private const i32 MaxRangeSteps = 100;
+
+    // Reused every tick; only touched under the world lock.
+    private readonly List<ConnectionContext> _visiblePlayers = [];
+    private readonly List<NetEntId> _entityIds = [];
+    private readonly ChunkUpdateBuffer _delta = new();
+    private readonly ChunkUpdateBuffer _baseline = new();
 
     public Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
@@ -91,12 +97,8 @@ public class ChunkSystem(
     [TraceInterception]
     public void UpdateAllPlayerVisibility()
     {
-        foreach (var kv in _networkSystem._connectionContexts)
-        {
-            UnloadPlayerChunks(kv.Value);
-
-            new Packets.Ping(Stopwatch.GetTimestamp()).Send(kv.Key);
-        }
+        foreach (var context in _networkSystem._connectionContexts.Values)
+            UnloadPlayerChunks(context);
     }
 
     [TraceInterception]
@@ -104,30 +106,44 @@ public class ChunkSystem(
     {
         var playerPosition = context.Position;
         var playerChunk = world.Grid.GetChunkCoord(playerPosition.Value, playerPosition.Level);
-        var visibleChunks = context.LoadedChunks;
-        foreach (var coord in
-                 visibleChunks.Where(chunkCoord => chunkCoord.PosDistanceTo(playerChunk) > MaxSendRangeChunks))
+        context.LoadedChunks.RemoveWhere(coord =>
         {
+            if (coord.PosDistanceTo(playerChunk) <= MaxSendRangeChunks) return false;
             SendUnloadChunk(context, coord);
-            visibleChunks.Remove(coord);
-        }
+            return true;
+        });
     }
 
     [TraceInterception]
     public void SendUnloadChunk(ConnectionContext context, ChunkCoord chunkCoord)
     {
-        new ToClientPackets.ChunkUnloadPacket(chunkCoord, world.Grid.GetChunkData(chunkCoord).Entities
-            .Select(x => new NetEntId(_serverId, x)).ToList()).Send(context.Connection);
+        try
+        {
+            context.World.ChunkUnload(chunkCoord);
+        }
+        catch (RpcException e) when (HandleSendFailure(context, e))
+        {
+        }
     }
 
     public void SendLoadChunk(ConnectionContext context, ChunkCoord chunkCoord)
     {
         var chunk = world.Grid.GetChunkData(chunkCoord);
-        using var _ = chunk.UseLock();
-        new ToClientPackets.ChunkLoadPacket(chunkCoord, chunk.Entities
-            .Select(x => new NetEntId(_serverId, x)).ToList()).Send(context.Connection);
-    }
+        _entityIds.Clear();
+        using (chunk.UseLock())
+        {
+            foreach (var entity in chunk.Entities)
+                _entityIds.Add(new NetEntId(_serverId, entity));
+        }
 
+        try
+        {
+            context.World.ChunkLoad(chunkCoord, CollectionsMarshal.AsSpan(_entityIds));
+        }
+        catch (RpcException e) when (HandleSendFailure(context, e))
+        {
+        }
+    }
 
     private void SendChunkUpdates()
     {
@@ -135,38 +151,43 @@ public class ChunkSystem(
         var dirtyChunks = world.Grid.GetDirtyChunks().ToList();
 
         if (dirtyChunks.Count == 0) return;
-        List<ConnectionContext> visibleChunksSnapshot = [];
         foreach (var (chunkCoord, chunk) in dirtyChunks)
         {
             //if (chunk.Entities.Count == 0) continue; we still need to delta removed entities
             if (chunk.Entities.Count == 0 &&
-                !world.Grid.TryGetDeltaInfo(chunkCoord, out var added, out var removed)) continue;
-            visibleChunksSnapshot.Clear();
+                !world.Grid.TryGetDeltaInfo(chunkCoord, out _, out _)) continue;
+            _visiblePlayers.Clear();
             foreach (var context in _networkSystem._connectionContexts.Values)
             {
                 var playerChunk = world.Grid.GetChunkCoord(context.Position.Value, context.Position.Level);
                 var chunkDistance = playerChunk.PosDistanceTo(chunkCoord);
                 if (chunkDistance <= _currentSendRangeChunks)
-                    visibleChunksSnapshot.Add(context);
+                    _visiblePlayers.Add(context);
             }
 
-            if (visibleChunksSnapshot.Count == 0) continue;
+            if (_visiblePlayers.Count == 0) continue;
 
-            using var chunkData = BuildChunkData(chunkCoord, chunk);
+            BuildChunkUpdate(_delta, chunkCoord, chunk, fullState: false);
+            var baselineBuilt = false;
 
             // Send to all players who can see this chunk
-            foreach (var context in visibleChunksSnapshot)
+            foreach (var context in _visiblePlayers)
             {
                 if (context.LoadedChunks.Add(chunkCoord))
                 {
                     SendLoadChunk(context, chunkCoord);
                     // Membership is already current
-                    using var baseline = BuildChunkData(chunkCoord, chunk, fullState: true);
-                    context.Connection.Send(baseline);
+                    if (!baselineBuilt)
+                    {
+                        BuildChunkUpdate(_baseline, chunkCoord, chunk, fullState: true);
+                        baselineBuilt = true;
+                    }
+
+                    SendChunkUpdate(context, _baseline, chunkCoord);
                     continue;
                 }
 
-                context.Connection.Send(chunkData);
+                SendChunkUpdate(context, _delta, chunkCoord);
             }
         }
 
@@ -174,21 +195,29 @@ public class ChunkSystem(
         world.Grid.ClearDirtyFlags();
     }
 
-    private SerializedMessage BuildChunkData(ChunkCoord chunkCoord, SpatialChunk chunk, bool fullState = false)
+    private void SendChunkUpdate(ConnectionContext context, ChunkUpdateBuffer update, ChunkCoord chunkCoord)
     {
-        var serializer = new SerializedMessage();
-        var writer = new MemoryPackWriter<ReusableLinkedArrayBufferWriter>(ref serializer.Writer, serializer.State);
+        try
+        {
+            update.SendTo(context.World, chunkCoord);
+        }
+        catch (RpcException e) when (HandleSendFailure(context, e))
+        {
+        }
+    }
 
+    // PROTOTYPE: serializes once per recipient; the packet code serialized once per chunk (see "fan-out" in
+    // docs/network-migration-plan.md).
+    private void BuildChunkUpdate(ChunkUpdateBuffer update, ChunkCoord chunkCoord, SpatialChunk chunk, bool fullState)
+    {
+        update.Clear();
         if (!fullState && world.Grid.TryGetDeltaInfo(chunkCoord, out var added, out var removed))
         {
-            var addedIds = (added ?? []).Select(x => new NetEntId(_serverId, x)).ToList();
-            var removedIds = (removed ?? []).Select(x => new NetEntId(_serverId, x)).ToList();
-            new ToClientPackets.ChunkDeltaPacket(chunkCoord, addedIds, removedIds).Serialize(ref writer, false);
+            foreach (var entity in added ?? [])
+                update.Added.Add(new NetEntId(_serverId, entity));
+            foreach (var entity in removed ?? [])
+                update.Removed.Add(new NetEntId(_serverId, entity));
         }
-
-        ChunkData<PositionChunkData> positions = new([], null);
-        ChunkData<RotationChunkData> rotations = new([], []);
-        ChunkData<ScaleChunkData> scales = new([], []);
 
         using var _ = chunk.UseLock();
         u8 i = 0;
@@ -197,40 +226,26 @@ public class ChunkSystem(
             if (!world.Position.TryGet(entityId, out var position))
                 position = default;
 
-            positions.Data.Add(PositionChunkData.QuantizeFor(chunkCoord, world.Grid.GridInfo, position.Value));
-
+            update.Positions.Add(PositionChunkData.QuantizeFor(chunkCoord, world.Grid.GridInfo, position.Value));
 
             if (fullState || world.Rotation.IsDirty(entityId))
             {
                 var rotation = world.Rotation.Get(entityId);
-                rotations.Data.Add(RotationChunkData.Quantize(rotation.Value));
-                rotations.IndexOverride!.Add(i);
+                update.Rotations.Add(RotationChunkData.Quantize(rotation.Value));
+                update.RotationIndices.Add(i);
                 world.Rotation.ClearDirty(entityId);
             }
 
             if (fullState || world.Scale.IsDirty(entityId))
             {
                 var scale = world.Scale.Get(entityId);
-                scales.Data.Add(new ScaleChunkData(scale.Value));
-                scales.IndexOverride!.Add(i);
+                update.Scales.Add(new ScaleChunkData(scale.Value));
+                update.ScaleIndices.Add(i);
                 world.Scale.ClearDirty(entityId);
             }
 
             i++;
         }
-
-        new ToClientPackets.ChunkUpdatePacket(chunkCoord, positions).Serialize(ref writer);
-        if (rotations.Data.Count > 0)
-        {
-            new ToClientPackets.ChunkUpdatePacket(chunkCoord, rotations).Serialize(ref writer);
-        }
-
-        if (scales.Data.Count > 0)
-        {
-            new ToClientPackets.ChunkUpdatePacket(chunkCoord, scales).Serialize(ref writer);
-        }
-
-        return serializer;
     }
 
     public void RemovePlayerFromChunks(ConnectionContext context)
@@ -238,26 +253,19 @@ public class ChunkSystem(
         // TODO rework this
 
         var playerEntity = context.PrimaryEntity;
-
-        // Remove from spatial grid
-        if (world.Spacial.Has(playerEntity))
-        {
-            var spatialData = world.Spacial.Get(playerEntity);
-            // Note: Could clean up empty chunks here if needed
-        }
+        context.LoadedChunks.Clear();
+        if (playerEntity == EntityId.Invalid) return;
 
         var position = world.Position.Has(playerEntity) ? world.Position.Get(playerEntity) : new Position();
 
         // Notify other players in range
-        using var msg = new ToClientPackets.EntityDestroyedPacket(new NetEntId(_serverId, playerEntity)).ToMessage();
-        SendToPlayersInRange(position.Value, position.Level, msg);
+        SendDestroyedToPlayersInRange(position.Value, position.Level, new NetEntId(_serverId, playerEntity));
 
         context.PrimaryEntity = EntityId.Invalid;
-        context.LoadedChunks.Clear();
         world.DeleteEntity(playerEntity);
     }
 
-    private void SendToPlayersInRange(Vector3 position, i32 level, SerializedMessage packet)
+    private void SendDestroyedToPlayersInRange(Vector3 position, i32 level, NetEntId entity)
     {
         // Calculate which chunk this position is in
         var chunkCoord = world.Grid.GetChunkCoord(position, level);
@@ -267,7 +275,59 @@ public class ChunkSystem(
             var playerPosition = context.Position;
             var playerChunk = world.Grid.GetChunkCoord(playerPosition.Value, playerPosition.Level);
             if (playerChunk.PosDistanceTo(chunkCoord) > MaxSendRangeChunks) continue;
-            context.Connection.Send(packet);
+            try
+            {
+                context.World.EntityDestroyed(entity);
+            }
+            catch (RpcException e) when (HandleSendFailure(context, e))
+            {
+            }
         }
+    }
+
+    /// <summary>A send to one player failed. Returns true if that is expected and the tick can go on.</summary>
+    private bool HandleSendFailure(ConnectionContext context, RpcException exception)
+    {
+        switch (exception)
+        {
+            case RpcConnectionClosedException:
+                return true; // leaving; NetworkSystem forgets it on disconnect
+            case RpcSystemNotAvailableException:
+                logger.LogWarning("Player {Client} doesn't implement {System}; kicking it", context, nameof(IWorldStream));
+                context.Kick();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>The arguments of one <see cref="IWorldStream.ChunkUpdate"/> call, reused across chunks and ticks.</summary>
+    [ExcludeFromInterception]
+    private sealed class ChunkUpdateBuffer
+    {
+        public readonly List<NetEntId> Added = [];
+        public readonly List<NetEntId> Removed = [];
+        public readonly List<PositionChunkData> Positions = [];
+        public readonly List<RotationChunkData> Rotations = [];
+        public readonly List<u8> RotationIndices = [];
+        public readonly List<ScaleChunkData> Scales = [];
+        public readonly List<u8> ScaleIndices = [];
+
+        public void Clear()
+        {
+            Added.Clear();
+            Removed.Clear();
+            Positions.Clear();
+            Rotations.Clear();
+            RotationIndices.Clear();
+            Scales.Clear();
+            ScaleIndices.Clear();
+        }
+
+        public void SendTo(IWorldStream world, ChunkCoord coord) => world.ChunkUpdate(coord,
+            CollectionsMarshal.AsSpan(Added), CollectionsMarshal.AsSpan(Removed),
+            CollectionsMarshal.AsSpan(Positions),
+            CollectionsMarshal.AsSpan(Rotations), CollectionsMarshal.AsSpan(RotationIndices),
+            CollectionsMarshal.AsSpan(Scales), CollectionsMarshal.AsSpan(ScaleIndices));
     }
 }

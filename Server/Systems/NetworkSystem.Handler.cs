@@ -1,95 +1,72 @@
-﻿using System.Diagnostics;
-using System.Net;
+﻿using System.Net;
 using System.Numerics;
-using Common;
 using Common.Ecs;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
-using MemoryPack;
-using NetworkPackets;
+using Common.Networking.Rpc;
+using Common.Rpc;
 
 namespace Server.Systems;
 
-public partial class NetworkSystem : IServerPacketHandler<ConnectionContext>, QServerEventListener
+public partial class NetworkSystem : IPlayerInput, ILatency, QServerEventListener
 {
-    public void DispatchPacket(PacketType packetType, scoped ref MemoryPackReader reader, IQConnection connection)
+    public void Move(IRpcContext context, Position position, Rotation rotation)
     {
+        if (!_connectionContexts.TryGetValue((QServerConnection)context, out var player)) return;
+
+        // todo validation / anti-cheat
+        player.Position.Value = position.Value;
+        if (player.PrimaryEntity != EntityId.Invalid)
+            HandleEntityUpdate(player.PrimaryEntity, new Transform
+                { Position = position.Value, Rotation = rotation.Value, Scale = Vector3.One });
+    }
+
+    public void Ping(IRpcContext context, i64 clientTimestamp)
+    {
+        if (!_connectionContexts.TryGetValue((QServerConnection)context, out var player)) return;
         try
         {
-            if (!_connectionContexts.TryGetValue(connection, out var context)) return;
-            ((IServerPacketHandler<ConnectionContext>)this).AutoHandle(packetType, ref reader, context);
+            player.Latency.Pong(clientTimestamp);
         }
-        catch (Exception e)
+        catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
         {
-            logger.LogError(e, "Error handling packet {PacketType} from {Client}", packetType, connection);
-            //_serverGameLogic.RemovePlayer(_connectionContexts[connection]);
-            //_connectionContexts[connection].Kick("Error handling packet: " + packetType);
-        }
-    }
-
-    public void OnClientDisconnected(IQConnection connection)
-    {
-        if (!_connectionContexts.TryGetValue(connection, out var context)) return;
-        logger.LogInformation("Client disconnected: {Client}", context);
-        RemovePlayer(context);
-    }
-
-    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
-    {
-        logger.LogCritical(exception, "Server connection failed: {@Client}", connection);
-    }
-
-    public void OnClientConnected(QServer server, IQConnection connection)
-    {
-        Instrumentation.Instance = instrumentation;
-        using var activity = Instrumentation.NamedTrace("ClientConnected", ActivityKind.Server);
-        _connectionContexts[connection] = new ConnectionContext(connection);
-        // _serverGameLogic.SendWorldState(connection);
-        logger.LogInformation("Client connected: {Client}", connection);
-        //SetupPlayer();
-    }
-
-    public void Handle(Packets.Hello message, ConnectionContext context) => Ignore();
-
-    public void Handle(Packets.Disconnect message, ConnectionContext context)
-    {
-        logger.LogError("Client disconnected: {Reason}", message.Reason);
-        RemovePlayer(context);
-    }
-
-    public void Handle(Packets.Ping message, ConnectionContext context) => Ignore();
-
-    public void Handle(ToServerPackets.PlayerMovementPacket message, ConnectionContext context)
-    {
-        if (true /*message.Id.Server == _serverId && message.Id.Entity == context.PrimaryEntity*/)
-        {
-            // todo validation / anti-cheat
-            context.Position.Value = message.Position.Value;
-            if (context.PrimaryEntity != EntityId.Invalid)
-                HandleEntityUpdate(context.PrimaryEntity, new Transform
-                    { Position = message.Position.Value, Rotation = message.Rotation.Value, Scale = Vector3.One }
-                );
-        }
-        else
-        {
-            logger.LogWarning("Received PlayerMovementPacket from {Client}", context);
+            logger.LogDebug(e, "Could not answer ping from {Client}", player);
         }
     }
 
     public void HandleEntityUpdate(EntityId entity, Transform transform)
     {
         if (!world.Position.Has(entity)) return;
-
         world.Position.Update(entity).Value = transform.Position;
         world.Rotation.Update(entity).Value = transform.Rotation;
         world.Scale.Update(entity).Value = transform.Scale;
+
         if (world.Spacial.TryGet(entity, out var spacialData))
         {
             world.Grid.GetChunkData(spacialData.CurrentChunk).MarkDirty();
         }
     }
 
-    private static void Ignore()
+    public void OnClientConnected(QServer server, QServerConnection connection)
     {
+        var context = new ConnectionContext(connection);
+        world.DoLocked(() => _connectionContexts[connection] = context);
+        logger.LogInformation("Client connected: {Client} ({Access})", context, connection.Access);
+    }
+
+    public void OnClientDisconnected(QServerConnection connection)
+    {
+        logger.LogInformation("Client disconnected: {Client} ({Reason})", connection.RemoteEndPoint,
+            connection.LastDisconnect);
+        world.DoLocked(() =>
+        {
+            if (_connectionContexts.TryGetValue(connection, out var context))
+                InternalRemovePlayer(context);
+        });
+    }
+
+    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
+    {
+        logger.LogWarning(exception, "Connection failed: {Client}", connection);
     }
 }

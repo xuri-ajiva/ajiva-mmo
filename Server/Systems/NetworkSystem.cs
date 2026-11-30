@@ -1,8 +1,8 @@
-﻿using System.Diagnostics;
-using System.Net;
+﻿using System.Net;
 using Common;
-using Common.Networking;
 using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
+using Common.Rpc;
 using Common.Systems;
 using Server.Core;
 using Server.Common.Core;
@@ -10,119 +10,66 @@ using Server.Common.Core;
 namespace Server.Systems;
 
 /// <summary>
-/// Handles network communication and packet processing
+/// The game port: clients connect here, send their input and get the world streamed back by <see cref="ChunkSystem"/>.
 /// </summary>
+/// <remarks>
+/// The server belongs to this game server instance's scope (<paramref name="services"/>) and serves the scope's
+/// <see cref="IPlayerInput"/> and <see cref="ILatency"/>, which are this object. Calls are dispatched from
+/// <see cref="Tick"/> under the world lock, so handlers can touch the ECS directly and
+/// <see cref="_connectionContexts"/> is only ever changed or read under that lock.
+/// </remarks>
 public partial class NetworkSystem(
     ILogger<NetworkSystem> logger,
-    Instrumentation instrumentation,
     QFactory qFactory,
+    IServiceProvider services,
     NServerEcs world)
     : IServerSystem, IAsyncDisposable
 {
-    private readonly QServer _server = qFactory.CreateServer(0);
-    internal readonly Dictionary<IQConnection, ConnectionContext> _connectionContexts = new();
-    private readonly CancellationTokenSource _stoppingCts = new();
+    private const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
 
-    private Thread? _networkTask;
+    private readonly QServer _server = qFactory.CreateServer(0, services)
+        .Serve<IPlayerInput>(PlayerRoles)
+        .Serve<ILatency>(PlayerRoles);
+    internal readonly Dictionary<QServerConnection, ConnectionContext> _connectionContexts = new();
     private ChunkSystem _chunkSystem = null!;
 
     public async Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
         logger.LogInformation("Initializing network system");
-        _server.Start(this, instrumentation);
-        await _server.WaitForReady();
         _chunkSystem = manager.GetSystem<ChunkSystem>()!;
+        _server.UseManualPacketHandling();
+        _server.Start(this);
+        await _server.WaitForReady();
         logger.LogInformation("Network system initialized on {EndPoint}", _server.LocalEndPoint);
     }
 
     public IPEndPoint? LocalEndPoint => _server.LocalEndPoint;
 
-    public Task StartAsync(CancellationToken token = default)
-    {
-        _networkTask = new Thread(() => NetworkLoop(_stoppingCts.Token))
-        {
-            Name = "Network Thread",
-            IsBackground = true
-        };
-
-        _networkTask.Start();
-
-        logger.LogInformation("Network system started");
-        return Task.CompletedTask;
-    }
+    public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
 
     public void Tick(UpdateInfo info)
     {
-        // No-op: Network loop runs in its own thread
-    }
-
-    private void NetworkLoop(CancellationToken token)
-    {
-        const f32 tps = 10f; // Network tick rate
-        const f32 traceIntervalSeconds = 10f; // Trace interval
-
-        f32 traceIntervalElapsed = 0;
-        var lastUpdate = Stopwatch.GetTimestamp();
-        while (!token.IsCancellationRequested)
-        {
-            if (traceIntervalElapsed > traceIntervalSeconds) Instrumentation.Instance = instrumentation;
-
-            using var activity = Instrumentation.Instance?.StartActivity(ActivityKind.Server);
-
-            var now = Stopwatch.GetTimestamp();
-            var elapsed = Stopwatch.GetElapsedTime(lastUpdate, now);
-            var delta = (f32)elapsed.TotalSeconds;
-
-            using var exec = Instrumentation.Instance?.StartNamedActivity($"Executing Network Tick");
-            Poll();
-
-            lastUpdate = now;
-
-            var sleepTime = 1f / tps - delta;
-            using var wait = Instrumentation.Instance?.StartNamedActivity("Waiting",
-                tags: [new KeyValuePair<string, object?>("sleepTime", sleepTime)]);
-            Thread.Sleep(Math.Max(1, (i32)(sleepTime * 1000)));
-            if (traceIntervalElapsed > traceIntervalSeconds)
-            {
-                Instrumentation.Instance = null;
-                traceIntervalElapsed = 0;
-            }
-
-            traceIntervalElapsed += delta;
-        }
-    }
-
-    private void Poll()
-    {
         using var poll = Instrumentation.NamedTrace("PollPackets");
-        _server.HandlePackets(DispatchPacket);
+        world.DoLocked(_server.HandlePackets);
     }
 
     public void RemovePlayer(ConnectionContext context) => world.DoLocked(() => InternalRemovePlayer(context));
 
     private void InternalRemovePlayer(ConnectionContext context)
     {
+        if (!_connectionContexts.Remove(context.Connection)) return;
         _chunkSystem.RemovePlayerFromChunks(context);
-        _connectionContexts.Remove(context.Connection);
     }
 
     public async Task StopAsync(CancellationToken token = default)
     {
-        await _stoppingCts.CancelAsync();
         _server.Stop();
         await _server.WaitForShutdown();
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (!_stoppingCts.IsCancellationRequested)
-            await StopAsync();
-
-        _networkTask?.Join(TimeSpan.FromSeconds(5));
-
         await _server.DisposeAsync();
-        _stoppingCts.Dispose();
-
         logger.LogInformation("Network system disposed");
     }
 }

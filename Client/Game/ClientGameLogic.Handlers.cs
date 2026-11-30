@@ -1,47 +1,19 @@
 ﻿using Common;
 using Common.Ecs;
 using Common.Networking;
+using Common.SpacialPartitioning;
 
 namespace Client.Game;
 
 public partial class ClientGameLogic
 {
-    public void HandleEntityCreated(ToClientPackets.EntityCreatedPacket packet)
+    public void HandleEntityDestroyed(NetEntId id)
     {
-        _logger.LogTrace("Entity created: {EntityId}", packet.Id);
-        var id = CreateEntity(packet.Id, packet.TypeId);
-        UpdateEntity(id, packet.Transform);
-
-        IncrementRenderVersion();
-    }
-
-    public void HandleEntityUpdate(ToClientPackets.EntityUpdatePacket packet)
-    {
-        if (!_networkToEcs.TryGetValue(packet.Id, out var entity))
-            return; // Entity not found
-
-        ref var transform = ref World.Transform.Update(entity);
-        transform.Position = packet.Transform.Position;
-        transform.Rotation = packet.Transform.Rotation;
-        transform.Scale = packet.Transform.Scale;
-        World.Position.Update(entity).Value = packet.Transform.Position;
-        World.Rotation.Update(entity).Value = packet.Transform.Rotation;
-        World.Scale.Update(entity).Value = packet.Transform.Scale;
-    }
-
-    public void HandleEntityDestroyed(ToClientPackets.EntityDestroyedPacket packet)
-    {
-        _logger.LogTrace("Entity destroyed: {EntityId}", packet.Id);
-        if (!_networkToEcs.TryGetValue(packet.Id, out var entity))
+        _logger.LogTrace("Entity destroyed: {EntityId}", id);
+        if (!_networkToEcs.TryGetValue(id, out var entity))
             return;
-        if (TryMarkEntityForDeletion(entity, packet.Id))
+        if (TryMarkEntityForDeletion(entity, id))
             IncrementRenderVersion();
-    }
-
-    public void HandleBeginWorldState(ToClientPackets.BeginWorldStatePacket packet)
-    {
-        ClearWorld();
-        IncrementRenderVersion();
     }
 
     public void LoadLevel(string levelName)
@@ -49,97 +21,81 @@ public partial class ClientGameLogic
         _scene.LoadLevel(levelName);
     }
 
-    public void HandleChunkUpdate(ToClientPackets.ChunkUpdatePacket packet)
+    /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkUpdate"/> for what each span holds.</summary>
+    public void HandleChunkUpdate(ChunkCoord coord,
+        ReadOnlySpan<NetEntId> added, ReadOnlySpan<NetEntId> removed,
+        ReadOnlySpan<PositionChunkData> positions,
+        ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u8> rotationIndices,
+        ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u8> scaleIndices)
     {
-       // _logger.LogTrace("Chunk update received: {ChunkCoord} with {Type}", packet.Coord, packet.Data.GetType());
-
         if (!GridCheck()) return;
-        if (!Grid.TryGetChunk(packet.Coord, out var chunk)) return;
-        switch (packet.Data)
+        if (!Grid.TryGetChunk(coord, out var chunk)) return;
+        using var _ = chunk.UseLock();
+
+        // Removals before additions: an entity bouncing between chunks within one tick must end up added, not
+        // marked for deletion.
+        foreach (var entId in removed)
         {
-            case ChunkData<PositionChunkData> posUpdate:
-                using (var _ = chunk.UseLock())
-                {
-                    using var a = Instrumentation.NamedTrace("PositionChunkData");
-                    foreach (var (id, delta) in chunk.Entities.Zip(posUpdate.Data))
-                    {
-                        if (!World.Transform.Has(id)) continue;
-                        var position = delta.Restore(packet.Coord, Grid.GridInfo);
-                        World.Transform.Update(id).Position = position;
-                        World.Position.Update(id).Value = position;
-                    }
+            SpecialEntity(entId, "Removed in ChunkUpdate");
+            if (!_networkToEcs.TryGetValue(entId, out var local)) continue;
+            RemoveChunkEntity(chunk, local);
+        }
 
-                    break;
-                }
+        foreach (var netEntId in added)
+        {
+            SpecialEntity(netEntId, "Added in ChunkUpdate");
+            if (!TryResurrectEntity(netEntId, out var id))
+                id = CreateEntity(netEntId, 1);
+            AddChunkEntity(chunk, id);
+        }
 
-            case ChunkData<RotationChunkData> rotUpdate:
-                using (var _ = chunk.UseLock())
-                {
-                    using var a = Instrumentation.NamedTrace("RotationChunkData");
-                    var entEnum = chunk.Entities.GetEnumerator();
-                    var entEnumIndex = 0;
-                    var i = 0;
-                    foreach (var index in rotUpdate.IndexOverride!)
-                    {
-                        while (entEnumIndex < index)
-                        {
-                            entEnum.MoveNext();
-                            entEnumIndex++;
-                        }
+        using (Instrumentation.NamedTrace("PositionChunkData"))
+        {
+            var count = Math.Min(chunk.Entities.Count, positions.Length);
+            for (var i = 0; i < count; i++)
+            {
+                var id = chunk.Entities[i];
+                if (!World.Transform.Has(id)) continue;
+                var position = positions[i].Restore(coord, Grid.GridInfo);
+                World.Transform.Update(id).Position = position;
+                World.Position.Update(id).Value = position;
+            }
+        }
 
-                        if (!entEnum.MoveNext()) break;
-                        entEnumIndex++;
-                        var id = entEnum.Current;
-                        if (!World.Transform.Has(id)) continue;
-                        var rotation = rotUpdate.Data[i].Restore();
-                        World.Transform.Update(id).Rotation = rotation;
-                        World.Rotation.Update(id).Value = rotation;
-                        i++;
-                    }
-                }
+        using (Instrumentation.NamedTrace("RotationChunkData"))
+        {
+            for (var i = 0; i < rotations.Length && i < rotationIndices.Length; i++)
+            {
+                if (rotationIndices[i] >= chunk.Entities.Count) break;
+                var id = chunk.Entities[rotationIndices[i]];
+                if (!World.Transform.Has(id)) continue;
+                var rotation = rotations[i].Restore();
+                World.Transform.Update(id).Rotation = rotation;
+                World.Rotation.Update(id).Value = rotation;
+            }
+        }
 
-                break;
-
-            case ChunkData<ScaleChunkData> rotUpdate:
-                using (var _ = chunk.UseLock())
-                {
-                    using var a = Instrumentation.NamedTrace("ScaleChunkData");
-                    var entEnum = chunk.Entities.GetEnumerator();
-                    var entEnumIndex = 0;
-                    var i = 0;
-                    foreach (var index in rotUpdate.IndexOverride!)
-                    {
-                        while (entEnumIndex < index)
-                        {
-                            entEnum.MoveNext();
-                            entEnumIndex++;
-                        }
-
-                        if (!entEnum.MoveNext()) break;
-                        entEnumIndex++;
-                        var id = entEnum.Current;
-                        if (!World.Transform.Has(id)) continue;
-                        var scale = rotUpdate.Data[i].Value;
-                        World.Transform.Update(id).Scale = scale;
-                        World.Scale.Update(id).Value = scale;
-                        i++;
-                    }
-                }
-
-                break;
-
-            default:
-                return;
+        using (Instrumentation.NamedTrace("ScaleChunkData"))
+        {
+            for (var i = 0; i < scales.Length && i < scaleIndices.Length; i++)
+            {
+                if (scaleIndices[i] >= chunk.Entities.Count) break;
+                var id = chunk.Entities[scaleIndices[i]];
+                if (!World.Transform.Has(id)) continue;
+                var scale = scales[i].Value;
+                World.Transform.Update(id).Scale = scale;
+                World.Scale.Update(id).Value = scale;
+            }
         }
 
         chunk.MarkDirty();
     }
 
-    public void HandleChunkUnload(ToClientPackets.ChunkUnloadPacket packet)
+    public void HandleChunkUnload(ChunkCoord coord)
     {
-        _logger.LogTrace("Chunk unload received: {ChunkCoord}", packet.ChunkCoord);
+        _logger.LogTrace("Chunk unload received: {ChunkCoord}", coord);
         if (!GridCheck()) return;
-        if (Grid.TryDeleteChunk(packet.ChunkCoord, out var chunk))
+        if (Grid.TryDeleteChunk(coord, out var chunk))
         {
             using var _ = chunk.UseLock();
             foreach (var id in chunk.Entities.ToArray())
@@ -147,65 +103,23 @@ public partial class ClientGameLogic
         }
     }
 
-    public void HandleChunkDelta(ToClientPackets.ChunkDeltaPacket message)
+    public void HandleChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities)
     {
-        if (!GridCheck()) return;
-        if (!Grid.TryGetChunk(message.Coord, out var chunk)) return;
-        using var _ = chunk.UseLock();
-
-        // 1. Process REMOVALS FIRST
-        // Fixes the issue where an entity bouncing between chunks in the same tick 
-        // would get added, and then immediately marked for deletion.
-        if (message.RemovedIds is { Count: > 0 } removedIds)
-        {
-            foreach (var entId in removedIds)
-            {
-                SpecialEntity(entId, "RemovedIds in ChunkDelta");
-                if (!_networkToEcs.TryGetValue(entId, out var local)) continue;
-
-                RemoveChunkEntity(chunk, local);
-            }
-        }
-
-        // 2. Process ADDITIONS SECOND
-        // Philosophy implementation: All added are immediately resurrected/created.
-        if (message.NewIds is { Count: > 0 } newIds)
-        {
-            foreach (var netEntId in newIds)
-            {
-                SpecialEntity(netEntId, "NewIds in ChunkDelta");
-
-                if (!TryResurrectEntity(netEntId, out var id))
-                {
-                    id = CreateEntity(netEntId, 1);
-                }
-
-                // Immediately register to the current chunk's bounds
-                AddChunkEntity(chunk, id);
-            }
-        }
-
-        chunk.MarkDirty();
-    }
-
-    public void HandleChunkLoad(ToClientPackets.ChunkLoadPacket message)
-    {
-        var entityCount = message.NetEntIds.Count;
-        _logger.LogTrace("Chunk load received: {ChunkCoord} with {EntityCount} entities",
-            message.Coord, entityCount);
+        _logger.LogTrace("Chunk load received: {ChunkCoord} with {EntityCount} entities", coord, entities.Length);
         if (!GridCheck()) return;
 
-        var chunk = Grid.GetChunkData(message.Coord);
+        var chunk = Grid.GetChunkData(coord);
         using var _ = chunk.UseLock();
         foreach (var id in chunk.Entities.ToArray())
             RemoveChunkEntity(chunk, id);
 
-        foreach (var netEntId in message.NetEntIds)
+        foreach (var netEntId in entities)
         {
             if (!TryResurrectEntity(netEntId, out var id))
                 id = CreateEntity(netEntId, 1);
             AddChunkEntity(chunk, id);
         }
+
         chunk.MarkDirty();
     }
 }

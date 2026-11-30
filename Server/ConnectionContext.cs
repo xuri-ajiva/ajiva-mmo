@@ -1,11 +1,12 @@
 ﻿using Common.Ecs;
-using Common.Networking;
 using Common.Networking.AjivaQuic;
+using Common.Rpc;
 using Common.SpacialPartitioning;
 
 namespace Server;
 
-public class ConnectionContext(IQConnection connection)
+/// <summary>One player on a game server. Only touched under the world lock.</summary>
+public class ConnectionContext(QServerConnection connection)
 {
     public HashSet<ChunkCoord> LoadedChunks { get; } = [];
     public EntityId PrimaryEntity { get; set; } = EntityId.Invalid;
@@ -15,21 +16,12 @@ public class ConnectionContext(IQConnection connection)
     /// </summary>
     public Position Position;
 
-    public IQConnection Connection { get; } = connection;
+    public QServerConnection Connection { get; } = connection;
 
-    public void Kick(string reason)
-    {
-        Task.Run(() =>
-        {
-            try
-            {
-                using var msg = new Packets.Disconnect("Kicked: " + reason).ToMessage();
-                Connection.Close(msg);
-            }
-            catch
-            {
-                // ignored
-            }
-        });
-    }
+    public IWorldStream World { get; } = connection.GetProxy<IWorldStream>();
+    public ILatencyClient Latency { get; } = connection.GetProxy<ILatencyClient>();
+
+    public void Kick() => _ = Connection.DisconnectAsync(QCloseCodes.Kicked);
+
+    public override string ToString() => $"Player {Connection.RemoteEndPoint}";
 }
