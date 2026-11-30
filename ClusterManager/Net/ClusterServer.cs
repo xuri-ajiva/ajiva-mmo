@@ -17,7 +17,8 @@ public partial class ClusterServer(
     ClusterConfiguration configuration,
     Instrumentation instrumentation,
     GatewayServer gatewayServer,
-    ClusterMapService clusterMapService) : IHostedService, QServerEventListener
+    ClusterMapService clusterMapService,
+    ClusterMetrics metrics) : IHostedService, QServerEventListener
 {
     // Created in StartAsync: the per-connection factories need this instance.
     private LinkServer? _managementServer;

@@ -10,7 +10,8 @@ namespace ClusterManager.Net;
 public partial class GatewayServer(
     ILogger<GatewayServer> logger,
     LinkEndpointFactory factory,
-    ClusterConfiguration configuration) : QServerEventListener, IGateway
+    ClusterConfiguration configuration,
+    ClusterMetrics metrics) : QServerEventListener, IGateway
 {
     private const string LevelName = "Sponza";
 

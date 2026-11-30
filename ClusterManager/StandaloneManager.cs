@@ -28,6 +28,7 @@ var services = builder.Services;
 services.AddSingleton(serverConfig);
 
 services.AddSingleton<ClusterMapService>();
+services.AddSingleton<ClusterMetrics>();
 services.AddService<GatewayServer>();
 services.AddAsRpcSystem<IGateway, GatewayServer>();
 services.AddGatewayClientProxy();

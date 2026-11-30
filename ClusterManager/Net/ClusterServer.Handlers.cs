@@ -56,6 +56,7 @@ public partial class ClusterServer
             (serverId, var assignment) = clusterMapService.RegisterServerAndAssignRegion(name, address);
             peer.ServerId = serverId;
             peer.ServerName = name;
+            PublishPeerCounts();
 
             var nextTickInfo = _ticker.GetNextTickInfo();
             var tickInfo = new GlobalTickInfo(configuration.TickInterval, nextTickInfo.NextTick, serverTimestamp, clientTimestamp);
@@ -93,6 +94,7 @@ public partial class ClusterServer
             peer.GamePort = gamePort;
             peer.ManagementPort = managementPort;
             peer.IsReady = true;
+            PublishPeerCounts();
             clusterMapService.MarkServerReady(serverId, gamePort, managementPort);
             logger.LogInformation("Server {ServerId} marked as ready", serverId);
             BroadcastMapUpdates();
@@ -108,10 +110,25 @@ public partial class ClusterServer
         {
             if (!_peers.ContainsKey(connection)) return;
             peer.IsObserver = true;
+            PublishPeerCounts();
             logger.LogInformation("Registering observer at {RemoteEndPoint}", connection.RemoteEndPoint);
             var (assignments, servers) = clusterMapService.GetClusterState();
             SendMaps(peer, assignments, servers);
         }
+    }
+
+    /// <summary>Call under <see cref="_stateLock"/> after a peer changed.</summary>
+    private void PublishPeerCounts()
+    {
+        i64 registering = 0, ready = 0, observers = 0;
+        foreach (var peer in _peers.Values)
+        {
+            if (peer.IsReady) ready++;
+            else if (peer.ServerId is not null) registering++;
+            if (peer.IsObserver) observers++;
+        }
+
+        metrics.SetPeers(registering, ready, observers);
     }
 
     /// <summary>Sends the full cluster state to every ready worker and observer. Call under <see cref="_stateLock"/>.</summary>
@@ -159,6 +176,7 @@ public partial class ClusterServer
         {
             if (!_peers.Remove(connection, out var peer)) return;
             wasReady = peer.IsReady;
+            PublishPeerCounts();
             if (peer.ServerId is { } serverId)
             {
                 clusterMapService.UnregisterServer(serverId);

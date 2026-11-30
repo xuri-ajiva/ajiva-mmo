@@ -23,6 +23,7 @@ public partial class GatewayServer
             // OnClientDisconnected may already have run; IsClosed is set before it does.
             if (connection.IsClosed) return;
             _joined[connection] = clientId;
+            metrics.GatewayJoined();
             logger.LogInformation("Client {ClientId} joined from {EndPoint}", clientId, connection.RemoteEndPoint);
             TrySend(connection, client =>
             {
