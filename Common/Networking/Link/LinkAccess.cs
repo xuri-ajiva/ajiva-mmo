@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Common.Networking.Rpc;
 
@@ -130,19 +131,33 @@ public enum LinkSystemAvailability
     NotGranted,
 }
 
-/// <summary>The systems one server offers, each with the roles that may use it and whether it needs a token grant.</summary>
+/// <summary>
+/// The systems one server offers, each with the roles that may use it, whether it needs a token grant, and the
+/// instance that implements it on this server.
+/// </summary>
 public sealed class LinkServedSystems
 {
-    private readonly Dictionary<string, (LinkRole Roles, bool Gated)> _byHash = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (LinkRole Roles, bool Gated, RpcImplementationRegistration? Implementation)> _byHash =
+        new(StringComparer.Ordinal);
 
     public IEnumerable<string> SystemHashes => _byHash.Keys;
 
-    public void Add(string systemHash, LinkRole roles, bool gated)
+    public void Add(string systemHash, LinkRole roles, bool gated, RpcImplementationRegistration? implementation = null)
     {
         if (roles == LinkRole.None || (roles & ~LinkRole.All) != 0)
             throw new ArgumentException($"A served system needs at least one known role, got {roles}.", nameof(roles));
-        if (!_byHash.TryAdd(systemHash, (roles, gated)))
+        if (implementation is not null && implementation.Descriptor.SystemHash != systemHash)
+            throw new ArgumentException($"Implementation is for '{implementation.Descriptor.SystemHash}', not '{systemHash}'.",
+                nameof(implementation));
+        if (!_byHash.TryAdd(systemHash, (roles, gated, implementation)))
             throw new InvalidOperationException($"RPC system '{systemHash}' is already served.");
+    }
+
+    /// <summary>The implementation given to <see cref="Add"/>; false if the system isn't served or has none.</summary>
+    public bool TryGetImplementation(string systemHash, [NotNullWhen(true)] out RpcImplementationRegistration? implementation)
+    {
+        implementation = _byHash.TryGetValue(systemHash, out var served) ? served.Implementation : null;
+        return implementation is not null;
     }
 
     public LinkSystemAvailability Check(string systemHash, LinkAccess access)

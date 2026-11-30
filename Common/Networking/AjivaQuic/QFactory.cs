@@ -9,12 +9,23 @@ namespace Common.Networking.AjivaQuic;
 /// <summary>Creates servers and clients on the transport an address or scheme names (QUIC unless stated).</summary>
 public class QFactory(LinkTransports transports, IServiceProvider provider)
 {
-    public QServer CreateServer(i32 port) => CreateServer(new IPEndPoint(IPAddress.Any, port));
+    /// <param name="services">
+    /// Where the server resolves the systems it serves and its connections' scopes; the root provider if <c>null</c>.
+    /// Pass a scope's provider for a server that belongs to that scope.
+    /// </param>
+    public QServer CreateServer(i32 port, IServiceProvider? services = null)
+        => CreateServer(new IPEndPoint(IPAddress.Any, port), services: services);
 
     /// <param name="endPoint">Where to listen; <c>null</c> listens on every interface on a free port.</param>
-    public QServer CreateServer(IPEndPoint? endPoint, string scheme = LinkTransports.DefaultScheme)
-        => new(transports.Get(scheme), endPoint ?? new IPEndPoint(IPAddress.IPv6Any, 0), provider,
-            provider.GetRequiredService<ILogger<QServer>>());
+    /// <param name="scheme">The transport, see <see cref="LinkTransports"/>.</param>
+    /// <param name="services">As in <see cref="CreateServer(i32, IServiceProvider?)"/>.</param>
+    public QServer CreateServer(IPEndPoint? endPoint, string scheme = LinkTransports.DefaultScheme,
+        IServiceProvider? services = null)
+    {
+        services ??= provider;
+        return new(transports.Get(scheme), endPoint ?? new IPEndPoint(IPAddress.IPv6Any, 0), services,
+            services.GetRequiredService<ILogger<QServer>>());
+    }
 
     public QClient CreateClient(IPEndPoint? endPoint = null)
         => CreateClient(endPoint is null ? null : LinkAddress.From(LinkTransports.DefaultScheme, endPoint));

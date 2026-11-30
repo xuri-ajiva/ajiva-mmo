@@ -39,14 +39,15 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     private volatile bool _asyncPacketHandling = true;
 
     private readonly Lock _accessLock = new();
-    private readonly LinkServedSystems _served = new();
+    private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles, bool Gated)> _toServe = [];
     private ILinkAccessPolicy? _policy;
     private LinkServerAccess? _access;
 
     /// <summary>
     /// Offers <typeparamref name="TSystem"/> to peers holding any of <paramref name="roles"/>. The implementation is
-    /// the process-wide one registered with <c>AddAsRpcSystem</c>. A server offers nothing it doesn't serve.
-    /// Configure before <see cref="Start"/>.
+    /// resolved from the provider this server was created with, when it starts: a singleton from
+    /// <c>AddAsRpcSystem</c>, or a scoped registration for a server created from a scope (a game server instance).
+    /// A server offers nothing it doesn't serve. Configure before <see cref="Start"/>.
     /// </summary>
     public QServer Serve<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, gated: false);
 
@@ -73,7 +74,9 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
         lock (_accessLock)
         {
             ThrowIfAccessFrozen();
-            _served.Add(descriptor.SystemHash, roles, gated);
+            if (_toServe.Any(s => s.Descriptor.SystemHash == descriptor.SystemHash))
+                throw new InvalidOperationException($"RPC system '{descriptor.SystemHash}' is already served.");
+            _toServe.Add((descriptor, roles, gated));
         }
 
         return this;
@@ -92,15 +95,17 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
         {
             if (_access is not null) return _access;
 
-            var registry = provider.GetRequiredService<RpcSystemRegistry>();
-            foreach (var hash in _served.SystemHashes)
+            var served = new LinkServedSystems();
+            foreach (var (descriptor, roles, gated) in _toServe)
             {
-                if (!registry.HasImplementation(hash))
+                if (provider.GetService(descriptor.SystemType) is not IRpcSystem implementation)
                     throw new InvalidOperationException(
-                        $"Server serves RPC system '{hash}', but no implementation is registered. Register it with AddAsRpcSystem.");
+                        $"Server serves RPC system '{descriptor.SystemType}', but its service provider has no implementation. " +
+                        "Register it with AddAsRpcSystem, or as a scoped service for a server created from a scope.");
+                served.Add(descriptor.SystemHash, roles, gated, new RpcImplementationRegistration(descriptor, implementation));
             }
 
-            _access = new LinkServerAccess(_served,
+            _access = new LinkServerAccess(served,
                 _policy ?? provider.GetRequiredService<ILinkAccessPolicy>(),
                 provider.GetRequiredService<ILinkTokenValidator>());
             return _access;

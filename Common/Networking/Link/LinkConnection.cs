@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Common.Networking.AjivaQuic;
 using Common.Networking.Rpc;
@@ -68,6 +69,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private LinkTransportStream? _controlStream;
     private IReadOnlyDictionary<u32, SystemMappings> _mappings = new Dictionary<u32, SystemMappings>();
     private bool _isClient;
+    private LinkServerAccess? _serverAccess;
     private i32 _closeStarted;
     private volatile bool _discardInbound;
     private LinkDisconnectInfo? _disconnectInfo;
@@ -123,6 +125,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         if (_transport is not null) throw new InvalidOperationException("Connection is already initialized.");
         _transport = transport;
         _isClient = isClient;
+        _serverAccess = serverAccess;
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         timeout.CancelAfter(HandshakeTimeout);
@@ -201,6 +204,16 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         }
     }
 
+    private bool TryGetImplementation(string systemHash, [NotNullWhen(true)] out RpcImplementationRegistration? implementation)
+    {
+        // A server serves only what it was configured with; a client implements what its process registered.
+        if (_serverAccess is not null)
+            return _serverAccess.Served.TryGetImplementation(systemHash, out implementation);
+        var found = _registry.TryGetImplementation(systemHash, out var shared);
+        implementation = found ? shared : null;
+        return found;
+    }
+
     private async Task BindInboundStreamAsync(LinkTransportStream transportStream)
     {
         try
@@ -228,8 +241,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 throw new RpcProtocolException($"Peer opened a stream for unknown system id {id}.");
 
             var weImplement = _isClient ? RpcSystemSideFlags.ClientHasImple : RpcSystemSideFlags.ServerHasImple;
-            if (!mapping.Flags.HasFlag(weImplement) ||
-                !_registry.TryGetImplementation(mapping.SystemHash, out var implementation))
+            if (!mapping.Flags.HasFlag(weImplement) || !TryGetImplementation(mapping.SystemHash, out var implementation))
                 throw new RpcProtocolException($"Peer opened a stream for '{mapping.SystemHash}', which this side does not implement.");
 
             var stream = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token);
