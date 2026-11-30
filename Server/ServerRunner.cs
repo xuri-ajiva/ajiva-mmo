@@ -25,7 +25,9 @@ public class ServerRunner
         services.AddService<ClusterManagerClient>();
         services.AddAsRpcSystem<IClusterWorker, ClusterManagerClient>();
         services.AddAsRpcSystem<IClusterMapListener, ClusterManagerClient>();
+        services.AddAsRpcSystem<IClusterClockListener, ClusterClock>();
         services.AddClusterRegistryProxy();
+        services.AddClusterClockProxy();
         
         services.AddSingleton<ClusterStateCache>();
         services.AddSingleton<ServerMetrics>();

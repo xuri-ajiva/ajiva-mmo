@@ -1,8 +1,8 @@
-﻿using System.Diagnostics;
-using System.Net;
+﻿using System.Net;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
+using Common.Systems;
 using Server.Common.SpacialPartitioning;
 using Server.Common.Rpc;
 
@@ -34,10 +34,8 @@ public partial class ClusterServer
     private ManagementConnectionContext Peer(LinkServerConnection connection)
         => connection.Session(() => new ManagementConnectionContext(connection, this));
 
-    internal void Register(ManagementConnectionContext peer, string name, i64 clientTimestamp)
+    internal void Register(ManagementConnectionContext peer, string name)
     {
-        // TODO use proper timestamp not a system tick DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var serverTimestamp = Stopwatch.GetTimestamp();
         var connection = peer.Connection;
         var address = connection.RemoteEndPoint?.Address.ToString()
                       ?? throw new InvalidOperationException("Worker connection has no remote address.");
@@ -58,11 +56,9 @@ public partial class ClusterServer
             peer.ServerName = name;
             PublishPeerCounts();
 
-            var nextTickInfo = _ticker.GetNextTickInfo();
-            var tickInfo = new GlobalTickInfo(configuration.TickInterval, nextTickInfo.NextTick, serverTimestamp, clientTimestamp);
             try
             {
-                connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, tickInfo);
+                connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment);
             }
             catch (RpcException e)
             {
@@ -101,6 +97,26 @@ public partial class ClusterServer
         }
 
         gatewayServer.NotifyServerListUpdated();
+    }
+
+    /// <summary>Needs no lock: it only reads the clock and the ticker's fixed schedule.</summary>
+    internal void AnswerClockSample(ManagementConnectionContext peer, i64 workerSentNs)
+    {
+        var managerNs = LocalClock.NowNs();
+        try
+        {
+            peer.Connection.GetProxy<IClusterClockListener>().Sample(workerSentNs, managerNs,
+                LocalClock.ToNs(_ticker.TickZeroTimestamp), (i64)configuration.TickInterval.TotalNanoseconds);
+        }
+        catch (RpcConnectionClosedException)
+        {
+            // Going away; OnClientDisconnected cleans up.
+        }
+        catch (RpcSystemNotAvailableException e)
+        {
+            logger.LogWarning(e, "Peer {RemoteEndPoint} asked for the clock but doesn't implement {System}",
+                peer.Connection.RemoteEndPoint, nameof(IClusterClockListener));
+        }
     }
 
     internal void Observe(ManagementConnectionContext peer)

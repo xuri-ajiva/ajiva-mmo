@@ -20,8 +20,8 @@ public sealed class HighResolutionTicker : IDisposable
     /// </summary>
     public Action<UpdateInfo> OnTick = null!;
 
-    // Core timing state
-    private readonly i64 _baseTimestamp;
+    // Core timing state. The base (tick 0) only moves through Retime; the tick thread reads it with Volatile.
+    private i64 _baseTimestamp;
     private readonly i64 _tickIntervalStopwatchTicks;
     private u64 _currentTick;
 
@@ -65,12 +65,23 @@ public sealed class HighResolutionTicker : IDisposable
         }
     }
 
+    /// <summary>The Stopwatch timestamp tick 0 is scheduled at.</summary>
+    public i64 TickZeroTimestamp => Volatile.Read(ref _baseTimestamp);
+
     /// <summary>
-    /// Starts the ticker loop in a background task.
+    /// Starts the ticker loop in a background task. Ticks scheduled before now are skipped, not fired in a burst.
     /// </summary>
     public void Start()
     {
         if (_isRunning) return;
+
+        var elapsed = Stopwatch.GetTimestamp() - TickZeroTimestamp;
+        var current = elapsed <= 0 ? 0 : (u64)(elapsed / _tickIntervalStopwatchTicks);
+        if (current > _currentTick)
+        {
+            _currentTick = current;
+            _lastTickScheduledTimestamp = GetScheduledTimestamp(current);
+        }
 
         _isRunning = true;
         _tickLoopTask.Start();
@@ -123,8 +134,15 @@ public sealed class HighResolutionTicker : IDisposable
     /// <returns>The calculated Stopwatch timestamp for that tick.</returns>
     public i64 GetScheduledTimestamp(u64 tick)
     {
-        return _baseTimestamp + (i64)(tick * (f64)_tickIntervalStopwatchTicks);
+        return Volatile.Read(ref _baseTimestamp) + (i64)(tick * (f64)_tickIntervalStopwatchTicks);
     }
+
+    /// <summary>
+    /// Moves tick 0 to <paramref name="tickZeroTimestamp"/>, for a clock correction. Tick numbers keep counting up
+    /// one by one; the next ticks only fire earlier or later. A correction of more than an interval earlier fires
+    /// the ticks it skips back to back. Thread safe.
+    /// </summary>
+    public void Retime(i64 tickZeroTimestamp) => Volatile.Write(ref _baseTimestamp, tickZeroTimestamp);
 
     public (u64 NextTick, i64 NextTickTimestamp) GetNextTickInfo()
     {
@@ -160,7 +178,7 @@ public sealed class HighResolutionTicker : IDisposable
             var deltaTime = (f32)actualElapsed.TotalSeconds;
 
             // totalTime based on the CURRENT tick's scheduled time.
-            var totalElapsed = Stopwatch.GetElapsedTime(_baseTimestamp, currentTickScheduledTimestamp);
+            var totalElapsed = Stopwatch.GetElapsedTime(Volatile.Read(ref _baseTimestamp), currentTickScheduledTimestamp);
             var totalTime = (f32)totalElapsed.TotalSeconds;
 
             _meterDelta?.Record((f32)actualElapsed.TotalMilliseconds);
@@ -179,7 +197,7 @@ public sealed class HighResolutionTicker : IDisposable
         var nextTick = _currentTick + 1;
 
         if (!_isTargeting)
-            return _baseTimestamp + (i64)(nextTick * (_tickIntervalStopwatchTicks / _speedMultiplier));
+            return Volatile.Read(ref _baseTimestamp) + (i64)(nextTick * (_tickIntervalStopwatchTicks / _speedMultiplier));
 
         var now = Stopwatch.GetTimestamp();
         if (nextTick >= Volatile.Read(ref _targetTick) || now >= Volatile.Read(ref _targetTimestamp))
@@ -201,7 +219,7 @@ public sealed class HighResolutionTicker : IDisposable
         }
 
         // Standard calculation based on speed multiplier.
-        return _baseTimestamp + (i64)(nextTick * (_tickIntervalStopwatchTicks / _speedMultiplier));
+        return Volatile.Read(ref _baseTimestamp) + (i64)(nextTick * (_tickIntervalStopwatchTicks / _speedMultiplier));
     }
 
     public void Dispose()

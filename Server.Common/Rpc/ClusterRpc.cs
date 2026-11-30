@@ -7,21 +7,39 @@ namespace Server.Common.Rpc;
 // Cluster manager <-> workers and tools, on the cluster manager's management port. Game clients never get these.
 
 /// <summary>Served by the cluster manager to <c>Cluster</c> peers: a worker joins the cluster.</summary>
-[RpcSystem("cluster.registry", 2)]
+[RpcSystem("cluster.registry", 3)]
 public interface IClusterRegistry : IRpcSystem
 {
-    /// <summary>
-    /// The worker answers <see cref="IClusterWorker.Init"/> on the same connection with its id and region.
-    /// <paramref name="clientTimestamp"/> is the worker's <c>Stopwatch</c> timestamp, echoed back for tick sync.
-    /// </summary>
-    void Register(string name, i64 clientTimestamp);
+    /// <summary>The manager answers <see cref="IClusterWorker.Init"/> on the same connection with the id and region.</summary>
+    void Register(string name);
 
     /// <summary>
-    /// The worker's game instance runs: players connect to <paramref name="gamePort"/>, tools to
-    /// <paramref name="managementPort"/>. Sent again after every <see cref="IClusterWorker.Init"/>, because each
-    /// game instance has its own ports.
+    /// The worker's game instance runs, on ticks synced with the manager (<see cref="IClusterClock"/>): players connect
+    /// to <paramref name="gamePort"/>, tools to <paramref name="managementPort"/>. Sent again after every
+    /// <see cref="IClusterWorker.Init"/>, because each game instance has its own ports.
     /// </summary>
     void Ready(i32 gamePort, i32 managementPort);
+}
+
+/// <summary>
+/// Served by the cluster manager to <c>Cluster</c> peers: its clock, so every worker runs the same tick at the same
+/// moment. A worker samples it several times before it reports ready, and again now and then against drift.
+/// </summary>
+[RpcSystem("cluster.clock", 1)]
+public interface IClusterClock : IRpcSystem
+{
+    /// <summary>Answered at once with <see cref="IClusterClockListener.Sample"/> on the same connection.</summary>
+    /// <param name="workerSentNs">The worker's clock when it asked; echoed back.</param>
+    void RequestSample(i64 workerSentNs);
+}
+
+/// <summary>Implemented by workers; the answer to <see cref="IClusterClock.RequestSample"/>.</summary>
+[RpcSystem("cluster.clock.listener", 1)]
+public interface IClusterClockListener : IRpcSystem
+{
+    /// <param name="managerNs">The manager's clock when it answered.</param>
+    /// <param name="tickZeroNs">When the manager's tick 0 is scheduled, on its clock.</param>
+    void Sample(i64 workerSentNs, i64 managerNs, i64 tickZeroNs, i64 tickIntervalNs);
 }
 
 /// <summary>Served by the cluster manager to <c>Cluster</c> and <c>Management</c> peers: watch the cluster.</summary>
@@ -33,10 +51,11 @@ public interface IClusterObservation : IRpcSystem
 }
 
 /// <summary>Implemented by workers; the cluster manager calls it after <see cref="IClusterRegistry.Register"/>.</summary>
-[RpcSystem("cluster.worker", 1)]
+[RpcSystem("cluster.worker", 2)]
 public interface IClusterWorker : IRpcSystem
 {
-    void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, GlobalTickInfo tickInfo);
+    /// <summary>The worker syncs its ticks with <see cref="IClusterClock"/>, starts its instance, then reports ready.</summary>
+    void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment);
 }
 
 /// <summary>
@@ -49,5 +68,3 @@ public interface IClusterMapListener : IRpcSystem
     void ClusterMapUpdate(RegionAssignment[] assignments);
     void ServerMapUpdate(ServerInfo[] servers);
 }
-
-public partial record struct GlobalTickInfo(TimeSpan TickInterval, u64 TickServer, i64 TimestampServer, i64 TimestampClient);

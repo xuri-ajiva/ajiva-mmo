@@ -35,6 +35,7 @@ services.AddGatewayClientProxy();
 services.AddService<ClusterServer>();
 services.AddClusterWorkerProxy();
 services.AddClusterMapListenerProxy();
+services.AddClusterClockListenerProxy();
 var iHost = builder.Build();
 
 await iHost.RunAsync();

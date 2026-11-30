@@ -1,4 +1,5 @@
-﻿using Common.SpacialPartitioning;
+﻿using Common.Networking.Rpc;
+using Common.SpacialPartitioning;
 using Server.Common.Rpc;
 using Server.Common.SpacialPartitioning;
 using Server.Core;
@@ -7,30 +8,39 @@ namespace Server.Management;
 
 /// <summary>
 /// The worker process around its game instance. When the cluster manager assigns an id and region
-/// (<see cref="ClusterManagerClient.Init"/>), it creates a service scope for the instance, starts it, and reports the
-/// instance's game and management ports. Everything that belongs to one instance (its ports, systems and
-/// connections) lives in that scope and goes away with it.
+/// (<see cref="ClusterManagerClient.Init"/>), it syncs its ticks with the manager's clock, creates a service scope for
+/// the instance, starts it, and reports the instance's game and management ports. Until then the worker is registered
+/// but not ready. Everything that belongs to one instance (its ports, systems and connections) lives in that scope and
+/// goes away with it.
 /// </summary>
-public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider provider) : IHostedService, IAsyncDisposable
+public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider provider, ClusterClock clock)
+    : IHostedService, IAsyncDisposable
 {
+    /// <summary>How often a running instance resyncs its ticks, against clock drift.</summary>
+    private static readonly TimeSpan ResyncInterval = TimeSpan.FromSeconds(60);
+
+    /// <summary>Corrections smaller than this are measurement noise and are left alone.</summary>
+    private static readonly TimeSpan RetimeThreshold = TimeSpan.FromMilliseconds(1);
+
     /// <summary>Serializes instance replacement; <see cref="ClusterManagerClient"/> calls in from its network thread.</summary>
     private readonly SemaphoreSlim _instanceLock = new(1, 1);
 
     private GameServerInstance? _instance;
     private AsyncServiceScope _instanceScope;
+    private CancellationTokenSource? _resync;
+    private Task _resyncLoop = Task.CompletedTask;
 
     /// <summary>Set by <see cref="ClusterManagerClient"/> when it starts; the two reference each other.</summary>
     public ClusterManagerClient Client { get; set; } = null!;
 
     /// <summary>Replaces the running game instance, if any, with a new one for <paramref name="serverId"/>.</summary>
-    public void StartInstance(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment,
-        GlobalTickInfo tickInfo)
+    public void StartInstance(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
     {
         _ = Task.Run(async () =>
         {
             try
             {
-                await ReplaceInstanceAsync(serverId, gridInfo, assignment, tickInfo);
+                await ReplaceInstanceAsync(serverId, gridInfo, assignment);
             }
             catch (Exception e)
             {
@@ -39,13 +49,17 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
         });
     }
 
-    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment,
-        GlobalTickInfo tickInfo)
+    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
     {
         await _instanceLock.WaitAsync();
         try
         {
             await DisposeInstanceAsync();
+
+            logger.LogInformation("Syncing ticks with the cluster manager's clock");
+            var schedule = await clock.SyncAsync(Client.Clock, CancellationToken.None);
+            logger.LogInformation("Ticks synced: tick 0 at Stopwatch timestamp {TickZero}, every {Interval}",
+                schedule.TickZeroTimestamp, schedule.Interval);
 
             _instanceScope = provider.CreateAsyncScope();
             var services = _instanceScope.ServiceProvider;
@@ -53,7 +67,7 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
             var config = services.GetRequiredService<GameServerInstanceConfig>();
             config.GridInfo = gridInfo;
             config.Id = serverId;
-            config.TickInfo = tickInfo;
+            config.TickSchedule = schedule;
             config.InitialRegion = assignment;
 
             _instance = services.GetRequiredService<GameServerInstance>();
@@ -65,6 +79,9 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
             var managementPort = _instance.ManagementEndPoint?.Port
                                  ?? throw new InvalidOperationException("The game instance has no management port.");
             Client.ReadyServer(gamePort, managementPort);
+
+            _resync = new CancellationTokenSource();
+            _resyncLoop = ResyncAsync(_instance, _resync.Token);
         }
         finally
         {
@@ -72,8 +89,39 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
         }
     }
 
+    private async Task ResyncAsync(GameServerInstance instance, CancellationToken token)
+    {
+        while (true)
+        {
+            try
+            {
+                await Task.Delay(ResyncInterval, token);
+                var schedule = await clock.SyncAsync(Client.Clock, token);
+                var correction = instance.Retime(schedule, RetimeThreshold);
+                if (correction != TimeSpan.Zero)
+                    logger.LogInformation("Moved tick 0 by {Correction} after a clock resync", correction);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e) when (e is TimeoutException or RpcException)
+            {
+                logger.LogWarning(e, "Clock resync with the cluster manager failed; keeping the current tick schedule");
+            }
+        }
+    }
+
     private async Task DisposeInstanceAsync()
     {
+        if (_resync is not null)
+        {
+            await _resync.CancelAsync();
+            await _resyncLoop;
+            _resync.Dispose();
+            _resync = null;
+        }
+
         if (_instance is null) return;
         await _instance.DisposeAsync();
         await _instanceScope.DisposeAsync();

@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Net;
+﻿using System.Net;
 using Common;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
@@ -33,6 +32,9 @@ public partial class ClusterManagerClient(
     public void ReadyServer(i32 gamePort, i32 managementPort) =>
         Client.GetProxy<IClusterRegistry>().Ready(gamePort, managementPort);
 
+    /// <summary>The cluster manager's clock, answered on <see cref="ClusterClock"/>.</summary>
+    public IClusterClock Clock => Client.GetProxy<IClusterClock>();
+
     public async Task StartingAsync(CancellationToken cancellationToken)
     {
         if (tokenIssuer is null)
@@ -57,15 +59,14 @@ public partial class ClusterManagerClient(
     public Task StartedAsync(CancellationToken cancellationToken)
     {
         logger.LogInformation("Registering server with ClusterManager");
-        Client.GetProxy<IClusterRegistry>().Register(configuration.Name ?? Guid.NewGuid().ToString("D"),
-            Stopwatch.GetTimestamp());
+        Client.GetProxy<IClusterRegistry>().Register(configuration.Name ?? Guid.NewGuid().ToString("D"));
         return Task.CompletedTask;
     }
 
-    public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, GlobalTickInfo tickInfo)
+    public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
     {
         logger.LogDebug("ClusterManager assigned us server id {ServerId}", serverId);
-        host.StartInstance(serverId, gridInfo, assignment, tickInfo);
+        host.StartInstance(serverId, gridInfo, assignment);
     }
 
     public void ClusterMapUpdate(RegionAssignment[] assignments)

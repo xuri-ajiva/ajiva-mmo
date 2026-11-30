@@ -19,7 +19,8 @@ public class GameServerInstanceConfig
     public ServerId Id { get; set; } = ServerId.Invalid;
     public SpacialGridInfo GridInfo { get; set; } = new();
     public RegionAssignment InitialRegion { get; set; } = new();
-    public GlobalTickInfo TickInfo { get; set; } = new(TimeSpan.FromMilliseconds(50), 0, 0, 0);
+    /// <summary>When this instance's ticks happen; synced with the cluster manager before the instance starts.</summary>
+    public TickSchedule TickSchedule { get; set; } = new(0, TimeSpan.FromMilliseconds(50));
 
     public void Validate()
     {
@@ -56,7 +57,7 @@ public class GameServerInstance(
     private bool _isRunning;
 
     private readonly HighResolutionTicker _highResolutionTicker =
-        new(config.TickInfo.TickInterval, config.TickInfo.TickServer, config.TickInfo.TimestampServer,
+        new(config.TickSchedule.Interval, baseTimestamp: config.TickSchedule.TickZeroTimestamp,
             instrumentation: instrumentation);
 
     public RegionAssignment AssignedRegion => config.InitialRegion;
@@ -106,6 +107,18 @@ public class GameServerInstance(
         }
 
         metrics.SetWorldSize(_networkSystem.PlayerCount, _world.EntityCount);
+    }
+
+    /// <summary>
+    /// Moves tick 0 to <paramref name="schedule"/>'s, unless it moved less than <paramref name="threshold"/>. Returns
+    /// the correction made (positive: ticks now happen later), or zero. Thread safe.
+    /// </summary>
+    public TimeSpan Retime(TickSchedule schedule, TimeSpan threshold)
+    {
+        var correction = Stopwatch.GetElapsedTime(_highResolutionTicker.TickZeroTimestamp, schedule.TickZeroTimestamp);
+        if (correction.Duration() < threshold) return TimeSpan.Zero;
+        _highResolutionTicker.Retime(schedule.TickZeroTimestamp);
+        return correction;
     }
 
     public void TraceNextTick()

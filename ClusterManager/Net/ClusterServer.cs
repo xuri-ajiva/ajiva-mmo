@@ -34,7 +34,9 @@ public partial class ClusterServer(
         _managementServer = factory.CreateServer(configuration.ManagementPort)
             .Serve<IClusterRegistry>(LinkRole.Cluster, Peer)
             .Serve<IClusterObservation>(LinkRole.Cluster | LinkRole.Management, Peer)
+            .Serve<IClusterClock>(LinkRole.Cluster, Peer)
             .Calls<IClusterWorker>(LinkRole.Cluster)
+            .Calls<IClusterClockListener>(LinkRole.Cluster)
             .Calls<IClusterMapListener>(LinkRole.Cluster | LinkRole.Management);
         _managementServer.Start(this);
         await _managementServer.WaitForReady();
