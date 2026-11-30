@@ -21,7 +21,7 @@ public class ServerRunner
         services.AddSingleton(config);
 
         // Core services
-        services.AddService<WorkerManagementServer>();
+        services.AddService<WorkerHost>();
         services.AddService<ClusterManagerClient>();
         services.AddAsRpcSystem<IClusterWorker, ClusterManagerClient>();
         services.AddAsRpcSystem<IClusterMapListener, ClusterManagerClient>();
@@ -39,10 +39,13 @@ public class ServerRunner
         services.AddScoped<ILatency>(provider => provider.GetRequiredService<NetworkSystem>());
         services.AddWorldStreamProxy();
         services.AddLatencyClientProxy();
+        services.AddScoped<ManagementSystem>();
+        services.AddSpawnCoordinatorProxy();
         services.AddScoped<ChunkSystem>();
         services.AddScoped<GameLogicSystem>();
         services.AddScoped<SimplePhysicsSystem>();
         services.AddScoped<TransactionSystem>();
+        services.AddScoped<IWorkerSpawn>(provider => provider.GetRequiredService<TransactionSystem>());
 
         // System manager
         services.AddScoped<ISystemManager, ServerSystemManager>();

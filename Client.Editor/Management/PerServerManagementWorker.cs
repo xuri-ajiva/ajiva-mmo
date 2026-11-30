@@ -1,68 +1,83 @@
 ﻿using System.Net;
-using Client.Editor.Management;
 using Common;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
-using Common.SpacialPartitioning;
-using NetworkPackets;
-using Server.Common.Networking;
+using Common.Networking.Link;
+using Server.Common.Rpc;
 using Server.Common.SpacialPartitioning;
 
 namespace Client.Networking;
 
-public class PerServerManagementWorker(ManagementClient mmClient) : IWorkerManagementPacketHandler<IQConnection>
+/// <summary>
+/// One worker as the editor sees it: its entries in the cluster maps and the editor's connection to its management
+/// port. Only touched on the render thread (see <see cref="Client.Editor.Management.ManagementClient"/>); connecting
+/// and disposing run in the background.
+/// </summary>
+public sealed class PerServerManagementWorker(QFactory factory, Instrumentation instrumentation, ILogger logger)
 {
+    private IPEndPoint? _target;
+
     public ServerInfo Server { get; set; }
     public RegionAssignment Region { get; set; }
     public u32? RegionGizmoEntityId { get; set; }
-    public QClient? Client { get; set; }
-    
-    public async Task Connect(QFactory factory, Instrumentation instrumentation)
-    {
-        if (Client is { IsConnected: true }) return;
-        Client = factory.CreateClient(new IPEndPoint(IPAddress.Parse(Server.Address), Server.ManagementPort));
-        await Client.ConnectAsync(instrumentation);
-    }
+    public QClient? Client { get; private set; }
 
-    private ILogger? _logger;
+    /// <summary>The worker's spawn system, or <c>null</c> while the management connection is down.</summary>
+    public IWorkerSpawn? Spawn => Client is { IsConnected: true } client ? client.GetProxy<IWorkerSpawn>() : null;
 
-    public void Update(ILogger logger)
+    /// <summary>
+    /// Connects to the worker's management port once the worker is ready. Reconnects when the connection is down or
+    /// the port changed (the worker started a new game instance). Called on every map update.
+    /// </summary>
+    public void UpdateConnection(Func<LinkAccessToken> mintToken)
     {
-        _logger = logger;
-        Client?.HandlePackets((type, scoped ref reader, data) =>
+        if (!Server.IsReady || Server.ManagementPort == 0) return;
+
+        var target = new IPEndPoint(IPAddress.Parse(Server.Address), Server.ManagementPort);
+        if (!target.Equals(_target))
         {
-            logger.LogDebug("Received packet of type {Type} from server {ServerId}", type,
-                Server.ServerId.ToString());
-            ((IWorkerManagementPacketHandler<IQConnection>)this).AutoHandle(type, ref reader, data);
+            Close();
+            _target = target;
+            Client = factory.CreateClient(target);
+        }
+
+        var client = Client!;
+        if (client.State != ConnectionState.Disconnected) return;
+
+        client.AccessToken = mintToken();
+        var serverId = Server.ServerId;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await client.ConnectAsync(instrumentation);
+                logger.LogInformation("Management connection to {ServerId} at {EndPoint} is up", serverId, target);
+            }
+            catch (Exception e)
+            {
+                logger.LogWarning(e, "Could not connect to the management port of {ServerId} at {EndPoint}",
+                    serverId, target);
+            }
         });
     }
 
-    private void Log(string messageType, IQConnection userData)
+    /// <summary>Closes the management connection in the background.</summary>
+    public void Close()
     {
-        _logger?.LogDebug("Received {MessageType} from server {ServerId}", messageType, Server.ServerId.ToString());
+        if (Client is not { } client) return;
+        Client = null;
+        _target = null;
+        var serverId = Server.ServerId;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await client.DisposeAsync();
+            }
+            catch (Exception e)
+            {
+                logger.LogWarning(e, "Closing the management connection to {ServerId} failed", serverId);
+            }
+        });
     }
-
-    public void Handle(WorkerManagement.ServerHandshake message, IQConnection userData) =>
-        Log("ServerHandshake", userData);
-
-    public void Handle(WorkerManagement.BulkEntityTransfer message, IQConnection userData) =>
-        Log("BulkEntityTransfer", userData);
-
-    public void Handle(WorkerManagement.UpdateEntity message, IQConnection userData) => Log("UpdateEntity", userData);
-
-    public void Handle(WorkerManagement.BulkDeleteEntity message, IQConnection userData) =>
-        Log("BulkDeleteEntity", userData);
-
-    public void Handle(WorkerManagement.SpawnPrefabRequest message, IQConnection userData) =>
-        Log("SpawnPrefabRequest", userData);
-
-    public void Handle(WorkerManagement.SpawnPrefabReady message, IQConnection userData) =>
-        mmClient.SpawnPrefabReady(message, Server.ServerId);
-
-    public void Handle(WorkerManagement.SpawnPrefabExecute message, IQConnection userData) =>
-        Log("SpawnPrefabExecute", userData);
-
-    public void Handle(Packets.Hello message, IQConnection userData) => Log("Hello", userData);
-    public void Handle(Packets.Disconnect message, IQConnection userData) => Log("Disconnect", userData);
-    public void Handle(Packets.Ping message, IQConnection userData) => Log("Ping", userData);
 }

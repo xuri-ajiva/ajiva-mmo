@@ -80,7 +80,7 @@ public class NetworkWidgets(
 
         if (_managementInfoEnabled && ImGui.Begin("Network Management", ref _managementInfoEnabled))
         {
-            ImGui.Text($"Cluster State: {managementClient.ClusterManager.State}");
+            ImGui.Text($"Cluster State: {managementClient.ClusterState}");
             ImGui.Text($"Connected Servers: {managementClient.Servers.Count}:");
             foreach (var server in managementClient.Servers)
             {

@@ -19,7 +19,6 @@ public class GameServerInstanceConfig
     public ServerId Id { get; set; } = ServerId.Invalid;
     public SpacialGridInfo GridInfo { get; set; } = new();
     public RegionAssignment InitialRegion { get; set; } = new();
-    public WorkerManagementServer? ManagementServer { get; set; }
     public GlobalTickInfo TickInfo { get; set; } = new(TimeSpan.FromMilliseconds(50), 0, 0, 0);
 
     public void Validate()
@@ -28,8 +27,6 @@ public class GameServerInstanceConfig
             throw new InvalidOperationException("ServerId is invalid.");
         if (GridInfo.ChunkSize is { X: <= 0 } or { Y: <= 0 } or { Z: <= 0 })
             throw new InvalidOperationException("ChunkSize must be greater than zero.");
-        if (ManagementServer == null)
-            throw new InvalidOperationException("ManagementServer is not set.");
     }
 }
 
@@ -45,6 +42,7 @@ public class GameServerInstance(
 {
     // Systems
     private NetworkSystem _networkSystem = null!;
+    private ManagementSystem _managementSystem = null!;
     internal TransactionSystem TransactionSystem = null!;
 
     private bool _isInitialized;
@@ -56,6 +54,7 @@ public class GameServerInstance(
 
     public RegionAssignment AssignedRegion => config.InitialRegion;
     public IPEndPoint? ClientEndPoint => _networkSystem?.LocalEndPoint;
+    public IPEndPoint? ManagementEndPoint => _managementSystem?.LocalEndPoint;
 
     /// <summary>
     /// Initialize the server instance with all systems
@@ -73,6 +72,7 @@ public class GameServerInstance(
         ecs.Grid = new SpacialGrid(config.GridInfo);
 
         systemManager.RegisterSystem(_networkSystem = serviceProvider.GetRequiredService<NetworkSystem>());
+        systemManager.RegisterSystem(_managementSystem = serviceProvider.GetRequiredService<ManagementSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<ChunkSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<GameLogicSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<SimplePhysicsSystem>());

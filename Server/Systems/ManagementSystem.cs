@@ -1,0 +1,63 @@
+using System.Net;
+using Common;
+using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
+using Common.Systems;
+using Server.Common.Core;
+using Server.Common.Rpc;
+
+namespace Server.Systems;
+
+/// <summary>
+/// The management port: tools such as the editor connect here with a <see cref="LinkRole.Management"/> token.
+/// </summary>
+/// <remarks>
+/// Like the game port, the server belongs to this game instance's scope (<paramref name="services"/>), so it serves
+/// the instance's <see cref="IWorkerSpawn"/> (its <see cref="TransactionSystem"/>). Calls are dispatched from
+/// <see cref="Tick"/> under the world lock.
+/// </remarks>
+public sealed class ManagementSystem(
+    ILogger<ManagementSystem> logger,
+    QFactory qFactory,
+    IServiceProvider services,
+    NServerEcs world)
+    : IServerSystem, QServerEventListener, IAsyncDisposable
+{
+    private readonly QServer _server = qFactory.CreateServer(0, services)
+        .Serve<IWorkerSpawn>(LinkRole.Management);
+
+    public IPEndPoint? LocalEndPoint => _server.LocalEndPoint;
+
+    public async Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
+    {
+        _server.UseManualPacketHandling();
+        _server.Start(this);
+        await _server.WaitForReady();
+        logger.LogInformation("Management port listening on {EndPoint}", _server.LocalEndPoint);
+    }
+
+    public void Tick(UpdateInfo info)
+    {
+        using var poll = Instrumentation.NamedTrace("PollManagement");
+        world.DoLocked(_server.HandlePackets);
+    }
+
+    public async Task StopAsync(CancellationToken token = default)
+    {
+        _server.Stop();
+        await _server.WaitForShutdown();
+    }
+
+    public ValueTask DisposeAsync() => _server.DisposeAsync();
+
+    public void OnClientConnected(QServer server, QServerConnection connection) =>
+        logger.LogInformation("Management peer connected: {RemoteEndPoint} ({Access})", connection.RemoteEndPoint,
+            connection.Access);
+
+    public void OnClientDisconnected(QServerConnection connection) =>
+        logger.LogInformation("Management peer disconnected: {RemoteEndPoint} ({Reason})", connection.RemoteEndPoint,
+            connection.LastDisconnect);
+
+    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception) =>
+        logger.LogWarning(exception, "Management connection failed: {RemoteEndPoint}", connection);
+}

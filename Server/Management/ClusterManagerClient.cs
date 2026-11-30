@@ -21,7 +21,7 @@ public partial class ClusterManagerClient(
     Instrumentation instrumentation,
     ServerConfiguration configuration,
     ClusterStateCache clusterStateCache,
-    WorkerManagementServer mmServer,
+    WorkerHost host,
     ILinkTokenIssuer? tokenIssuer = null) : IHostedLifecycleService, IClusterWorker, IClusterMapListener
 {
     /// <summary>Only checked in the handshake; every connection attempt mints a new one.</summary>
@@ -32,7 +32,8 @@ public partial class ClusterManagerClient(
 
     private QClient Client => _client ?? throw new InvalidOperationException("Not started.");
 
-    public void ReadyServer(IPEndPoint gameLocalEndPoint) => Client.GetProxy<IClusterRegistry>().Ready(null!, gameLocalEndPoint.Port);
+    public void ReadyServer(i32 gamePort, i32 managementPort) =>
+        Client.GetProxy<IClusterRegistry>().Ready(null!, gamePort, managementPort);
 
     public async Task StartingAsync(CancellationToken cancellationToken)
     {
@@ -41,7 +42,7 @@ public partial class ClusterManagerClient(
                 $"No {LinkTokenSigner.ConfigurationKey} configured, so this worker can't join the cluster. " +
                 "Start it through the Aspire app host or set the cluster's token key.");
 
-        mmServer.Client = this;
+        host.Client = this;
         _client = factory.CreateClient();
         _client.HandlePacketsAsync();
         await Policy.Handle<Exception>()
@@ -55,32 +56,30 @@ public partial class ClusterManagerClient(
             }, cancellationToken);
     }
 
-    public async Task StartedAsync(CancellationToken cancellationToken)
+    public Task StartedAsync(CancellationToken cancellationToken)
     {
-        await mmServer.Server.WaitForReady();
         logger.LogInformation("Registering server with ClusterManager");
-        Client.GetProxy<IClusterRegistry>().Register(null!, Guid.NewGuid().ToString("D"),
-            mmServer.LocalEndPoint!.Port, Stopwatch.GetTimestamp());
+        Client.GetProxy<IClusterRegistry>().Register(null!, Guid.NewGuid().ToString("D"), Stopwatch.GetTimestamp());
+        return Task.CompletedTask;
     }
 
     public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, GlobalTickInfo tickInfo)
     {
         logger.LogDebug("ClusterManager assigned us server id {ServerId}", serverId);
-        mmServer.InitServer(serverId, gridInfo, assignment, tickInfo);
+        host.StartInstance(serverId, gridInfo, assignment, tickInfo);
     }
 
     public void ClusterMapUpdate(RegionAssignment[] assignments)
     {
         logger.LogDebug("Received cluster map update with {Count} assignments", assignments.Length);
         clusterStateCache.UpdateClusterMap(assignments);
-        mmServer.NotifyServerListUpdated();
+        // TODO: connect to neighbour workers once worker <-> worker (border proxies or migration) is designed.
     }
 
     public void ServerMapUpdate(ServerInfo[] servers)
     {
         logger.LogDebug("Received server map update with {Count} servers", servers.Length);
         clusterStateCache.UpdateServerMap(servers);
-        mmServer.NotifyServerListUpdated();
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;

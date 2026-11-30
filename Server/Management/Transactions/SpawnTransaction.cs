@@ -11,8 +11,6 @@ namespace Server.Management.Transactions;
 public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) : IServerTransaction
 {
     public TransactionId Id { get; init; }
-    public u64 ReadyTick { get; private set; } = u64.MaxValue;
-    public u64 ExecuteTick { get; set; } = u64.MaxValue;
 
     public void Execute(u64 currentTick)
     {
@@ -62,13 +60,15 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) 
         logger.LogInformation("Executed spawn transaction {TransactionId} at tick {Tick}", Id, currentTick);
     }
 
-    public async Task Prepare(Func<u64> tickAccessor)
+    public async Task PrepareAsync(CancellationToken cancellationToken)
     {
+        if (!AssetRegistry.Prefabs.ContainsKey(Prefab))
+            throw new InvalidOperationException($"Prefab {Prefab} is not known to this worker.");
+
         // TODO Load asset to ensure it's available
         // assetSystem.LoadPrefabsRecursively(root: prefabId);
-        await Task.Delay(Random.Shared.Next(200, 1000)); // Simulate some loading time
+        await Task.Delay(Random.Shared.Next(200, 1000), cancellationToken); // Simulate some loading time
         logger.LogInformation("Prepared spawn transaction {TransactionId} for prefab {PrefabId}", Id, Prefab);
-        ReadyTick = tickAccessor() + 10;
     }
 
     public required PrefabId Prefab;

@@ -32,7 +32,7 @@ public partial class ClusterServer
         }
     }
 
-    public void Register(IRpcContext context, string name, i32 managementPort, i64 clientTimestamp)
+    public void Register(IRpcContext context, string name, i64 clientTimestamp)
     {
         // TODO use proper timestamp not a system tick DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var serverTimestamp = Stopwatch.GetTimestamp();
@@ -51,10 +51,9 @@ public partial class ClusterServer
             }
 
             logger.LogInformation("Registering game server {ServerName} at {RemoteEndPoint}", name, connection.RemoteEndPoint);
-            (serverId, var assignment) = clusterMapService.RegisterServerAndAssignRegion(name, address, managementPort);
+            (serverId, var assignment) = clusterMapService.RegisterServerAndAssignRegion(name, address);
             peer.ServerId = serverId;
             peer.ServerName = name;
-            peer.ManagementPort = managementPort;
 
             var nextTickInfo = _ticker.GetNextTickInfo();
             var tickInfo = new GlobalTickInfo(configuration.TickInterval, nextTickInfo.NextTick, serverTimestamp, clientTimestamp);
@@ -77,7 +76,7 @@ public partial class ClusterServer
         logger.LogInformation("Game server {ServerName} ({ServerId}) registered successfully", name, serverId);
     }
 
-    public void Ready(IRpcContext context, i32 gamePort)
+    public void Ready(IRpcContext context, i32 gamePort, i32 managementPort)
     {
         var connection = (QServerConnection)context;
         lock (_stateLock)
@@ -90,8 +89,9 @@ public partial class ClusterServer
             }
 
             peer.GamePort = gamePort;
+            peer.ManagementPort = managementPort;
             peer.IsReady = true;
-            clusterMapService.MarkServerReady(serverId, gamePort);
+            clusterMapService.MarkServerReady(serverId, gamePort, managementPort);
             logger.LogInformation("Server {ServerId} marked as ready", serverId);
             BroadcastMapUpdates();
         }

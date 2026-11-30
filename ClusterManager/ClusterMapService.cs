@@ -25,9 +25,7 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
     /// <summary>
     /// Register a new server and assign it a region
     /// </summary>
-    public (ServerId serverId, RegionAssignment assignment) RegisterServerAndAssignRegion(string name,
-        string managementAddress,
-        i32 managementPort)
+    public (ServerId serverId, RegionAssignment assignment) RegisterServerAndAssignRegion(string name, string address)
     {
         using var _ = _lock.EnterScope();
 
@@ -38,16 +36,15 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
         var serverInfo = new ServerInfo(
             serverId,
             name,
-            managementAddress,
-            managementPort,
+            address,
+            0, // management and game port: known once the server is ready
             0,
             DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             false
         );
 
         _serverMap.RegisterServer(serverInfo);
-        logger.LogInformation("Registered server {ServerId} ({Name}) at {Address}:{Port}",
-            serverId, name, managementAddress, managementPort);
+        logger.LogInformation("Registered server {ServerId} ({Name}) at {Address}", serverId, name, address);
 
         // Assign a region (quadrant-based)
         var assignment = AllocateNextQuadrant(serverId);
@@ -62,14 +59,15 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
     /// <summary>
     /// Mark a server as ready to accept connections
     /// </summary>
-    public void MarkServerReady(ServerId serverId, i32 messageGamePort)
+    public void MarkServerReady(ServerId serverId, i32 gamePort, i32 managementPort)
     {
         if (_serverMap.TryGetServer(serverId, out var serverInfo))
         {
             serverInfo = serverInfo with
             {
                 IsReady = true,
-                GamePort = messageGamePort
+                GamePort = gamePort,
+                ManagementPort = managementPort
             };
             _serverMap.RegisterServer(serverInfo);
             logger.LogInformation("Server {ServerId} is now ready", serverId);

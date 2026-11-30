@@ -1,192 +1,262 @@
-﻿using System.Collections.Concurrent;
-using System.Diagnostics;
-using System.Numerics;
+﻿using System.Numerics;
 using Client.Game;
 using Client.Networking;
 using Common;
 using Common.Config;
-using Common.Helpers;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
-using Common.Rpc;
+using Common.Networking.Link;
+using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
-using NetworkPackets;
+using Common.Systems;
 using Polly;
 using Server.Common.Networking;
 using Server.Common.Rpc;
+using Server.Common.SpacialPartitioning;
 
 namespace Client.Editor.Management;
 
-public partial class ManagementClient(
+/// <summary>
+/// The editor's management side: it watches the cluster through the cluster manager and talks to each ready
+/// worker's management port, for example to spawn prefabs across workers.
+/// </summary>
+/// <remarks>
+/// Every management connection is polled on the render cycle, the thread ImGui runs on. So the callbacks,
+/// <see cref="Servers"/> and the editor widgets all run on one thread and need no locks.
+/// </remarks>
+public sealed class ManagementClient(
     ClientConfiguration config,
-    ILogger<ClientNetworkManager> logger,
+    ILogger<ManagementClient> logger,
     ClientGameLogic game,
     QFactory factory,
-    Instrumentation instrumentation) : IHostedLifecycleService, IClusterWorkerPacketHandler<IQConnection>
+    Instrumentation instrumentation,
+    PeriodicUpdater updater,
+    ILinkTokenIssuer? tokenIssuer = null) : IHostedLifecycleService, IClusterMapListener, ISpawnCoordinator
 {
-    public readonly QClient ClusterManager = factory.CreateClient();
-    private Task? _backgroundTask;
-    private readonly CancellationTokenSource _cts = new();
-    public Dictionary<ServerId, PerServerManagementWorker> Servers = new();
+    /// <summary>Only checked in the handshake; every connection attempt mints a new one.</summary>
+    private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
 
+    private readonly CancellationTokenSource _cts = new();
+    private readonly Dictionary<ServerId, PerServerManagementWorker> _servers = [];
+    private readonly Dictionary<TransactionId, SpawnCollector> _spawns = [];
+
+    // Created in StartedAsync: creating a client resolves the RPC registry, which resolves this class.
+    private QClient? _clusterManager;
+    private PeriodicUpdater.UpdateHandle? _pollHandle;
+
+    public ConnectionState ClusterState => _clusterManager?.State ?? ConnectionState.Disconnected;
+
+    /// <summary>The workers in the cluster. Render thread only.</summary>
+    public IReadOnlyDictionary<ServerId, PerServerManagementWorker> Servers => _servers;
+
+    private sealed class SpawnCollector
+    {
+        public HashSet<ServerId> Waiting { get; } = [];
+        public List<IWorkerSpawn> Participants { get; } = [];
+        public u64 MaxReadyTick { get; set; }
+    }
 
     public Task StartedAsync(CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(config.ClusterManagerAddress)) return Task.CompletedTask;
-        _backgroundTask = Task.Run(() =>
+        if (tokenIssuer is null)
         {
-            try
-            {
-                return Work();
-            }
-            catch (Exception e)
-            {
-                logger.LogError(e, "ManagementClient background task failed");
-                return Task.FromException(e);
-            }
-        }, _cts.Token);
+            logger.LogWarning("No {Key} configured, so cluster management is off. Start the editor through the " +
+                              "Aspire app host or set the cluster's token key.", LinkTokenSigner.ConfigurationKey);
+            return Task.CompletedTask;
+        }
+
+        _clusterManager = factory.CreateClient();
+        _pollHandle = updater.RegisterUpdate(UpdateCycle.Render, _ => Poll());
+        _ = Task.Run(() => ObserveClusterAsync(_clusterManager, config.ClusterManagerAddress, _cts.Token));
         return Task.CompletedTask;
     }
 
-    private async Task? Work()
+    private LinkAccessToken MintToken() =>
+        tokenIssuer!.Issue(new LinkTokenClaims(LinkRole.Management, []), TokenLifetime);
+
+    private async Task ObserveClusterAsync(QClient clusterManager, string address, CancellationToken token)
     {
-        await Policy.Handle<Exception>()
-            .WaitAndRetryAsync(10, _ => TimeSpan.FromSeconds(5))
-            .ExecuteAsync(
-                async ct => await ClusterManager.ConnectAsync(instrumentation, config.ClusterManagerAddress, ct),
-                _cts.Token);
-        Debug.Assert(ClusterManager.Connection != null, "ClusterManager.Connection != null");
-
-        ClusterManager.GetProxy<IGatewayServerForWorkers>()
-            .RegisterObserver();
-
-        ClusterManager.
-        
-        new ClusterManagementPackets.RegisterObserver().Send(ClusterManager.Connection);
-
-        while (!_cts.IsCancellationRequested)
+        try
         {
-            ClusterManager.HandlePackets((type, scoped ref reader, data) =>
-            {
-                ((IClusterWorkerPacketHandler<IQConnection>)this).AutoHandle(type, ref reader, data);
-            });
-            foreach (var serverInfoAndRegion in Servers.Values)
-            {
-                serverInfoAndRegion.Update(logger);
-            }
-
-            await Task.Delay(100, _cts.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Policy.Handle<Exception>(e => e is not OperationCanceledException)
+                .WaitAndRetryAsync(10, _ => TimeSpan.FromSeconds(5),
+                    (exception, delay) => logger.LogWarning(exception,
+                        "Failed to connect to the cluster manager, retrying in {Delay}", delay))
+                .ExecuteAsync(async ct =>
+                {
+                    clusterManager.AccessToken = MintToken();
+                    await clusterManager.ConnectAsync(instrumentation, address, ct);
+                }, token);
+            clusterManager.GetProxy<IClusterObservation>().Observe(null!);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Could not observe the cluster at {Address}; cluster management is off", address);
         }
     }
 
-
-    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StartingAsync(CancellationToken cancellationToken) => _backgroundTask ?? Task.CompletedTask;
-    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public Task StoppingAsync(CancellationToken cancellationToken) => _cts.CancelAsync();
-
-
-    public void Handle(Packets.Disconnect message, IQConnection userData) => _ = Task.Run(userData.DisposeAsync);
-    public void Handle(Packets.Ping message, IQConnection userData) => Ignore.ForNow();
-    public void Handle(ClusterManagementPackets.InitServer message, IQConnection userData) => Ignore.ForNow();
-
-    public void Handle(Packets.Hello message, IQConnection userData)
+    private void Poll()
     {
-        logger.LogInformation("Connected to ClusterManager {Version} {Type}", message.Version, message.ServerType);
+        _clusterManager?.HandlePackets();
+        foreach (var server in _servers.Values)
+            server.Client?.HandlePackets();
     }
 
-
-    public void Handle(ClusterManagementPackets.ClusterMapUpdate message, IQConnection userData)
+    public void ClusterMapUpdate(RegionAssignment[] assignments)
     {
-        foreach (var region in message.Assignments)
-        {
-            if (!Servers.TryGetValue(region.ServerId, out var existing))
-            {
-                existing = Servers[region.ServerId] = new PerServerManagementWorker(this);
-            }
+        foreach (var region in assignments)
+            GetOrAddServer(region.ServerId).Region = region;
+    }
 
-            existing.Region = region;
+    public void ServerMapUpdate(ServerInfo[] servers)
+    {
+        var present = new HashSet<ServerId>();
+        foreach (var info in servers)
+        {
+            present.Add(info.ServerId);
+            var server = GetOrAddServer(info.ServerId);
+            server.Server = info;
+            server.UpdateConnection(MintToken);
+        }
+
+        foreach (var (id, server) in _servers.ToArray())
+        {
+            if (present.Contains(id)) continue;
+            logger.LogInformation("Worker {ServerId} left the cluster", id);
+            AbortSpawnsWaitingFor(id, "the worker left the cluster");
+            server.Close();
+            _servers.Remove(id);
         }
     }
 
-    public void Handle(ClusterManagementPackets.ServerMapUpdate message, IQConnection userData)
+    private PerServerManagementWorker GetOrAddServer(ServerId id)
     {
-        foreach (var server in message.Servers)
-        {
-            if (!Servers.TryGetValue(server.ServerId, out var existing))
-            {
-                existing = Servers[server.ServerId] = new PerServerManagementWorker(this);
-            }
-
-            existing.Server = server;
-        }
+        if (!_servers.TryGetValue(id, out var server))
+            _servers[id] = server = new PerServerManagementWorker(factory, instrumentation, logger);
+        return server;
     }
 
-    private readonly ConcurrentDictionary<TransactionId, TransactionCollector> _spawnReduction = new();
-
-    public class TransactionCollector
-    {
-        public u32 ReadyServers { get; set; }
-        public u32 TotalServers { get; set; }
-        public u64 MaxReadyTick { get; set; }
-        public List<PerServerManagementWorker> Servers { get; } = new();
-    }
-
+    /// <summary>Spawns test entities across every worker whose region intersects the test area. Render thread only.</summary>
     public void SpawnTestEntities()
     {
         HyperAreaCoord area = new(new ChunkCoord(-2, 5, -2, 0), new ChunkExtent(4, 1, 4, 1));
-
         var size = game.Grid?.GridInfo.ChunkSize.ToVector4().AsVector3() ?? new Vector3(16, 16, 16);
-        var transactionId = new TransactionId(Guid.NewGuid());
-        var collector = _spawnReduction[transactionId] = new TransactionCollector();
-        foreach (var serverInfoAndRegion in Servers.Values)
+
+        var targets = new List<(PerServerManagementWorker Server, HyperAreaCoord Area)>();
+        foreach (var server in _servers.Values)
         {
-            var spawnArea = area.Intersect(serverInfoAndRegion.Region.Area);
-
-            if (spawnArea.Extent.X <= 0 || spawnArea.Extent.Z <= 0)
-                continue;
-
-            collector.TotalServers++;
-            collector.Servers.Add(serverInfoAndRegion);
-
-            _ = Task.Run(async () =>
+            var spawnArea = area.Intersect(server.Region.Area);
+            if (spawnArea.Extent.X <= 0 || spawnArea.Extent.Z <= 0) continue;
+            if (server.Spawn is null)
             {
-                await serverInfoAndRegion.Connect(factory, instrumentation);
-                new WorkerManagement.SpawnPrefabRequest(transactionId, new PrefabId(0),
-                    spawnArea.Min.ToVector4().AsVector3() * size,
-                    spawnArea.Max.ToVector4().AsVector3() * size, 2).Send(serverInfoAndRegion.Client!.Connection!);
-            });
+                logger.LogWarning("Not spawning: no management connection to {ServerId}, whose region is part of the area",
+                    server.Server.ServerId);
+                return;
+            }
 
-            logger.LogInformation("Sent SpawnPrefabRequest to server {ServerId} for area {Area}",
-                serverInfoAndRegion.Server.ServerId, spawnArea.ToReadableSpan());
+            targets.Add((server, spawnArea));
         }
 
-        logger.LogInformation("SpawnPrefabRequest sent to {Count} servers for transaction {Transaction}",
-            collector.TotalServers, transactionId);
+        var transaction = new TransactionId(Guid.NewGuid());
+        var collector = _spawns[transaction] = new SpawnCollector();
+        foreach (var (server, spawnArea) in targets)
+        {
+            var spawn = server.Spawn!;
+            collector.Waiting.Add(server.Server.ServerId);
+            collector.Participants.Add(spawn);
+            try
+            {
+                spawn.Prepare(null!, transaction, new PrefabId(0),
+                    spawnArea.Min.ToVector4().AsVector3() * size,
+                    spawnArea.Max.ToVector4().AsVector3() * size, 2);
+            }
+            catch (RpcException e)
+            {
+                logger.LogWarning(e, "Could not send the spawn request to {ServerId}", server.Server.ServerId);
+                Abort(transaction, collector);
+                return;
+            }
+
+            logger.LogInformation("Asked {ServerId} to prepare spawning in {Area}", server.Server.ServerId,
+                spawnArea.ToReadableSpan());
+        }
+
+        logger.LogInformation("Spawn transaction {Transaction} sent to {Count} workers", transaction, targets.Count);
     }
 
-    public void SpawnPrefabReady(WorkerManagement.SpawnPrefabReady message, ServerId serverServerId)
+    public void Prepared(TransactionId transaction, ServerId server, u64 readyTick)
     {
-        if (_spawnReduction.TryGetValue(message.Transaction, out var collector))
+        if (!_spawns.TryGetValue(transaction, out var collector) || !collector.Waiting.Remove(server)) return;
+        collector.MaxReadyTick = Math.Max(collector.MaxReadyTick, readyTick);
+        if (collector.Waiting.Count > 0) return;
+
+        // TODO: workers' ticks aren't actually in sync yet (the initial time sync with the cluster manager doesn't
+        // work), so the same tick number isn't the same moment on every worker.
+        logger.LogInformation("All workers ready for transaction {Transaction}, executing at tick {Tick}",
+            transaction, collector.MaxReadyTick);
+        _spawns.Remove(transaction);
+        foreach (var participant in collector.Participants)
         {
-            collector.ReadyServers++;
-            collector.MaxReadyTick = Math.Max(collector.MaxReadyTick, message.ReadyTick);
-
-            if (collector.ReadyServers == collector.TotalServers)
+            try
             {
-                logger.LogInformation("All servers ready for transaction {Transaction}, executing at tick {Tick}",
-                    message.Transaction, collector.MaxReadyTick);
-                using var executeMgs =
-                    new WorkerManagement.SpawnPrefabExecute(message.Transaction, collector.MaxReadyTick).ToMessage();
-                foreach (var server in collector.Servers)
-                {
-                    server.Client!.Connection!.Send(executeMgs);
-                }
-
-                _spawnReduction.TryRemove(message.Transaction, out _);
+                participant.Execute(transaction, collector.MaxReadyTick);
+            }
+            catch (RpcException e)
+            {
+                logger.LogWarning(e, "Could not send execute for transaction {Transaction}", transaction);
             }
         }
+    }
+
+    public void Failed(TransactionId transaction, ServerId server, string reason)
+    {
+        logger.LogWarning("Worker {ServerId} failed transaction {Transaction}: {Reason}", server, transaction, reason);
+        if (_spawns.TryGetValue(transaction, out var collector))
+            Abort(transaction, collector);
+    }
+
+    private void AbortSpawnsWaitingFor(ServerId server, string reason)
+    {
+        foreach (var (transaction, collector) in _spawns.ToArray())
+        {
+            if (!collector.Waiting.Contains(server)) continue;
+            logger.LogWarning("Aborting transaction {Transaction}: {Reason}", transaction, reason);
+            Abort(transaction, collector);
+        }
+    }
+
+    private void Abort(TransactionId transaction, SpawnCollector collector)
+    {
+        _spawns.Remove(transaction);
+        foreach (var participant in collector.Participants)
+        {
+            try
+            {
+                participant.Abort(transaction);
+            }
+            catch (RpcException e)
+            {
+                logger.LogDebug(e, "Could not send abort for transaction {Transaction}", transaction);
+            }
+        }
+    }
+
+    public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppingAsync(CancellationToken cancellationToken) => _cts.CancelAsync();
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task StoppedAsync(CancellationToken cancellationToken)
+    {
+        _pollHandle?.Dispose();
+        foreach (var server in _servers.Values)
+            server.Close();
+        if (_clusterManager is not null)
+            await _clusterManager.DisposeAsync();
+        _cts.Dispose();
     }
 }
