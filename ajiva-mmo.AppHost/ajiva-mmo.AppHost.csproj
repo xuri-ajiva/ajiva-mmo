@@ -1,4 +1,4 @@
-<Project Sdk="Aspire.AppHost.Sdk/17.0.0">
+<Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
@@ -6,14 +6,9 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Aspire.Hosting.Docker"/>
-    </ItemGroup>
-
-    <ItemGroup>
-        <ProjectReference Include="..\Client.Desktop\Client.Desktop.csproj" />
-        <ProjectReference Include="..\Client.Editor\Client.Editor.csproj" />
-        <ProjectReference Include="..\ClusterManager\ClusterManager.csproj"/>
-        <ProjectReference Include="..\Server\Server.csproj"/>
+        <PackageReference Include="Aspire.Hosting.AppHost" />
+        <PackageReference Include="Aspire.Hosting.Docker" />
+        <PackageReference Include="Aspire.Hosting.Dotnet" />
     </ItemGroup>
 
 </Project>

@@ -1,66 +1,103 @@
 using System.Net.Sockets;
-using System.Reflection.Metadata;
+using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.Configuration;
 
 var builder = DistributedApplication.CreateBuilder(args);
 builder.AddDockerComposeEnvironment("compose");
 
+var cluster = builder.Configuration.GetSection("Cluster").Get<ClusterOptions>() ?? new ClusterOptions();
+var clients = builder.Configuration.GetSection("Clients").Get<ClientOptions>() ?? new ClientOptions();
 
-var clientConfig = builder.Configuration.GetSection("ClientConfiguration");
-var desktopClients = clientConfig.GetValue("Desktop", 1);
-var editorClients = clientConfig.GetValue("Editor", 1);
-var webClients = clientConfig.GetValue("Web", 1);
-var clusterConf = builder.Configuration.GetSection("ClusterConfiguration");
+// One Link token key per run. Every process that gets it can mint its own access token, so only cluster processes
+// and tools get it; game clients connect without a token (role Public).
+var linkTokenKey = builder.AddParameter("link-token-key",
+    new GenerateParameterDefault { MinLength = 48, Special = false }, secret: true);
 
-var entryPort = clusterConf.GetValue("EntryPort", 3300);
-var managementPort = clusterConf.GetValue("ManagementPort", 3310);
-var defaultServerInstances = clusterConf.GetValue("DefaultInstanceCount", 1);
+// Link runs over QUIC (UDP). The endpoints are proxyless, so peers reach the cluster manager's listener directly on
+// the configured ports, also from outside Aspire (a client started from the IDE).
+var clusterManager = builder.AddDotnetProject("cluster-manager", "../ClusterManager/ClusterManager.csproj")
+    .WithQuicEndpoint("management", cluster.ManagementPort)
+    .WithQuicEndpoint("gateway", cluster.EntryPort)
+    .WithEnvironment("ClusterConfiguration__ManagementPort", cluster.ManagementPort.ToString())
+    .WithEnvironment("ClusterConfiguration__EntryPort", cluster.EntryPort.ToString())
+    .WithLinkTokenKey(linkTokenKey);
+var management = clusterManager.GetEndpoint("management");
+var gateway = clusterManager.GetEndpoint("gateway");
 
-var clusterManager = builder.AddProject<Projects.ClusterManager>("clusterManager")
-    .WithArgs(
-        "--ClusterConfiguration:EntryPort", entryPort.ToString(),
-        "--ClusterConfiguration:ManagementPort", managementPort.ToString()
-    )
-    .WithEndpoint(port: managementPort - 1, targetPort: managementPort, protocol: ProtocolType.Udp, name: "management")
-    .WithEndpoint(port: entryPort - 1, targetPort: entryPort, protocol: ProtocolType.Udp, name: "clients")
-    .WithReplicas(1);
+// Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
+// `Workers` start with the app host; the rest wait to be started from the dashboard.
+for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
+{
+    var worker = builder.AddDotnetProject($"worker-{i}", "../Server/Server.csproj")
+        .WithArgs("--ServerConfiguration:ClusterManagerAddress", management)
+        .WithLinkTokenKey(linkTokenKey)
+        .WithParentRelationship(clusterManager)
+        .WaitFor(clusterManager);
+    if (i > cluster.Workers)
+        worker.WithExplicitStart();
+}
 
-
-builder.AddProject<Projects.Server>("server")
-    .WaitFor(clusterManager)
-    .WithReference(clusterManager)
-    .WithReplicas(defaultServerInstances)
-    .WithArgs("--ServerConfiguration:ManagementPort", managementPort.ToString(),
-        "--ServerConfiguration:ClusterManagerAddress", clusterManager.GetEndpoint("management"));
-
-if (desktopClients > 0)
-    builder.AddProject<Projects.Client_Desktop>("desktopClient")
+// Clients are started from the dashboard. Their launch profiles still apply (working directory, environment), and
+// Aspire appends these arguments after the profile's own; for a repeated key the last argument wins.
+for (var i = 1; i <= clients.Desktop; i++)
+{
+    builder.AddDotnetProject($"desktop-{i}", "../Client.Desktop/Client.Desktop.csproj")
+        .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway)
         .WaitFor(clusterManager)
-        .WithReplicas(desktopClients)
-        .WithArgs("--ClientConfiguration:AutoConnect=true",
-            "--ClientConfiguration:AutoConnectAddress", clusterManager.GetEndpoint("clients")
-        );
+        .WithExplicitStart();
+}
 
-if (editorClients > 0)
-    builder.AddProject<Projects.Client_Editor>("client")
+for (var i = 1; i <= clients.Editor; i++)
+{
+    builder.AddDotnetProject($"editor-{i}", "../Client.Editor/Client.Editor.csproj")
+        .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
+            "--ClientConfiguration:ClusterManagerAddress", management)
+        .WithLinkTokenKey(linkTokenKey)
         .WaitFor(clusterManager)
-        .WithReplicas(editorClients)
-        .WithArgs("--ClientConfiguration:AutoConnect=true",
-            "--ClientConfiguration:AutoConnectAddress", clusterManager.GetEndpoint("clients"),
-            "--ClientConfiguration:ClusterManagerAddress", clusterManager.GetEndpoint("management")
-        );
+        .WithExplicitStart();
+}
 
-/*
-TODO readd if web client is developed
-
-if (webClients > 0)
-    builder.AddProject<Projects.Client_Web>("webClient")
-        .WaitFor(clusterManager)
-        .WithReplicas(webClients)
-        .WithArgs("--ClientConfiguration:AutoConnect=true",
-            "--ClientConfiguration:AutoConnectAddress", clusterManager.GetEndpoint("clients")
-        );
-*/
-
+// TODO readd if the web client is developed:
+// builder.AddDotnetProject("web-1", "../Client.Web/Client.Web.csproj")
+//     .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway)
+//     .WaitFor(clusterManager)
+//     .WithExplicitStart();
 
 builder.Build().Run();
+
+/// <summary>The <c>Cluster</c> section of the app host's settings.</summary>
+internal sealed record ClusterOptions
+{
+    /// <summary>The cluster manager's port for workers and tools.</summary>
+    public int ManagementPort { get; init; } = 8888;
+
+    /// <summary>The cluster manager's gateway port for game clients.</summary>
+    public int EntryPort { get; init; } = 7777;
+
+    /// <summary>Workers started with the app host.</summary>
+    public int Workers { get; init; } = 4;
+
+    /// <summary>Worker slots in the dashboard; those above <see cref="Workers"/> are started by hand.</summary>
+    public int MaxWorkers { get; init; } = 8;
+}
+
+/// <summary>The <c>Clients</c> section: how many of each client the dashboard offers to start.</summary>
+internal sealed record ClientOptions
+{
+    public int Desktop { get; init; } = 1;
+    public int Editor { get; init; } = 1;
+}
+
+internal static class AppHostExtensions
+{
+    /// <summary>A proxyless QUIC endpoint: the process listens on <paramref name="port"/> itself.</summary>
+    public static IResourceBuilder<T> WithQuicEndpoint<T>(this IResourceBuilder<T> builder, string name, int port)
+        where T : IResourceWithEndpoints =>
+        builder.WithEndpoint(port: port, targetPort: port, scheme: "quic", name: name, isProxied: false,
+            protocol: ProtocolType.Udp);
+
+    /// <summary>Lets the process mint and validate Link access tokens (read as <c>Link:TokenKey</c>).</summary>
+    public static IResourceBuilder<T> WithLinkTokenKey<T>(this IResourceBuilder<T> builder,
+        IResourceBuilder<ParameterResource> key) where T : IResourceWithEnvironment =>
+        builder.WithEnvironment("Link__TokenKey", key);
+}

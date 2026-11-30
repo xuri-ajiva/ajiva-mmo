@@ -2,7 +2,7 @@
   "profiles": {
     "Client.Editor": {
       "commandName": "Project",
-      "commandLineArgs": "--ClientConfiguration:AutoConnect=true --ClientConfiguration:AutoConnectAddress udp://localhost:7776 --ClientConfiguration:ClusterManagerAddress udp://localhost:8887",
+      "commandLineArgs": "--ClientConfiguration:AutoConnect=true --ClientConfiguration:AutoConnectAddress quic://localhost:7776 --ClientConfiguration:ClusterManagerAddress quic://localhost:8887",
       "workingDirectory": "../Client",
       "environmentVariables": {
         "DOTNET_ENVIRONMENT": "Development",

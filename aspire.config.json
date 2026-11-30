@@ -1,0 +1,8 @@
+{
+  "appHost": {
+    "path": "ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj"
+  },
+  "sdk": {
+    "version": "17.0.0"
+  }
+}
