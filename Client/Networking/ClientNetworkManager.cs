@@ -9,7 +9,7 @@ using Common.Config;
 using Common.Ecs;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
-using Common.Networking.AjivaQuic.ReplaySystem;
+using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Common.Systems;
@@ -74,16 +74,26 @@ public partial class ClientNetworkManager(
             }
 
             using var activity = Instrumentation.NamedTrace("Client Packet Handling", ActivityKind.Client);
-            foreach (var client in _clients)
-                client.Client.HandlePackets();
-            PingPrimary();
+            if (_replay is { } replay)
+            {
+                replay.Poll();
+            }
+            else
+            {
+                foreach (var client in _clients)
+                    client.Client.HandlePackets();
+                PingPrimary();
+            }
 
             if (cycle.Ticks % 1000 == 0)
             {
                 Instrumentation.Instance = null;
             }
         });
-        updater.RegisterUpdate(UpdateCycle.Update, _ => Gateway.Client.HandlePackets());
+        updater.RegisterUpdate(UpdateCycle.Update, _ =>
+        {
+            if (_replay is null) Gateway.Client.HandlePackets();
+        });
         return RunAutoConnect(cancellationToken);
     }
 
@@ -116,6 +126,8 @@ public partial class ClientNetworkManager(
         }
 
         existingConnection = new ClientConnectionContext(factory.CreateClient(), address);
+        if (_recorder is { } recorder)
+            existingConnection.Client.Record(recorder, address);
 
         RemoteEndPoint = address;
         await Policy.Handle<Exception>()
@@ -232,24 +244,57 @@ public partial class ClientNetworkManager(
         }
     }
 
-    // PROTOTYPE: capture and replay are off until they are rebuilt at dispatch level (migration step 6). Capturer
-    // stays null, so the editor's widget shows "not capturing".
-    internal NetworkPacketCapturer? Capturer;
-    public bool HasPacketCaptureOrReplay => Capturer is not null;
+    private volatile LinkRecorder? _recorder;
+    private volatile LinkReplay? _replay;
 
-    public void BeginCapture() => logger.LogWarning("Network capture is not available until replay moves to RPC dispatch");
+    /// <summary>The running capture, if any.</summary>
+    public LinkRecorder? Capture => _recorder;
 
-    public Task SaveCapture(string filename) => Task.CompletedTask;
+    /// <summary>
+    /// The running replay, if any. While it runs, it is dispatched from the update loop instead of the live
+    /// connections; those stay open but aren't read, so a long replay can get them dropped by the server.
+    /// </summary>
+    public LinkReplay? Replay => _replay;
 
-    public ValueTask BeginReplay(string filename)
+    /// <summary>Records the gateway and every game server connection, now and later ones, into <paramref name="path"/>.</summary>
+    public void BeginCapture(string path)
     {
-        logger.LogWarning("Network replay is not available until replay moves to RPC dispatch");
-        return ValueTask.CompletedTask;
+        if (_recorder is not null || _replay is not null) return;
+        var recorder = LinkRecorder.Create(path);
+        _recorder = recorder;
+        Gateway.Client.Record(recorder, "gateway");
+        foreach (var context in _clients)
+            context.Client.Record(recorder, context.Endpoint);
+        logger.LogInformation("Capturing network calls to {Path}", path);
     }
 
-    public void StopReplay()
+    public async Task StopCaptureAsync()
     {
+        if (_recorder is not { } recorder) return;
+        _recorder = null;
+        Gateway.Client.Record(null, "gateway");
+        foreach (var context in _clients)
+            context.Client.Record(null, context.Endpoint);
+        await recorder.DisposeAsync();
+        logger.LogInformation("Captured {Calls} network calls", recorder.CallCount);
     }
+
+    /// <summary>Plays <paramref name="path"/> back on the recorded schedule; see <see cref="Replay"/>.</summary>
+    /// <exception cref="InvalidDataException">Not a recording this build can read.</exception>
+    public async Task BeginReplayAsync(string path)
+    {
+        if (_recorder is not null || _replay is not null) return;
+        await using var file = File.OpenRead(path);
+        var buffer = new MemoryStream();
+        await file.CopyToAsync(buffer);
+        buffer.Position = 0;
+        var replay = factory.LoadReplay(buffer);
+        replay.Start(realTime: true);
+        _replay = replay;
+        logger.LogInformation("Replaying {Calls} calls from {Path}", replay.DispatchCount, path);
+    }
+
+    public void StopReplay() => _replay = null;
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

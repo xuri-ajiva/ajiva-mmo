@@ -34,7 +34,7 @@ public sealed class LinkSendBuffer(i64 limit)
 /// Inbound data keeps back-pressure (the pump simply stops reading, which the transport's flow control passes on to the peer).
 /// </remarks>
 [ExcludeFromInterception]
-public sealed class LinkStream : IAsyncDisposable
+public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
 {
     /// <summary>Inbound pipe back-pressure: the pump stops reading the transport once this much is waiting for dispatch.</summary>
     private const i32 InboundPauseThreshold = 1024 * 1024;

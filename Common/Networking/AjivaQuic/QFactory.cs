@@ -1,5 +1,6 @@
 ﻿using System.Net;
 using Common.Networking.Link;
+using Common.Networking.Replay;
 using Common.Rpc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -34,4 +35,10 @@ public class QFactory(LinkTransports transports, IServiceProvider provider)
     public QClient CreateClient(Uri? address)
         => new(transports, address, provider.GetRequiredService<RpcSystemRegistry>(),
             provider.GetRequiredService<ILogger<QClient>>());
+
+    /// <summary>Reads a recording to play into this process's implementations; see <see cref="LinkReplay"/>.</summary>
+    /// <exception cref="InvalidDataException">Not a recording this version can read.</exception>
+    public LinkReplay LoadReplay(Stream recording)
+        => LinkReplay.Load(recording, provider.GetRequiredService<RpcSystemRegistry>(),
+            provider.GetRequiredService<ILogger<LinkReplay>>());
 }

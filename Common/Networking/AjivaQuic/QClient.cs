@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using Common.Networking.Link;
+using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
@@ -77,6 +78,20 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
 
     public IPEndPoint? RemoteEndPoint => _handler?.RemoteEndPoint;
 
+    private sealed record Recording(LinkRecorder Recorder, string Label);
+
+    private volatile Recording? _recording;
+
+    /// <summary>
+    /// Records this client's calls, both directions, into <paramref name="recorder"/>. The current connection and
+    /// every reconnect each become a recorded connection named <paramref name="label"/>. <c>null</c> stops recording.
+    /// </summary>
+    public void Record(LinkRecorder? recorder, string label)
+    {
+        _recording = recorder is null ? null : new Recording(recorder, label);
+        _handler?.Record(recorder, label);
+    }
+
     /// <summary>
     /// Connects and negotiates RPC systems. Does nothing if already connected or connecting.
     /// </summary>
@@ -107,6 +122,8 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
             {
                 connection = await transport.ConnectAsync(target, token);
                 handler = new LinkConnection(Registry, Logger, this);
+                if (_recording is { } recording)
+                    handler.Record(recording.Recorder, recording.Label);
                 handler.Closed += info => OnHandlerClosed(handler, info);
                 await handler.InitClientAsync(connection, AccessToken, token);
 
@@ -211,7 +228,7 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
     {
         public static readonly NotConnectedStreamHandler Instance = new();
 
-        public LinkStream GetStreamFor<T>() where T : IRpcSystem
+        public IRpcOutbound GetStreamFor<T>() where T : IRpcSystem
             => throw new RpcConnectionClosedException("Not connected.");
 
         public i64 SendBufferedBytes => 0;

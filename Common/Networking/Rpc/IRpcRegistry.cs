@@ -3,6 +3,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Common.Networking.Rpc;
 
+/// <summary>Where a proxy's calls to one system go: a Link stream, or a replay's sink.</summary>
+public interface IRpcOutbound
+{
+    void WriteMessage(u16 methodId, scoped ref SerializedMessage message);
+}
+
 /// <summary>Owns the per-system Link streams of one connection.</summary>
 public interface IStreamHandler
 {
@@ -11,7 +17,7 @@ public interface IStreamHandler
     /// Throws <see cref="RpcConnectionClosedException"/> when the connection is gone and
     /// <see cref="RpcSystemNotAvailableException"/> when the system was not negotiated.
     /// </summary>
-    LinkStream GetStreamFor<T>() where T : IRpcSystem;
+    IRpcOutbound GetStreamFor<T>() where T : IRpcSystem;
 
     /// <summary>Outbound bytes queued on this connection that the transport has not taken yet.</summary>
     i64 SendBufferedBytes { get; }

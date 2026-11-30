@@ -19,6 +19,20 @@ public class NetworkWidgets(
     Scene scene) : IEditorWidget
 {
     private bool _networkInfoEnabled = true, _managementInfoEnabled = true;
+
+    private const string CaptureFile = "network_capture.ajrp";
+
+    private static void RunInBackground(Func<Task> action, string failure) => _ = Task.Run(async () =>
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "{Failure}", failure);
+        }
+    });
     private bool serverRegionGizmosEnabled = false;
 
     public void Render()
@@ -93,67 +107,31 @@ public class NetworkWidgets(
                 ImGui.Separator();
             }
 
-            if (!clientNetwork.HasPacketCaptureOrReplay)
+            if (clientNetwork.Capture is { } capture)
             {
-                ImGui.Text("Not Capturing or Replaying");
-                if (ImGui.Button("Capture Network"))
-                {
-                    clientNetwork.BeginCapture();
-                }
-
-                if (ImGui.Button("Start Replay"))
-                {
-                    _ = Task.Run(async () =>
-                    {
-                        try
-                        {
-                            await clientNetwork.BeginReplay("network_capture.aqrep");
-                        }
-                        catch (Exception e)
-                        {
-                            Log.Error(e, "Failed to start network replay");
-                        }
-                    });
-                }
+                ImGui.Text($"Capturing: {capture.CallCount} calls");
+                if (ImGui.Button("Stop Capture"))
+                    RunInBackground(clientNetwork.StopCaptureAsync, "Failed to save network capture");
+            }
+            else if (clientNetwork.Replay is { } replay)
+            {
+                ImGui.Text(replay.Completed
+                    ? $"Replay completed: {replay.DispatchCount} calls, {replay.Sent.Count} sent back"
+                    : $"Replaying: {replay.Position} / {replay.DispatchCount} calls, next in " +
+                      $"{replay.NextCallIn?.TotalMilliseconds ?? 0:0} ms");
+                if (replay.SkippedSystems.Count > 0)
+                    ImGui.Text($"Skipped systems (other version): {string.Join(", ", replay.SkippedSystems)}");
+                if (ImGui.Button("Stop Replay"))
+                    clientNetwork.StopReplay();
             }
             else
             {
-                if (clientNetwork.Capturer!.IsCapturing)
-                {
-                    ImGui.Text($"Capturing Packets: {clientNetwork.Capturer.CapturedPackets.Count} packets captured");
-                    if (ImGui.Button("Stop Capture"))
-                    {
-                        _ = Task.Run(async () =>
-                        {
-                            try
-                            {
-                                await clientNetwork.SaveCapture("network_capture.aqrep");
-                            }
-                            catch (Exception e)
-                            {
-                                Log.Error(e, "Failed to save network capture");
-                            }
-                        });
-                    }
-                }
-                else
-                {
-                    if (clientNetwork.Capturer.ReplayCompleted)
-                    {
-                        ImGui.Text("Replay Completed");
-                    }
-                    else
-                    {
-                        ImGui.Text(
-                            $"Replaying Packets: {clientNetwork.Capturer.ReplayIndex} / {clientNetwork.Capturer.CapturedPackets.Count} packets replayed");
-                        ImGui.Text("Next Packet in  " +
-                                   $"{(clientNetwork.Capturer.TryPeekNextPacket(out var nextPacket) ? nextPacket!.Delta.TotalMilliseconds : 0):0} ms");
-                        if (ImGui.Button("Stop Replay"))
-                        {
-                            clientNetwork.StopReplay();
-                        }
-                    }
-                }
+                ImGui.Text("Not Capturing or Replaying");
+                if (ImGui.Button("Capture Network"))
+                    clientNetwork.BeginCapture(CaptureFile);
+
+                if (ImGui.Button("Start Replay"))
+                    RunInBackground(() => clientNetwork.BeginReplayAsync(CaptureFile), "Failed to start network replay");
             }
 
             if (ImGui.Button("Spawn Test Entities"))

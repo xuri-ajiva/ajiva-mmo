@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Common.Networking.AjivaQuic;
+using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
@@ -55,6 +56,8 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LinkSendBuffer _sendBuffer = new(SendBufferLimit);
     private readonly ConcurrentDictionary<Type, LinkStream> _outbound = new();
+    private readonly ConcurrentDictionary<Type, RecordingOutbound> _recordingOutbound = new();
+    private volatile LinkRecordingTarget? _recording;
     private readonly ConcurrentDictionary<i64, InboundChannel> _inbound = new();
     private readonly ConcurrentBag<Task> _tasks = [];
     private readonly TaskCompletionSource<LinkDisconnectInfo> _closed =
@@ -283,19 +286,37 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     #region IStreamHandler
 
-    public LinkStream GetStreamFor<T>() where T : IRpcSystem
+    public IRpcOutbound GetStreamFor<T>() where T : IRpcSystem
     {
         if (IsClosed)
             throw new RpcConnectionClosedException($"Connection to {RemoteEndPoint} is closed ({_disconnectInfo}).",
                 _disconnectInfo?.Exception);
         if (_outbound.TryGetValue(typeof(T), out var stream))
-            return stream;
+            return _recording is { } recording ? RecordingStreamFor<T>(stream, recording) : stream;
         if (_transport is null)
             throw new RpcConnectionClosedException("Connection is not established yet.");
 
         throw new RpcSystemNotAvailableException(
             $"RPC system '{typeof(T).Name}' is not available on this connection: the peer does not implement it, or it is not registered as a proxy on this side.");
     }
+
+    private RecordingOutbound RecordingStreamFor<T>(LinkStream stream, LinkRecordingTarget recording)
+        where T : IRpcSystem
+    {
+        if (_recordingOutbound.TryGetValue(typeof(T), out var wrapper) && wrapper.Target == recording)
+            return wrapper;
+        wrapper = new RecordingOutbound(stream, recording, RpcSystemDescriptors.Get<T>().SystemHash);
+        _recordingOutbound[typeof(T)] = wrapper;
+        return wrapper;
+    }
+
+    /// <summary>
+    /// Records this connection's calls, both directions, into <paramref name="recorder"/> as a new recorded
+    /// connection named <paramref name="label"/>; <c>null</c> stops recording. Received calls are recorded before
+    /// they are dispatched, because a handler may write into a <c>Span&lt;T&gt;</c> view of the payload.
+    /// </summary>
+    public void Record(LinkRecorder? recorder, string label)
+        => _recording = recorder is null ? null : new LinkRecordingTarget(recorder, recorder.AddConnection(label));
 
     public void Poll(IRpcContext context)
     {
@@ -510,6 +531,9 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     private void Dispatch(InboundChannel channel, IRpcContext context, u16 methodId, ReadOnlySpan<u8> payload)
     {
+        if (_recording is { } recording)
+            recording.Recorder.RecordReceived(recording.Connection, channel.Descriptor.SystemHash, methodId, payload);
+
         try
         {
             channel.Descriptor.Dispatch(channel.Implementation, context, methodId, payload);
