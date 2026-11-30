@@ -165,7 +165,7 @@ public static class RpcHandshake
             if (offer.HasFlag(OfferFlags.Calls))
             {
                 var availability = access.Served.Check(hash, peerAccess);
-                if (availability == LinkSystemAvailability.Available && registry.HasImplementation(hash))
+                if (availability == LinkSystemAvailability.Available && access.Served.TryGetImplementation(hash, out _))
                     flags |= RpcSystemSideFlags.ServerHasImple;
                 else if (availability == LinkSystemAvailability.NotServed)
                     logger.LogDebug("Client wants to call RPC system {SystemHash}, but this server does not serve it", hash);
