@@ -5,8 +5,6 @@ using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace Common.Tests.Networking;
@@ -32,12 +30,12 @@ public sealed class LinkMetricsTests : IDisposable
     [Fact]
     public async Task CallsBytesAndConnectionsAreCountedAndCallsOutliveTheConnection()
     {
-        using var timeout = TestDeadline();
+        using var timeout = LinkTestPeer.TestDeadline();
         var token = timeout.Token;
         using var listener = new MetricsListener(_meterFactory);
         var replies = Channel.CreateUnbounded<i64>();
-        var server = new Peer(_metrics, [new(_pong)], []);
-        var client = new Peer(_metrics, [new(_ping)], [new(_pong, new PongReceiver(replies.Writer))]);
+        var server = new LinkTestPeer([new(_pong)], [], _metrics);
+        var client = new LinkTestPeer([new(_ping)], [new(_pong, new PongReceiver(replies.Writer))], _metrics);
         await using (var serverLink = server.Link)
         await using (var clientLink = client.Link)
         {
@@ -45,7 +43,7 @@ public sealed class LinkMetricsTests : IDisposable
             served.AddPerConnection(_ping, LinkRole.Public, gated: false, context => new PingResponder(context));
             var called = new LinkCalledSystems();
             called.Add(_pong.SystemHash, LinkRole.Public);
-            await ConnectAsync(clientLink, serverLink,
+            await LinkTestPeer.ConnectAsync(clientLink, serverLink,
                 new(served, called, LinkAccessPolicy.TrustTokens, new NoLinkTokenValidator()), token);
             serverLink.PollContinuously(server);
             clientLink.PollContinuously(client);
@@ -80,17 +78,17 @@ public sealed class LinkMetricsTests : IDisposable
     [Fact]
     public async Task ARefusedHandshakeIsCountedOnBothSidesWithItsReason()
     {
-        using var timeout = TestDeadline();
+        using var timeout = LinkTestPeer.TestDeadline();
         var token = timeout.Token;
         using var listener = new MetricsListener(_meterFactory);
-        var server = new Peer(_metrics, [], []);
-        var client = new Peer(_metrics, [], []);
+        var server = new LinkTestPeer([], [], _metrics);
+        var client = new LinkTestPeer([], [], _metrics);
         await using var serverLink = server.Link;
         await using var clientLink = client.Link;
         var signer = new LinkTokenSigner(new u8[LinkTokenSigner.MinKeyBytes], TimeProvider.System);
         var accessToken = signer.Issue(new(LinkRole.Management, []), TimeSpan.FromMinutes(1));
 
-        await Assert.ThrowsAsync<LinkAccessDeniedException>(() => ConnectAsync(clientLink, serverLink,
+        await Assert.ThrowsAsync<LinkAccessDeniedException>(() => LinkTestPeer.ConnectAsync(clientLink, serverLink,
             new(new(), new(), LinkAccessPolicy.TrustTokens, new NoLinkTokenValidator()), token, accessToken));
 
         Assert.Equal(1, listener.Sum("link.handshake.rejected", ("side", "server"), ("reason", "access_denied")));
@@ -109,21 +107,6 @@ public sealed class LinkMetricsTests : IDisposable
             ("system", "game.latency.client"), ("method", "Pong"), ("direction", "transmit")));
         Assert.Equal(Pings, listener.Last("link.calls",
             ("system", "game.latency.client"), ("method", "Pong"), ("direction", "receive")));
-    }
-
-    private static async Task ConnectAsync(LinkConnection client, LinkConnection server, LinkServerAccess access,
-        CancellationToken token, LinkAccessToken? accessToken = null)
-    {
-        var (clientTransport, serverTransport) = LinkMuxConnectionTests.CreatePair();
-        await Task.WhenAll(client.InitClientAsync(clientTransport, accessToken, token),
-            server.InitServerAsync(serverTransport, access, token)).WaitAsync(token);
-    }
-
-    private static CancellationTokenSource TestDeadline()
-    {
-        var deadline = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        return deadline;
     }
 
     /// <summary>Records every measurement of the <c>Ajiva.Link</c> meter created by one meter factory.</summary>
@@ -176,23 +159,6 @@ public sealed class LinkMetricsTests : IDisposable
         }
 
         public void Dispose() => _listener.Dispose();
-    }
-
-    private sealed class Peer : IRpcContext
-    {
-        private readonly RpcSystemRegistry _registry;
-
-        public Peer(LinkMetrics metrics, RpcProxyRegistration[] proxies, RpcImplementationRegistration[] implementations)
-        {
-            _registry = new RpcSystemRegistry(NullLogger<RpcSystemRegistry>.Instance, proxies, implementations);
-            Link = new LinkConnection(_registry, Logger, this, "mux", metrics);
-        }
-
-        public LinkConnection Link { get; }
-        public IStreamHandler StreamHandler => Link;
-        public ILogger Logger => NullLogger.Instance;
-
-        public T GetProxy<T>() where T : IRpcSystem => _registry.CreateProxy<T>(this);
     }
 
     private sealed class PingResponder(IRpcContext context) : ILatency
