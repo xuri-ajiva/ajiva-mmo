@@ -33,11 +33,15 @@ public partial class ClusterServer(
         gatewayServer.Cluster = this;
         _managementServer.Start(this);
         await _managementServer.WaitForReady();
-        gatewayServer.Start();
+        await gatewayServer.StartAsync();
         logger.LogInformation(
             "ClusterManager listening on ports {EntryPort} (clients) and {ManagementPort} (game servers)",
             configuration.EntryPort, configuration.ManagementPort);
     }
 
-    public async Task StopAsync(CancellationToken cancellationToken) => await _managementServer.DisposeAsync();
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await gatewayServer.StopAsync();
+        await _managementServer.DisposeAsync();
+    }
 }

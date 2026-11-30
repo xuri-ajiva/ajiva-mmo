@@ -1,34 +1,31 @@
-﻿using System.Collections.Concurrent;
-using Common;
-using Common.Config;
-using Common.Networking;
-using Common.Networking.AjivaQuic;
-using NetworkPackets;
+﻿using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
+using Common.Rpc;
+using Common.SpacialPartitioning;
 using Server.Common.Config;
 
 namespace ClusterManager.Net;
 
+/// <summary>The cluster manager's entry port: game clients join here and learn which game servers to connect to.</summary>
 public partial class GatewayServer(
     ILogger<GatewayServer> logger,
     QFactory factory,
-    ClusterConfiguration configuration,
-    Instrumentation instrumentation) : QServerEventListener, IGatewayPacketHandler<ClientInfo>
+    ClusterConfiguration configuration) : QServerEventListener, IGateway
 {
-    private readonly QServer _gatewayServer = factory.CreateServer(configuration.EntryPort);
-    private readonly ConcurrentDictionary<IQConnection, ClientInfo> _clients = [];
+    private const string LevelName = "Sponza";
+
+    private readonly QServer _gatewayServer = factory.CreateServer(configuration.EntryPort)
+        .Serve<IGateway>(LinkRole.Public | LinkRole.Management);
+
+    private readonly SpacialGridInfo _gridInfo = new(configuration.GridSize);
+
     public ClusterServer Cluster { get; internal set; } = null!;
 
-    public void Start()
+    public async Task StartAsync()
     {
-        _gatewayServer.Start(this, instrumentation);
+        _gatewayServer.Start(this);
+        await _gatewayServer.WaitForReady();
     }
 
-    public void NotifyServerListUpdated()
-    {
-        foreach (var client in _gatewayServer.GetConnections())
-        {
-            var servers = Cluster.FindServersForConnection(client);
-            new GatewayPackets.ServerList(servers).Send(client);
-        }
-    }
+    public ValueTask StopAsync() => _gatewayServer.DisposeAsync();
 }

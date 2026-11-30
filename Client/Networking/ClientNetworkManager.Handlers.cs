@@ -110,15 +110,11 @@ public partial class ClientNetworkManager
         {
             switch (context.ServerType)
             {
-                case Packets.ServerType.Unknown:
-                case Packets.ServerType.EntryPoint:
-                    ((IGatewayClientPacketHandler<ClientConnectionContext>)Gateway).AutoHandle(packetType,
-                        ref reader,
-                        context);
-                    break;
                 case Packets.ServerType.GameServer:
                     ((IClientPacketHandler<ClientConnectionContext>)this).AutoHandle(packetType, ref reader, context);
                     break;
+                case Packets.ServerType.Unknown:
+                case Packets.ServerType.EntryPoint:
                 case Packets.ServerType.Management:
                     logger.LogWarning("Server type {ServerType} not supported", context.ServerType);
                     break;

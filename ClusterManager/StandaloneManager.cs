@@ -4,6 +4,7 @@ using Serilog;
 using ClusterManager;
 using ClusterManager.Net;
 using Common.Networking.Rpc;
+using Common.Rpc;
 using Server.Common.Config;
 using Server.Common.Rpc;
 
@@ -28,6 +29,8 @@ services.AddSingleton(serverConfig);
 
 services.AddSingleton<ClusterMapService>();
 services.AddService<GatewayServer>();
+services.AddAsRpcSystem<IGateway, GatewayServer>();
+services.AddGatewayClientProxy();
 services.AddService<ClusterServer>();
 services.AddAsRpcSystem<IClusterRegistry, ClusterServer>();
 services.AddAsRpcSystem<IClusterObservation, ClusterServer>();

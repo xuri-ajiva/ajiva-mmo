@@ -1,20 +1,27 @@
-﻿using System.Buffers;
-using System.Runtime.CompilerServices;
-using Common.Networking;
-using Common.Networking.AjivaQuic;
-using Common.Networking.Rpc;
+﻿using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
-using MemoryPack;
-using MemoryPack.Internal;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
-using NetworkPackets;
 
 namespace Common.Rpc;
 
-[RpcSystem("IGatewayServerForClients", 1)]
-public partial interface IGatewayServerForClients : IRpcSystem
+// Game client <-> the cluster manager's gateway (entry) port.
+
+/// <summary>Served by the cluster manager's gateway to <c>Public</c> and <c>Management</c> peers.</summary>
+[RpcSystem("gateway", 1)]
+public interface IGateway : IRpcSystem
 {
-    void Connect(IRpcContext context);
-    void Disconnect(IRpcContext context);
+    /// <summary>
+    /// The client wants to play. The gateway answers on <see cref="IGatewayClient"/> with the level and the game
+    /// servers, and sends the server list again whenever it changes.
+    /// </summary>
+    void Join(IRpcContext context, Guid clientId);
+}
+
+/// <summary>Implemented by game clients; called by the gateway after <see cref="IGateway.Join"/>.</summary>
+[RpcSystem("gateway.client", 1)]
+public interface IGatewayClient : IRpcSystem
+{
+    void LoadLevel(string levelName, SpacialGridInfo gridInfo);
+
+    /// <summary>The full list of game servers to connect to, as Link addresses (<c>host:port</c> means QUIC).</summary>
+    void ServerList(string[] endpoints);
 }

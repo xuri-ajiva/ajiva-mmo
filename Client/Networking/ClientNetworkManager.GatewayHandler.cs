@@ -1,19 +1,35 @@
 ﻿using Common;
-using Common.Networking;
 using Common.Networking.AjivaQuic;
-using NetworkPackets;
+using Common.Rpc;
+using Common.SpacialPartitioning;
 using Polly;
 
 namespace Client.Networking;
 
-public partial class ClientNetworkManager
+public partial class ClientNetworkManager : IGatewayClient
 {
+    public void LoadLevel(string levelName, SpacialGridInfo gridInfo)
+    {
+        logger.LogInformation("Loading level: {LevelName}", levelName);
+        GameLogic.LoadLevel(levelName);
+        GameLogic.InitializeSpacialGrid(gridInfo);
+    }
+
+    public void ServerList(string[] endpoints)
+    {
+        GameServerEndpoints = endpoints;
+        logger.LogInformation("Received server list with {ServerCount} servers", endpoints.Length);
+    }
+
+    /// <summary>
+    /// The connection to the cluster manager's gateway. Its calls land on <see cref="ClientNetworkManager"/> and are
+    /// dispatched from the frame loop.
+    /// </summary>
     public class GatewayHandler(
-        ClientNetworkManager handler,
         ILogger<ClientNetworkManager> logger,
         QClient client,
-        Instrumentation instrumentation)
-        : IGatewayClientPacketHandler<ClientConnectionContext>
+        Instrumentation instrumentation,
+        Guid clientId)
     {
         protected internal readonly QClient Client = client;
 
@@ -23,7 +39,7 @@ public partial class ClientNetworkManager
             {
                 logger.LogWarning(
                     "Gateway client is already connected to a server at {RemoteEndPoint}, Disconnecting...",
-                    Client.Connection?.RemoteEndPoint);
+                    Client.RemoteEndPoint);
                 await Client.DisconnectAsync();
             }
 
@@ -32,8 +48,11 @@ public partial class ClientNetworkManager
                 .ExecuteAsync(async ct => await Client.ConnectAsync(instrumentation, address, ct),
                     CancellationToken.None);
 
-            new GatewayPackets.ConnectPacket(handler.ClientId).Send(Client.Connection!);
+            Join();
         }
+
+        /// <summary>Asks the gateway for the level and the game servers; see <see cref="IGateway.Join"/>.</summary>
+        public void Join() => Client.GetProxy<IGateway>().Join(null!, clientId);
 
         public async Task DisconnectGateway()
         {
@@ -42,30 +61,5 @@ public partial class ClientNetworkManager
                 await Client.DisconnectAsync();
             }
         }
-
-        public void Handle(GatewayPackets.ServerList message, ClientConnectionContext userData)
-        {
-            handler.GameServerEndpoints = message.IpEndpoints;
-            //if (handler.GameServerEndpoints is [var first, ..])
-            //handler.ConnectGame(first);
-            logger.LogInformation("Received server list with {ServerCount} servers",
-                handler.GameServerEndpoints.Length);
-        }
-
-        public void Handle(GatewayPackets.LoadLevelPacket message, ClientConnectionContext userData)
-        {
-            logger.LogInformation("Loading level: {LevelName}", message.LevelName);
-            handler.GameLogic.LoadLevel(message.LevelName);
-            handler.GameLogic.InitializeSpacialGrid(message.GridInfo);
-        }
-
-        public void Handle(Packets.Hello message, ClientConnectionContext userData) =>
-            handler.Handle(message, userData);
-
-        public void Handle(Packets.Disconnect message, ClientConnectionContext userData) =>
-            handler.Handle(message, userData);
-
-        public void Handle(Packets.Ping message, ClientConnectionContext userData) =>
-            handler.Handle(message, userData);
     }
 }

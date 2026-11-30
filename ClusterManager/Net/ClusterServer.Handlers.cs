@@ -10,8 +10,6 @@ using Server.Common.Rpc;
 
 namespace ClusterManager.Net;
 
-public record ClientInfo(QServerConnection Connection);
-
 public partial class ClusterServer
 {
     /// <summary>
@@ -22,7 +20,8 @@ public partial class ClusterServer
 
     private readonly Dictionary<QServerConnection, ManagementConnectionContext> _peers = [];
 
-    public string[] FindServersForConnection(QServerConnection connection)
+    /// <summary>The game endpoints of every ready worker.</summary>
+    public string[] FindGameServers()
     {
         lock (_stateLock)
         {
@@ -153,9 +152,11 @@ public partial class ClusterServer
 
     public void OnClientDisconnected(QServerConnection connection)
     {
+        bool wasReady;
         lock (_stateLock)
         {
             if (!_peers.Remove(connection, out var peer)) return;
+            wasReady = peer.IsReady;
             if (peer.ServerId is { } serverId)
             {
                 clusterMapService.UnregisterServer(serverId);
@@ -163,6 +164,8 @@ public partial class ClusterServer
             }
         }
 
+        if (wasReady)
+            gatewayServer.NotifyServerListUpdated();
         logger.LogInformation("Cluster peer disconnected: {RemoteEndPoint} ({Reason})", connection.RemoteEndPoint,
             connection.LastDisconnect);
     }

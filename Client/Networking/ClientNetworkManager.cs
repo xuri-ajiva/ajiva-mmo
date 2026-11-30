@@ -44,7 +44,6 @@ public partial class ClientNetworkManager(
     public Guid ClientId { get; } = Guid.NewGuid();
 
     private ClientConnectionContext _primaryContext = new(Packets.ServerType.GameServer);
-    private readonly ClientConnectionContext _gatewayContext = new(Packets.ServerType.EntryPoint);
     private readonly ConcurrentBag<ClientConnectionContext> _clients = [];
     public string[] GameServerEndpoints { get; private set; } = [];
 
@@ -57,11 +56,10 @@ public partial class ClientNetworkManager(
 
     public Task StartingAsync(CancellationToken cancellationToken)
     {
-        Gateway = new GatewayHandler(this, logger, factory.CreateClient(), instrumentation);
+        Gateway = new GatewayHandler(logger, factory.CreateClient(), instrumentation, ClientId);
         _rttMeter = instrumentation.Meter?.CreateHistogram<f64>("client_network_rtt", "ms",
             "Round-trip time to the server");
         _primaryContext.Client = factory.CreateClient();
-        _gatewayContext.Client = Gateway.Client;
         return Task.CompletedTask;
     }
 
@@ -90,8 +88,7 @@ public partial class ClientNetworkManager(
                 Instrumentation.Instance = null;
             }
         });
-        updater.RegisterUpdate(UpdateCycle.Update, _ => Gateway.Client.HandlePackets((packetType, ref reader, _) =>
-            PacketDispatcher(packetType, ref reader, _gatewayContext)));
+        updater.RegisterUpdate(UpdateCycle.Update, _ => Gateway.Client.HandlePackets());
         return RunAutoConnect(cancellationToken);
     }
 
@@ -209,6 +206,7 @@ public partial class ClientNetworkManager(
 
             if (Gateway.Client.IsConnected)
             {
+                Gateway.Join();
                 span?.AddEvent(new ActivityEvent("Connected to server", DateTimeOffset.Now));
                 span?.SetStatus(ActivityStatusCode.Ok);
             }
@@ -243,9 +241,7 @@ public partial class ClientNetworkManager(
         Capturer = new NetworkPacketCapturer();
         await Capturer.LoadFromFileAsync(filename);
         _primaryContext.Client = new ReplayClient(Capturer);
-        Gateway.Handle(
-            new GatewayPackets.LoadLevelPacket("Sponza", new SpacialGridInfo(new ChunkCoord(32, 32, 32, 0))),
-            _gatewayContext);
+        LoadLevel("Sponza", new SpacialGridInfo(new ChunkCoord(32, 32, 32, 0)));
         await _primaryContext.Client.ConnectAsync(instrumentation);
         _clients.Add(_primaryContext);
     }

@@ -1,80 +1,81 @@
 ﻿using System.Net;
-using Common.Networking;
 using Common.Networking.AjivaQuic;
-using Common.SpacialPartitioning;
-using MemoryPack;
-using NetworkPackets;
+using Common.Networking.Rpc;
+using Common.Rpc;
 
 namespace ClusterManager.Net;
 
 public partial class GatewayServer
 {
-    private static void Ignore()
+    /// <summary>
+    /// Guards <see cref="_joined"/> and orders server-list sends, so a client never gets an older list after a
+    /// newer one.
+    /// </summary>
+    private readonly Lock _sendLock = new();
+
+    private readonly Dictionary<QServerConnection, Guid> _joined = [];
+
+    public void Join(IRpcContext context, Guid clientId)
     {
+        var connection = (QServerConnection)context;
+        lock (_sendLock)
+        {
+            // OnClientDisconnected may already have run; IsClosed is set before it does.
+            if (connection.IsClosed) return;
+            _joined[connection] = clientId;
+            logger.LogInformation("Client {ClientId} joined from {EndPoint}", clientId, connection.RemoteEndPoint);
+            TrySend(connection, client =>
+            {
+                client.LoadLevel(LevelName, _gridInfo);
+                client.ServerList(Cluster.FindGameServers());
+            });
+        }
     }
 
-    public void HandlePackets()
+    public void NotifyServerListUpdated()
     {
-        _gatewayServer.HandlePackets(HandlePackets);
+        lock (_sendLock)
+        {
+            var servers = Cluster.FindGameServers();
+            foreach (var connection in _joined.Keys.ToArray()) // TrySend may remove
+                TrySend(connection, client => client.ServerList(servers));
+        }
     }
 
-    private void HandlePackets(PacketType packetType, scoped ref MemoryPackReader reader, IQConnection userData)
+    private void TrySend(QServerConnection connection, Action<IGatewayClient> send)
     {
         try
         {
-            if (!_clients.TryGetValue(userData, out var context)) return;
-            ((IGatewayPacketHandler<ClientInfo>)this).AutoHandle(packetType, ref reader, context);
+            send(connection.GetProxy<IGatewayClient>());
         }
-        catch (Exception e)
+        catch (RpcConnectionClosedException)
         {
-            logger.LogError(e, "Error handling packet {PacketType} from {Client}", packetType, userData);
+            // Going away; OnClientDisconnected forgets it.
+        }
+        catch (RpcSystemNotAvailableException e)
+        {
+            logger.LogWarning(e, "Client {EndPoint} joined but doesn't implement {System}; disconnecting it",
+                connection.RemoteEndPoint, nameof(IGatewayClient));
+            _joined.Remove(connection);
+            _ = connection.DisconnectAsync(QCloseCodes.ProtocolError);
         }
     }
 
-    public void OnClientConnected(QServer server, IQConnection connection)
+    public void OnClientConnected(QServer server, QServerConnection connection)
     {
-        while (!_clients.TryAdd(connection, new ClientInfo(connection)))
-        {
-            Thread.Yield();
-        }
-
-        logger.LogInformation("Client connected from {EndPoint}, sending server list", connection.RemoteEndPoint);
-        new Packets.Hello(0, Packets.ServerType.EntryPoint).Send(connection);
-        var servers = Cluster.FindServersForConnection(connection);
-        new GatewayPackets.ServerList(servers).Send(connection);
-        new GatewayPackets.LoadLevelPacket("Sponza", new SpacialGridInfo(configuration.GridSize)).Send(connection);
+        logger.LogInformation("Client connected from {EndPoint} ({Access})", connection.RemoteEndPoint, connection.Access);
     }
 
-    public void OnClientDisconnected(IQConnection connection)
+    public void OnClientDisconnected(QServerConnection connection)
     {
-        while (!_clients.TryRemove(connection, out _))
-        {
-            Thread.Yield();
-        }
-
-        logger.LogInformation("Client disconnected from {EndPoint}", connection.RemoteEndPoint);
+        lock (_sendLock)
+            _joined.Remove(connection);
+        logger.LogInformation("Client disconnected from {EndPoint} ({Reason})", connection.RemoteEndPoint,
+            connection.LastDisconnect);
     }
 
     public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
     {
         logger.LogWarning(exception, "Connection failed: {RemoteEndPoint}", connection);
     }
-
-    public void Handle(GatewayPackets.ConnectPacket message, ClientInfo userData)
-    {
-        var servers = Cluster.FindServersForConnection(userData.Connection);
-        logger.LogInformation("Servers for client {Client}: {Servers}", userData, string.Join(", ", servers));
-        new GatewayPackets.ServerList(servers).Send(userData.Connection);
-    }
-
-    public void Handle(Packets.Disconnect message, ClientInfo userData)
-    {
-        logger.LogInformation("Received disconnect from {RemoteEndPoint}: {Reason}",
-            userData.Connection.RemoteEndPoint, message.Reason);
-        using var dc = new Packets.Disconnect("Disconnect packet received").ToMessage();
-        userData.Connection.Close(dc);
-    }
-
-    public void Handle(Packets.Hello message, ClientInfo userData) => Ignore();
-    public void Handle(Packets.Ping message, ClientInfo userData) => Ignore();
 }

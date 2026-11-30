@@ -13,6 +13,8 @@ using Client.Renderer.Resources;
 using Client.Wgsl;
 using Common;
 using Common.Config;
+using Common.Networking.Rpc;
+using Common.Rpc;
 using Common.Ecs;
 using Common.Systems;
 
@@ -57,6 +59,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddHostedService<TApplication>();
         // Networking
         services.AddService<ClientNetworkManager>();
+        services.AddAsRpcSystem<IGatewayClient, ClientNetworkManager>();
+        services.AddGatewayProxy();
     }
 
     public async Task RunAsync(IHost app)
