@@ -5,6 +5,9 @@ using System.Net;
 using System.Numerics;
 using Common;
 using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
+using Common.Networking.Quic;
+using Common.Networking.Tcp;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Microsoft.Extensions.DependencyInjection;
@@ -106,10 +109,26 @@ internal sealed class AllocationSampler : EventListener
 
 public static class AllocBench
 {
-    private const i32 Warmup = 20_000;
-    private const i32 Iterations = 200_000;
+    private const i32 DefaultIterations = 200_000;
+    private static i32 Warmup = 20_000;
+    private static i32 Iterations = DefaultIterations;
 
-    public static async Task<i32> RunAsync()
+    /// <summary>Scales the iteration count down for big payloads so a run stays around <paramref name="byteBudget"/> of traffic.</summary>
+    private static void SetCounts(i32 payloadBytes, i64 byteBudget)
+    {
+        Iterations = (i32)Math.Clamp(byteBudget / Math.Max(1, payloadBytes), 2_000, DefaultIterations);
+        Warmup = Math.Max(500, Iterations / 10);
+    }
+
+    private static void ResetCounts()
+    {
+        Iterations = DefaultIterations;
+        Warmup = 20_000;
+    }
+
+    /// <param name="richBytes">Approximate size of the rich call's int[] payload.</param>
+    /// <param name="scheme">The transport to measure: <c>quic</c>, <c>tcp</c> or <c>tcp+tls</c>.</param>
+    public static async Task<i32> RunAsync(i32 richBytes, string scheme)
     {
         var serverState = new BenchState();
         var clientState = new BenchState();
@@ -120,7 +139,7 @@ public static class AllocBench
             .AddSingleton(serverState)
             .AddAsRpcSystem<IBenchServer, BenchServer>()
             .AddBenchClientProxy()
-            .AddSingleton<RpcSystemRegistry>().AddSingleton<QFactory>()
+            .AddSingleton<RpcSystemRegistry>().AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls))
             .BuildServiceProvider();
         await using var clientProvider = new ServiceCollection()
             .AddLogging(b => b.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Warning))
@@ -128,35 +147,40 @@ public static class AllocBench
             .AddSingleton(benchClient)
             .AddAsRpcSystem<IBenchClient, BenchClient>()
             .AddBenchServerProxy()
-            .AddSingleton<RpcSystemRegistry>().AddSingleton<QFactory>()
+            .AddSingleton<RpcSystemRegistry>().AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls))
             .BuildServiceProvider();
 
-        var server = serverProvider.GetRequiredService<QFactory>().CreateServer(new IPEndPoint(IPAddress.Loopback, 0));
+        var server = serverProvider.GetRequiredService<QFactory>().CreateServer(new IPEndPoint(IPAddress.Loopback, 0), scheme)
+            .Serve<IBenchServer>(LinkRole.Public)
+            .Calls<IBenchClient>(LinkRole.Public);
         server.Start(new SilentListener());
         await server.WaitForReady();
         var client = clientProvider.GetRequiredService<QFactory>()
-            .CreateClient(new IPEndPoint(IPAddress.Loopback, server.LocalEndPoint!.Port));
+            .CreateClient(LinkAddress.From(scheme, new IPEndPoint(IPAddress.Loopback, server.LocalEndPoint!.Port)));
         await client.ConnectAsync(new Instrumentation("", ""));
         client.HandlePacketsAsync();
         var proxy = client.GetProxy<IBenchServer>();
 
         var name = "player-0042";
-        var values = Enumerable.Range(0, 16).ToArray();
+        var values = Enumerable.Range(0, Math.Max(1, richBytes / 4)).ToArray();
         var position = new Vector3(1, 2, 3);
         var rotation = Quaternion.Identity;
 
         Console.WriteLine($"Runtime {Environment.Version}, {(Debugger.IsAttached ? "debugger" : "no debugger")}, " +
-                          $"{(IsDebugBuild() ? "DEBUG build" : "Release build")}, server GC: {System.Runtime.GCSettings.IsServerGC}");
-        Console.WriteLine($"Rich call payload: Vector3 + Quaternion + \"{name}\" + int[{values.Length}] (+ id, ticks)");
+                          $"{(IsDebugBuild() ? "DEBUG build" : "Release build")}, server GC: {System.Runtime.GCSettings.IsServerGC}, transport: {scheme}");
+        Console.WriteLine($"Rich call payload: Vector3 + Quaternion + \"{name}\" + int[{values.Length}] (+ id, ticks), ~{values.Length * 4 + 60} B");
         Console.WriteLine();
 
         await OneWay("one-way Ping(long,long)", serverState, () => proxy.Ping(1, 2));
+        SetCounts(richBytes, 2_000_000_000);
         await OneWay("one-way Request(rich)", serverState,
             () => proxy.Request(1, 2, position, rotation, name, values));
+        ResetCounts();
 
         using var sampler = new AllocationSampler();
         await RoundTrip("round trip Ping/Pong", serverState, clientState, benchClient, null,
             () => proxy.Ping(0, Stopwatch.GetTimestamp()));
+        SetCounts(richBytes, 400_000_000);
         await RoundTrip("round trip Request/Response (rich)", serverState, clientState, benchClient, sampler,
             () => proxy.Request(0, Stopwatch.GetTimestamp(), position, rotation, name, values));
 
@@ -197,7 +221,7 @@ public static class AllocBench
         sw.Stop();
         var processBytes = GC.GetTotalAllocatedBytes(precise: true) - processBefore;
         Console.WriteLine($"{label,-36} caller {callerBytes / (f64)Iterations,7:F1} B/call | whole process {processBytes / (f64)Iterations,7:F1} B/call | " +
-                          $"{Iterations / sw.Elapsed.TotalSeconds,9:N0} calls/s | GCs gen0/1/2: {GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
+                          $"{Iterations / sw.Elapsed.TotalSeconds,9:N0} calls/s | GCs gen0/1/2: {GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2} | n={Iterations:N0}");
     }
 
     private static async Task RoundTrip(string label, BenchState serverState, BenchState clientState,
@@ -226,7 +250,7 @@ public static class AllocBench
         var bytes = GC.GetTotalAllocatedBytes(precise: true) - before;
         Console.WriteLine($"{label,-36} whole process {bytes / (f64)Iterations,7:F1} B/round trip | " +
                           $"{Iterations / sw.Elapsed.TotalSeconds,9:N0} rt/s ({sw.Elapsed.TotalMicroseconds / Iterations:F1} µs) | " +
-                          $"GCs gen0/1/2: {GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2}");
+                          $"GCs gen0/1/2: {GC.CollectionCount(0) - gc0}/{GC.CollectionCount(1) - gc1}/{GC.CollectionCount(2) - gc2} | n={Iterations:N0}");
     }
 
     private static void Settle()
@@ -247,8 +271,8 @@ public static class AllocBench
 
     private sealed class SilentListener : QServerEventListener
     {
-        public void OnClientConnected(System.Net.Quic.QuicListener server, QServerConnection connection) { }
+        public void OnClientConnected(QServer server, QServerConnection connection) { }
         public void OnClientDisconnected(QServerConnection connection) { }
-        public void OnConnectionFailed(System.Net.Quic.QuicListener server, IPEndPoint? connection, Exception exception) { }
+        public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception) { }
     }
 }

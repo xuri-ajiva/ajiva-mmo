@@ -2,6 +2,8 @@
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
+        <!-- RPC016: the self-test and benchmark send Span<T> parameters on purpose, to cover every parameter shape. -->
+        <!--<NoWarn>$(NoWarn);RPC016</NoWarn>-->
     </PropertyGroup>
 
     <ItemGroup>

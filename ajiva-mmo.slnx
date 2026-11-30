@@ -30,6 +30,7 @@
   <Project Path="Client/Client.csproj" />
   <Project Path="ClusterManager\ClusterManager.csproj" />
   <Project Path="Common/Common.csproj" />
+  <Project Path="Common.Tests/Common.Tests.csproj" />
   <Project Path="Server.Common/Server.Common.csproj" />
   <Project Path="Server/Server.csproj" />
   <Project Path="TestRpc/TestRpc.csproj" />

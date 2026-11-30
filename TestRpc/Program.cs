@@ -9,6 +9,9 @@ using Common.Ecs;
 using Common.Helpers;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
+using Common.Networking.Quic;
+using Common.Networking.Tcp;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Common.SpacialPartitioning;
@@ -139,36 +142,43 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
                 ["asd"]);
          */
 
-        Debug.Assert(data == "TestData");
-        Debug.Assert(a == "String value");
-        Debug.Assert(x == 42);
-        Debug.Assert(y == 1234567890123456789);
-        Debug.Assert(Math.Abs(f - 3.14f) < 0.001);
-        Debug.Assert(Math.Abs(d - 2.71828) < 0.00001);
-        Debug.Assert(b == true);
-        Debug.Assert(dec == 12345.6789m);
-        Debug.Assert(list.SequenceEqual([1, 2, 3, 4, 5]));
-        Debug.Assert(dict.Count == 2 && dict["one"] == 1 && dict["two"] == 2);
-        Debug.Assert(set.SetEquals(["apple", "banana", "cherry"]));
-        Debug.Assert(span.SequenceEqual(new u8[] { 1, 2, 3, 4, 5 }));
-        Debug.Assert(readOnlySpan.SequenceEqual(new u8[] { 5, 4, 3, 2, 1 }));
-        Debug.Assert(memory.Span.SequenceEqual(new[] { new EntityId(1), new EntityId(2) }));
-        Debug.Assert(readOnlyMemory.Span[0] == new Vector3(1, 2, 3));
-        Debug.Assert(readOnlyMemory.Span[1] == null);
-        Debug.Assert(traceFlags == ActivityTraceFlags.Recorded);
-        Debug.Assert(guid != Guid.Empty);
-        Debug.Assert(type == Packets.ServerType.EntryPoint);
-        Debug.Assert(EntityId.Server == 123 && EntityId.Entity == new EntityId(23));
-        Debug.Assert(Position == new Vector3(10, 20, 30));
-        Debug.Assert(Rotation == Quaternion.Identity);
-        Debug.Assert(Velocity == new Vector3(0.1f, 0.2f, 0.3f));
-        Debug.Assert(chunkData == PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0),
+        Expect(data == "TestData");
+        Expect(a == "String value");
+        Expect(x == 42);
+        Expect(y == 1234567890123456789);
+        Expect(Math.Abs(f - 3.14f) < 0.001);
+        Expect(Math.Abs(d - 2.71828) < 0.00001);
+        Expect(b);
+        Expect(dec == 12345.6789m);
+        Expect(list.SequenceEqual([1, 2, 3, 4, 5]));
+        Expect(dict.Count == 2 && dict["one"] == 1 && dict["two"] == 2);
+        Expect(set.SetEquals(["apple", "banana", "cherry"]));
+        Expect(span.SequenceEqual(new u8[] { 1, 2, 3, 4, 5 }));
+        Expect(readOnlySpan.SequenceEqual(new u8[] { 5, 4, 3, 2, 1 }));
+        Expect(memory.Span.SequenceEqual(new[] { new EntityId(1), new EntityId(2) }));
+        Expect(readOnlyMemory.Length == 2);
+        Expect(readOnlyMemory.Span[0] == new Vector3(1, 2, 3));
+        Expect(readOnlyMemory.Span[1] == null);
+        Expect(traceFlags == ActivityTraceFlags.Recorded);
+        Expect(guid != Guid.Empty);
+        Expect(type == Packets.ServerType.EntryPoint);
+        Expect(EntityId.Server == 123 && EntityId.Entity == new EntityId(23));
+        Expect(Position == new Vector3(10, 20, 30));
+        Expect(Rotation == Quaternion.Identity);
+        Expect(Velocity == new Vector3(0.1f, 0.2f, 0.3f));
+        Expect(chunkData == PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0),
             new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)), new Vector3(5, 10, 15)));
-        Debug.Assert(IpEndpoints.SequenceEqual(new[] { "asd" }));
+        Expect(IpEndpoints.SequenceEqual(new[] { "asd" }));
         Interlocked.Increment(ref TestCallsPassed);
     }
 
     public static i32 TestCallsPassed;
+
+    private static void Expect(bool condition, [CallerArgumentExpression(nameof(condition))] string? expression = null)
+    {
+        if (!condition)
+            throw new InvalidOperationException($"Unexpected RPC payload. Expected {expression}.");
+    }
 }
 
 // Chat Server Implementation
@@ -229,12 +239,13 @@ class Program
 {
     static async Task<i32> Main(string[] args)
     {
+        var scheme = QuicTransport.SchemeName;
         if (args.Length > 0 && args[0] == "--selftest")
-            return await SelfTest.RunAsync();
+            return await SelfTest.RunAsync(args.Length > 1 ? args[1] : scheme);
         if (args.Length > 0 && args[0] == "--allocbench")
-            return await AllocBench.RunAsync();
-        if (args.Length > 1 && args[0] == "--selftest-child")
-            return await SelfTest.RunChildAsync(i32.Parse(args[1]));
+            return await AllocBench.RunAsync(args.Length > 1 ? i32.Parse(args[1]) : 64, args.Length > 2 ? args[2] : scheme);
+        if (args.Length > 2 && args[0] == "--selftest-child")
+            return await SelfTest.RunChildAsync(i32.Parse(args[1]), args[2]);
 
         await RunInteractiveAsync();
         return 0;
@@ -283,12 +294,16 @@ class Program
         services.AddSingleton<RpcSystemRegistry>();
 
         // Add QFactory
-        services.AddSingleton<QFactory>();
+        services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls));
 
         var provider = services.BuildServiceProvider();
         var logger = provider.GetRequiredService<ILogger<Program>>();
         var factory = provider.GetRequiredService<QFactory>();
-        var server = factory.CreateServer(port);
+        var server = factory.CreateServer(port)
+            .Serve<IChatServerSystem>(LinkRole.Public)
+            .Serve<IPingPongSystem>(LinkRole.Public)
+            .Calls<IChatClientSystem>(LinkRole.Public)
+            .Calls<IPingPongSystem>(LinkRole.Public);
         var chatServer = provider.GetRequiredService<IChatServerSystem>() as ChatServer;
         chatServer.SetServer(server);
 
@@ -366,7 +381,7 @@ class Program
         services.AddSingleton<RpcSystemRegistry>();
 
         // Add QFactory
-        services.AddSingleton<QFactory>();
+        services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls));
 
         var provider = services.BuildServiceProvider();
         var logger = provider.GetRequiredService<ILogger<Program>>();
@@ -483,7 +498,7 @@ class Program
         services.AddSingleton<RpcSystemRegistry>();
 
         // Add QFactory
-        services.AddSingleton<QFactory>();
+        services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls));
 
         var provider = services.BuildServiceProvider();
         var logger = provider.GetRequiredService<ILogger<Program>>();
@@ -535,7 +550,7 @@ class Program
 
 internal class SevlListener : QServerEventListener
 {
-    public void OnClientConnected(QuicListener server, QServerConnection connection)
+    public void OnClientConnected(QServer server, QServerConnection connection)
     {
         Console.WriteLine("Client connected: {0}", connection);
     }
@@ -545,7 +560,7 @@ internal class SevlListener : QServerEventListener
         Console.WriteLine("Client disconnected: {0}", connection);
     }
 
-    public void OnConnectionFailed(QuicListener server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
     {
         Console.WriteLine("Connection failed: {0}, Exception: {1}", connection, exception);
     }
