@@ -22,7 +22,7 @@ public interface QServerEventListener
 }
 
 public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IServiceProvider provider,
-    ILogger<LinkServer> logger) : IAsyncDisposable, IQServer
+    ILogger<LinkServer> logger) : IAsyncDisposable
 {
     private IPEndPoint _endPoint = endPoint;
     private ILinkTransportListener? _listener;
@@ -165,10 +165,6 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
             return _access;
         }
     }
-
-    public void SendToAll(SerializedMessage message)
-        => throw new NotSupportedException(
-            "Raw message broadcast is not supported; call RPC proxies on GetConnections() instead.");
 
     [ExcludeFromInterception]
     public void Start(QServerEventListener eventListener)

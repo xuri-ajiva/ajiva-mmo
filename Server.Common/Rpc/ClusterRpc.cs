@@ -1,7 +1,5 @@
-using Common.Networking;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
-using Server.Common.Networking;
 using Server.Common.SpacialPartitioning;
 
 namespace Server.Common.Rpc;
@@ -51,3 +49,5 @@ public interface IClusterMapListener : IRpcSystem
     void ClusterMapUpdate(RegionAssignment[] assignments);
     void ServerMapUpdate(ServerInfo[] servers);
 }
+
+public partial record struct GlobalTickInfo(TimeSpan TickInterval, u64 TickServer, i64 TimestampServer, i64 TimestampClient);

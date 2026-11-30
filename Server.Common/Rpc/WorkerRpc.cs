@@ -1,8 +1,9 @@
 using System.Numerics;
-using Common.Networking;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
-using Server.Common.Networking;
+using Common.Ecs;
+using MemoryPack;
+using Common.Assets;
 
 namespace Server.Common.Rpc;
 
@@ -39,3 +40,14 @@ public interface ISpawnCoordinator : IRpcSystem
     /// <summary>The worker dropped the transaction; it won't spawn even if <see cref="IWorkerSpawn.Execute"/> follows.</summary>
     void Failed(TransactionId transaction, ServerId server, string reason);
 }
+
+[MemoryPackable]
+public partial record struct TransactionId(Guid Id);
+
+[MemoryPackable]
+public partial record struct CoreEntityData(
+    EntityId EntityId,
+    Transform Transform,
+    Velocity Velocity,
+    u32 EntityTypeId
+);

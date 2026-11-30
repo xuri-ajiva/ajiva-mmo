@@ -654,7 +654,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
             var signature = string.Join(", ", method.Parameters.Select(p => $"{p.DeclaredType} {p.Name}"));
             sb.AppendLine($"void {m.InterfaceFullName}.{method.Name}({signature})");
             sb.EnterScope();
-            sb.AppendLine("var __rpc_message = new global::Common.Networking.SerializedMessage();");
+            sb.AppendLine("var __rpc_message = new global::Common.Networking.Rpc.SerializedMessage();");
             sb.AppendLine("try");
             sb.EnterScope();
             sb.AppendLine($"var __rpc_writer = new {MemoryPack}.MemoryPackWriter<{MemoryPack}.Internal.ReusableLinkedArrayBufferWriter>(ref __rpc_message.Writer, __rpc_message.State);");

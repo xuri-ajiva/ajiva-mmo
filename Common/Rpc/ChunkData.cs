@@ -1,63 +1,8 @@
 using System.Numerics;
-using Common.Ecs;
 using Common.SpacialPartitioning;
 using MemoryPack;
-using NetworkPackets;
 
-namespace Common.Networking;
-
-[NetworkPacketGroup("Client")]
-public abstract partial class ToClientPackets
-{
-
-    [NetworkPacket(300)]
-    [MemoryPackable]
-    public partial record struct BeginWorldStatePacket(u32 EntityCount);
-
-    [NetworkPacket(301)]
-    [MemoryPackable]
-    public partial record struct EntityCreatedPacket(NetEntId Id, Transform Transform, u32 TypeId);
-
-    [NetworkPacket(302)]
-    [MemoryPackable]
-    public partial record struct EntityUpdatePacket(NetEntId Id, Transform Transform);
-
-    [NetworkPacket(303)]
-    [MemoryPackable]
-    public partial record struct EntityDestroyedPacket(NetEntId Id);
-
-// Chunk-based updates
-    [NetworkPacket(400)]
-    [MemoryPackable]
-    public partial record struct ChunkLoadPacket(ChunkCoord Coord, List<NetEntId> NetEntIds);
-
-    [NetworkPacket(402)]
-    [MemoryPackable]
-    public partial record struct ChunkDeltaPacket(ChunkCoord Coord, List<NetEntId> NewIds, List<NetEntId> RemovedIds);
-
-    [NetworkPacket(403)]
-    [MemoryPackable]
-    public partial record struct ChunkUpdatePacket(ChunkCoord Coord, IChunkData Data);
-
-    [NetworkPacket(404)]
-    [MemoryPackable]
-    public partial record struct ChunkUnloadPacket(ChunkCoord ChunkCoord, List<NetEntId> NetEntIds);
-}
-
-[NetworkPacketGroup("Server")]
-public abstract partial class ToServerPackets
-{
-    [NetworkPacket(306)]
-    [MemoryPackable]
-    public partial record struct PlayerMovementPacket(Position Position, Rotation Rotation);
-}
-
-[MemoryPackable]
-//[MemoryPackUnion(0, typeof(PositionChunkData))]
-[MemoryPackUnion(0, typeof(ChunkData<PositionChunkData>))]
-[MemoryPackUnion(1, typeof(ChunkData<RotationChunkData>))]
-[MemoryPackUnion(2, typeof(ChunkData<ScaleChunkData>))]
-public partial interface IChunkData;
+namespace Common.Rpc;
 
 [MemoryPackable]
 public readonly partial record struct PositionChunkData(u16 Qx, u16 Qy, u16 Qz)
@@ -126,6 +71,3 @@ public readonly partial record struct RotationChunkData(u16 Qx, u16 Qy, u16 Qz, 
 
 [MemoryPackable]
 public readonly partial record struct ScaleChunkData(Vector3 Value);
-
-[MemoryPackable]
-public partial record ChunkData<T>(List<T> Data, List<u8>? IndexOverride) : IChunkData;

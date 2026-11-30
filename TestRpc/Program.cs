@@ -7,7 +7,6 @@ using System.Runtime.CompilerServices;
 using Common;
 using Common.Ecs;
 using Common.Helpers;
-using Common.Networking;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
@@ -46,7 +45,7 @@ public partial interface IPingPongSystem : IRpcSystem
         Memory<EntityId> memory, ReadOnlyMemory<Vector3?> readOnlyMemory,
         ActivityTraceFlags traceFlags,
         Guid guid,
-        Packets.ServerType type,
+        TestKind type,
         NetEntId EntityId,
         Vector3? Position,
         Quaternion? Rotation,
@@ -54,6 +53,12 @@ public partial interface IPingPongSystem : IRpcSystem
         PositionChunkData chunkData,
         string[] IpEndpoints
     );
+}
+
+public enum TestKind
+{
+    Unknown = 0,
+    EntryPoint = 1
 }
 
 [MemoryPackable]
@@ -71,7 +76,7 @@ public partial record struct TestData(
     HashSet<string> set,
     ActivityTraceFlags traceFlags,
     Guid guid,
-    Packets.ServerType type,
+    TestKind type,
     NetEntId EntityId,
     Vector3? Position,
     Quaternion? Rotation,
@@ -110,7 +115,7 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
         Dictionary<string, int> dict,
         HashSet<string> set, Span<byte> span, ReadOnlySpan<byte> readOnlySpan, Memory<EntityId> memory,
         ReadOnlyMemory<Vector3?> readOnlyMemory,
-        ActivityTraceFlags traceFlags, Guid guid, Packets.ServerType type, NetEntId EntityId, Vector3? Position,
+        ActivityTraceFlags traceFlags, Guid guid, TestKind type, NetEntId EntityId, Vector3? Position,
         Quaternion? Rotation, Vector3? Velocity, PositionChunkData chunkData, string[] IpEndpoints)
     {
         /*
@@ -132,7 +137,7 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
                 new ReadOnlyMemory<Vector3?>([new Vector3(1, 2, 3), null]),
                 ActivityTraceFlags.Recorded,
                 Guid.NewGuid(),
-                Packets.ServerType.EntryPoint,
+                TestKind.EntryPoint,
                 new NetEntId(123, new EntityId(23)),
                 new Vector3(10, 20, 30),
                 Quaternion.Identity,
@@ -161,7 +166,7 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
         Expect(readOnlyMemory.Span[1] == null);
         Expect(traceFlags == ActivityTraceFlags.Recorded);
         Expect(guid != Guid.Empty);
-        Expect(type == Packets.ServerType.EntryPoint);
+        Expect(type == TestKind.EntryPoint);
         Expect(EntityId.Server == 123 && EntityId.Entity == new EntityId(23));
         Expect(Position == new Vector3(10, 20, 30));
         Expect(Rotation == Quaternion.Identity);
@@ -418,7 +423,7 @@ class Program
                 new ReadOnlyMemory<Vector3?>([new Vector3(1, 2, 3), null]),
                 ActivityTraceFlags.Recorded,
                 Guid.NewGuid(),
-                Packets.ServerType.EntryPoint,
+                TestKind.EntryPoint,
                 new NetEntId(123, new EntityId(23)),
                 new Vector3(10, 20, 30),
                 Quaternion.Identity,

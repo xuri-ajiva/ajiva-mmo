@@ -129,18 +129,5 @@ public class EcsSourceGenerator : IIncrementalGenerator
 
         // Generate EntityBuilder class
         //EntityBuilderGenerator.GenerateEntityBuilder(context, components);
-
-        /*// Generate network packets for components with sync flags
-        foreach (var componentInfo in components)
-        {
-            context.AddSource(componentInfo.Name + "NetworkPacket.g.cs",
-                SourceText.From(NetworkPacketsSourceGenerator.GenerateIMessageSerializableInterface(
-                    context, compilation.GetSemanticModel(componentInfo.StructSyntax.SyntaxTree),
-                    componentInfo.StructSymbol,
-                    componentInfo.StructSyntax,
-                    componentInfo.StructSymbol.ContainingNamespace?.ToDisplayString()!,
-                    componentInfo.Name,
-                    out var fields), Encoding.UTF8));
-        }*/
     }
 }

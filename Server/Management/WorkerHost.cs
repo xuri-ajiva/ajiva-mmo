@@ -1,5 +1,5 @@
 ﻿using Common.SpacialPartitioning;
-using Server.Common.Networking;
+using Server.Common.Rpc;
 using Server.Common.SpacialPartitioning;
 using Server.Core;
 

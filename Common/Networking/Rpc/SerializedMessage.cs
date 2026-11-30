@@ -1,7 +1,7 @@
 ﻿using MemoryPack;
 using MemoryPack.Internal;
 
-namespace Common.Networking;
+namespace Common.Networking.Rpc;
 
 public ref struct SerializedMessage() : IDisposable
 {

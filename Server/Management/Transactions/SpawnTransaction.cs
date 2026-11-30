@@ -2,8 +2,7 @@
 using System.Numerics;
 using Common.Assets;
 using Common.Ecs;
-using Common.Networking;
-using Server.Common.Networking;
+using Server.Common.Rpc;
 using Server.Common.Management.Transactions;
 
 namespace Server.Management.Transactions;

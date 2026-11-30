@@ -6,7 +6,6 @@ using System.Numerics;
 using System.Security.Cryptography;
 using Common;
 using Common.Ecs;
-using Common.Networking;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
 using Common.Networking.Replay;
@@ -298,7 +297,7 @@ public static class SelfTest
             ["apple", "banana", "cherry"], [1, 2, 3, 4, 5], [5, 4, 3, 2, 1],
             new Memory<EntityId>([new EntityId(1), new EntityId(2)]),
             new ReadOnlyMemory<Vector3?>([new Vector3(1, 2, 3), null]), ActivityTraceFlags.Recorded, Guid.NewGuid(),
-            Packets.ServerType.EntryPoint, new NetEntId(123, new EntityId(23)), new Vector3(10, 20, 30),
+            TestKind.EntryPoint, new NetEntId(123, new EntityId(23)), new Vector3(10, 20, 30),
             Quaternion.Identity, new Vector3(0.1f, 0.2f, 0.3f),
             PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0), new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)),
                 new Vector3(5, 10, 15)), ["asd"]);

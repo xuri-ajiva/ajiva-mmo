@@ -1,8 +1,8 @@
 using System.Net.Sockets;
 using Aspire.Hosting.ApplicationModel;
 using Common.Networking.Link;
-using Common.Networking.Quic;
 using Common.Networking.Rpc;
+using Common.Networking.Transport.Quic;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Server.Common.Rpc;

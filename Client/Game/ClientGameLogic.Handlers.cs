@@ -1,7 +1,7 @@
 ﻿using Common;
 using Common.Ecs;
-using Common.Networking;
 using Common.SpacialPartitioning;
+using Common.Rpc;
 
 namespace Client.Game;
 
