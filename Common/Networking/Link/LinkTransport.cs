@@ -4,7 +4,7 @@ using Common.Networking.AjivaQuic;
 namespace Common.Networking.Link;
 
 /// <summary>
-/// A way to establish Link connections (QUIC, later TCP and WebSocket). <see cref="LinkTransports"/> picks one
+/// A way to establish Link connections (QUIC, TCP, later WebSocket). <see cref="LinkTransports"/> picks one
 /// by the scheme of an address such as <c>quic://host:port</c>.
 /// </summary>
 public interface ILinkTransport
@@ -31,19 +31,14 @@ public interface ILinkTransportListener : IAsyncDisposable
 }
 
 /// <summary>
-/// One established connection of some transport (QUIC, later TCP and WebSocket), before Link runs on it.
-/// <see cref="LinkConnection"/> talks only to this interface.
+/// One established connection of some transport, before Link runs on it: a bidirectional control stream plus
+/// independent unidirectional streams. QUIC has them natively; single-stream transports such as TCP get them from
+/// <see cref="Mux.LinkMuxConnection"/>. <see cref="LinkConnection"/> talks only to this interface.
 /// </summary>
 public interface ILinkTransportConnection : IAsyncDisposable
 {
     IPEndPoint? RemoteEndPoint { get; }
     IPEndPoint? LocalEndPoint { get; }
-
-    /// <summary>
-    /// True when the transport has cheap independent streams (QUIC): every system and direction gets its own stream.
-    /// Otherwise all calls share the control stream.
-    /// </summary>
-    bool SupportsStreams { get; }
 
     /// <summary>Client side: opens the bidirectional stream the handshake runs on.</summary>
     ValueTask<LinkTransportStream> OpenControlStreamAsync(CancellationToken token);
@@ -51,11 +46,11 @@ public interface ILinkTransportConnection : IAsyncDisposable
     /// <summary>Server side: accepts the client's control stream.</summary>
     ValueTask<LinkTransportStream> AcceptControlStreamAsync(CancellationToken token);
 
-    /// <summary>Opens a write-only stream. Requires <see cref="SupportsStreams"/>.</summary>
+    /// <summary>Opens a write-only stream.</summary>
     ValueTask<LinkTransportStream> OpenOutboundStreamAsync(CancellationToken token);
 
     /// <summary>
-    /// Waits for the peer's next write-only stream. Requires <see cref="SupportsStreams"/>. Throws when the
+    /// Waits for the peer's next write-only stream. Throws when the
     /// connection ends; <see cref="Classify"/> tells why.
     /// </summary>
     ValueTask<LinkTransportStream> AcceptInboundStreamAsync(CancellationToken token);

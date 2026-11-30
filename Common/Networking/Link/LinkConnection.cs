@@ -110,8 +110,6 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         if (_transport is not null) throw new InvalidOperationException("Connection is already initialized.");
         _transport = transport;
         _isClient = isClient;
-        if (!transport.SupportsStreams)
-            throw new NotSupportedException("Transports without independent streams are not supported yet.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         timeout.CancelAfter(HandshakeTimeout);
