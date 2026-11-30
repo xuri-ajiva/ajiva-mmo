@@ -1,5 +1,5 @@
 ﻿using Common;
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Common.Rpc;
 using Common.SpacialPartitioning;
 using Polly;
@@ -27,11 +27,11 @@ public partial class ClientNetworkManager : IGatewayClient
     /// </summary>
     public class GatewayHandler(
         ILogger<ClientNetworkManager> logger,
-        QClient client,
+        LinkClient client,
         Instrumentation instrumentation,
         Guid clientId)
     {
-        protected internal readonly QClient Client = client;
+        protected internal readonly LinkClient Client = client;
 
         public async Task ConnectGateway(string address)
         {

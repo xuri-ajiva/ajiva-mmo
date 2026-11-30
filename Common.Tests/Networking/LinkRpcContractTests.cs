@@ -1,6 +1,6 @@
 using System.Threading.Channels;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
@@ -41,10 +41,10 @@ public sealed class LinkRpcContractTests
         foreach (var expected in timestamps)
             Assert.Equal(expected, await replies.Reader.ReadAsync(token));
 
-        await serverLink.CloseAsync(QCloseCodes.Kicked).WaitAsync(token);
+        await serverLink.CloseAsync(LinkCodes.Kicked).WaitAsync(token);
         var disconnect = await clientLink.Completion.WaitAsync(token);
-        Assert.Equal(QDisconnectReason.RemoteClose, disconnect.Reason);
-        Assert.Equal(QCloseCodes.Kicked, disconnect.ErrorCode);
+        Assert.Equal(LinkDisconnectReason.RemoteClose, disconnect.Reason);
+        Assert.Equal(LinkCodes.Kicked, disconnect.ErrorCode);
         Assert.Throws<RpcConnectionClosedException>(() => proxy.Ping(1));
     }
 

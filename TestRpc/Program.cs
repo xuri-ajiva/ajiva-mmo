@@ -8,11 +8,11 @@ using Common;
 using Common.Ecs;
 using Common.Helpers;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
-using Common.Networking.Quic;
-using Common.Networking.Tcp;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
+using Common.Networking.Transport.Quic;
+using Common.Networking.Transport.Tcp;
 using Common.Rpc;
 using Common.SpacialPartitioning;
 using MemoryPack;
@@ -186,7 +186,7 @@ public class ChatServer : IChatServerSystem
 {
     private readonly List<(string from, i64 timestamp, string text)> _messages = new();
     private readonly ILogger _logger;
-    private QServer? _server;
+    private LinkServer? _server;
     public ChatServer(ILogger<ChatServer> logger) => _logger = logger;
 
     public void SendMessage(i64 timestamp, string from, string text, bool silent)
@@ -214,7 +214,7 @@ public class ChatServer : IChatServerSystem
         }
     }
 
-    public void SetServer(QServer server)
+    public void SetServer(LinkServer server)
     {
         _server = server;
     }
@@ -255,7 +255,7 @@ class Program
     {
         if (!Console.IsOutputRedirected) Console.Clear();
         Console.WriteLine("╔════════════════════════════════════════════════╗");
-        Console.WriteLine("║    RPC Chat using QFactory Infrastructure      ║");
+        Console.WriteLine("║    RPC Chat using LinkEndpointFactory Infrastructure      ║");
         Console.WriteLine("╚════════════════════════════════════════════════╝\n");
 
         Console.Write("Are you running as [S]erver or [C]lient or [M]any Clients? ");
@@ -293,12 +293,12 @@ class Program
         services.AddChatClientSystemProxy();
         services.AddSingleton<RpcSystemRegistry>();
 
-        // Add QFactory
+        // Add LinkEndpointFactory
         services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls));
 
         var provider = services.BuildServiceProvider();
         var logger = provider.GetRequiredService<ILogger<Program>>();
-        var factory = provider.GetRequiredService<QFactory>();
+        var factory = provider.GetRequiredService<LinkEndpointFactory>();
         var server = factory.CreateServer(port)
             .Serve<IChatServerSystem>(LinkRole.Public)
             .Serve<IPingPongSystem>(LinkRole.Public)
@@ -380,12 +380,12 @@ class Program
         services.AddAsRpcSystem<IChatClientSystem, ChatClient>();
         services.AddSingleton<RpcSystemRegistry>();
 
-        // Add QFactory
+        // Add LinkEndpointFactory
         services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls));
 
         var provider = services.BuildServiceProvider();
         var logger = provider.GetRequiredService<ILogger<Program>>();
-        var factory = provider.GetRequiredService<QFactory>();
+        var factory = provider.GetRequiredService<LinkEndpointFactory>();
 
         logger.LogInformation("Connecting to {Host}:{Port} as '{ClientName}'...\n", host, port, clientName);
 
@@ -497,12 +497,12 @@ class Program
         services.AddAsRpcSystem<IChatClientSystem, ChatClient>();
         services.AddSingleton<RpcSystemRegistry>();
 
-        // Add QFactory
+        // Add LinkEndpointFactory
         services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls));
 
         var provider = services.BuildServiceProvider();
         var logger = provider.GetRequiredService<ILogger<Program>>();
-        var factory = provider.GetRequiredService<QFactory>();
+        var factory = provider.GetRequiredService<LinkEndpointFactory>();
 
         logger.LogInformation("Spawning {Count} clients", clients);
 
@@ -550,17 +550,17 @@ class Program
 
 internal class SevlListener : QServerEventListener
 {
-    public void OnClientConnected(QServer server, QServerConnection connection)
+    public void OnClientConnected(LinkServer server, LinkServerConnection connection)
     {
         Console.WriteLine("Client connected: {0}", connection);
     }
 
-    public void OnClientDisconnected(QServerConnection connection)
+    public void OnClientDisconnected(LinkServerConnection connection)
     {
         Console.WriteLine("Client disconnected: {0}", connection);
     }
 
-    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception)
     {
         Console.WriteLine("Connection failed: {0}, Exception: {1}", connection, exception);
     }

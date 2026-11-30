@@ -3,7 +3,7 @@ using System.Net;
 using System.Net.Quic;
 using System.Net.Security;
 using Common.Networking.Link;
-using Common.Networking.Quic;
+using Common.Networking.Transport.Quic;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;

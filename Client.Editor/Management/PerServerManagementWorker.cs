@@ -1,8 +1,8 @@
 ﻿using System.Net;
 using Common;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Server.Common.Rpc;
 using Server.Common.SpacialPartitioning;
 
@@ -13,14 +13,14 @@ namespace Client.Networking;
 /// port. Only touched on the render thread (see <see cref="Client.Editor.Management.ManagementClient"/>); connecting
 /// and disposing run in the background.
 /// </summary>
-public sealed class PerServerManagementWorker(QFactory factory, Instrumentation instrumentation, ILogger logger)
+public sealed class PerServerManagementWorker(LinkEndpointFactory factory, Instrumentation instrumentation, ILogger logger)
 {
     private IPEndPoint? _target;
 
     public ServerInfo Server { get; set; }
     public RegionAssignment Region { get; set; }
     public u32? RegionGizmoEntityId { get; set; }
-    public QClient? Client { get; private set; }
+    public LinkClient? Client { get; private set; }
 
     /// <summary>The worker's spawn system, or <c>null</c> while the management connection is down.</summary>
     public IWorkerSpawn? Spawn => Client is { IsConnected: true } client ? client.GetProxy<IWorkerSpawn>() : null;

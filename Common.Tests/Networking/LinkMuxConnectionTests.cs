@@ -1,6 +1,5 @@
 using System.IO.Pipelines;
 using System.Net;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
 using Common.Networking.Link.Mux;
 using Xunit;
@@ -67,11 +66,11 @@ public class LinkMuxConnectionTests
         await using var __ = server;
 
         var accept = server.AcceptInboundStreamAsync(token).AsTask();
-        await client.CloseAsync(QCloseCodes.Kicked, token);
+        await client.CloseAsync(LinkCodes.Kicked, token);
         await client.DisposeAsync();
 
         var error = await Assert.ThrowsAsync<LinkTransportClosedException>(() => accept);
-        Assert.Equal(new LinkDisconnectInfo(QDisconnectReason.RemoteClose, QCloseCodes.Kicked), error.Info);
+        Assert.Equal(new LinkDisconnectInfo(LinkDisconnectReason.RemoteClose, LinkCodes.Kicked), error.Info);
     }
 
     [Fact(Timeout = 10_000)]
@@ -87,7 +86,7 @@ public class LinkMuxConnectionTests
             drain = theirs.Stream.CopyToAsync(Stream.Null, token);
             var error = await Assert.ThrowsAsync<LinkTransportClosedException>(
                 async () => await connection.AcceptInboundStreamAsync(token));
-            Assert.Equal(QDisconnectReason.Timeout, error.Info.Reason);
+            Assert.Equal(LinkDisconnectReason.Timeout, error.Info.Reason);
         }
         finally
         {

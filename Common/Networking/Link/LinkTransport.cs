@@ -1,5 +1,4 @@
 using System.Net;
-using Common.Networking.AjivaQuic;
 
 namespace Common.Networking.Link;
 
@@ -55,7 +54,7 @@ public interface ILinkTransportConnection : IAsyncDisposable
     /// </summary>
     ValueTask<LinkTransportStream> AcceptInboundStreamAsync(CancellationToken token);
 
-    /// <summary>Ends the connection and tells the peer <paramref name="errorCode"/> (see <see cref="QCloseCodes"/>).</summary>
+    /// <summary>Ends the connection and tells the peer <paramref name="errorCode"/> (see <see cref="LinkCodes"/>).</summary>
     ValueTask CloseAsync(i64 errorCode, CancellationToken token);
 
     /// <summary>Maps an exception thrown by this transport to the reason the connection ended.</summary>

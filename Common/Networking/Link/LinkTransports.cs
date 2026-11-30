@@ -1,5 +1,6 @@
 using Common.Networking.AjivaQuic;
-using Common.Networking.Quic;
+using Common.Networking.Link.Auth;
+using Common.Networking.Transport.Quic;
 using Common.Rpc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -62,7 +63,7 @@ public sealed class LinkBuilder(IServiceCollection services)
 public static class LinkServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers <see cref="QFactory"/> and <see cref="LinkTransports"/> with the transports <paramref name="configure"/>
+    /// Registers <see cref="LinkEndpointFactory"/> and <see cref="LinkTransports"/> with the transports <paramref name="configure"/>
     /// adds, for example <c>services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain))</c>, plus the default
     /// access policy (<see cref="LinkAccessPolicy.TrustTokens"/>) and, unless <see cref="LinkBuilder.UseTokenKey(string)"/>
     /// is called, a validator that rejects every token. Register your own <see cref="ILinkAccessPolicy"/> or
@@ -71,7 +72,7 @@ public static class LinkServiceCollectionExtensions
     public static IServiceCollection AddLink(this IServiceCollection services, Action<LinkBuilder> configure)
     {
         services.TryAddSingleton<LinkTransports>();
-        services.TryAddSingleton<QFactory>();
+        services.TryAddSingleton<LinkEndpointFactory>();
         services.TryAddSingleton<RpcSystemRegistry>();
         configure(new LinkBuilder(services));
         services.TryAddSingleton<ILinkTokenValidator, NoLinkTokenValidator>();

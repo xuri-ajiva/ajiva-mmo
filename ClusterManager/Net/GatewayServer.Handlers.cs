@@ -1,5 +1,5 @@
 ﻿using System.Net;
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Rpc;
 
@@ -13,11 +13,11 @@ public partial class GatewayServer
     /// </summary>
     private readonly Lock _sendLock = new();
 
-    private readonly Dictionary<QServerConnection, Guid> _joined = [];
+    private readonly Dictionary<LinkServerConnection, Guid> _joined = [];
 
     public void Join(Guid clientId)
     {
-        var connection = RpcContext.CurrentAs<QServerConnection>();
+        var connection = RpcContext.CurrentAs<LinkServerConnection>();
         lock (_sendLock)
         {
             // OnClientDisconnected may already have run; IsClosed is set before it does.
@@ -42,7 +42,7 @@ public partial class GatewayServer
         }
     }
 
-    private void TrySend(QServerConnection connection, Action<IGatewayClient> send)
+    private void TrySend(LinkServerConnection connection, Action<IGatewayClient> send)
     {
         try
         {
@@ -57,16 +57,16 @@ public partial class GatewayServer
             logger.LogWarning(e, "Client {EndPoint} joined but doesn't implement {System}; disconnecting it",
                 connection.RemoteEndPoint, nameof(IGatewayClient));
             _joined.Remove(connection);
-            _ = connection.DisconnectAsync(QCloseCodes.ProtocolError);
+            _ = connection.DisconnectAsync(LinkCodes.ProtocolError);
         }
     }
 
-    public void OnClientConnected(QServer server, QServerConnection connection)
+    public void OnClientConnected(LinkServer server, LinkServerConnection connection)
     {
         logger.LogInformation("Client connected from {EndPoint} ({Access})", connection.RemoteEndPoint, connection.Access);
     }
 
-    public void OnClientDisconnected(QServerConnection connection)
+    public void OnClientDisconnected(LinkServerConnection connection)
     {
         lock (_sendLock)
             _joined.Remove(connection);
@@ -74,7 +74,7 @@ public partial class GatewayServer
             connection.LastDisconnect);
     }
 
-    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception)
     {
         logger.LogWarning(exception, "Connection failed: {RemoteEndPoint}", connection);
     }

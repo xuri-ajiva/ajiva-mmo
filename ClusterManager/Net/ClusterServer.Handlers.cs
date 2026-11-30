@@ -1,7 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Net;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
 using Server.Common.Networking;
@@ -18,7 +18,7 @@ public partial class ClusterServer
     /// </summary>
     private readonly Lock _stateLock = new();
 
-    private readonly Dictionary<QServerConnection, ManagementConnectionContext> _peers = [];
+    private readonly Dictionary<LinkServerConnection, ManagementConnectionContext> _peers = [];
 
     /// <summary>The game endpoints of every ready worker.</summary>
     public string[] FindGameServers()
@@ -33,7 +33,7 @@ public partial class ClusterServer
     }
 
     /// <summary>The peer object of <paramref name="connection"/>, shared by its systems and the connection events.</summary>
-    private ManagementConnectionContext Peer(QServerConnection connection)
+    private ManagementConnectionContext Peer(LinkServerConnection connection)
         => connection.Session(() => new ManagementConnectionContext(connection, this));
 
     internal void Register(ManagementConnectionContext peer, string name, i64 clientTimestamp)
@@ -69,7 +69,7 @@ public partial class ClusterServer
             {
                 // Unregistered again by OnClientDisconnected.
                 logger.LogError(e, "Could not initialize worker {ServerName} ({ServerId}); disconnecting it", name, serverId);
-                _ = connection.DisconnectAsync(QCloseCodes.ProtocolError);
+                _ = connection.DisconnectAsync(LinkCodes.ProtocolError);
                 return;
             }
 
@@ -146,7 +146,7 @@ public partial class ClusterServer
         }
     }
 
-    public void OnClientConnected(QServer server, QServerConnection connection)
+    public void OnClientConnected(LinkServer server, LinkServerConnection connection)
     {
         lock (_stateLock)
             _peers.Add(connection, Peer(connection));
@@ -154,7 +154,7 @@ public partial class ClusterServer
             connection.Access);
     }
 
-    public void OnClientDisconnected(QServerConnection connection)
+    public void OnClientDisconnected(LinkServerConnection connection)
     {
         bool wasReady;
         lock (_stateLock)
@@ -174,7 +174,7 @@ public partial class ClusterServer
             connection.LastDisconnect);
     }
 
-    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception)
     {
         logger.LogWarning(exception, "Connection failed: {RemoteEndPoint}", connection);
     }

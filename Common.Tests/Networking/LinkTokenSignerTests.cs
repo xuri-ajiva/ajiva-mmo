@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Xunit;
 
 namespace Common.Tests.Networking;

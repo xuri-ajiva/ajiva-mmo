@@ -1,6 +1,6 @@
 using System.Net;
 using Common.Networking.Link;
-using Common.Networking.Quic;
+using Common.Networking.Transport.Quic;
 using Xunit;
 
 namespace Common.Tests.Networking;

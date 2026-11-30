@@ -2,7 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Common.Networking.Rpc;
 
-namespace Common.Networking.Link;
+namespace Common.Networking.Link.Auth;
 
 /// <summary>Who a peer is. A connection holds a set of roles; a served system lists the roles that may use it.</summary>
 [Flags]

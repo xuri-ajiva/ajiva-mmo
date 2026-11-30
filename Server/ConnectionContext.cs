@@ -1,6 +1,6 @@
 ﻿using System.Numerics;
 using Common.Ecs;
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Common.SpacialPartitioning;
@@ -12,7 +12,7 @@ namespace Server;
 /// connection, see <see cref="Systems.NetworkSystem"/>). Calls are dispatched from the tick under the world lock, and
 /// everything else only touches it under that lock too.
 /// </summary>
-public sealed class ConnectionContext(QServerConnection connection, NServerEcs world, ILogger logger)
+public sealed class ConnectionContext(LinkServerConnection connection, NServerEcs world, ILogger logger)
     : IPlayerInput, ILatency
 {
     public HashSet<ChunkCoord> LoadedChunks { get; } = [];
@@ -23,12 +23,12 @@ public sealed class ConnectionContext(QServerConnection connection, NServerEcs w
     /// </summary>
     public Position Position;
 
-    public QServerConnection Connection { get; } = connection;
+    public LinkServerConnection Connection { get; } = connection;
 
     public IWorldStream World { get; } = connection.GetProxy<IWorldStream>();
     public ILatencyClient Latency { get; } = connection.GetProxy<ILatencyClient>();
 
-    public void Kick() => _ = Connection.DisconnectAsync(QCloseCodes.Kicked);
+    public void Kick() => _ = Connection.DisconnectAsync(LinkCodes.Kicked);
 
     public void Move(Position position, Rotation rotation)
     {

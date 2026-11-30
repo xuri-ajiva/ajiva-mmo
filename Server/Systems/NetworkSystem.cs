@@ -1,7 +1,7 @@
 ﻿using System.Net;
 using Common;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Rpc;
 using Common.Systems;
 using Server.Core;
@@ -20,19 +20,19 @@ namespace Server.Systems;
 /// </remarks>
 public partial class NetworkSystem(
     ILogger<NetworkSystem> logger,
-    QFactory qFactory,
+    LinkEndpointFactory linkEndpointFactory,
     IServiceProvider services,
     NServerEcs world)
     : IServerSystem, IAsyncDisposable
 {
     private const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
 
-    private readonly QServer _server = qFactory.CreateServer(0, services)
+    private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
         .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, logger))
         .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, logger))
         .Calls<IWorldStream>(PlayerRoles)
         .Calls<ILatencyClient>(PlayerRoles);
-    internal readonly Dictionary<QServerConnection, ConnectionContext> _connectionContexts = new();
+    internal readonly Dictionary<LinkServerConnection, ConnectionContext> _connectionContexts = new();
     private ChunkSystem _chunkSystem = null!;
 
     public async Task InitializeAsync(ISystemManager manager, CancellationToken token = default)

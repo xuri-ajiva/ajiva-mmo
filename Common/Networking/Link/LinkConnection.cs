@@ -4,7 +4,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link.Auth;
 using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
@@ -36,13 +36,13 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     /// <summary>
     /// Most outbound data one connection may have queued (sent by callers, not yet taken by the transport). Sending past it
-    /// closes the connection with <see cref="QCloseCodes.SendBufferFull"/> instead of blocking the caller. The default
+    /// closes the connection with <see cref="LinkCodes.SendBufferFull"/> instead of blocking the caller. The default
     /// fits one maximum-size payload with room to spare; lower it on servers with many connections. Read when a
     /// connection is created.
     /// </summary>
     public static i64 SendBufferLimit { get; set; } = 2L * RpcLimits.MaxPayloadBytes;
 
-    /// <summary>Queued outbound data above which <see cref="QClientBase.IsSendCongested"/> reports true.</summary>
+    /// <summary>Queued outbound data above which <see cref="LinkPeer.IsSendCongested"/> reports true.</summary>
     public static i64 SendCongestionThreshold { get; set; } = 1024 * 1024;
     private static readonly TimeSpan StreamBindTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GracefulCloseTimeout = TimeSpan.FromSeconds(2);
@@ -201,7 +201,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             {
                 // This is where a peer close, idle timeout or network loss shows up first.
                 var info = Classify(e);
-                if (info.Reason == QDisconnectReason.ProtocolError) Fail(info);
+                if (info.Reason == LinkDisconnectReason.ProtocolError) Fail(info);
                 else BeginClose(info);
                 return;
             }
@@ -457,7 +457,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             return;
         }
 
-        BeginClose(new LinkDisconnectInfo(QDisconnectReason.RemoteClose, QCloseCodes.Normal));
+        BeginClose(new LinkDisconnectInfo(LinkDisconnectReason.RemoteClose, LinkCodes.Normal));
     }
 
     /// <summary>Dispatches every complete message in <paramref name="buffer"/> and slices off what was consumed.</summary>
@@ -573,7 +573,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private void OnSendBufferFull(LinkStream stream)
     {
         if (IsClosed) return;
-        Fail(new LinkDisconnectInfo(QDisconnectReason.SendBufferFull, QCloseCodes.SendBufferFull));
+        Fail(new LinkDisconnectInfo(LinkDisconnectReason.SendBufferFull, LinkCodes.SendBufferFull));
     }
 
     private void Fail(LinkDisconnectInfo info)
@@ -581,9 +581,9 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         BeginClose(info);
         var code = info.Reason switch
         {
-            QDisconnectReason.ProtocolError => QCloseCodes.ProtocolError,
-            QDisconnectReason.SendBufferFull => QCloseCodes.SendBufferFull,
-            _ => QCloseCodes.Normal,
+            LinkDisconnectReason.ProtocolError => LinkCodes.ProtocolError,
+            LinkDisconnectReason.SendBufferFull => LinkCodes.SendBufferFull,
+            _ => LinkCodes.Normal,
         };
         _ = CloseAsync(code);
     }
@@ -594,11 +594,11 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         _disconnectInfo = info;
 
         // After a clean remote close, still dispatch what already arrived; otherwise drop it.
-        if (info.Reason != QDisconnectReason.RemoteClose)
+        if (info.Reason != LinkDisconnectReason.RemoteClose)
             _discardInbound = true;
 
-        if (info.Reason is QDisconnectReason.LocalClose ||
-            info is { Reason: QDisconnectReason.RemoteClose, ErrorCode: QCloseCodes.Normal or null })
+        if (info.Reason is LinkDisconnectReason.LocalClose ||
+            info is { Reason: LinkDisconnectReason.RemoteClose, ErrorCode: LinkCodes.Normal or null })
             _logger.LogInformation("Connection {Remote} closed: {Reason}", RemoteEndPoint, info);
         else
             _logger.LogWarning(info.Exception, "Connection {Remote} lost: {Reason}", RemoteEndPoint, info);
@@ -638,7 +638,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     /// Closes the connection: flushes pending calls (briefly), tells the peer <paramref name="errorCode"/>
     /// and releases everything. Safe to call any number of times and after a remote close.
     /// </summary>
-    public Task CloseAsync(i64 errorCode = QCloseCodes.Normal)
+    public Task CloseAsync(i64 errorCode = LinkCodes.Normal)
     {
         lock (_closeLock)
             return _closeTask ??= CloseCoreAsync(errorCode);
@@ -657,7 +657,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             await Task.WhenAny(Task.WhenAll(_outbound.Values.Select(s => s.Completion)), Task.Delay(GracefulCloseTimeout));
         }
 
-        BeginClose(new LinkDisconnectInfo(QDisconnectReason.LocalClose, errorCode));
+        BeginClose(new LinkDisconnectInfo(LinkDisconnectReason.LocalClose, errorCode));
 
         if (_transport is not null)
         {

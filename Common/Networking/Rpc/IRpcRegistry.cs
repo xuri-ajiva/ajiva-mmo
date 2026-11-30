@@ -76,7 +76,7 @@ public static class RpcContext
                                              "No IRpcContext is active; RpcContext.Current is only available synchronously while an RPC call is being dispatched (capture it before awaiting).");
 
     /// <summary>
-    /// <see cref="Current"/> as the connection type the caller expects, e.g. <c>QServerConnection</c> in a shared
+    /// <see cref="Current"/> as the connection type the caller expects, e.g. <c>LinkServerConnection</c> in a shared
     /// server-side implementation.
     /// </summary>
     public static T CurrentAs<T>() where T : class, IRpcContext =>

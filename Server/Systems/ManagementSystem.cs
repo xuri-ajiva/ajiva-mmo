@@ -1,7 +1,7 @@
 using System.Net;
 using Common;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Systems;
 using Server.Common.Core;
 using Server.Common.Rpc;
@@ -18,12 +18,12 @@ namespace Server.Systems;
 /// </remarks>
 public sealed class ManagementSystem(
     ILogger<ManagementSystem> logger,
-    QFactory qFactory,
+    LinkEndpointFactory linkEndpointFactory,
     IServiceProvider services,
     NServerEcs world)
     : IServerSystem, QServerEventListener, IAsyncDisposable
 {
-    private readonly QServer _server = qFactory.CreateServer(0, services)
+    private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
         .Serve<IWorkerSpawn>(LinkRole.Management)
         .Calls<ISpawnCoordinator>(LinkRole.Management);
 
@@ -51,14 +51,14 @@ public sealed class ManagementSystem(
 
     public ValueTask DisposeAsync() => _server.DisposeAsync();
 
-    public void OnClientConnected(QServer server, QServerConnection connection) =>
+    public void OnClientConnected(LinkServer server, LinkServerConnection connection) =>
         logger.LogInformation("Management peer connected: {RemoteEndPoint} ({Access})", connection.RemoteEndPoint,
             connection.Access);
 
-    public void OnClientDisconnected(QServerConnection connection) =>
+    public void OnClientDisconnected(LinkServerConnection connection) =>
         logger.LogInformation("Management peer disconnected: {RemoteEndPoint} ({Reason})", connection.RemoteEndPoint,
             connection.LastDisconnect);
 
-    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception) =>
+    public void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception) =>
         logger.LogWarning(exception, "Management connection failed: {RemoteEndPoint}", connection);
 }

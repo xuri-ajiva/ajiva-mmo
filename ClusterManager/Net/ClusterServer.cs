@@ -1,6 +1,6 @@
 ﻿using Common;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using Server.Common.Config;
@@ -13,14 +13,14 @@ namespace ClusterManager.Net;
 /// </summary>
 public partial class ClusterServer(
     ILogger<ClusterServer> logger,
-    QFactory factory,
+    LinkEndpointFactory factory,
     ClusterConfiguration configuration,
     Instrumentation instrumentation,
     GatewayServer gatewayServer,
     ClusterMapService clusterMapService) : IHostedService, QServerEventListener
 {
     // Created in StartAsync: the per-connection factories need this instance.
-    private QServer? _managementServer;
+    private LinkServer? _managementServer;
 
     private readonly SpacialGridInfo _spacialInfo = new(configuration.GridSize);
 

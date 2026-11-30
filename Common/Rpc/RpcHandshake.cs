@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Microsoft.Extensions.Logging;
 

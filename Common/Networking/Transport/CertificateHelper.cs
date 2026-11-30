@@ -2,7 +2,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
-namespace Common.Networking.AjivaQuic;
+namespace Common.Networking.Transport;
 
 internal static class CertificateHelper
 {

@@ -1,9 +1,8 @@
-using Common.Networking.Link;
 using Common.Networking.Rpc;
 
-namespace Common.Networking.AjivaQuic;
+namespace Common.Networking.Link;
 
-public enum QDisconnectReason
+public enum LinkDisconnectReason
 {
     /// <summary>This side closed the connection.</summary>
     LocalClose,
@@ -28,7 +27,7 @@ public enum QDisconnectReason
 }
 
 /// <summary>Application error codes the closing side sends to its peer.</summary>
-public static class QCloseCodes
+public static class LinkCodes
 {
     public const i64 Normal = 0;
     public const i64 ProtocolError = 1;
@@ -40,14 +39,14 @@ public static class QCloseCodes
     public const i64 SendBufferFull = 5;
 }
 
-public sealed record LinkDisconnectInfo(QDisconnectReason Reason, i64? ErrorCode = null, Exception? Exception = null)
+public sealed record LinkDisconnectInfo(LinkDisconnectReason Reason, i64? ErrorCode = null, Exception? Exception = null)
 {
     /// <summary>Transport-independent classification. Transports map their own exceptions first
     /// (<see cref="ILinkTransportConnection.Classify"/>) and fall back to this.</summary>
     public static LinkDisconnectInfo From(Exception exception) => exception switch
     {
-        RpcProtocolException => new LinkDisconnectInfo(QDisconnectReason.ProtocolError, QCloseCodes.ProtocolError, exception),
-        _ => new LinkDisconnectInfo(QDisconnectReason.TransportError, null, exception),
+        RpcProtocolException => new LinkDisconnectInfo(LinkDisconnectReason.ProtocolError, LinkCodes.ProtocolError, exception),
+        _ => new LinkDisconnectInfo(LinkDisconnectReason.TransportError, null, exception),
     };
 
     public override string ToString()

@@ -1,8 +1,8 @@
 using System.Collections.Immutable;
 using Aspire.Hosting.ApplicationModel;
 using Common;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Server.Common.Rpc;
@@ -27,7 +27,7 @@ internal sealed record ClusterObserverOptions(string ManagementAddress, Paramete
 /// services. Stopped when the app host's service provider disposes it.
 /// </remarks>
 internal sealed class ClusterObserver(
-    QFactory factory,
+    LinkEndpointFactory factory,
     ClusterObserverOptions options,
     ResourceNotificationService notifications,
     ResourceLoggerService resourceLogs,
@@ -41,7 +41,7 @@ internal sealed class ClusterObserver(
     private readonly CancellationTokenSource _stopping = new();
     private readonly ILogger _resourceLog = resourceLogs.GetLogger(options.Resource);
     private Task? _observing;
-    private volatile QClient? _client;
+    private volatile LinkClient? _client;
     private volatile ServerInfo[]? _servers;
     private volatile ObserverState _state = new("Not started", KnownResourceStateStyles.Info, "Observer not started");
 
@@ -106,7 +106,7 @@ internal sealed class ClusterObserver(
         while (!stoppingToken.IsCancellationRequested)
         {
             var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            Action<QClientBase, LinkDisconnectInfo> onDisconnected = (_, _) => disconnected.TrySetResult();
+            Action<LinkPeer, LinkDisconnectInfo> onDisconnected = (_, _) => disconnected.TrySetResult();
             client.Disconnected += onDisconnected;
             try
             {

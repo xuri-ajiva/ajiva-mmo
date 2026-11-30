@@ -4,8 +4,8 @@ using Client.Networking;
 using Common;
 using Common.Config;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
 using Common.Systems;
@@ -28,7 +28,7 @@ public sealed class ManagementClient(
     ClientConfiguration config,
     ILogger<ManagementClient> logger,
     ClientGameLogic game,
-    QFactory factory,
+    LinkEndpointFactory factory,
     Instrumentation instrumentation,
     PeriodicUpdater updater,
     ILinkTokenIssuer? tokenIssuer = null) : IHostedLifecycleService, IClusterMapListener, ISpawnCoordinator
@@ -41,7 +41,7 @@ public sealed class ManagementClient(
     private readonly Dictionary<TransactionId, SpawnCollector> _spawns = [];
 
     // Created in StartedAsync: creating a client resolves the RPC registry, which resolves this class.
-    private QClient? _clusterManager;
+    private LinkClient? _clusterManager;
     private PeriodicUpdater.UpdateHandle? _pollHandle;
 
     public ConnectionState ClusterState => _clusterManager?.State ?? ConnectionState.Disconnected;
@@ -75,7 +75,7 @@ public sealed class ManagementClient(
     private LinkAccessToken MintToken() =>
         tokenIssuer!.Issue(new LinkTokenClaims(LinkRole.Management, []), TokenLifetime);
 
-    private async Task ObserveClusterAsync(QClient clusterManager, string address, CancellationToken token)
+    private async Task ObserveClusterAsync(LinkClient clusterManager, string address, CancellationToken token)
     {
         try
         {

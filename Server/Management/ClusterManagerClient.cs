@@ -2,8 +2,8 @@
 using System.Net;
 using Common;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.SpacialPartitioning;
 using Polly;
 using Server.Common.Config;
@@ -17,7 +17,7 @@ namespace Server.Management;
 /// <summary>This worker's connection to the cluster manager: registers, gets its region, follows the cluster maps.</summary>
 public partial class ClusterManagerClient(
     ILogger<ClusterManagerClient> logger,
-    QFactory factory,
+    LinkEndpointFactory factory,
     Instrumentation instrumentation,
     ServerConfiguration configuration,
     ClusterStateCache clusterStateCache,
@@ -28,9 +28,9 @@ public partial class ClusterManagerClient(
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
 
     // Created in StartingAsync: creating a client resolves the RPC registry, which resolves this class.
-    private QClient? _client;
+    private LinkClient? _client;
 
-    private QClient Client => _client ?? throw new InvalidOperationException("Not started.");
+    private LinkClient Client => _client ?? throw new InvalidOperationException("Not started.");
 
     public void ReadyServer(i32 gamePort, i32 managementPort) =>
         Client.GetProxy<IClusterRegistry>().Ready(gamePort, managementPort);

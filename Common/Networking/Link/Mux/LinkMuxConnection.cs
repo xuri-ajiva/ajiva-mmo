@@ -6,7 +6,6 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Rpc;
 using Interception;
 
@@ -160,7 +159,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     {
         LinkTransportClosedException closed => closed.Info,
         IOException or SocketException or ObjectDisposedException =>
-            new LinkDisconnectInfo(QDisconnectReason.TransportError, null, exception),
+            new LinkDisconnectInfo(LinkDisconnectReason.TransportError, null, exception),
         _ => LinkDisconnectInfo.From(exception),
     };
 
@@ -173,7 +172,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
         if (Volatile.Read(ref _closeWritten))
             await _reader.WaitAsync(GracefulCloseTimeout).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
-        Terminate(new LinkDisconnectInfo(QDisconnectReason.LocalClose));
+        Terminate(new LinkDisconnectInfo(LinkDisconnectReason.LocalClose));
         await DisposeIoAsync();
         await Task.WhenAll(_reader, _writer, _keepAlive).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         _stop.Dispose();
@@ -265,7 +264,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                         await FlushOutputAsync();
                         await _io.ShutdownSendAsync();
                         Volatile.Write(ref _closeWritten, true);
-                        Terminate(new LinkDisconnectInfo(QDisconnectReason.LocalClose, work.Code));
+                        Terminate(new LinkDisconnectInfo(LinkDisconnectReason.LocalClose, work.Code));
                         return;
                 }
             }
@@ -372,7 +371,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     {
         var reader = PipeReader.Create(_io.Stream,
             new StreamPipeReaderOptions(bufferSize: 64 * 1024, minimumReadSize: 4 * 1024, leaveOpen: true));
-        var end = new LinkDisconnectInfo(QDisconnectReason.LocalClose);
+        var end = new LinkDisconnectInfo(LinkDisconnectReason.LocalClose);
         try
         {
             while (true)
@@ -397,8 +396,8 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                     throw new RpcProtocolException("The connection ended in the middle of a frame.");
 
                 end = _peerCloseCode is { } code
-                    ? new LinkDisconnectInfo(QDisconnectReason.RemoteClose, code)
-                    : new LinkDisconnectInfo(QDisconnectReason.TransportError, null,
+                    ? new LinkDisconnectInfo(LinkDisconnectReason.RemoteClose, code)
+                    : new LinkDisconnectInfo(LinkDisconnectReason.TransportError, null,
                         new IOException("The peer closed the connection without a Close frame."));
                 return;
             }
@@ -517,7 +516,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                 var now = Stopwatch.GetTimestamp();
                 if (Stopwatch.GetElapsedTime(Volatile.Read(ref _lastReceived), now) > _idleTimeout)
                 {
-                    Abort(new LinkDisconnectInfo(QDisconnectReason.Timeout, null,
+                    Abort(new LinkDisconnectInfo(LinkDisconnectReason.Timeout, null,
                         new TimeoutException($"Nothing received for {_idleTimeout}.")));
                     return;
                 }
@@ -536,9 +535,9 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     private LinkDisconnectInfo Failure(Exception exception)
     {
         if (exception is RpcProtocolException)
-            return new LinkDisconnectInfo(QDisconnectReason.ProtocolError, QCloseCodes.ProtocolError, exception);
+            return new LinkDisconnectInfo(LinkDisconnectReason.ProtocolError, LinkCodes.ProtocolError, exception);
         if (Volatile.Read(ref _ioDisposed) != 0)
-            return new LinkDisconnectInfo(QDisconnectReason.LocalClose, null, exception);
+            return new LinkDisconnectInfo(LinkDisconnectReason.LocalClose, null, exception);
         return Classify(exception);
     }
 
@@ -592,7 +591,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     }
 
     private LinkTransportClosedException Ended()
-        => new(_terminal ?? new LinkDisconnectInfo(QDisconnectReason.LocalClose, _closeCode));
+        => new(_terminal ?? new LinkDisconnectInfo(LinkDisconnectReason.LocalClose, _closeCode));
 
     private LinkMuxStream[] SnapshotStreams()
     {

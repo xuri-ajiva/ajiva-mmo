@@ -4,12 +4,11 @@ using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Threading.Channels;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
 using Common.Networking.Link.Mux;
 using Interception;
 
-namespace Common.Networking.Tcp;
+namespace Common.Networking.Transport.Tcp;
 
 public enum TcpSecurity
 {

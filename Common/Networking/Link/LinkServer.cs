@@ -1,34 +1,33 @@
 ﻿using System.Collections.Concurrent;
 using System.Net;
-using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-
-namespace Common.Networking.AjivaQuic;
+namespace Common.Networking.Link;
 
 public interface QServerEventListener
 {
     /// <summary>A client finished the RPC handshake. Always paired with exactly one <see cref="OnClientDisconnected"/>.</summary>
-    void OnClientConnected(QServer server, QServerConnection connection);
+    void OnClientConnected(LinkServer server, LinkServerConnection connection);
 
-    /// <summary>A connected client went away, for any reason (see <see cref="QServerConnection.LastDisconnect"/>).</summary>
-    void OnClientDisconnected(QServerConnection connection);
+    /// <summary>A connected client went away, for any reason (see <see cref="LinkServerConnection.LastDisconnect"/>).</summary>
+    void OnClientDisconnected(LinkServerConnection connection);
 
     /// <summary>A connection attempt failed before the client was connected.</summary>
-    void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception);
+    void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception);
 }
 
-public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServiceProvider provider,
-    ILogger<QServer> logger) : IAsyncDisposable, IQServer
+public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IServiceProvider provider,
+    ILogger<LinkServer> logger) : IAsyncDisposable, IQServer
 {
     private IPEndPoint _endPoint = endPoint;
     private ILinkTransportListener? _listener;
     private readonly CancellationTokenSource _cts = new();
-    private readonly ConcurrentDictionary<QServerConnection, byte> _connections = new();
+    private readonly ConcurrentDictionary<LinkServerConnection, byte> _connections = new();
     private readonly ConcurrentDictionary<Task, byte> _pendingAccepts = new();
     private Task? _listenTask;
     private i32 _disposed;
@@ -40,7 +39,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
 
     private readonly Lock _accessLock = new();
     private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles, bool Gated,
-        Func<QServerConnection, IRpcSystem>? PerConnection)> _toServe = [];
+        Func<LinkServerConnection, IRpcSystem>? PerConnection)> _toServe = [];
     private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles)> _toCall = [];
     private ILinkAccessPolicy? _policy;
     private LinkServerAccess? _access;
@@ -51,24 +50,24 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     /// <c>AddAsRpcSystem</c>, or a scoped registration for a server created from a scope (a game server instance).
     /// A server offers nothing it doesn't serve. Configure before <see cref="Start"/>.
     /// </summary>
-    public QServer Serve<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, false, null);
+    public LinkServer Serve<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, false, null);
 
     /// <summary>
     /// Offers <typeparamref name="TSystem"/> with one implementation per connection. <paramref name="create"/> runs
     /// once per connection, on a network thread, when the peer first uses the system; keep it cheap. To share one
-    /// object between several systems of a connection, return <see cref="QServerConnection.Session{T}"/>. The object
-    /// is not disposed by the server unless it comes from <see cref="QServerConnection.Session{T}"/>.
+    /// object between several systems of a connection, return <see cref="LinkServerConnection.Session{T}"/>. The object
+    /// is not disposed by the server unless it comes from <see cref="LinkServerConnection.Session{T}"/>.
     /// </summary>
-    public QServer Serve<TSystem>(LinkRole roles, Func<QServerConnection, TSystem> create) where TSystem : IRpcSystem
+    public LinkServer Serve<TSystem>(LinkRole roles, Func<LinkServerConnection, TSystem> create) where TSystem : IRpcSystem
         => Serve<TSystem>(roles, false, connection => create(connection));
 
     /// <summary>
     /// Like <see cref="Serve{TSystem}(LinkRole)"/>, but a peer also needs a token that grants <typeparamref name="TSystem"/>.
     /// </summary>
-    public QServer ServeGated<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, true, null);
+    public LinkServer ServeGated<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, true, null);
 
-    /// <summary>Like <see cref="Serve{TSystem}(LinkRole, Func{QServerConnection, TSystem})"/>, but token-gated.</summary>
-    public QServer ServeGated<TSystem>(LinkRole roles, Func<QServerConnection, TSystem> create) where TSystem : IRpcSystem
+    /// <summary>Like <see cref="Serve{TSystem}(LinkRole, Func{LinkServerConnection, TSystem})"/>, but token-gated.</summary>
+    public LinkServer ServeGated<TSystem>(LinkRole roles, Func<LinkServerConnection, TSystem> create) where TSystem : IRpcSystem
         => Serve<TSystem>(roles, true, connection => create(connection));
 
     /// <summary>
@@ -77,7 +76,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     /// server warns when a peer lacks one it should have. The process needs the system's proxy
     /// (<c>Add{Name}Proxy()</c>). Configure before <see cref="Start"/>.
     /// </summary>
-    public QServer Calls<TSystem>(LinkRole roles) where TSystem : IRpcSystem
+    public LinkServer Calls<TSystem>(LinkRole roles) where TSystem : IRpcSystem
     {
         var descriptor = RpcSystemDescriptors.Get<TSystem>();
         lock (_accessLock)
@@ -92,7 +91,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     }
 
     /// <summary>Replaces the process-wide <see cref="ILinkAccessPolicy"/> for this server. Configure before <see cref="Start"/>.</summary>
-    public QServer UseAccessPolicy(ILinkAccessPolicy policy)
+    public LinkServer UseAccessPolicy(ILinkAccessPolicy policy)
     {
         lock (_accessLock)
         {
@@ -103,7 +102,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
         return this;
     }
 
-    private QServer Serve<TSystem>(LinkRole roles, bool gated, Func<QServerConnection, IRpcSystem>? perConnection)
+    private LinkServer Serve<TSystem>(LinkRole roles, bool gated, Func<LinkServerConnection, IRpcSystem>? perConnection)
         where TSystem : IRpcSystem
     {
         var descriptor = RpcSystemDescriptors.Get<TSystem>();
@@ -138,7 +137,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
                 {
                     // Only QServerConnections own a server-side LinkConnection.
                     served.AddPerConnection(descriptor, roles, gated,
-                        connection => perConnection((QServerConnection)connection));
+                        connection => perConnection((LinkServerConnection)connection));
                     continue;
                 }
 
@@ -189,7 +188,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
             await _listenTask;
         await Task.WhenAll(_pendingAccepts.Keys);
 
-        await Task.WhenAll(_connections.Keys.Select(c => c.DisconnectAsync(QCloseCodes.ServerShutdown)));
+        await Task.WhenAll(_connections.Keys.Select(c => c.DisconnectAsync(LinkCodes.ServerShutdown)));
         foreach (var connection in _connections.Keys)
             RemoveConnection(connection);
 
@@ -274,7 +273,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
         if (Volatile.Read(ref _disposed) != 0)
         {
             _ = connection.DisposeAsync();
-            throw new ObjectDisposedException(nameof(QServer));
+            throw new ObjectDisposedException(nameof(LinkServer));
         }
 
         LinkServerAccess access;
@@ -300,8 +299,8 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
         logger.LogInformation("Connection accepted from {EndPoint}", endPoint);
 
         var registry = provider.GetRequiredService<RpcSystemRegistry>();
-        var qConnection = new QServerConnection(connection, registry, logger, provider.CreateScope());
-        qConnection.Disconnected += (c, _) => RemoveConnection((QServerConnection)c);
+        var qConnection = new LinkServerConnection(connection, registry, logger, provider.CreateScope());
+        qConnection.Disconnected += (c, _) => RemoveConnection((LinkServerConnection)c);
 
         try
         {
@@ -315,7 +314,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
                 NotifyFailed(endPoint, e);
             }
 
-            await qConnection.DisconnectAsync(QCloseCodes.HandshakeFailed);
+            await qConnection.DisconnectAsync(LinkCodes.HandshakeFailed);
             await qConnection.DisposeAsync();
             return;
         }
@@ -362,7 +361,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     }
 
     /// <summary>Forgets a connection, reports it as disconnected (once) and releases it.</summary>
-    public void RemoveConnection(QServerConnection connection)
+    public void RemoveConnection(LinkServerConnection connection)
     {
         bool removed;
         lock (connection.EventLock)
@@ -387,7 +386,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
             _ = ReleaseAsync(connection);
     }
 
-    private async Task ReleaseAsync(QServerConnection connection)
+    private async Task ReleaseAsync(LinkServerConnection connection)
     {
         try
         {
@@ -412,7 +411,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     }
 
     /// <summary>Snapshot of the currently connected clients; safe to enumerate while clients come and go.</summary>
-    public IEnumerable<QServerConnection> GetConnections() => _connections.Keys;
+    public IEnumerable<LinkServerConnection> GetConnections() => _connections.Keys;
 
     public async Task WaitForReady()
     {
@@ -433,14 +432,14 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
 }
 
 /// <summary>One connected client, as seen by the server.</summary>
-public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposable
+public sealed class LinkServerConnection : LinkPeer, IAsyncDisposable, IDisposable
 {
     private readonly ILinkTransportConnection _connection;
     private readonly IServiceScope _scope;
     private readonly LinkConnection _streamHandler;
     private i32 _disposed;
 
-    internal QServerConnection(ILinkTransportConnection connection, RpcSystemRegistry registry, ILogger logger,
+    internal LinkServerConnection(ILinkTransportConnection connection, RpcSystemRegistry registry, ILogger logger,
         IServiceScope scope) : base(registry, logger)
     {
         _connection = connection;
@@ -472,7 +471,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
 
     /// <summary>
     /// This connection's <typeparamref name="T"/>, created by <paramref name="create"/> on first use. Lets one object
-    /// implement several per-connection systems (see <see cref="QServer.Serve{TSystem}(Link.LinkRole, Func{QServerConnection, TSystem})"/>)
+    /// implement several per-connection systems (see <see cref="LinkServer.Serve{TSystem}(Common.Networking.Link.Auth.LinkRole,System.Func{Common.Networking.Link.LinkServerConnection,TSystem})"/>)
     /// and be reached from connection events. Disposed after the connection is released, if it is disposable.
     /// Thread-safe; <paramref name="create"/> runs at most once per type.
     /// </summary>
@@ -497,8 +496,8 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
             State = ConnectionState.Connected;
     }
 
-    /// <summary>Closes this client's connection with <paramref name="errorCode"/> (e.g. <see cref="QCloseCodes.Kicked"/>).</summary>
-    public Task DisconnectAsync(i64 errorCode = QCloseCodes.Normal)
+    /// <summary>Closes this client's connection with <paramref name="errorCode"/> (e.g. <see cref="LinkCodes.Kicked"/>).</summary>
+    public Task DisconnectAsync(i64 errorCode = LinkCodes.Normal)
     {
         if (State == ConnectionState.Connected)
             State = ConnectionState.Disconnecting;

@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Common.Networking.Link;
+namespace Common.Networking.Link.Auth;
 
 /// <summary>Mints access tokens. Only processes that hold the cluster's token key have one.</summary>
 public interface ILinkTokenIssuer

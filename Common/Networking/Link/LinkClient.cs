@@ -1,16 +1,16 @@
 using System.Collections.Concurrent;
 using System.Net;
-using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Interception;
 using Microsoft.Extensions.Logging;
 
-namespace Common.Networking.AjivaQuic;
+namespace Common.Networking.Link;
 
 /// <summary>An RPC endpoint on one connection: the client itself, or one client as seen by the server.</summary>
-public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : IRpcContext
+public abstract class LinkPeer(RpcSystemRegistry registry, ILogger logger) : IRpcContext
 {
     private readonly ConcurrentDictionary<Type, IRpcSystem> _proxies = new();
     private volatile ConnectionState _state = ConnectionState.Disconnected;
@@ -38,7 +38,7 @@ public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : 
     protected RpcSystemRegistry Registry => registry;
 
     /// <summary>Raised once per connection when it ends, whichever side ended it. Runs on a thread-pool thread.</summary>
-    public event Action<QClientBase, LinkDisconnectInfo>? Disconnected;
+    public event Action<LinkPeer, LinkDisconnectInfo>? Disconnected;
 
     /// <summary>
     /// A proxy for calling <typeparamref name="TProxy"/> on the peer. Proxies are cached and stay valid across
@@ -60,8 +60,8 @@ public abstract class QClientBase(RpcSystemRegistry registry, ILogger logger) : 
     }
 }
 
-public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRegistry registry,
-    ILogger<QClient> logger) : QClientBase(registry, logger), IQClient, IAsyncDisposable
+public sealed class LinkClient(LinkTransports transports, Uri? address, RpcSystemRegistry registry,
+    ILogger<LinkClient> logger) : LinkPeer(registry, logger), IQClient, IAsyncDisposable
 {
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private LinkConnection? _handler;
@@ -137,7 +137,7 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
                 _handler = null;
                 State = ConnectionState.Disconnected;
                 if (handler is not null)
-                    await handler.CloseAsync(QCloseCodes.HandshakeFailed);
+                    await handler.CloseAsync(LinkCodes.HandshakeFailed);
                 else if (connection is not null)
                     await connection.DisposeAsync();
                 Logger.LogError(e, "Failed to connect to server at {Address}", target);
@@ -169,10 +169,10 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
 
             State = ConnectionState.Disconnecting;
             Logger.LogInformation("Disconnecting from server at {EndPoint}", handler.RemoteEndPoint);
-            await handler.CloseAsync(QCloseCodes.Normal);
+            await handler.CloseAsync(LinkCodes.Normal);
             State = ConnectionState.Disconnected;
 
-            var info = handler.DisconnectInfo ?? new LinkDisconnectInfo(QDisconnectReason.LocalClose, QCloseCodes.Normal);
+            var info = handler.DisconnectInfo ?? new LinkDisconnectInfo(LinkDisconnectReason.LocalClose, LinkCodes.Normal);
             LastDisconnect = info;
             RaiseDisconnected(info);
         }

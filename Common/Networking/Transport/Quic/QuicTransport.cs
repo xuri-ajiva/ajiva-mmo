@@ -2,12 +2,11 @@ using System.Net;
 using System.Net.Quic;
 using System.Net.Security;
 using System.Security.Authentication;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Interception;
 
-namespace Common.Networking.Quic;
+namespace Common.Networking.Transport.Quic;
 
 /// <summary>
 /// QUIC with TLS 1.3. The server uses a self-signed certificate and clients accept any certificate, so this
@@ -59,8 +58,8 @@ public sealed class QuicTransport : ILinkTransport
 
     private static TOptions ConnectionOptions<TOptions>() where TOptions : QuicConnectionOptions, new() => new()
     {
-        DefaultCloseErrorCode = QCloseCodes.Normal,
-        DefaultStreamErrorCode = QCloseCodes.Normal,
+        DefaultCloseErrorCode = LinkCodes.Normal,
+        DefaultStreamErrorCode = LinkCodes.Normal,
         IdleTimeout = LinkConnection.IdleTimeout,
         KeepAliveInterval = LinkConnection.IdleTimeout / 3,
         HandshakeTimeout = TimeSpan.FromSeconds(15),
@@ -129,12 +128,12 @@ public sealed class QuicTransportConnection(QuicConnection connection) : ILinkTr
         QuicException quic => quic.QuicError switch
         {
             QuicError.ConnectionAborted or QuicError.StreamAborted =>
-                new LinkDisconnectInfo(QDisconnectReason.RemoteClose, quic.ApplicationErrorCode, quic),
+                new LinkDisconnectInfo(LinkDisconnectReason.RemoteClose, quic.ApplicationErrorCode, quic),
             QuicError.ConnectionIdle or QuicError.ConnectionTimeout =>
-                new LinkDisconnectInfo(QDisconnectReason.Timeout, null, quic),
+                new LinkDisconnectInfo(LinkDisconnectReason.Timeout, null, quic),
             QuicError.OperationAborted =>
-                new LinkDisconnectInfo(QDisconnectReason.LocalClose, null, quic),
-            _ => new LinkDisconnectInfo(QDisconnectReason.TransportError, null, quic),
+                new LinkDisconnectInfo(LinkDisconnectReason.LocalClose, null, quic),
+            _ => new LinkDisconnectInfo(LinkDisconnectReason.TransportError, null, quic),
         },
         _ => LinkDisconnectInfo.From(exception),
     };

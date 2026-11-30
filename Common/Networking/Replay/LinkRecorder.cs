@@ -1,12 +1,13 @@
 using System.Diagnostics;
 using System.Text;
+using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Interception;
 
 namespace Common.Networking.Replay;
 
 /// <summary>
-/// Writes the RPC calls of the connections it is attached to (<see cref="AjivaQuic.QClient.Record"/>) to a stream:
+/// Writes the RPC calls of the connections it is attached to (<see cref="LinkClient.Record"/>) to a stream:
 /// every call dispatched to this process and every call it sent, in order, with the time since recording started.
 /// Thread-safe, because connections are polled and send on different threads. Read back with <see cref="LinkReplay"/>.
 /// </summary>

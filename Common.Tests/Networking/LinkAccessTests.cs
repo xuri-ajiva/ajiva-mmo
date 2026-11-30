@@ -1,5 +1,6 @@
 using System.Net;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Xunit;
 

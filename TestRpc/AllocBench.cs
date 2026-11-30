@@ -4,11 +4,11 @@ using System.Diagnostics.Tracing;
 using System.Net;
 using System.Numerics;
 using Common;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
-using Common.Networking.Quic;
-using Common.Networking.Tcp;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
+using Common.Networking.Transport.Quic;
+using Common.Networking.Transport.Tcp;
 using Common.Rpc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -150,12 +150,12 @@ public static class AllocBench
             .AddSingleton<RpcSystemRegistry>().AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls))
             .BuildServiceProvider();
 
-        var server = serverProvider.GetRequiredService<QFactory>().CreateServer(new IPEndPoint(IPAddress.Loopback, 0), scheme)
+        var server = serverProvider.GetRequiredService<LinkEndpointFactory>().CreateServer(new IPEndPoint(IPAddress.Loopback, 0), scheme)
             .Serve<IBenchServer>(LinkRole.Public)
             .Calls<IBenchClient>(LinkRole.Public);
         server.Start(new SilentListener());
         await server.WaitForReady();
-        var client = clientProvider.GetRequiredService<QFactory>()
+        var client = clientProvider.GetRequiredService<LinkEndpointFactory>()
             .CreateClient(LinkAddress.From(scheme, new IPEndPoint(IPAddress.Loopback, server.LocalEndPoint!.Port)));
         await client.ConnectAsync(new Instrumentation("", ""));
         client.HandlePacketsAsync();
@@ -271,8 +271,8 @@ public static class AllocBench
 
     private sealed class SilentListener : QServerEventListener
     {
-        public void OnClientConnected(QServer server, QServerConnection connection) { }
-        public void OnClientDisconnected(QServerConnection connection) { }
-        public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception) { }
+        public void OnClientConnected(LinkServer server, LinkServerConnection connection) { }
+        public void OnClientDisconnected(LinkServerConnection connection) { }
+        public void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception) { }
     }
 }

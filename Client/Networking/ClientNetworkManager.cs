@@ -8,7 +8,7 @@ using Common;
 using Common.Config;
 using Common.Ecs;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
@@ -18,9 +18,9 @@ using Polly;
 namespace Client.Networking;
 
 /// <summary>One game server connection. Its calls land on <see cref="ClientNetworkManager"/>, like every other's.</summary>
-public sealed class ClientConnectionContext(QClient client, string endpoint)
+public sealed class ClientConnectionContext(LinkClient client, string endpoint)
 {
-    public QClient Client { get; } = client;
+    public LinkClient Client { get; } = client;
     public string Endpoint { get; } = endpoint;
     public IPlayerInput Input { get; } = client.GetProxy<IPlayerInput>();
     public ILatency Latency { get; } = client.GetProxy<ILatency>();
@@ -32,7 +32,7 @@ public sealed class ClientConnectionContext(QClient client, string endpoint)
 /// </summary>
 public partial class ClientNetworkManager(
     ILogger<ClientNetworkManager> logger,
-    QFactory factory,
+    LinkEndpointFactory factory,
     ClientGameLogic gameLogic,
     Instrumentation instrumentation,
     PeriodicUpdater updater,

@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.IO.Pipelines;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Rpc;
 using Interception;
 using Microsoft.Extensions.Logging;
@@ -16,7 +15,7 @@ public sealed class LinkSendBuffer(i64 limit)
 {
     private i64 _buffered;
 
-    /// <summary>Queuing more than this closes the connection with <see cref="QCloseCodes.SendBufferFull"/>.</summary>
+    /// <summary>Queuing more than this closes the connection with <see cref="LinkCodes.SendBufferFull"/>.</summary>
     public i64 Limit { get; } = limit;
 
     public i64 Buffered => Volatile.Read(ref _buffered);

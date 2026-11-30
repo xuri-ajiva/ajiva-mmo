@@ -7,12 +7,12 @@ using System.Security.Cryptography;
 using Common;
 using Common.Ecs;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Link;
-using Common.Networking.Quic;
+using Common.Networking.Link.Auth;
 using Common.Networking.Replay;
-using Common.Networking.Tcp;
 using Common.Networking.Rpc;
+using Common.Networking.Transport.Quic;
+using Common.Networking.Transport.Tcp;
 using Common.Rpc;
 using Common.SpacialPartitioning;
 using Microsoft.Extensions.DependencyInjection;
@@ -150,7 +150,7 @@ public sealed class ServerSide(Recorder recorder) : IEchoSystem, IStatusSystem
 
     public void WithContext(i32 value)
     {
-        recorder.ContextWasSet = RpcContext.CurrentAs<QServerConnection>().Access.Roles != LinkRole.None;
+        recorder.ContextWasSet = RpcContext.CurrentAs<LinkServerConnection>().Access.Roles != LinkRole.None;
         recorder.ContextValue = value;
     }
 
@@ -177,16 +177,16 @@ public sealed class ClientSide(Recorder recorder) : IEchoReplySystem
 
 internal sealed class RecordingListener(Recorder recorder) : QServerEventListener
 {
-    public void OnClientConnected(QServer server, QServerConnection connection)
+    public void OnClientConnected(LinkServer server, LinkServerConnection connection)
         => Interlocked.Increment(ref recorder.Connected);
 
-    public void OnClientDisconnected(QServerConnection connection)
+    public void OnClientDisconnected(LinkServerConnection connection)
     {
         if (connection.LastDisconnect is { } info) recorder.ServerSideReasons.Enqueue(info);
         Interlocked.Increment(ref recorder.Disconnected);
     }
 
-    public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
+    public void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception)
         => Interlocked.Increment(ref recorder.Failed);
 }
 
@@ -242,7 +242,7 @@ public static class SelfTest
         await using var serverProvider = ServerServices(serverRecorder);
         await using var clientProvider = ClientServices(clientRecorder);
 
-        var server = serverProvider.GetRequiredService<QFactory>().CreateServer(new IPEndPoint(IPAddress.Loopback, 0), _scheme)
+        var server = serverProvider.GetRequiredService<LinkEndpointFactory>().CreateServer(new IPEndPoint(IPAddress.Loopback, 0), _scheme)
             .Serve<IEchoSystem>(LinkRole.Public)
             .Serve<IStatusSystem>(LinkRole.Public)
             .Serve<IPingPongSystem>(LinkRole.Public)
@@ -252,7 +252,7 @@ public static class SelfTest
         var port = server.LocalEndPoint!.Port;
         Console.WriteLine($"Self-test server on {_scheme}://127.0.0.1:{port}");
 
-        var client = clientProvider.GetRequiredService<QFactory>().CreateClient(Address(port));
+        var client = clientProvider.GetRequiredService<LinkEndpointFactory>().CreateClient(Address(port));
         var clientDisconnects = new ConcurrentQueue<LinkDisconnectInfo>();
         client.Disconnected += (_, info) => clientDisconnects.Enqueue(info);
         client.HandlePacketsAsync();
@@ -323,7 +323,7 @@ public static class SelfTest
         await Check("server reports graceful client disconnect",
             () => serverRecorder.Disconnected == 1 && server.GetConnections().Count() == 0);
         await Check("client raised Disconnected (LocalClose)",
-            () => clientDisconnects.Any(d => d.Reason == QDisconnectReason.LocalClose) && client.State == ConnectionState.Disconnected);
+            () => clientDisconnects.Any(d => d.Reason == LinkDisconnectReason.LocalClose) && client.State == ConnectionState.Disconnected);
         await CheckThrows<RpcConnectionClosedException>("calls while disconnected throw RpcConnectionClosedException",
             () => echo.Echo(99, ""));
 
@@ -333,9 +333,9 @@ public static class SelfTest
         await Check("reconnect works and cached proxies are reused", () => clientRecorder.Replies.Count(r => r == 1) == 2);
 
         // Server kicks the client.
-        await server.GetConnections().Single().DisconnectAsync(QCloseCodes.Kicked);
+        await server.GetConnections().Single().DisconnectAsync(LinkCodes.Kicked);
         await Check("kicked client sees RemoteClose with the kick code",
-            () => clientDisconnects.Any(d => d is { Reason: QDisconnectReason.RemoteClose, ErrorCode: QCloseCodes.Kicked }) &&
+            () => clientDisconnects.Any(d => d is { Reason: LinkDisconnectReason.RemoteClose, ErrorCode: LinkCodes.Kicked }) &&
                    client.State == ConnectionState.Disconnected);
         await Check("server reports the kicked client once", () => serverRecorder.Disconnected == 2);
 
@@ -362,7 +362,7 @@ public static class SelfTest
         await Check("client reconnected again", () => serverRecorder.Connected == 5);
         await server.DisposeAsync();
         await Check("server shutdown reaches the client as RemoteClose (ServerShutdown)",
-            () => clientDisconnects.Any(d => d is { Reason: QDisconnectReason.RemoteClose, ErrorCode: QCloseCodes.ServerShutdown }));
+            () => clientDisconnects.Any(d => d is { Reason: LinkDisconnectReason.RemoteClose, ErrorCode: LinkCodes.ServerShutdown }));
         await Check("server reports every client disconnected on shutdown", () => serverRecorder.Disconnected == 5);
 
         await client.DisposeAsync();
@@ -373,17 +373,17 @@ public static class SelfTest
 
     /// <summary>
     /// A client that connects but never reads. The server keeps sending (pausing only while a lot is queued, like a
-    /// game that respects <see cref="QClientBase.IsSendCongested"/> loosely), so a client that does read would never
+    /// game that respects <see cref="LinkPeer.IsSendCongested"/> loosely), so a client that does read would never
     /// be cut off; this one must be, without any send blocking on the way.
     /// </summary>
-    private static async Task SlowConsumerAsync(QServer server, i32 port, Recorder serverRecorder)
+    private static async Task SlowConsumerAsync(LinkServer server, i32 port, Recorder serverRecorder)
     {
         const i64 limit = 8 * 1024 * 1024;
         var limitBefore = LinkConnection.SendBufferLimit;
         LinkConnection.SendBufferLimit = limit;
 
         await using var slowProvider = ClientServices(new Recorder());
-        var slow = slowProvider.GetRequiredService<QFactory>().CreateClient(Address(port));
+        var slow = slowProvider.GetRequiredService<LinkEndpointFactory>().CreateClient(Address(port));
         var slowDisconnects = new ConcurrentQueue<LinkDisconnectInfo>();
         slow.Disconnected += (_, info) => slowDisconnects.Enqueue(info);
         await slow.ConnectAsync(new Instrumentation("", "")); // never polls: its inbound buffers fill up
@@ -399,12 +399,12 @@ public static class SelfTest
         await Check("IsSendCongested reports the lagging client", () => flood.SawCongestion);
         await Check("a client that stops reading is cut off (SendBufferFull)",
             () => flood.Error is not null && serverRecorder.Disconnected == 4 &&
-                  serverRecorder.ServerSideReasons.Any(r => r.Reason == QDisconnectReason.SendBufferFull),
+                  serverRecorder.ServerSideReasons.Any(r => r.Reason == LinkDisconnectReason.SendBufferFull),
             describe: () => $"send error: {flood.Error?.Message ?? "none"}, server reasons: {string.Join(", ", serverRecorder.ServerSideReasons)}");
         if (_scheme == QuicTransport.SchemeName)
         {
             await Check("the cut-off client sees RemoteClose (SendBufferFull)",
-                () => slowDisconnects.Any(d => d is { Reason: QDisconnectReason.RemoteClose, ErrorCode: QCloseCodes.SendBufferFull }),
+                () => slowDisconnects.Any(d => d is { Reason: LinkDisconnectReason.RemoteClose, ErrorCode: LinkCodes.SendBufferFull }),
                 describe: () => string.Join(", ", slowDisconnects));
         }
         else
@@ -417,7 +417,7 @@ public static class SelfTest
     }
 
     /// <summary>The same paced load against a client that reads: it must get everything and stay connected.</summary>
-    private static async Task ReadingConsumerAsync(QServer server, QClient client, Recorder clientRecorder)
+    private static async Task ReadingConsumerAsync(LinkServer server, LinkClient client, Recorder clientRecorder)
     {
         const i64 limit = 8 * 1024 * 1024;
         const i32 calls = 300; // ~18 MB, more than twice the limit
@@ -444,7 +444,7 @@ public static class SelfTest
     /// </summary>
     private static async Task AccessAsync(ServiceProvider serverProvider, ServiceProvider clientProvider, Recorder serverRecorder)
     {
-        var factory = serverProvider.GetRequiredService<QFactory>();
+        var factory = serverProvider.GetRequiredService<LinkEndpointFactory>();
         var issuer = clientProvider.GetRequiredService<ILinkTokenIssuer>();
         var lifetime = TimeSpan.FromMinutes(5);
         var debugHash = RpcSystemDescriptors.Get<IDebugSystem>().SystemHash;
@@ -525,9 +525,9 @@ public static class SelfTest
                 () => callsA.SequenceEqual(["admin:a"]) && callsB.SequenceEqual(["admin:b"]) && !calls.Contains("admin:a"),
                 describe: () => $"A: {string.Join(",", callsA)}, B: {string.Join(",", callsB)}");
 
-            async Task<QServer> StartScopedAsync(IServiceProvider services)
+            async Task<LinkServer> StartScopedAsync(IServiceProvider services)
             {
-                var server = services.GetRequiredService<QFactory>()
+                var server = services.GetRequiredService<LinkEndpointFactory>()
                     .CreateServer(new IPEndPoint(IPAddress.Loopback, 0), _scheme, services)
                     .Serve<IAdminSystem>(LinkRole.Public);
                 server.Start(new RecordingListener(new Recorder()));
@@ -576,7 +576,7 @@ public static class SelfTest
     /// <summary>A live connection is recorded, then the recording replays into a fresh client process's implementations.</summary>
     private static async Task ReplayAsync(ServiceProvider serverProvider)
     {
-        await using var server = serverProvider.GetRequiredService<QFactory>()
+        await using var server = serverProvider.GetRequiredService<LinkEndpointFactory>()
             .CreateServer(new IPEndPoint(IPAddress.Loopback, 0), _scheme)
             .Serve<IEchoSystem>(LinkRole.Public)
             .Calls<IEchoReplySystem>(LinkRole.Public);
@@ -589,7 +589,7 @@ public static class SelfTest
         var buffer = new MemoryStream();
         var capture = new LinkRecorder(buffer, ownsOutput: false);
 
-        await using (var client = recordingProcess.GetRequiredService<QFactory>().CreateClient(Address(port)))
+        await using (var client = recordingProcess.GetRequiredService<LinkEndpointFactory>().CreateClient(Address(port)))
         {
             client.Record(capture, "echo");
             client.HandlePacketsAsync();
@@ -606,7 +606,7 @@ public static class SelfTest
 
         var replayRecorder = new Recorder();
         await using var replayProcess = ClientServices(replayRecorder);
-        var replay = replayProcess.GetRequiredService<QFactory>().LoadReplay(buffer);
+        var replay = replayProcess.GetRequiredService<LinkEndpointFactory>().LoadReplay(buffer);
         await Check("replay: the recording has the calls sent and received",
             () => replay.Recorded.Count(c => !c.Received) == 3 && replay.Recorded.Count(c => c.Received) == 3 &&
                   replay.Connections.Single().Label == "echo",
@@ -624,7 +624,7 @@ public static class SelfTest
         Recorder clientRecorder)
     {
         var recorder = new Recorder();
-        await using var server = serverProvider.GetRequiredService<QFactory>()
+        await using var server = serverProvider.GetRequiredService<LinkEndpointFactory>()
             .CreateServer(new IPEndPoint(IPAddress.Loopback, 0), _scheme)
             .Serve<ICounterSystem>(LinkRole.Public, c => c.Session(() => new CounterSession(recorder)))
             .Serve<IStatusSystem>(LinkRole.Public, c => c.Session(() => new CounterSession(recorder)))
@@ -662,9 +662,9 @@ public static class SelfTest
             recorder.Statuses.FirstOrDefault(s => s.StartsWith(label + ":", StringComparison.Ordinal))?[(label.Length + 1)..];
     }
 
-    private static async Task<QClient> ConnectAsync(ServiceProvider clientProvider, i32 port, LinkAccessToken? token)
+    private static async Task<LinkClient> ConnectAsync(ServiceProvider clientProvider, i32 port, LinkAccessToken? token)
     {
-        var client = clientProvider.GetRequiredService<QFactory>().CreateClient(Address(port));
+        var client = clientProvider.GetRequiredService<LinkEndpointFactory>().CreateClient(Address(port));
         client.AccessToken = token;
         try
         {
@@ -682,7 +682,7 @@ public static class SelfTest
     private sealed record FloodResult(i32 Sent, TimeSpan LongestCall, bool SawCongestion, Exception? Error);
 
     /// <summary>Sends ~60 KB calls as fast as possible, pausing only while 3/4 of <paramref name="limit"/> is queued.</summary>
-    private static async Task<FloodResult> PacedFloodAsync(QServerConnection connection, i64 limit, i32 sequenceBase,
+    private static async Task<FloodResult> PacedFloodAsync(LinkServerConnection connection, i64 limit, i32 sequenceBase,
         i32 maxCalls)
     {
         var reply = connection.GetProxy<IEchoReplySystem>();
@@ -722,7 +722,7 @@ public static class SelfTest
         _scheme = scheme;
         LinkConnection.IdleTimeout = IdleTimeout;
         await using var provider = ClientServices(new Recorder());
-        var client = provider.GetRequiredService<QFactory>().CreateClient(Address(port));
+        var client = provider.GetRequiredService<LinkEndpointFactory>().CreateClient(Address(port));
         await client.ConnectAsync(new Instrumentation("", ""));
         client.HandlePacketsAsync();
         await Task.Delay(Timeout.Infinite); // killed by the parent

@@ -1,4 +1,5 @@
 ﻿using Common.Networking.AjivaQuic;
+using Common.Networking.Link;
 using Common.SpacialPartitioning;
 using Server.Common.Rpc;
 
@@ -9,10 +10,10 @@ namespace ClusterManager.Net;
 /// connection). The calls go to <see cref="ClusterServer"/> with this peer; its state is only touched under the
 /// cluster server's state lock.
 /// </summary>
-public sealed class ManagementConnectionContext(QServerConnection connection, ClusterServer cluster)
+public sealed class ManagementConnectionContext(LinkServerConnection connection, ClusterServer cluster)
     : IClusterRegistry, IClusterObservation
 {
-    public QServerConnection Connection { get; } = connection;
+    public LinkServerConnection Connection { get; } = connection;
     public ServerId? ServerId { get; set; }
     public string? ServerName { get; set; }
     public bool IsReady { get; set; }
