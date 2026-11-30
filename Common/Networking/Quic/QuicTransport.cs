@@ -70,6 +70,11 @@ public sealed class QuicTransport : ILinkTransport
     };
 }
 
+public static class QuicLinkBuilderExtensions
+{
+    public static LinkBuilder AddQuic(this LinkBuilder link) => link.AddTransport(new QuicTransport());
+}
+
 [ExcludeFromInterception]
 public sealed class QuicTransportListener(QuicListener listener) : ILinkTransportListener
 {
@@ -90,7 +95,6 @@ public sealed class QuicTransportConnection(QuicConnection connection) : ILinkTr
 {
     public IPEndPoint? RemoteEndPoint => connection.RemoteEndPoint;
     public IPEndPoint? LocalEndPoint => connection.LocalEndPoint;
-    public bool SupportsStreams => true;
 
     public async ValueTask<LinkTransportStream> OpenControlStreamAsync(CancellationToken token)
         => new QuicTransportStream(await connection.OpenOutboundStreamAsync(QuicStreamType.Bidirectional, token));

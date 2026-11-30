@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Quic;
 using System.Net.Security;
 using Common.Networking.Link;
+using Common.Networking.Quic;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -25,7 +26,7 @@ public static class Extensions
     {
         builder.Services.AddServiceDiscovery();
         builder.Services.AddSerilog();
-        builder.Services.AddLinkTransports();
+        builder.Services.AddLink(link => link.AddQuic());
 
         builder.ConfigureOpenTelemetry();
         return builder;
