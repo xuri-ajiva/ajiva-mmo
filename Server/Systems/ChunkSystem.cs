@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Common;
 using Common.Ecs;
+using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Common.SpacialPartitioning;
@@ -21,7 +22,8 @@ public class ChunkSystem(
     ILogger<ChunkSystem> logger,
     NServerEcs world,
     GameServerInstanceConfig config,
-    ServerMetrics metrics)
+    ServerMetrics metrics,
+    RpcSystemRegistry registry)
     : IServerSystem
 {
     private ServerId _serverId = ServerId.Invalid;
@@ -40,6 +42,10 @@ public class ChunkSystem(
     private readonly List<NetEntId> _entityIds = [];
     private readonly ChunkUpdateBuffer _delta = new();
     private readonly ChunkUpdateBuffer _baseline = new();
+
+    /// <summary>Players that already see the chunk get the delta, players that just loaded it get the baseline.</summary>
+    private readonly LinkMulticast<IWorldStream> _deltaRecipients = new(registry);
+    private readonly LinkMulticast<IWorldStream> _baselineRecipients = new(registry);
 
     public Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
@@ -169,29 +175,36 @@ public class ChunkSystem(
 
             if (_visiblePlayers.Count == 0) continue;
 
+            // Built even without delta recipients: building it clears the chunk's dirty rotations and scales.
             BuildChunkUpdate(_delta, chunkCoord, chunk, fullState: false);
-            var baselineBuilt = false;
 
-            // Send to all players who can see this chunk
+            _deltaRecipients.Targets.Clear();
+            _baselineRecipients.Targets.Clear();
             foreach (var context in _visiblePlayers)
             {
                 if (context.LoadedChunks.Add(chunkCoord))
                 {
+                    // On the same stream as the update, so the client has the membership before the baseline.
                     SendLoadChunk(context, chunkCoord);
-                    // Membership is already current
-                    if (!baselineBuilt)
-                    {
-                        BuildChunkUpdate(_baseline, chunkCoord, chunk, fullState: true);
-                        baselineBuilt = true;
-                    }
-
-                    if (SendChunkUpdate(context, _baseline, chunkCoord))
-                        (sent, sentBytes) = (sent + 1, sentBytes + _baseline.DataBytes);
-                    continue;
+                    _baselineRecipients.Targets.Add(context.Connection);
                 }
+                else
+                {
+                    _deltaRecipients.Targets.Add(context.Connection);
+                }
+            }
 
-                if (SendChunkUpdate(context, _delta, chunkCoord))
-                    (sent, sentBytes) = (sent + 1, sentBytes + _delta.DataBytes);
+            if (_baselineRecipients.Targets.Count > 0)
+            {
+                BuildChunkUpdate(_baseline, chunkCoord, chunk, fullState: true);
+                var reached = SendChunkUpdate(_baselineRecipients, _baseline, chunkCoord);
+                (sent, sentBytes) = (sent + reached, sentBytes + reached * _baseline.DataBytes);
+            }
+
+            if (_deltaRecipients.Targets.Count > 0)
+            {
+                var reached = SendChunkUpdate(_deltaRecipients, _delta, chunkCoord);
+                (sent, sentBytes) = (sent + reached, sentBytes + reached * _delta.DataBytes);
             }
         }
 
@@ -201,21 +214,21 @@ public class ChunkSystem(
         world.Grid.ClearDirtyFlags();
     }
 
-    private bool SendChunkUpdate(ConnectionContext context, ChunkUpdateBuffer update, ChunkCoord chunkCoord)
+    /// <summary>Sends <paramref name="update"/> to every target of <paramref name="recipients"/>; returns how many it reached.</summary>
+    private i64 SendChunkUpdate(LinkMulticast<IWorldStream> recipients, ChunkUpdateBuffer update, ChunkCoord chunkCoord)
     {
-        try
+        update.SendTo(recipients.Proxy, chunkCoord);
+        foreach (var (target, error) in recipients.Failures)
         {
-            update.SendTo(context.World, chunkCoord);
-            return true;
+            if (_networkSystem._connectionContexts.TryGetValue((LinkServerConnection)target, out var context) &&
+                HandleSendFailure(context, error))
+                continue;
+            logger.LogError(error, "Could not send the update of chunk {Chunk} to {Client}", chunkCoord, target);
         }
-        catch (RpcException e) when (HandleSendFailure(context, e))
-        {
-            return false;
-        }
+
+        return recipients.Targets.Count - recipients.Failures.Count;
     }
 
-    // PROTOTYPE: serializes once per recipient; the packet code serialized once per chunk (see "fan-out" in
-    // docs/network-migration-plan.md).
     private void BuildChunkUpdate(ChunkUpdateBuffer update, ChunkCoord chunkCoord, SpatialChunk chunk, bool fullState)
     {
         update.Clear();
