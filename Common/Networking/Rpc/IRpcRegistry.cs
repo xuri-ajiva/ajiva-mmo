@@ -69,6 +69,14 @@ public static class RpcContext
                                          throw new InvalidOperationException(
                                              "No IRpcContext is active; RpcContext.Current is only available synchronously while an RPC call is being dispatched (capture it before awaiting).");
 
+    /// <summary>
+    /// <see cref="Current"/> as the connection type the caller expects, e.g. <c>QServerConnection</c> in a shared
+    /// server-side implementation.
+    /// </summary>
+    public static T CurrentAs<T>() where T : class, IRpcContext =>
+        Current as T ?? throw new InvalidOperationException(
+            $"The RPC call being dispatched came from a {Current.GetType().Name}, not a {typeof(T).Name}.");
+
     public static IRpcContext? CurrentInternal
     {
         get => _current;

@@ -88,7 +88,7 @@ public sealed class ManagementClient(
                     clusterManager.AccessToken = MintToken();
                     await clusterManager.ConnectAsync(instrumentation, address, ct);
                 }, token);
-            clusterManager.GetProxy<IClusterObservation>().Observe(null!);
+            clusterManager.GetProxy<IClusterObservation>().Observe();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -170,7 +170,7 @@ public sealed class ManagementClient(
             collector.Participants.Add(spawn);
             try
             {
-                spawn.Prepare(null!, transaction, new PrefabId(0),
+                spawn.Prepare(transaction, new PrefabId(0),
                     spawnArea.Min.ToVector4().AsVector3() * size,
                     spawnArea.Max.ToVector4().AsVector3() * size, 2);
             }

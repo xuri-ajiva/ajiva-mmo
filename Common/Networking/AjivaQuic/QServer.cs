@@ -39,7 +39,8 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     private volatile bool _asyncPacketHandling = true;
 
     private readonly Lock _accessLock = new();
-    private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles, bool Gated)> _toServe = [];
+    private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles, bool Gated,
+        Func<QServerConnection, IRpcSystem>? PerConnection)> _toServe = [];
     private ILinkAccessPolicy? _policy;
     private LinkServerAccess? _access;
 
@@ -49,12 +50,25 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     /// <c>AddAsRpcSystem</c>, or a scoped registration for a server created from a scope (a game server instance).
     /// A server offers nothing it doesn't serve. Configure before <see cref="Start"/>.
     /// </summary>
-    public QServer Serve<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, gated: false);
+    public QServer Serve<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, false, null);
+
+    /// <summary>
+    /// Offers <typeparamref name="TSystem"/> with one implementation per connection. <paramref name="create"/> runs
+    /// once per connection, on a network thread, when the peer first uses the system; keep it cheap. To share one
+    /// object between several systems of a connection, return <see cref="QServerConnection.Session{T}"/>. The object
+    /// is not disposed by the server unless it comes from <see cref="QServerConnection.Session{T}"/>.
+    /// </summary>
+    public QServer Serve<TSystem>(LinkRole roles, Func<QServerConnection, TSystem> create) where TSystem : IRpcSystem
+        => Serve<TSystem>(roles, false, connection => create(connection));
 
     /// <summary>
     /// Like <see cref="Serve{TSystem}(LinkRole)"/>, but a peer also needs a token that grants <typeparamref name="TSystem"/>.
     /// </summary>
-    public QServer ServeGated<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, gated: true);
+    public QServer ServeGated<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, true, null);
+
+    /// <summary>Like <see cref="Serve{TSystem}(LinkRole, Func{QServerConnection, TSystem})"/>, but token-gated.</summary>
+    public QServer ServeGated<TSystem>(LinkRole roles, Func<QServerConnection, TSystem> create) where TSystem : IRpcSystem
+        => Serve<TSystem>(roles, true, connection => create(connection));
 
     /// <summary>Replaces the process-wide <see cref="ILinkAccessPolicy"/> for this server. Configure before <see cref="Start"/>.</summary>
     public QServer UseAccessPolicy(ILinkAccessPolicy policy)
@@ -68,7 +82,8 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
         return this;
     }
 
-    private QServer Serve<TSystem>(LinkRole roles, bool gated) where TSystem : IRpcSystem
+    private QServer Serve<TSystem>(LinkRole roles, bool gated, Func<QServerConnection, IRpcSystem>? perConnection)
+        where TSystem : IRpcSystem
     {
         var descriptor = RpcSystemDescriptors.Get<TSystem>();
         lock (_accessLock)
@@ -76,7 +91,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
             ThrowIfAccessFrozen();
             if (_toServe.Any(s => s.Descriptor.SystemHash == descriptor.SystemHash))
                 throw new InvalidOperationException($"RPC system '{descriptor.SystemHash}' is already served.");
-            _toServe.Add((descriptor, roles, gated));
+            _toServe.Add((descriptor, roles, gated, perConnection));
         }
 
         return this;
@@ -96,8 +111,16 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
             if (_access is not null) return _access;
 
             var served = new LinkServedSystems();
-            foreach (var (descriptor, roles, gated) in _toServe)
+            foreach (var (descriptor, roles, gated, perConnection) in _toServe)
             {
+                if (perConnection is not null)
+                {
+                    // Only QServerConnections own a server-side LinkConnection.
+                    served.AddPerConnection(descriptor, roles, gated,
+                        connection => perConnection((QServerConnection)connection));
+                    continue;
+                }
+
                 if (provider.GetService(descriptor.SystemType) is not IRpcSystem implementation)
                     throw new InvalidOperationException(
                         $"Server serves RPC system '{descriptor.SystemType}', but its service provider has no implementation. " +
@@ -391,7 +414,7 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
         _connection = connection;
         _scope = scope;
         RemoteEndPoint = connection.RemoteEndPoint;
-        _streamHandler = new LinkConnection(registry, logger);
+        _streamHandler = new LinkConnection(registry, logger, this);
         _streamHandler.Closed += info =>
         {
             LastDisconnect = info;
@@ -412,6 +435,28 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
     /// <summary>Per-connection DI scope, disposed with the connection.</summary>
     public IServiceProvider Services => _scope.ServiceProvider;
 
+    private readonly Lock _sessionLock = new();
+    private readonly Dictionary<Type, object> _sessions = [];
+
+    /// <summary>
+    /// This connection's <typeparamref name="T"/>, created by <paramref name="create"/> on first use. Lets one object
+    /// implement several per-connection systems (see <see cref="QServer.Serve{TSystem}(Link.LinkRole, Func{QServerConnection, TSystem})"/>)
+    /// and be reached from connection events. Disposed after the connection is released, if it is disposable.
+    /// Thread-safe; <paramref name="create"/> runs at most once per type.
+    /// </summary>
+    public T Session<T>(Func<T> create) where T : class
+    {
+        lock (_sessionLock)
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            if (_sessions.TryGetValue(typeof(T), out var existing))
+                return (T)existing;
+            var session = create();
+            _sessions[typeof(T)] = session;
+            return session;
+        }
+    }
+
     internal async Task InitAsync(LinkServerAccess access, CancellationToken token)
     {
         State = ConnectionState.Connecting;
@@ -430,9 +475,31 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
 
     public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        object[] sessions;
+        lock (_sessionLock)
+        {
+            if (_disposed != 0) return;
+            _disposed = 1;
+            sessions = [.. _sessions.Values];
+            _sessions.Clear();
+        }
+
         await _streamHandler.DisposeAsync();
         State = ConnectionState.Disconnected;
+        foreach (var session in sessions)
+        {
+            try
+            {
+                if (session is IAsyncDisposable asyncDisposable) await asyncDisposable.DisposeAsync();
+                else if (session is IDisposable disposable) disposable.Dispose();
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e, "Disposing session {Session} of {RemoteEndPoint} failed", session.GetType().Name,
+                    RemoteEndPoint);
+            }
+        }
+
         _scope.Dispose();
     }
 

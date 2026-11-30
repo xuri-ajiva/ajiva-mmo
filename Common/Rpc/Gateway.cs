@@ -13,7 +13,7 @@ public interface IGateway : IRpcSystem
     /// The client wants to play. The gateway answers on <see cref="IGatewayClient"/> with the level and the game
     /// servers, and sends the server list again whenever it changes.
     /// </summary>
-    void Join(IRpcContext context, Guid clientId);
+    void Join(Guid clientId);
 }
 
 /// <summary>Implemented by game clients; called by the gateway after <see cref="IGateway.Join"/>.</summary>

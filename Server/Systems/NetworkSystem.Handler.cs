@@ -1,55 +1,17 @@
 ﻿using System.Net;
-using System.Numerics;
-using Common.Ecs;
-using Common.Networking;
 using Common.Networking.AjivaQuic;
-using Common.Networking.Rpc;
-using Common.Rpc;
 
 namespace Server.Systems;
 
-public partial class NetworkSystem : IPlayerInput, ILatency, QServerEventListener
+public partial class NetworkSystem : QServerEventListener
 {
-    public void Move(IRpcContext context, Position position, Rotation rotation)
-    {
-        if (!_connectionContexts.TryGetValue((QServerConnection)context, out var player)) return;
-
-        // todo validation / anti-cheat
-        player.Position.Value = position.Value;
-        if (player.PrimaryEntity != EntityId.Invalid)
-            HandleEntityUpdate(player.PrimaryEntity, new Transform
-                { Position = position.Value, Rotation = rotation.Value, Scale = Vector3.One });
-    }
-
-    public void Ping(IRpcContext context, i64 clientTimestamp)
-    {
-        if (!_connectionContexts.TryGetValue((QServerConnection)context, out var player)) return;
-        try
-        {
-            player.Latency.Pong(clientTimestamp);
-        }
-        catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
-        {
-            logger.LogDebug(e, "Could not answer ping from {Client}", player);
-        }
-    }
-
-    public void HandleEntityUpdate(EntityId entity, Transform transform)
-    {
-        if (!world.Position.Has(entity)) return;
-        world.Position.Update(entity).Value = transform.Position;
-        world.Rotation.Update(entity).Value = transform.Rotation;
-        world.Scale.Update(entity).Value = transform.Scale;
-
-        if (world.Spacial.TryGet(entity, out var spacialData))
-        {
-            world.Grid.GetChunkData(spacialData.CurrentChunk).MarkDirty();
-        }
-    }
+    /// <summary>The connection's player, created by whichever comes first: this event or the player's first call.</summary>
+    private static ConnectionContext Player(QServerConnection connection, NServerEcs world, ILogger logger)
+        => connection.Session(() => new ConnectionContext(connection, world, logger));
 
     public void OnClientConnected(QServer server, QServerConnection connection)
     {
-        var context = new ConnectionContext(connection);
+        var context = Player(connection, world, logger);
         world.DoLocked(() => _connectionContexts[connection] = context);
         logger.LogInformation("Client connected: {Client} ({Access})", context, connection.Access);
     }

@@ -72,12 +72,13 @@ internal sealed record DiagnosticInfo(DiagnosticDescriptor Descriptor, LocationI
 internal sealed record RpcParameterModel(
     string Name,
     string DeclaredType,
-    bool IsContext,
     bool IsNullableValueType,
     // Statement that writes the value; "{0}" is the writer variable, "{1}" the value expression.
     string WriteFormat,
     // Expression that reads the value back; uses a variable named "reader".
-    string ReadExpression);
+    string ReadExpression,
+    // Dispatch only: reads the value as a view into the payload instead of a copy. Valid while the handler runs.
+    string? ViewReadExpression = null);
 
 internal sealed record RpcMethodModel(
     string Name,

@@ -17,11 +17,10 @@ public partial class ClusterServer(
     ClusterConfiguration configuration,
     Instrumentation instrumentation,
     GatewayServer gatewayServer,
-    ClusterMapService clusterMapService) : IHostedService, IClusterRegistry, IClusterObservation, QServerEventListener
+    ClusterMapService clusterMapService) : IHostedService, QServerEventListener
 {
-    private readonly QServer _managementServer = factory.CreateServer(configuration.ManagementPort)
-        .Serve<IClusterRegistry>(LinkRole.Cluster)
-        .Serve<IClusterObservation>(LinkRole.Cluster | LinkRole.Management);
+    // Created in StartAsync: the per-connection factories need this instance.
+    private QServer? _managementServer;
 
     private readonly SpacialGridInfo _spacialInfo = new(configuration.GridSize);
 
@@ -31,6 +30,9 @@ public partial class ClusterServer(
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         gatewayServer.Cluster = this;
+        _managementServer = factory.CreateServer(configuration.ManagementPort)
+            .Serve<IClusterRegistry>(LinkRole.Cluster, Peer)
+            .Serve<IClusterObservation>(LinkRole.Cluster | LinkRole.Management, Peer);
         _managementServer.Start(this);
         await _managementServer.WaitForReady();
         await gatewayServer.StartAsync();
@@ -42,6 +44,7 @@ public partial class ClusterServer(
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         await gatewayServer.StopAsync();
-        await _managementServer.DisposeAsync();
+        if (_managementServer is not null)
+            await _managementServer.DisposeAsync();
     }
 }

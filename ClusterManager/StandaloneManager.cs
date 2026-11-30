@@ -32,8 +32,6 @@ services.AddService<GatewayServer>();
 services.AddAsRpcSystem<IGateway, GatewayServer>();
 services.AddGatewayClientProxy();
 services.AddService<ClusterServer>();
-services.AddAsRpcSystem<IClusterRegistry, ClusterServer>();
-services.AddAsRpcSystem<IClusterObservation, ClusterServer>();
 services.AddClusterWorkerProxy();
 services.AddClusterMapListenerProxy();
 var iHost = builder.Build();

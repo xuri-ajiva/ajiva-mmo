@@ -106,7 +106,7 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
             try
             {
                 connection = await transport.ConnectAsync(target, token);
-                handler = new LinkConnection(Registry, Logger);
+                handler = new LinkConnection(Registry, Logger, this);
                 handler.Closed += info => OnHandlerClosed(handler, info);
                 await handler.InitClientAsync(connection, AccessToken, token);
 

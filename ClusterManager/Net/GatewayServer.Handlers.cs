@@ -15,9 +15,9 @@ public partial class GatewayServer
 
     private readonly Dictionary<QServerConnection, Guid> _joined = [];
 
-    public void Join(IRpcContext context, Guid clientId)
+    public void Join(Guid clientId)
     {
-        var connection = (QServerConnection)context;
+        var connection = RpcContext.CurrentAs<QServerConnection>();
         lock (_sendLock)
         {
             // OnClientDisconnected may already have run; IsClosed is set before it does.

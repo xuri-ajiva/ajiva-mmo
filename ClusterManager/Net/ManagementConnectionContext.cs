@@ -1,15 +1,26 @@
 ﻿using Common.Networking.AjivaQuic;
 using Common.SpacialPartitioning;
+using Server.Common.Rpc;
 
 namespace ClusterManager.Net;
 
-/// <summary>One peer on the management port. Only touched under <see cref="ClusterServer"/>'s state lock.</summary>
-public record ManagementConnectionContext(QServerConnection Connection)
+/// <summary>
+/// One peer on the management port, and that connection's implementation of the cluster systems (one object per
+/// connection). The calls go to <see cref="ClusterServer"/> with this peer; its state is only touched under the
+/// cluster server's state lock.
+/// </summary>
+public sealed class ManagementConnectionContext(QServerConnection connection, ClusterServer cluster)
+    : IClusterRegistry, IClusterObservation
 {
+    public QServerConnection Connection { get; } = connection;
     public ServerId? ServerId { get; set; }
     public string? ServerName { get; set; }
     public bool IsReady { get; set; }
     public bool IsObserver { get; set; }
     public i32 ManagementPort { get; set; }
     public i32 GamePort { get; set; }
+
+    public void Register(string name, i64 clientTimestamp) => cluster.Register(this, name, clientTimestamp);
+    public void Ready(i32 gamePort, i32 managementPort) => cluster.Ready(this, gamePort, managementPort);
+    public void Observe() => cluster.Observe(this);
 }

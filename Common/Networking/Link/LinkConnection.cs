@@ -50,6 +50,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private const i32 InlineThreshold = 256 * 1024;
 
     private readonly RpcSystemRegistry _registry;
+    private readonly IRpcContext _owner;
     private readonly ILogger _logger;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LinkSendBuffer _sendBuffer = new(SendBufferLimit);
@@ -82,10 +83,12 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         Continuous,
     }
 
-    public LinkConnection(RpcSystemRegistry registry, ILogger logger)
+    /// <param name="owner">The connection object this belongs to; per-connection implementations are made for it.</param>
+    public LinkConnection(RpcSystemRegistry registry, ILogger logger, IRpcContext owner)
     {
         _registry = registry;
         _logger = logger;
+        _owner = owner;
     }
 
     /// <summary>Raised once, on a thread-pool thread, when the connection ends for any reason.</summary>
@@ -208,7 +211,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     {
         // A server serves only what it was configured with; a client implements what its process registered.
         if (_serverAccess is not null)
-            return _serverAccess.Served.TryGetImplementation(systemHash, out implementation);
+            return _serverAccess.Served.TryResolveImplementation(systemHash, _owner, out implementation);
         var found = _registry.TryGetImplementation(systemHash, out var shared);
         implementation = found ? shared : null;
         return found;

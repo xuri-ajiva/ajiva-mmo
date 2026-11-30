@@ -13,7 +13,7 @@ namespace Common.Rpc;
 public interface IPlayerInput : IRpcSystem
 {
     /// <summary>Where the player is; also decides which chunks the server streams to this client.</summary>
-    void Move(IRpcContext context, Position position, Rotation rotation);
+    void Move(Position position, Rotation rotation);
 }
 
 /// <summary>Served by game servers: round-trip measurement, answered with <see cref="ILatencyClient.Pong"/>.</summary>
@@ -21,7 +21,7 @@ public interface IPlayerInput : IRpcSystem
 public interface ILatency : IRpcSystem
 {
     /// <param name="clientTimestamp">The client's own <c>Stopwatch</c> timestamp; the server only echoes it.</param>
-    void Ping(IRpcContext context, i64 clientTimestamp);
+    void Ping(i64 clientTimestamp);
 }
 
 /// <summary>Implemented by game clients.</summary>

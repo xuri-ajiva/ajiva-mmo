@@ -132,31 +132,51 @@ public enum LinkSystemAvailability
 }
 
 /// <summary>
-/// The systems one server offers, each with the roles that may use it, whether it needs a token grant, and the
-/// instance that implements it on this server.
+/// The systems one server offers, each with the roles that may use it, whether it needs a token grant, and how the
+/// server gets the instance that implements it: shared by every connection, or created per connection.
 /// </summary>
 public sealed class LinkServedSystems
 {
-    private readonly Dictionary<string, (LinkRole Roles, bool Gated, RpcImplementationRegistration? Implementation)> _byHash =
+    private readonly Dictionary<string, (LinkRole Roles, bool Gated, Func<IRpcContext, RpcImplementationRegistration>? Resolve)> _byHash =
         new(StringComparer.Ordinal);
 
     public IEnumerable<string> SystemHashes => _byHash.Keys;
 
+    /// <param name="implementation">Shared by every connection; <c>null</c> for a system that is only checked, never called.</param>
     public void Add(string systemHash, LinkRole roles, bool gated, RpcImplementationRegistration? implementation = null)
     {
-        if (roles == LinkRole.None || (roles & ~LinkRole.All) != 0)
-            throw new ArgumentException($"A served system needs at least one known role, got {roles}.", nameof(roles));
         if (implementation is not null && implementation.Descriptor.SystemHash != systemHash)
             throw new ArgumentException($"Implementation is for '{implementation.Descriptor.SystemHash}', not '{systemHash}'.",
                 nameof(implementation));
-        if (!_byHash.TryAdd(systemHash, (roles, gated, implementation)))
+        Add(systemHash, roles, gated, implementation is null ? null : _ => implementation);
+    }
+
+    /// <summary>Serves <paramref name="descriptor"/> with an implementation <paramref name="create"/> makes for each connection.</summary>
+    public void AddPerConnection(IRpcSystemDescriptor descriptor, LinkRole roles, bool gated,
+        Func<IRpcContext, IRpcSystem> create)
+        => Add(descriptor.SystemHash, roles, gated,
+            connection => new RpcImplementationRegistration(descriptor, create(connection)));
+
+    private void Add(string systemHash, LinkRole roles, bool gated,
+        Func<IRpcContext, RpcImplementationRegistration>? resolve)
+    {
+        if (roles == LinkRole.None || (roles & ~LinkRole.All) != 0)
+            throw new ArgumentException($"A served system needs at least one known role, got {roles}.", nameof(roles));
+        if (!_byHash.TryAdd(systemHash, (roles, gated, resolve)))
             throw new InvalidOperationException($"RPC system '{systemHash}' is already served.");
     }
 
-    /// <summary>The implementation given to <see cref="Add"/>; false if the system isn't served or has none.</summary>
-    public bool TryGetImplementation(string systemHash, [NotNullWhen(true)] out RpcImplementationRegistration? implementation)
+    /// <summary>Whether this server has an implementation for <paramref name="systemHash"/>.</summary>
+    public bool Implements(string systemHash) => _byHash.TryGetValue(systemHash, out var served) && served.Resolve is not null;
+
+    /// <summary>
+    /// The implementation for <paramref name="connection"/>: the shared one, or a new one for a per-connection system.
+    /// False if the system isn't served or has no implementation.
+    /// </summary>
+    public bool TryResolveImplementation(string systemHash, IRpcContext connection,
+        [NotNullWhen(true)] out RpcImplementationRegistration? implementation)
     {
-        implementation = _byHash.TryGetValue(systemHash, out var served) ? served.Implementation : null;
+        implementation = _byHash.TryGetValue(systemHash, out var served) ? served.Resolve?.Invoke(connection) : null;
         return implementation is not null;
     }
 

@@ -32,18 +32,22 @@ public partial class ClusterServer
         }
     }
 
-    public void Register(IRpcContext context, string name, i64 clientTimestamp)
+    /// <summary>The peer object of <paramref name="connection"/>, shared by its systems and the connection events.</summary>
+    private ManagementConnectionContext Peer(QServerConnection connection)
+        => connection.Session(() => new ManagementConnectionContext(connection, this));
+
+    internal void Register(ManagementConnectionContext peer, string name, i64 clientTimestamp)
     {
         // TODO use proper timestamp not a system tick DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var serverTimestamp = Stopwatch.GetTimestamp();
-        var connection = (QServerConnection)context;
+        var connection = peer.Connection;
         var address = connection.RemoteEndPoint?.Address.ToString()
                       ?? throw new InvalidOperationException("Worker connection has no remote address.");
 
         ServerId serverId;
         lock (_stateLock)
         {
-            if (!_peers.TryGetValue(connection, out var peer)) return; // disconnected while the call was queued
+            if (!_peers.ContainsKey(connection)) return; // disconnected while the call was queued
             if (peer.ServerId is { } existing)
             {
                 logger.LogWarning("Worker {ServerName} ({ServerId}) registered twice; ignoring", peer.ServerName, existing);
@@ -76,12 +80,12 @@ public partial class ClusterServer
         logger.LogInformation("Game server {ServerName} ({ServerId}) registered successfully", name, serverId);
     }
 
-    public void Ready(IRpcContext context, i32 gamePort, i32 managementPort)
+    internal void Ready(ManagementConnectionContext peer, i32 gamePort, i32 managementPort)
     {
-        var connection = (QServerConnection)context;
+        var connection = peer.Connection;
         lock (_stateLock)
         {
-            if (!_peers.TryGetValue(connection, out var peer)) return;
+            if (!_peers.ContainsKey(connection)) return;
             if (peer.ServerId is not { } serverId)
             {
                 logger.LogWarning("Peer {RemoteEndPoint} reported ready without registering; ignoring", connection.RemoteEndPoint);
@@ -99,12 +103,12 @@ public partial class ClusterServer
         gatewayServer.NotifyServerListUpdated();
     }
 
-    public void Observe(IRpcContext context)
+    internal void Observe(ManagementConnectionContext peer)
     {
-        var connection = (QServerConnection)context;
+        var connection = peer.Connection;
         lock (_stateLock)
         {
-            if (!_peers.TryGetValue(connection, out var peer)) return;
+            if (!_peers.ContainsKey(connection)) return;
             peer.IsObserver = true;
             logger.LogInformation("Registering observer at {RemoteEndPoint}", connection.RemoteEndPoint);
             var (assignments, servers) = clusterMapService.GetClusterState();
@@ -145,7 +149,7 @@ public partial class ClusterServer
     public void OnClientConnected(QServer server, QServerConnection connection)
     {
         lock (_stateLock)
-            _peers.Add(connection, new ManagementConnectionContext(connection));
+            _peers.Add(connection, Peer(connection));
         logger.LogInformation("Cluster peer connected: {RemoteEndPoint} ({Access})", connection.RemoteEndPoint,
             connection.Access);
     }

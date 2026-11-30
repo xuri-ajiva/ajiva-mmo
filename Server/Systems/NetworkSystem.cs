@@ -13,9 +13,9 @@ namespace Server.Systems;
 /// The game port: clients connect here, send their input and get the world streamed back by <see cref="ChunkSystem"/>.
 /// </summary>
 /// <remarks>
-/// The server belongs to this game server instance's scope (<paramref name="services"/>) and serves the scope's
-/// <see cref="IPlayerInput"/> and <see cref="ILatency"/>, which are this object. Calls are dispatched from
-/// <see cref="Tick"/> under the world lock, so handlers can touch the ECS directly and
+/// The server belongs to this game server instance's scope (<paramref name="services"/>). Each connection's
+/// <see cref="IPlayerInput"/> and <see cref="ILatency"/> are its <see cref="ConnectionContext"/>. Calls are
+/// dispatched from <see cref="Tick"/> under the world lock, so handlers can touch the ECS directly and
 /// <see cref="_connectionContexts"/> is only ever changed or read under that lock.
 /// </remarks>
 public partial class NetworkSystem(
@@ -28,8 +28,8 @@ public partial class NetworkSystem(
     private const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
 
     private readonly QServer _server = qFactory.CreateServer(0, services)
-        .Serve<IPlayerInput>(PlayerRoles)
-        .Serve<ILatency>(PlayerRoles);
+        .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, logger))
+        .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, logger));
     internal readonly Dictionary<QServerConnection, ConnectionContext> _connectionContexts = new();
     private ChunkSystem _chunkSystem = null!;
 

@@ -42,10 +42,9 @@ public class TransactionSystem(
         public u64? ExecuteTick { get; set; }
     }
 
-    public void Prepare(IRpcContext context, TransactionId transaction, PrefabId prefab, Vector3 min, Vector3 max,
-        f32 spacing)
+    public void Prepare(TransactionId transaction, PrefabId prefab, Vector3 min, Vector3 max, f32 spacing)
     {
-        var coordinator = context.GetProxy<ISpawnCoordinator>();
+        var coordinator = this.GetProxy<ISpawnCoordinator>(); // back to the tool that asked
         if (_pending.ContainsKey(transaction))
         {
             logger.LogWarning("Transaction {TransactionId} is already pending; ignoring the second Prepare", transaction);

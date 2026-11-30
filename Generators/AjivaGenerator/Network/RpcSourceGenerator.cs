@@ -192,8 +192,16 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
                 if (parameter.Type.ToDisplayString() == IRpcContextName)
                 {
-                    parameters.Add(new RpcParameterModel(name, declaredType, true, false, "", "context"));
+                    diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.ContextParameterRule, paramLocation,
+                        method.Name, parameter.Name));
                     continue;
+                }
+
+                if (parameter.Type is INamedTypeSymbol { IsGenericType: true } spanType &&
+                    spanType.OriginalDefinition.ToDisplayString() == "System.Span<T>")
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.MutableSpanWarning, paramLocation,
+                        method.Name, parameter.Name));
                 }
 
                 if (!firstWireParam) hash.Append(',');
@@ -218,8 +226,8 @@ public class RpcSourceGenerator : IIncrementalGenerator
                         paramLocation, method.Name, parameter.Name, codec.NotPackableType));
                 }
 
-                parameters.Add(new RpcParameterModel(name, declaredType, false, isNullable, codec.WriteFormat,
-                    codec.ReadExpression));
+                parameters.Add(new RpcParameterModel(name, declaredType, isNullable, codec.WriteFormat,
+                    codec.ReadExpression, codec.ViewReadExpression));
             }
 
             hash.Append(')');
@@ -228,7 +236,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
                 diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.TooManyNullableParametersRule,
                     methodLocation, method.Name, nullableCount.ToString()));
 
-            var debugSignature = $"{method.Name}({string.Join(", ", method.Parameters.Where(p => p.Type.ToDisplayString() != IRpcContextName).Select(p => $"{p.Type.ToDisplayString(DebugFormat)} {p.Name}"))})";
+            var debugSignature = $"{method.Name}({string.Join(", ", method.Parameters.Select(p => $"{p.Type.ToDisplayString(DebugFormat)} {p.Name}"))})";
             methods.Add(new RpcMethodModel(EscapeIdentifier(method.Name), methodId, debugSignature,
                 parameters.ToEquatableArray()));
         }
@@ -266,7 +274,8 @@ public class RpcSourceGenerator : IIncrementalGenerator
         return false;
     }
 
-    private readonly record struct Codec(string WriteFormat, string ReadExpression, string? Error, string? NotPackableType)
+    private readonly record struct Codec(string WriteFormat, string ReadExpression, string? Error, string? NotPackableType,
+        string? ViewReadExpression = null)
     {
         public static Codec Fail(string error) => new("", "", error, null);
     }
@@ -290,6 +299,12 @@ public class RpcSourceGenerator : IIncrementalGenerator
             var elementName = element.ToDisplayString(CodeFormat);
             switch (definition)
             {
+                case "System.ReadOnlySpan<T>" when element.IsUnmanagedType:
+                    return new Codec("{0}.WriteSpan({1});", $"reader.ReadArray<{elementName}>()", null, notPackable,
+                        $"{Rpc}.RpcPayload.UnmanagedView<{elementName}>(ref reader)");
+                case "System.Span<T>" when element.IsUnmanagedType:
+                    return new Codec("{0}.WriteSpan({1});", $"reader.ReadArray<{elementName}>()", null, notPackable,
+                        $"{Rpc}.RpcPayload.UnmanagedWritableView<{elementName}>(ref reader)");
                 case "System.Span<T>":
                 case "System.ReadOnlySpan<T>":
                     return new Codec(element.IsUnmanagedType ? "{0}.WriteSpan({1});" : "{0}.WriteArray({1}.ToArray());",
@@ -340,7 +355,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
             return "object cannot be serialized; use a concrete [MemoryPackable] type";
 
         if (type.ToDisplayString() == IRpcContextName)
-            return "IRpcContext is only allowed as a direct parameter";
+            return "IRpcContext can't be sent; the caller is not part of the contract";
 
         if (type.SpecialType == SpecialType.System_String || type.TypeKind == TypeKind.Enum)
             return null;
@@ -536,8 +551,8 @@ public class RpcSourceGenerator : IIncrementalGenerator
         {
             sb.AppendLine($"case {method.Id}:");
             sb.EnterScope();
-            var wire = EmitReadArguments(sb, method);
-            var args = method.Parameters.Select(p => p.IsContext ? "context" : wire.First(w => w.Name == p.Name).Local);
+            var wire = EmitReadArguments(sb, method, views: true);
+            var args = wire.Select(w => w.Local);
             sb.AppendLine($"__rpc_impl.{method.Name}({string.Join(", ", args)});");
             sb.AppendLine("return;");
             sb.ExitScope();
@@ -559,10 +574,14 @@ public class RpcSourceGenerator : IIncrementalGenerator
         sb.ExitScope();
     }
 
-    /// <summary>Emits locals that decode every wire parameter of <paramref name="method"/> from <c>reader</c>.</summary>
-    private static List<(string Name, string Local)> EmitReadArguments(IndentedStringBuilder sb, RpcMethodModel method)
+    /// <summary>
+    /// Emits locals that decode every wire parameter of <paramref name="method"/> from <c>reader</c>. With
+    /// <paramref name="views"/>, parameters that support it are read as views into the payload.
+    /// </summary>
+    private static List<(string Name, string Local)> EmitReadArguments(IndentedStringBuilder sb, RpcMethodModel method,
+        bool views = false)
     {
-        var wire = method.Parameters.Where(p => !p.IsContext).ToList();
+        var wire = method.Parameters.ToList();
         var nullableCount = wire.Count(p => p.IsNullableValueType);
         var maskType = MaskType(nullableCount);
         if (nullableCount > 0)
@@ -581,7 +600,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
             }
             else
             {
-                sb.AppendLine($"var {local} = {p.ReadExpression};");
+                sb.AppendLine($"var {local} = {(views ? p.ViewReadExpression ?? p.ReadExpression : p.ReadExpression)};");
             }
 
             result.Add((p.Name, local));
@@ -640,7 +659,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
             sb.EnterScope();
             sb.AppendLine($"var __rpc_writer = new {MemoryPack}.MemoryPackWriter<{MemoryPack}.Internal.ReusableLinkedArrayBufferWriter>(ref __rpc_message.Writer, __rpc_message.State);");
 
-            var wire = method.Parameters.Where(p => !p.IsContext).ToList();
+            var wire = method.Parameters.ToList();
             var nullable = wire.Where(p => p.IsNullableValueType).ToList();
             if (nullable.Count > 0)
             {

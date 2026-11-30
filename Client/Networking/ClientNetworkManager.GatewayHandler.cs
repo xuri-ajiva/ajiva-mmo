@@ -52,7 +52,7 @@ public partial class ClientNetworkManager : IGatewayClient
         }
 
         /// <summary>Asks the gateway for the level and the game servers; see <see cref="IGateway.Join"/>.</summary>
-        public void Join() => Client.GetProxy<IGateway>().Join(null!, clientId);
+        public void Join() => Client.GetProxy<IGateway>().Join(clientId);
 
         public async Task DisconnectGateway()
         {

@@ -162,7 +162,7 @@ public partial class ClientNetworkManager(
         {
             try
             {
-                context.Input.Move(null!, new Position(position), new Rotation(rotation));
+                context.Input.Move(new Position(position), new Rotation(rotation));
             }
             catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
             {
@@ -180,7 +180,7 @@ public partial class ClientNetworkManager(
         _lastPing = now;
         try
         {
-            primary.Latency.Ping(null!, now);
+            primary.Latency.Ping(now);
         }
         catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
         {

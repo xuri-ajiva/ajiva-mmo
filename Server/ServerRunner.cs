@@ -35,8 +35,6 @@ public class ServerRunner
 
         // Server systems
         services.AddScoped<NetworkSystem>();
-        services.AddScoped<IPlayerInput>(provider => provider.GetRequiredService<NetworkSystem>());
-        services.AddScoped<ILatency>(provider => provider.GetRequiredService<NetworkSystem>());
         services.AddWorldStreamProxy();
         services.AddLatencyClientProxy();
         services.AddScoped<ManagementSystem>();

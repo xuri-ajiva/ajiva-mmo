@@ -33,7 +33,7 @@ public partial class ClusterManagerClient(
     private QClient Client => _client ?? throw new InvalidOperationException("Not started.");
 
     public void ReadyServer(i32 gamePort, i32 managementPort) =>
-        Client.GetProxy<IClusterRegistry>().Ready(null!, gamePort, managementPort);
+        Client.GetProxy<IClusterRegistry>().Ready(gamePort, managementPort);
 
     public async Task StartingAsync(CancellationToken cancellationToken)
     {
@@ -59,7 +59,7 @@ public partial class ClusterManagerClient(
     public Task StartedAsync(CancellationToken cancellationToken)
     {
         logger.LogInformation("Registering server with ClusterManager");
-        Client.GetProxy<IClusterRegistry>().Register(null!, Guid.NewGuid().ToString("D"), Stopwatch.GetTimestamp());
+        Client.GetProxy<IClusterRegistry>().Register(Guid.NewGuid().ToString("D"), Stopwatch.GetTimestamp());
         return Task.CompletedTask;
     }
 

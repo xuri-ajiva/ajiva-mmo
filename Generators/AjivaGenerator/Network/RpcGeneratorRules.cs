@@ -112,4 +112,20 @@ public static class RpcGeneratorRules
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor ContextParameterRule = new(
+        "RPC015",
+        "The caller is not a parameter",
+        "Method '{0}' parameter '{1}' is an IRpcContext; the caller is not part of the contract. Serve the system per connection (QServer.Serve with a factory) or read RpcContext.CurrentAs<T>() in the handler.",
+        Category,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor MutableSpanWarning = new(
+        "RPC016",
+        "Span parameter is a view into the received message",
+        "Method '{0}' parameter '{1}' is a Span<T>; the receiver gets a view into the received message, which is discarded after the call, so writing to it has no effect. Use ReadOnlySpan<T>, or Memory<T> for a copy the handler owns.",
+        Category,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true);
 }
