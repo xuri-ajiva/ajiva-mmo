@@ -25,8 +25,8 @@ public partial class ClientGameLogic
     public void HandleChunkUpdate(ChunkCoord coord,
         ReadOnlySpan<NetEntId> added, ReadOnlySpan<NetEntId> removed,
         ReadOnlySpan<PositionChunkData> positions,
-        ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u8> rotationIndices,
-        ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u8> scaleIndices)
+        ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u16> rotationIndices,
+        ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u16> scaleIndices)
     {
         if (!GridCheck()) return;
         if (!Grid.TryGetChunk(coord, out var chunk)) return;

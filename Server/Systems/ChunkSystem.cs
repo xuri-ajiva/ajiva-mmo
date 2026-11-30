@@ -228,7 +228,10 @@ public class ChunkSystem(
         }
 
         using var _ = chunk.UseLock();
-        u8 i = 0;
+        if (chunk.Entities.Count > u16.MaxValue)
+            throw new InvalidOperationException(
+                $"Chunk {chunkCoord} has {chunk.Entities.Count} entities; a chunk update indexes at most {u16.MaxValue}.");
+        u16 i = 0;
         foreach (var entityId in chunk.Entities)
         {
             if (!world.Position.TryGet(entityId, out var position))
@@ -317,9 +320,9 @@ public class ChunkSystem(
         public readonly List<NetEntId> Removed = [];
         public readonly List<PositionChunkData> Positions = [];
         public readonly List<RotationChunkData> Rotations = [];
-        public readonly List<u8> RotationIndices = [];
+        public readonly List<u16> RotationIndices = [];
         public readonly List<ScaleChunkData> Scales = [];
-        public readonly List<u8> ScaleIndices = [];
+        public readonly List<u16> ScaleIndices = [];
 
         public void Clear()
         {
@@ -335,8 +338,8 @@ public class ChunkSystem(
         public i64 DataBytes =>
             (i64)(Added.Count + Removed.Count) * Unsafe.SizeOf<NetEntId>() +
             (i64)Positions.Count * Unsafe.SizeOf<PositionChunkData>() +
-            (i64)Rotations.Count * Unsafe.SizeOf<RotationChunkData>() + RotationIndices.Count +
-            (i64)Scales.Count * Unsafe.SizeOf<ScaleChunkData>() + ScaleIndices.Count;
+            (i64)Rotations.Count * Unsafe.SizeOf<RotationChunkData>() + (i64)RotationIndices.Count * sizeof(u16) +
+            (i64)Scales.Count * Unsafe.SizeOf<ScaleChunkData>() + (i64)ScaleIndices.Count * sizeof(u16);
 
         public void SendTo(IWorldStream world, ChunkCoord coord) => world.ChunkUpdate(coord,
             CollectionsMarshal.AsSpan(Added), CollectionsMarshal.AsSpan(Removed),

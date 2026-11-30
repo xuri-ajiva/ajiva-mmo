@@ -44,13 +44,14 @@ public interface IWorldStream : IRpcSystem
     /// <summary>
     /// Changes to a loaded chunk. Membership changes come first (<paramref name="removed"/>, then
     /// <paramref name="added"/>). Then <paramref name="positions"/> has one entry per member, in membership order.
-    /// Rotations and scales only cover the members listed in the matching index span.
+    /// Rotations and scales only cover the members listed in the matching index span, so a chunk update addresses
+    /// at most 65535 members.
     /// </summary>
     void ChunkUpdate(ChunkCoord coord,
         ReadOnlySpan<NetEntId> added, ReadOnlySpan<NetEntId> removed,
         ReadOnlySpan<PositionChunkData> positions,
-        ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u8> rotationIndices,
-        ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u8> scaleIndices);
+        ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u16> rotationIndices,
+        ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u16> scaleIndices);
 
     /// <summary>The client stops seeing <paramref name="coord"/>.</summary>
     void ChunkUnload(ChunkCoord coord);
