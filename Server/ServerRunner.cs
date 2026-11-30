@@ -33,6 +33,7 @@ public class ServerRunner
 
         services.AddScoped<GameServerInstanceConfig>();
         services.AddScoped<GameServerInstance>();
+        services.AddScoped<IWorkerDiagnostics>(provider => provider.GetRequiredService<GameServerInstance>());
 
         // Server systems
         services.AddScoped<NetworkSystem>();

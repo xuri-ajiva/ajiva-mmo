@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Diagnostics;
+using System.Net;
 using Common;
 using Common.SpacialPartitioning;
 using Common.Systems;
@@ -32,14 +33,19 @@ public class GameServerInstanceConfig
 /// <summary>
 /// A complete game server instance that manages all server systems
 /// </summary>
+/// <remarks>
+/// <see cref="IWorkerDiagnostics"/> calls arrive from the management port's poll inside a tick, on the tick thread.
+/// </remarks>
 public class GameServerInstance(
     ILogger<GameServerInstance> logger,
     IServiceProvider serviceProvider,
     ISystemManager systemManager,
     GameServerInstanceConfig config,
     Instrumentation instrumentation,
-    ServerMetrics metrics) : IAsyncDisposable
+    ServerMetrics metrics) : IWorkerDiagnostics, IAsyncDisposable
 {
+    private ActivityContext? _traceNextTick;
+
     // Systems
     private NetworkSystem _networkSystem = null!;
     private NServerEcs _world = null!;
@@ -88,8 +94,26 @@ public class GameServerInstance(
 
     private void RunTick(UpdateInfo info)
     {
-        systemManager.Tick(info);
+        if (_traceNextTick is { } parent)
+        {
+            _traceNextTick = null;
+            using var trace = instrumentation.BeginTrace($"{config.Id} tick {info.Ticks}", parent);
+            systemManager.Tick(info);
+        }
+        else
+        {
+            systemManager.Tick(info);
+        }
+
         metrics.SetWorldSize(_networkSystem.PlayerCount, _world.EntityCount);
+    }
+
+    public void TraceNextTick()
+    {
+        if (Activity.Current is { } call)
+            _traceNextTick = call.Context;
+        else
+            logger.LogWarning("TraceNextTick was called without a trace; nothing to continue");
     }
 
     /// <summary>

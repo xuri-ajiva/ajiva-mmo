@@ -54,6 +54,7 @@ builder.Services.AddAsRpcSystem<IClusterMapListener, ManagementClient>();
 builder.Services.AddAsRpcSystem<ISpawnCoordinator, ManagementClient>();
 builder.Services.AddClusterObservationProxy();
 builder.Services.AddWorkerSpawnProxy();
+builder.Services.AddWorkerDiagnosticsProxy();
 var host = builder.Build();
 var stack = host.Services.GetRequiredService<LayerStack>();
 stack.PushLayer<EditorLayer>();

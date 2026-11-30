@@ -1,4 +1,6 @@
-﻿using System.Numerics;
+﻿using System.Diagnostics;
+using System.Numerics;
+using Common;
 using Common.Networking.Rpc;
 using Common.Systems;
 using Server.Core;
@@ -18,13 +20,15 @@ namespace Server.Systems;
 /// <see cref="IWorkerSpawn"/> calls arrive from <see cref="ManagementSystem.Tick"/> on the tick thread under the
 /// world lock, and <see cref="Tick"/> runs on the same thread, so <see cref="_pending"/> needs no lock. Only
 /// <see cref="IServerTransaction.PrepareAsync"/> runs elsewhere; its result is picked up in <see cref="Tick"/>.
+/// A traced <see cref="Prepare"/> or <see cref="Execute"/> keeps its trace, so the later steps join it.
 /// </remarks>
 public class TransactionSystem(
     NServerEcs world,
     ILogger<TransactionSystem> logger,
     IServiceProvider provider,
     GameServerInstanceConfig config,
-    ServerMetrics metrics)
+    ServerMetrics metrics,
+    Instrumentation instrumentation)
     : IServerSystem, IWorkerSpawn, IAsyncDisposable
 {
     /// <summary>Ticks between finishing the preparation and the earliest tick this worker offers to execute at.</summary>
@@ -40,6 +44,9 @@ public class TransactionSystem(
         public Task Preparation { get; set; } = Task.CompletedTask;
         public u64? ReadyTick { get; set; }
         public u64? ExecuteTick { get; set; }
+
+        /// <summary>The span of the last traced call for this transaction; <c>default</c> if it isn't traced.</summary>
+        public ActivityContext Trace { get; set; }
     }
 
     public void Prepare(TransactionId transaction, PrefabId prefab, Vector3 min, Vector3 max, f32 spacing)
@@ -60,15 +67,25 @@ public class TransactionSystem(
             MaxBounds = max,
             Spacing = spacing,
         };
-        var pending = new PendingTransaction(spawn, coordinator);
-        pending.Preparation = Task.Run(() => spawn.PrepareAsync(pending.Cancellation.Token));
+        var pending = new PendingTransaction(spawn, coordinator) { Trace = Activity.Current?.Context ?? default };
+        pending.Preparation = Task.Run(async () =>
+        {
+            using var trace = pending.Trace == default
+                ? null
+                : instrumentation.ActivitySource.StartActivity("spawn prepare", ActivityKind.Internal, pending.Trace);
+            await spawn.PrepareAsync(pending.Cancellation.Token);
+        });
         _pending[transaction] = pending;
     }
 
     public void Execute(TransactionId transaction, u64 tick)
     {
         if (_pending.TryGetValue(transaction, out var pending))
+        {
             pending.ExecuteTick = tick;
+            if (Activity.Current is { } call)
+                pending.Trace = call.Context;
+        }
         else
             logger.LogWarning("Execute for unknown transaction {TransactionId}", transaction);
     }
@@ -104,8 +121,14 @@ public class TransactionSystem(
             if (tick > executeTick)
                 logger.LogWarning("Transaction {TransactionId} executes at tick {Tick}, {Late} ticks after the agreed tick",
                     id, tick, tick - executeTick);
-            pending.Transaction.Execute(tick);
-            metrics.TransactionExecuted(tick - executeTick);
+            using (var trace = pending.Trace == default ? default : instrumentation.BeginTrace("spawn execute", pending.Trace))
+            {
+                trace.Activity?.SetTag("transaction.late_ticks", tick - executeTick);
+                pending.Transaction.Execute(tick);
+                metrics.TransactionExecuted(tick - executeTick);
+                ReportExecuted(pending, tick);
+            }
+
             logger.LogInformation("Completed transaction {TransactionId} at tick {Tick}", id, tick);
             (done ??= []).Add(id);
         }
@@ -127,6 +150,7 @@ public class TransactionSystem(
         var id = pending.Transaction.Id;
         var preparation = pending.Preparation;
         readyTick = tick + ReadyMargin;
+        using var trace = pending.Trace == default ? default : instrumentation.BeginTrace("spawn report", pending.Trace);
         try
         {
             if (preparation.IsCompletedSuccessfully)
@@ -150,6 +174,19 @@ public class TransactionSystem(
         }
 
         return false;
+    }
+
+    private void ReportExecuted(PendingTransaction pending, u64 tick)
+    {
+        try
+        {
+            pending.Coordinator.Executed(pending.Transaction.Id, config.Id, tick);
+        }
+        catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+        {
+            logger.LogDebug(e, "Coordinator of transaction {TransactionId} is gone; not reporting the execution",
+                pending.Transaction.Id);
+        }
     }
 
     public ValueTask DisposeAsync()

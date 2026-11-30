@@ -24,6 +24,10 @@ public sealed class PerServerManagementWorker(LinkEndpointFactory factory, Instr
     /// <summary>The worker's spawn system, or <c>null</c> while the management connection is down.</summary>
     public IWorkerSpawn? Spawn => Client is { IsConnected: true } client ? client.GetProxy<IWorkerSpawn>() : null;
 
+    /// <summary>The worker's diagnostics system, or <c>null</c> while the management connection is down.</summary>
+    public IWorkerDiagnostics? Diagnostics =>
+        Client is { IsConnected: true } client ? client.GetProxy<IWorkerDiagnostics>() : null;
+
     /// <summary>
     /// Connects to the worker's management port once the worker is ready. Reconnects when the connection is down or
     /// the port changed (the worker started a new game instance). Called on every map update.

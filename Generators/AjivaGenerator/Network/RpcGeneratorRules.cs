@@ -108,7 +108,7 @@ public static class RpcGeneratorRules
     public static readonly DiagnosticDescriptor TooManyMethodsRule = new(
         "RPC014",
         "Too many RPC methods",
-        "RPC system '{0}' has {1} methods; at most 65535 are supported",
+        "RPC system '{0}' has {1} methods; at most 255 are supported, because a method id is one byte on the wire; split the system",
         Category,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true);

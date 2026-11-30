@@ -66,7 +66,10 @@ public class PeriodicUpdater : IHostedLifecycleService
         private bool _running;
         private bool _disposed;
         private AjivaClock _clock;
-        public bool TraceNextRun { get; set; }
+        public bool TraceNextRun { get => Volatile.Read(ref field); set => Volatile.Write(ref field, value); }
+
+        /// <summary>The span the next traced run continues; <c>default</c> starts a new trace.</summary>
+        public ActivityContext TraceParent { get; set; }
         private readonly TaskCompletionSource _stopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Task Stopping => _stopping.Task;
@@ -164,10 +167,9 @@ public class PeriodicUpdater : IHostedLifecycleService
             if (TraceNextRun)
             {
                 TraceNextRun = false;
-                using var activityRenderer = updater._instrumentation.StartActivity(ActivityKind.Client);
-                Instrumentation.Instance = updater._instrumentation;
+                using var trace = updater._instrumentation.BeginTrace(cycle.ToString(), TraceParent, ActivityKind.Client);
+                TraceParent = default;
                 InvokeOnce(info);
-                Instrumentation.Instance = null!;
             }
             else
             {
@@ -286,9 +288,11 @@ public class PeriodicUpdater : IHostedLifecycleService
         r.DispatchNow(action);
     }
 
-    public void TraceNext(UpdateCycle render)
+    /// <param name="parent">The span the traced run continues; <c>default</c> starts a new trace.</param>
+    public void TraceNext(UpdateCycle render, ActivityContext parent = default)
     {
         if (!_updateData.TryGetValue(render, out var r)) return;
+        r.TraceParent = parent;
         r.TraceNextRun = true;
     }
 

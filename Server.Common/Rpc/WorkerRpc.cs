@@ -31,7 +31,7 @@ public interface IWorkerSpawn : IRpcSystem
 }
 
 /// <summary>Implemented by tools that spawn (the editor); called by workers after <see cref="IWorkerSpawn.Prepare"/>.</summary>
-[RpcSystem("worker.spawn.coordinator", 1)]
+[RpcSystem("worker.spawn.coordinator", 2)]
 public interface ISpawnCoordinator : IRpcSystem
 {
     /// <summary>The worker can spawn from <paramref name="readyTick"/> on.</summary>
@@ -39,6 +39,20 @@ public interface ISpawnCoordinator : IRpcSystem
 
     /// <summary>The worker dropped the transaction; it won't spawn even if <see cref="IWorkerSpawn.Execute"/> follows.</summary>
     void Failed(TransactionId transaction, ServerId server, string reason);
+
+    /// <summary>The worker spawned at <paramref name="tick"/>; later than the agreed tick if it got there late.</summary>
+    void Executed(TransactionId transaction, ServerId server, u64 tick);
+}
+
+/// <summary>Served by workers to <c>Management</c> peers: diagnostics for tools.</summary>
+[RpcSystem("worker.diagnostics", 1)]
+public interface IWorkerDiagnostics : IRpcSystem
+{
+    /// <summary>
+    /// Traces the worker's next tick as part of the caller's trace. Only has an effect when called while tracing
+    /// (see <c>Instrumentation.BeginTrace</c>), because the trace travels with the call.
+    /// </summary>
+    void TraceNextTick();
 }
 
 [MemoryPackable]

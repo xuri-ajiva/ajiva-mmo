@@ -54,6 +54,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private readonly IRpcContext _owner;
     private readonly ILogger _logger;
     private readonly LinkMetrics? _metrics;
+    private readonly Instrumentation? _instrumentation;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LinkSendBuffer _sendBuffer = new(SendBufferLimit);
     private readonly ConcurrentDictionary<Type, LinkStream> _outbound = new();
@@ -90,14 +91,16 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     /// <param name="owner">The connection object this belongs to; per-connection implementations are made for it.</param>
     /// <param name="transport">The transport's scheme, for metrics.</param>
     /// <param name="metrics">Where this connection is measured; <c>null</c> to not measure it.</param>
+    /// <param name="instrumentation">Records received traced calls; <c>null</c> dispatches them untraced.</param>
     public LinkConnection(RpcSystemRegistry registry, ILogger logger, IRpcContext owner, string transport,
-        LinkMetrics? metrics)
+        LinkMetrics? metrics, Instrumentation? instrumentation)
     {
         _registry = registry;
         _logger = logger;
         _owner = owner;
         Transport = transport;
         _metrics = metrics;
+        _instrumentation = instrumentation;
     }
 
     /// <summary>Raised once, on a thread-pool thread, when the connection ends for any reason.</summary>
@@ -504,7 +507,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
                 try
                 {
-                    Dispatch(channel, context, channel.PartialMethod, partial.AsSpan(0, channel.PartialLength));
+                    Dispatch(channel, context, channel.PartialHeader, partial.AsSpan(0, channel.PartialLength));
                 }
                 finally
                 {
@@ -515,26 +518,27 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             }
 
             if (!MessageHeader.TryRead(buffer, out var header)) return;
-            if (header.PayloadLength > RpcLimits.MaxPayloadBytes)
+            var payloadLength = header.ReadPayloadLength();
+            if (payloadLength > RpcLimits.MaxPayloadBytes)
                 throw new RpcProtocolException(
-                    $"Peer sent a {header.PayloadLength} byte message for {channel.Descriptor.SystemType.Name}; the limit is {RpcLimits.MaxPayloadBytes}.");
+                    $"Peer sent a {payloadLength} byte message for {channel.Descriptor.SystemType.Name}; the limit is {RpcLimits.MaxPayloadBytes}.");
 
-            var length = (i32)header.PayloadLength;
+            var length = (i32)header.BodyLength;
             var total = MessageHeader.Size + length;
             if (buffer.Length >= total)
             {
-                var payload = buffer.Slice(MessageHeader.Size, length);
-                if (payload.IsSingleSegment)
+                var body = buffer.Slice(MessageHeader.Size, length);
+                if (body.IsSingleSegment)
                 {
-                    Dispatch(channel, context, header.MethodId, payload.FirstSpan);
+                    Dispatch(channel, context, header, body.FirstSpan);
                 }
                 else
                 {
                     var rented = ArrayPool<u8>.Shared.Rent(length);
                     try
                     {
-                        payload.CopyTo(rented);
-                        Dispatch(channel, context, header.MethodId, rented.AsSpan(0, length));
+                        body.CopyTo(rented);
+                        Dispatch(channel, context, header, rented.AsSpan(0, length));
                     }
                     finally
                     {
@@ -549,7 +553,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             if (length > InlineThreshold)
             {
                 // Too big to wait for in the pipe (it would hit back-pressure); collect it piece by piece.
-                channel.BeginPartial(header.MethodId, length);
+                channel.BeginPartial(header, length);
                 buffer = buffer.Slice(MessageHeader.Size);
                 continue;
             }
@@ -558,12 +562,24 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         }
     }
 
-    private void Dispatch(InboundChannel channel, IRpcContext context, u16 methodId, ReadOnlySpan<u8> payload)
+    /// <param name="body">The optional fields <paramref name="header"/> announces, then the payload.</param>
+    private void Dispatch(InboundChannel channel, IRpcContext context, MessageHeader header, ReadOnlySpan<u8> body)
     {
+        u16 methodId = header.MethodId;
+        channel.Counters.Count(methodId, MessageHeader.Size + body.Length);
+
+        RpcTraceContext? trace = null;
+        if ((header.Flags & MessageFlags.TraceContext) != 0)
+            trace = RpcTraceContext.Read(body);
+        var payload = body[header.OptionalFieldsSize..];
+
         if (_recording is { } recording)
             recording.Recorder.RecordReceived(recording.Connection, channel.Descriptor.SystemHash, methodId, payload);
 
-        channel.Counters.Count(methodId, MessageHeader.Size + payload.Length);
+        using var span = trace is { } remote && _instrumentation is { } instrumentation
+            ? instrumentation.BeginTrace(TraceName(channel.Descriptor, methodId), remote.ToActivityContext(),
+                ActivityKind.Server)
+            : default;
         var timing = _metrics?.StartDispatchTiming(channel.Counters) ?? 0;
         try
         {
@@ -588,6 +604,11 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 channel.Descriptor.MethodIdToString(methodId), channel.Descriptor.SystemType.Name, RemoteEndPoint);
         }
     }
+
+    private static string TraceName(IRpcSystemDescriptor descriptor, u16 methodId)
+        => methodId >= 1 && methodId <= descriptor.MethodNames.Count
+            ? $"{descriptor.Name}/{descriptor.MethodNames[methodId - 1]}"
+            : $"{descriptor.Name}/{methodId}";
 
     #endregion
 
@@ -764,15 +785,16 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         public u8[]? Partial { get; private set; }
         public i32 PartialLength { get; private set; }
         public i32 PartialFilled { get; set; }
-        public u16 PartialMethod { get; private set; }
+        public MessageHeader PartialHeader { get; private set; }
         public bool HasPartial => Partial is not null;
 
-        public void BeginPartial(u16 methodId, i32 length)
+        /// <param name="length">The body length: optional fields and payload.</param>
+        public void BeginPartial(MessageHeader header, i32 length)
         {
             Partial = ArrayPool<u8>.Shared.Rent(length);
             PartialLength = length;
             PartialFilled = 0;
-            PartialMethod = methodId;
+            PartialHeader = header;
         }
 
         public void ReleasePartial()

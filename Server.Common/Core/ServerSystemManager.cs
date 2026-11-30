@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using Common;
 using Common.Systems;
 
 namespace Server.Common.Core;
@@ -145,6 +146,7 @@ public class ServerSystemManager(ILogger<IAsyncDisposable> logger, ServerMetrics
         {
             var system = _systems[i];
             var started = measure ? Stopwatch.GetTimestamp() : 0;
+            using var trace = Instrumentation.NamedTrace(_systemNames[i]);
             try
             {
                 system.Tick(info);

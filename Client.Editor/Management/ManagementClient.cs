@@ -139,9 +139,37 @@ public sealed class ManagementClient(
         return server;
     }
 
-    /// <summary>Spawns test entities across every worker whose region intersects the test area. Render thread only.</summary>
+    /// <summary>
+    /// Traces the next tick of every connected worker and the editor's next update and frame, all in one trace.
+    /// Render thread only.
+    /// </summary>
+    public void TraceClusterTick()
+    {
+        using var trace = instrumentation.BeginTrace("cluster tick");
+        foreach (var server in _servers.Values)
+        {
+            try
+            {
+                server.Diagnostics?.TraceNextTick();
+            }
+            catch (RpcException e)
+            {
+                logger.LogWarning(e, "Could not ask {ServerId} to trace its next tick", server.Server.ServerId);
+            }
+        }
+
+        var parent = trace.Activity?.Context ?? default;
+        updater.TraceNext(UpdateCycle.Update, parent);
+        updater.TraceNext(UpdateCycle.Render, parent);
+    }
+
+    /// <summary>
+    /// Spawns test entities across every worker whose region intersects the test area, traced from here until every
+    /// worker reports <see cref="Executed"/>. Render thread only.
+    /// </summary>
     public void SpawnTestEntities()
     {
+        using var trace = instrumentation.BeginTrace("spawn test entities");
         HyperAreaCoord area = new(new ChunkCoord(-2, 5, -2, 0), new ChunkExtent(4, 1, 4, 1));
         var size = game.Grid?.GridInfo.ChunkSize.ToVector4().AsVector3() ?? new Vector3(16, 16, 16);
 
@@ -210,6 +238,10 @@ public sealed class ManagementClient(
             }
         }
     }
+
+    public void Executed(TransactionId transaction, ServerId server, u64 tick)
+        => logger.LogInformation("Worker {ServerId} executed transaction {Transaction} at tick {Tick}", server,
+            transaction, tick);
 
     public void Failed(TransactionId transaction, ServerId server, string reason)
     {

@@ -296,7 +296,7 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
 
         var registry = provider.GetRequiredService<RpcSystemRegistry>();
         var qConnection = new LinkServerConnection(connection, registry, logger, provider.CreateScope(),
-            transport.Scheme, provider.GetRequiredService<LinkMetrics>());
+            transport.Scheme, provider.GetRequiredService<LinkMetrics>(), provider.GetService<Instrumentation>());
         qConnection.Disconnected += (c, _) => RemoveConnection((LinkServerConnection)c);
 
         try
@@ -437,12 +437,13 @@ public sealed class LinkServerConnection : LinkPeer, IAsyncDisposable, IDisposab
     private i32 _disposed;
 
     internal LinkServerConnection(ILinkTransportConnection connection, RpcSystemRegistry registry, ILogger logger,
-        IServiceScope scope, string transport, LinkMetrics metrics) : base(registry, logger)
+        IServiceScope scope, string transport, LinkMetrics metrics, Instrumentation? instrumentation)
+        : base(registry, logger)
     {
         _connection = connection;
         _scope = scope;
         RemoteEndPoint = connection.RemoteEndPoint;
-        _streamHandler = new LinkConnection(registry, logger, this, transport, metrics);
+        _streamHandler = new LinkConnection(registry, logger, this, transport, metrics, instrumentation);
         _streamHandler.Closed += info =>
         {
             LastDisconnect = info;

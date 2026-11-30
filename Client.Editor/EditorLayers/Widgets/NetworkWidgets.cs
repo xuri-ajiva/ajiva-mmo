@@ -138,6 +138,10 @@ public class NetworkWidgets(
             {
                 managementClient.SpawnTestEntities();
             }
+
+            ImGui.SameLine();
+            if (ImGui.Button("Trace Cluster Tick"))
+                managementClient.TraceClusterTick();
         }
 
         ImGui.End();

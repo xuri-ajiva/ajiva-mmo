@@ -123,17 +123,22 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
 
     /// <summary>
     /// Queues one framed call. Never blocks. Thread safe. Throws <see cref="RpcConnectionClosedException"/> when the
-    /// stream is closed or when queuing it would exceed the send buffer limit (which also closes the stream).
+    /// stream is closed or when queuing it would exceed the send buffer limit (which also closes the stream). Carries
+    /// <see cref="RpcTraceContext.Current"/>, if there is one.
     /// </summary>
     public void WriteMessage(u16 methodId, scoped ref SerializedMessage message)
     {
         if (_outbound is null) throw new InvalidOperationException("Stream is read-only.");
+        if (methodId is 0 or > u8.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(methodId), methodId, "Method ids are 1 to 255 on the wire.");
 
         var length = message.Length;
         if (length > RpcLimits.MaxPayloadBytes)
             throw new RpcException($"RPC payload of {length} bytes exceeds the {RpcLimits.MaxPayloadBytes} byte limit.");
 
-        var frameBytes = MessageHeader.Size + (i64)length;
+        var trace = RpcTraceContext.Current;
+        var bodyLength = (trace is null ? 0 : RpcTraceContext.Size) + (i64)length;
+        var frameBytes = MessageHeader.Size + bodyLength;
         var overflow = false;
         using (_writeLock.EnterScope())
         {
@@ -146,7 +151,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             }
             else
             {
-                WriteFrame(methodId, ref message, frameBytes);
+                WriteFrame((u8)methodId, trace, ref message, bodyLength);
                 Counters?.Count(methodId, frameBytes);
             }
         }
@@ -166,12 +171,20 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             $"Send buffer limit of {_sendBuffer.Limit} bytes exceeded on stream {Id}: the peer is not reading fast enough. The connection is being closed.");
     }
 
-    private void WriteFrame(u16 methodId, scoped ref SerializedMessage message, i64 frameBytes)
+    private void WriteFrame(u8 methodId, RpcTraceContext? trace, scoped ref SerializedMessage message, i64 bodyLength)
     {
+        var frameBytes = MessageHeader.Size + bodyLength;
         try
         {
             var writer = _outbound!.Writer;
-            MessageHeader.Write(writer, methodId, (u32)message.Length);
+            MessageHeader.Write(writer, methodId, trace is null ? MessageFlags.None : MessageFlags.TraceContext,
+                (u32)bodyLength);
+            if (trace is { } context)
+            {
+                context.Write(writer.GetSpan(RpcTraceContext.Size));
+                writer.Advance(RpcTraceContext.Size);
+            }
+
             foreach (var memory in message)
                 writer.Write(memory.Span);
 

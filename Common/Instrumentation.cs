@@ -63,6 +63,35 @@ public class Instrumentation : IDisposable
         => Activity.Current?.AddEvent(
             new ActivityEvent(name /*, tags: [new KeyValuePair<string, object?>("location", $"{file}:{line}")]*/));
 
+    /// <summary>
+    /// Starts a span and turns tracing on for this thread until the scope is disposed, so <see cref="Trace"/> and
+    /// <see cref="NamedTrace"/> calls inside it become its children and RPC calls made inside it carry the trace.
+    /// </summary>
+    /// <param name="parent">
+    /// The span to continue, for example one received with a call or stored for a later tick; <c>default</c> continues
+    /// <see cref="Activity.Current"/> or, without one, starts a new trace.
+    /// </param>
+    public TraceScope BeginTrace(string name, ActivityContext parent = default, ActivityKind kind = ActivityKind.Internal)
+    {
+        var previous = Instance;
+        Instance = this;
+        return new TraceScope(ActivitySource.StartActivity(name, kind, parent), previous, started: true);
+    }
+
+    /// <summary>A <c>default</c> scope does nothing, so callers can make one conditionally.</summary>
+    public readonly ref struct TraceScope(Activity? activity, Instrumentation? previous, bool started) : IDisposable
+    {
+        /// <summary><c>null</c> when nothing listens to this source.</summary>
+        public Activity? Activity => activity;
+
+        public void Dispose()
+        {
+            if (!started) return;
+            activity?.Dispose();
+            Instance = previous;
+        }
+    }
+
     public void Dispose()
     {
         this.ActivitySource.Dispose();

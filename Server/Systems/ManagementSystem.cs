@@ -13,8 +13,8 @@ namespace Server.Systems;
 /// </summary>
 /// <remarks>
 /// Like the game port, the server belongs to this game instance's scope (<paramref name="services"/>), so it serves
-/// the instance's <see cref="IWorkerSpawn"/> (its <see cref="TransactionSystem"/>). Calls are dispatched from
-/// <see cref="Tick"/> under the world lock.
+/// the instance's <see cref="IWorkerSpawn"/> (its <see cref="TransactionSystem"/>) and <see cref="IWorkerDiagnostics"/>
+/// (the <see cref="Core.GameServerInstance"/>). Calls are dispatched from <see cref="Tick"/> under the world lock.
 /// </remarks>
 public sealed class ManagementSystem(
     ILogger<ManagementSystem> logger,
@@ -25,6 +25,7 @@ public sealed class ManagementSystem(
 {
     private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
         .Serve<IWorkerSpawn>(LinkRole.Management)
+        .Serve<IWorkerDiagnostics>(LinkRole.Management)
         .Calls<ISpawnCoordinator>(LinkRole.Management);
 
     public IPEndPoint? LocalEndPoint => _server.LocalEndPoint;

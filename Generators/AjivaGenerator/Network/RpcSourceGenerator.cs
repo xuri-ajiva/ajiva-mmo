@@ -152,7 +152,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
         if (rpcMethods.Count == 0)
             diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.NoMethodsWarning, location, symbol.Name));
-        if (rpcMethods.Count > ushort.MaxValue)
+        if (rpcMethods.Count > byte.MaxValue)
             diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.TooManyMethodsRule, location, symbol.Name,
                 rpcMethods.Count.ToString()));
 

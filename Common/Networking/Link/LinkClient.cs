@@ -121,7 +121,7 @@ public sealed class LinkClient(LinkTransports transports, Uri? address, RpcSyste
             try
             {
                 connection = await transport.ConnectAsync(target, token);
-                handler = new LinkConnection(Registry, Logger, this, transport.Scheme, metrics);
+                handler = new LinkConnection(Registry, Logger, this, transport.Scheme, metrics, instrumentation);
                 if (_recording is { } recording)
                     handler.Record(recording.Recorder, recording.Label);
                 handler.Closed += info => OnHandlerClosed(handler, info);
