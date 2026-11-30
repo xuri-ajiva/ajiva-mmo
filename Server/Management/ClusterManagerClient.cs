@@ -59,7 +59,8 @@ public partial class ClusterManagerClient(
     public Task StartedAsync(CancellationToken cancellationToken)
     {
         logger.LogInformation("Registering server with ClusterManager");
-        Client.GetProxy<IClusterRegistry>().Register(Guid.NewGuid().ToString("D"), Stopwatch.GetTimestamp());
+        Client.GetProxy<IClusterRegistry>().Register(configuration.Name ?? Guid.NewGuid().ToString("D"),
+            Stopwatch.GetTimestamp());
         return Task.CompletedTask;
     }
 

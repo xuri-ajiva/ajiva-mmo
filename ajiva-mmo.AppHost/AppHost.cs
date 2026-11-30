@@ -1,6 +1,11 @@
 using System.Net.Sockets;
 using Aspire.Hosting.ApplicationModel;
+using Common.Networking.Link;
+using Common.Networking.Quic;
+using Common.Networking.Rpc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Server.Common.Rpc;
 
 var builder = DistributedApplication.CreateBuilder(args);
 builder.AddDockerComposeEnvironment("compose");
@@ -24,13 +29,46 @@ var clusterManager = builder.AddDotnetProject("cluster-manager", "../ClusterMana
 var management = clusterManager.GetEndpoint("management");
 var gateway = clusterManager.GetEndpoint("gateway");
 
+// Health comes from the cluster's own view: the app host observes the cluster manager over Link, like the editor.
+// The cluster manager is healthy once it answers; a worker once the cluster manager lists it as ready. Nothing here
+// waits on a worker, so there is no cycle: workers wait for the cluster manager, the cluster manager for nobody.
+var observer = builder.AddResource(new ClusterObserverResource("cluster-observer"))
+    .WithInitialState(new CustomResourceSnapshot
+    {
+        ResourceType = "ClusterObserver",
+        Properties = [],
+        State = new ResourceStateSnapshot("Not started", KnownResourceStateStyles.Info),
+        IsHidden = true,
+    })
+    .WithParentRelationship(clusterManager)
+    .WithCommand("reconnect", "Reconnect",
+        context => context.ServiceProvider.GetRequiredService<ClusterObserver>().ReconnectAsync(),
+        new CommandOptions { Description = "Drop the observer's connection to the cluster manager and connect again" })
+    .ExcludeFromManifest();
+builder.Services.AddLink(link => link.AddQuic());
+builder.Services.AddClusterObservationProxy();
+builder.Services.AddAsRpcSystem<IClusterMapListener, ClusterObserver>();
+builder.Services.AddSingleton(new ClusterObserverOptions($"quic://localhost:{cluster.ManagementPort}",
+    linkTokenKey.Resource, observer.Resource));
+builder.Eventing.Subscribe<BeforeStartEvent>((@event, _) =>
+{
+    @event.Services.GetRequiredService<ClusterObserver>().Start();
+    return Task.CompletedTask;
+});
+var health = builder.Services.AddHealthChecks()
+    .AddTypeActivatedCheck<ClusterManagerHealthCheck>("cluster-manager-link");
+clusterManager.WithHealthCheck("cluster-manager-link");
+
 // Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
 // `Workers` start with the app host; the rest wait to be started from the dashboard.
 for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
 {
-    var worker = builder.AddDotnetProject($"worker-{i}", "../Server/Server.csproj")
-        .WithArgs("--ServerConfiguration:ClusterManagerAddress", management)
+    var name = $"worker-{i}";
+    health.AddTypeActivatedCheck<WorkerHealthCheck>($"{name}-ready", name);
+    var worker = builder.AddDotnetProject(name, "../Server/Server.csproj")
+        .WithArgs("--ServerConfiguration:ClusterManagerAddress", management, "--ServerConfiguration:Name", name)
         .WithLinkTokenKey(linkTokenKey)
+        .WithHealthCheck($"{name}-ready")
         .WithParentRelationship(clusterManager)
         .WaitFor(clusterManager);
     if (i > cluster.Workers)

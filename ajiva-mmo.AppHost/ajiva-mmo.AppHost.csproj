@@ -11,4 +11,9 @@
         <PackageReference Include="Aspire.Hosting.Dotnet" />
     </ItemGroup>
 
+    <ItemGroup>
+        <!-- Code, not resources: the app host observes the cluster over Link for its health checks (ClusterHealth.cs). -->
+        <ProjectReference Include="..\Server.Common\Server.Common.csproj" />
+    </ItemGroup>
+
 </Project>
