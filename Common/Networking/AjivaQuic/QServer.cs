@@ -38,6 +38,75 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
 
     private volatile bool _asyncPacketHandling = true;
 
+    private readonly Lock _accessLock = new();
+    private readonly LinkServedSystems _served = new();
+    private ILinkAccessPolicy? _policy;
+    private LinkServerAccess? _access;
+
+    /// <summary>
+    /// Offers <typeparamref name="TSystem"/> to peers holding any of <paramref name="roles"/>. The implementation is
+    /// the process-wide one registered with <c>AddAsRpcSystem</c>. A server offers nothing it doesn't serve.
+    /// Configure before <see cref="Start"/>.
+    /// </summary>
+    public QServer Serve<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, gated: false);
+
+    /// <summary>
+    /// Like <see cref="Serve{TSystem}(LinkRole)"/>, but a peer also needs a token that grants <typeparamref name="TSystem"/>.
+    /// </summary>
+    public QServer ServeGated<TSystem>(LinkRole roles) where TSystem : IRpcSystem => Serve<TSystem>(roles, gated: true);
+
+    /// <summary>Replaces the process-wide <see cref="ILinkAccessPolicy"/> for this server. Configure before <see cref="Start"/>.</summary>
+    public QServer UseAccessPolicy(ILinkAccessPolicy policy)
+    {
+        lock (_accessLock)
+        {
+            ThrowIfAccessFrozen();
+            _policy = policy;
+        }
+
+        return this;
+    }
+
+    private QServer Serve<TSystem>(LinkRole roles, bool gated) where TSystem : IRpcSystem
+    {
+        var descriptor = RpcSystemDescriptors.Get<TSystem>();
+        lock (_accessLock)
+        {
+            ThrowIfAccessFrozen();
+            _served.Add(descriptor.SystemHash, roles, gated);
+        }
+
+        return this;
+    }
+
+    private void ThrowIfAccessFrozen()
+    {
+        if (_access is not null)
+            throw new InvalidOperationException("Served systems and the access policy are fixed once the server accepts connections.");
+    }
+
+    /// <summary>Fixes what this server serves, the first time a connection could arrive.</summary>
+    private LinkServerAccess FreezeAccess()
+    {
+        lock (_accessLock)
+        {
+            if (_access is not null) return _access;
+
+            var registry = provider.GetRequiredService<RpcSystemRegistry>();
+            foreach (var hash in _served.SystemHashes)
+            {
+                if (!registry.HasImplementation(hash))
+                    throw new InvalidOperationException(
+                        $"Server serves RPC system '{hash}', but no implementation is registered. Register it with AddAsRpcSystem.");
+            }
+
+            _access = new LinkServerAccess(_served,
+                _policy ?? provider.GetRequiredService<ILinkAccessPolicy>(),
+                provider.GetRequiredService<ILinkTokenValidator>());
+            return _access;
+        }
+    }
+
     public void SendToAll(SerializedMessage message)
         => throw new NotSupportedException(
             "Raw message broadcast is not supported; call RPC proxies on GetConnections() instead.");
@@ -45,6 +114,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
     [ExcludeFromInterception]
     public void Start(QServerEventListener eventListener)
     {
+        FreezeAccess();
         _eventListener = eventListener;
         _listenTask = RunListener();
     }
@@ -147,13 +217,24 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
             throw new ObjectDisposedException(nameof(QServer));
         }
 
-        var accept = AcceptConnectionAsync(connection);
+        LinkServerAccess access;
+        try
+        {
+            access = FreezeAccess();
+        }
+        catch
+        {
+            _ = connection.DisposeAsync();
+            throw;
+        }
+
+        var accept = AcceptConnectionAsync(connection, access);
         _pendingAccepts.TryAdd(accept, 0);
         _ = accept.ContinueWith(t => _pendingAccepts.TryRemove(t, out _), TaskScheduler.Default);
         return accept;
     }
 
-    private async Task AcceptConnectionAsync(ILinkTransportConnection connection)
+    private async Task AcceptConnectionAsync(ILinkTransportConnection connection, LinkServerAccess access)
     {
         var endPoint = connection.RemoteEndPoint;
         logger.LogInformation("Connection accepted from {EndPoint}", endPoint);
@@ -164,7 +245,7 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
 
         try
         {
-            await qConnection.InitAsync(_cts.Token);
+            await qConnection.InitAsync(access, _cts.Token);
         }
         catch (Exception e)
         {
@@ -319,13 +400,16 @@ public sealed class QServerConnection : QClientBase, IAsyncDisposable, IDisposab
     public LinkDisconnectInfo? LastDisconnect { get; private set; }
     public bool IsClosed => _streamHandler.IsClosed;
 
+    /// <summary>The roles and grants this server's access policy gave the client. Set once connected.</summary>
+    public LinkAccess Access => _streamHandler.PeerAccess ?? throw new InvalidOperationException("The handshake has not completed.");
+
     /// <summary>Per-connection DI scope, disposed with the connection.</summary>
     public IServiceProvider Services => _scope.ServiceProvider;
 
-    internal async Task InitAsync(CancellationToken token)
+    internal async Task InitAsync(LinkServerAccess access, CancellationToken token)
     {
         State = ConnectionState.Connecting;
-        await _streamHandler.InitAsync(_connection, isClient: false, token);
+        await _streamHandler.InitServerAsync(_connection, access, token);
         if (!_streamHandler.IsClosed)
             State = ConnectionState.Connected;
     }

@@ -26,7 +26,7 @@ public static class Extensions
     {
         builder.Services.AddServiceDiscovery();
         builder.Services.AddSerilog();
-        builder.Services.AddLink(link => link.AddQuic());
+        builder.Services.AddLink(link => link.AddQuic().UseTokenKey(builder.Configuration));
 
         builder.ConfigureOpenTelemetry();
         return builder;

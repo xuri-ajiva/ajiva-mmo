@@ -102,10 +102,23 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     public IPEndPoint? RemoteEndPoint => _transport?.RemoteEndPoint;
     public IPEndPoint? LocalEndPoint => _transport?.LocalEndPoint;
 
+    /// <summary>Server side: the roles and grants the access policy gave the peer. <c>null</c> on the client.</summary>
+    public LinkAccess? PeerAccess { get; private set; }
+
     #region Setup
 
-    /// <summary>Takes ownership of <paramref name="transport"/> and runs the handshake on it.</summary>
-    public async Task InitAsync(ILinkTransportConnection transport, bool isClient, CancellationToken token)
+    /// <summary>Takes ownership of <paramref name="transport"/> and runs the client side of the handshake on it.</summary>
+    /// <exception cref="LinkAccessDeniedException">The server refused <paramref name="accessToken"/> or this peer.</exception>
+    public Task InitClientAsync(ILinkTransportConnection transport, LinkAccessToken? accessToken, CancellationToken token)
+        => InitAsync(transport, isClient: true, accessToken, serverAccess: null, token);
+
+    /// <summary>Takes ownership of <paramref name="transport"/> and runs the server side of the handshake on it.</summary>
+    /// <exception cref="LinkAccessDeniedException">The peer was refused by <paramref name="access"/>.</exception>
+    public Task InitServerAsync(ILinkTransportConnection transport, LinkServerAccess access, CancellationToken token)
+        => InitAsync(transport, isClient: false, accessToken: null, access, token);
+
+    private async Task InitAsync(ILinkTransportConnection transport, bool isClient, LinkAccessToken? accessToken,
+        LinkServerAccess? serverAccess, CancellationToken token)
     {
         if (_transport is not null) throw new InvalidOperationException("Connection is already initialized.");
         _transport = transport;
@@ -119,12 +132,15 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             if (isClient)
             {
                 _controlStream = await transport.OpenControlStreamAsync(timeout.Token);
-                mappings = await RpcHandshake.OfferAsync(_controlStream.Stream, _registry, timeout.Token);
+                mappings = await RpcHandshake.OfferAsync(_controlStream.Stream, _registry, accessToken, timeout.Token);
             }
             else
             {
                 _controlStream = await transport.AcceptControlStreamAsync(timeout.Token);
-                mappings = await RpcHandshake.AcceptAsync(_controlStream.Stream, _registry, _logger, timeout.Token);
+                var peer = new LinkPeerInfo(transport.RemoteEndPoint, transport.LocalEndPoint);
+                (mappings, var access) = await RpcHandshake.AcceptAsync(_controlStream.Stream, _registry, serverAccess!,
+                    peer, _logger, timeout.Token);
+                PeerAccess = access;
             }
 
             _mappings = mappings.ToDictionary(m => m.Id);

@@ -72,11 +72,15 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
     /// <summary>Where <see cref="ConnectAsync"/> connects to when it is not given an address.</summary>
     public Uri? Address { get; private set; } = address;
 
+    /// <summary>Sent in the handshake of every following <see cref="ConnectAsync"/>; <c>null</c> connects as <see cref="LinkRole.Public"/>.</summary>
+    public LinkAccessToken? AccessToken { get; set; }
+
     public IPEndPoint? RemoteEndPoint => _handler?.RemoteEndPoint;
 
     /// <summary>
     /// Connects and negotiates RPC systems. Does nothing if already connected or connecting.
     /// </summary>
+    /// <exception cref="LinkAccessDeniedException">The server refused <see cref="AccessToken"/> or this peer.</exception>
     /// <param name="address">
     /// A <see cref="LinkAddress"/> such as <c>quic://host:port</c>; it replaces <see cref="Address"/>.
     /// </param>
@@ -104,7 +108,7 @@ public sealed class QClient(LinkTransports transports, Uri? address, RpcSystemRe
                 connection = await transport.ConnectAsync(target, token);
                 handler = new LinkConnection(Registry, Logger);
                 handler.Closed += info => OnHandlerClosed(handler, info);
-                await handler.InitAsync(connection, isClient: true, token);
+                await handler.InitClientAsync(connection, AccessToken, token);
 
                 _handler = handler;
                 State = ConnectionState.Connected;

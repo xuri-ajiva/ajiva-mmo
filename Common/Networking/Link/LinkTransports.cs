@@ -1,5 +1,6 @@
 using Common.Networking.AjivaQuic;
 using Common.Networking.Quic;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -39,19 +40,40 @@ public sealed class LinkBuilder(IServiceCollection services)
         Services.AddSingleton(transport);
         return this;
     }
+
+    /// <summary>Signs and validates access tokens with <paramref name="secret"/>; see <see cref="LinkTokenSigner"/>.</summary>
+    public LinkBuilder UseTokenKey(string secret)
+    {
+        var signer = LinkTokenSigner.FromSecret(secret);
+        Services.AddSingleton<ILinkTokenIssuer>(signer);
+        Services.AddSingleton<ILinkTokenValidator>(signer);
+        return this;
+    }
+
+    /// <summary>
+    /// <see cref="UseTokenKey(string)"/> with the key at <see cref="LinkTokenSigner.ConfigurationKey"/>, if there is one.
+    /// Without a key the process can't mint tokens and its servers reject every token (tokenless peers still connect).
+    /// </summary>
+    public LinkBuilder UseTokenKey(IConfiguration configuration)
+        => configuration[LinkTokenSigner.ConfigurationKey] is { Length: > 0 } secret ? UseTokenKey(secret) : this;
 }
 
 public static class LinkServiceCollectionExtensions
 {
     /// <summary>
     /// Registers <see cref="QFactory"/> and <see cref="LinkTransports"/> with the transports <paramref name="configure"/>
-    /// adds, for example <c>services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain))</c>.
+    /// adds, for example <c>services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain))</c>, plus the default
+    /// access policy (<see cref="LinkAccessPolicy.TrustTokens"/>) and, unless <see cref="LinkBuilder.UseTokenKey(string)"/>
+    /// is called, a validator that rejects every token. Register your own <see cref="ILinkAccessPolicy"/> or
+    /// <see cref="ILinkTokenValidator"/> to replace them.
     /// </summary>
     public static IServiceCollection AddLink(this IServiceCollection services, Action<LinkBuilder> configure)
     {
         services.TryAddSingleton<LinkTransports>();
         services.TryAddSingleton<QFactory>();
         configure(new LinkBuilder(services));
+        services.TryAddSingleton<ILinkTokenValidator, NoLinkTokenValidator>();
+        services.TryAddSingleton<ILinkAccessPolicy>(LinkAccessPolicy.TrustTokens);
         return services;
     }
 }
