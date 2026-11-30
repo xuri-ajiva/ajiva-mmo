@@ -58,7 +58,7 @@ public static class Extensions
             .WithMetrics(metrics =>
             {
                 metrics
-                    .AddMeter(serviceName)
+                    .AddMeter(serviceName, "Ajiva.*")
                     .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation();

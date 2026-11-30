@@ -85,9 +85,12 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// Called (outside any lock, on the sending thread) when a write would exceed <paramref name="sendBuffer"/>.
     /// The write is rejected and the stream is closed; the owner is expected to close the connection.
     /// </param>
-    public LinkStream(LinkTransportStream stream, ILogger logger, Action<LinkStream, Exception?> onTerminated,
-        CancellationToken token, LinkSendBuffer? sendBuffer = null, Action<LinkStream>? onSendBufferFull = null)
+    /// <param name="counters">Counts every message written, under the write lock.</param>
+    internal LinkStream(LinkTransportStream stream, ILogger logger, Action<LinkStream, Exception?> onTerminated,
+        CancellationToken token, LinkSendBuffer? sendBuffer = null, Action<LinkStream>? onSendBufferFull = null,
+        LinkChannelCounters? counters = null)
     {
+        Counters = counters;
         _transport = stream;
         _logger = logger;
         _onTerminated = onTerminated;
@@ -110,6 +113,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
 
     public i64 Id => _transport.Id;
     public bool IsClosed => _closed;
+    internal LinkChannelCounters? Counters { get; }
 
     /// <summary>Inbound data. Only valid for streams that can read.</summary>
     public PipeReader Reader => _inbound?.Reader ?? throw new InvalidOperationException("Stream is write-only.");
@@ -143,6 +147,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             else
             {
                 WriteFrame(methodId, ref message, frameBytes);
+                Counters?.Count(methodId, frameBytes);
             }
         }
 

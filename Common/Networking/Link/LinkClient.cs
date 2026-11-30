@@ -61,7 +61,7 @@ public abstract class LinkPeer(RpcSystemRegistry registry, ILogger logger) : IRp
 }
 
 public sealed class LinkClient(LinkTransports transports, Uri? address, RpcSystemRegistry registry,
-    ILogger<LinkClient> logger) : LinkPeer(registry, logger), IAsyncDisposable
+    LinkMetrics metrics, ILogger<LinkClient> logger) : LinkPeer(registry, logger), IAsyncDisposable
 {
     private readonly SemaphoreSlim _connectLock = new(1, 1);
     private LinkConnection? _handler;
@@ -121,7 +121,7 @@ public sealed class LinkClient(LinkTransports transports, Uri? address, RpcSyste
             try
             {
                 connection = await transport.ConnectAsync(target, token);
-                handler = new LinkConnection(Registry, Logger, this);
+                handler = new LinkConnection(Registry, Logger, this, transport.Scheme, metrics);
                 if (_recording is { } recording)
                     handler.Record(recording.Recorder, recording.Label);
                 handler.Closed += info => OnHandlerClosed(handler, info);

@@ -49,6 +49,12 @@ public interface IRpcSystemDescriptor
     /// <summary>Name, version and full method signature list. Both sides must agree on it exactly.</summary>
     string SystemHash { get; }
 
+    /// <summary>The name given in <c>[RpcSystem]</c>, without version or signatures.</summary>
+    string Name { get; }
+
+    /// <summary>Method names in declaration order; method id <c>n</c> is at index <c>n - 1</c>.</summary>
+    IReadOnlyList<string> MethodNames { get; }
+
     /// <summary>The <c>[RpcSystem]</c> interface.</summary>
     Type SystemType { get; }
 

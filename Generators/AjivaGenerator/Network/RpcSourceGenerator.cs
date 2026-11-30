@@ -483,6 +483,10 @@ public class RpcSourceGenerator : IIncrementalGenerator
         sb.AppendLine($"public const string Hash = \"{m.Hash}\";");
         sb.AppendLine();
         sb.AppendLine("public string SystemHash => Hash;");
+        sb.AppendLine($"public string Name => {SymbolDisplay.FormatLiteral(m.RpcName, quote: true)};");
+        var methodNames = string.Join(", ",
+            m.Methods.Select(method => SymbolDisplay.FormatLiteral(method.Name.TrimStart('@'), quote: true)));
+        sb.AppendLine($"public global::System.Collections.Generic.IReadOnlyList<string> MethodNames {{ get; }} = [{methodNames}];");
         sb.AppendLine($"public global::System.Type SystemType => typeof({m.InterfaceFullName});");
         sb.AppendLine();
         sb.AppendLine($"public {Rpc}.IRpcSystem CreateProxy({Rpc}.IRpcContext context) => new {ProxyName(m)}(context);");

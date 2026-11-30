@@ -154,6 +154,8 @@ public class LinkAccessTests
     private sealed class FakeDescriptor(string hash) : IRpcSystemDescriptor
     {
         public string SystemHash => hash;
+        public string Name => hash;
+        public IReadOnlyList<string> MethodNames => [];
         public Type SystemType => typeof(IRpcSystem);
         public IRpcSystem CreateProxy(IRpcContext context) => throw new NotSupportedException();
         public void Dispatch(IRpcSystem implementation, IRpcContext context, u16 methodId, ReadOnlySpan<u8> payload) { }

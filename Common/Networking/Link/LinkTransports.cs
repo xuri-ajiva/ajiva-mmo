@@ -73,6 +73,8 @@ public static class LinkServiceCollectionExtensions
         services.TryAddSingleton<LinkTransports>();
         services.TryAddSingleton<LinkEndpointFactory>();
         services.TryAddSingleton<RpcSystemRegistry>();
+        services.AddMetrics();
+        services.TryAddSingleton<LinkMetrics>();
         configure(new LinkBuilder(services));
         services.TryAddSingleton<ILinkTokenValidator, NoLinkTokenValidator>();
         services.TryAddSingleton<ILinkAccessPolicy>(LinkAccessPolicy.TrustTokens);

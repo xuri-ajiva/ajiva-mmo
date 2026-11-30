@@ -166,7 +166,7 @@ public sealed class LinkRpcContractTests
         public RpcPeer(RpcProxyRegistration[] proxies, RpcImplementationRegistration[] implementations)
         {
             _registry = new RpcSystemRegistry(NullLogger<RpcSystemRegistry>.Instance, proxies, implementations);
-            Link = new LinkConnection(_registry, Logger, this);
+            Link = new LinkConnection(_registry, Logger, this, "mux", metrics: null);
         }
 
         public LinkConnection Link { get; }

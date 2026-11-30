@@ -33,7 +33,7 @@ public class LinkEndpointFactory(LinkTransports transports, IServiceProvider pro
     /// <param name="address">The default address for <see cref="LinkClient.ConnectAsync"/>; see <see cref="LinkAddress"/>.</param>
     public LinkClient CreateClient(Uri? address)
         => new(transports, address, provider.GetRequiredService<RpcSystemRegistry>(),
-            provider.GetRequiredService<ILogger<LinkClient>>());
+            provider.GetRequiredService<LinkMetrics>(), provider.GetRequiredService<ILogger<LinkClient>>());
 
     /// <summary>Reads a recording to play into this process's implementations; see <see cref="LinkReplay"/>.</summary>
     /// <exception cref="InvalidDataException">Not a recording this version can read.</exception>

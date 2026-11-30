@@ -53,6 +53,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private readonly RpcSystemRegistry _registry;
     private readonly IRpcContext _owner;
     private readonly ILogger _logger;
+    private readonly LinkMetrics? _metrics;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LinkSendBuffer _sendBuffer = new(SendBufferLimit);
     private readonly ConcurrentDictionary<Type, LinkStream> _outbound = new();
@@ -87,11 +88,16 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     }
 
     /// <param name="owner">The connection object this belongs to; per-connection implementations are made for it.</param>
-    public LinkConnection(RpcSystemRegistry registry, ILogger logger, IRpcContext owner)
+    /// <param name="transport">The transport's scheme, for metrics.</param>
+    /// <param name="metrics">Where this connection is measured; <c>null</c> to not measure it.</param>
+    public LinkConnection(RpcSystemRegistry registry, ILogger logger, IRpcContext owner, string transport,
+        LinkMetrics? metrics)
     {
         _registry = registry;
         _logger = logger;
         _owner = owner;
+        Transport = transport;
+        _metrics = metrics;
     }
 
     /// <summary>Raised once, on a thread-pool thread, when the connection ends for any reason.</summary>
@@ -113,6 +119,12 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     /// <summary>Server side: the roles and grants the access policy gave the peer. <c>null</c> on the client.</summary>
     public LinkAccess? PeerAccess { get; private set; }
 
+    public string Transport { get; }
+    internal bool IsClient => _isClient;
+
+    internal IEnumerable<LinkChannelCounters> ChannelCounters
+        => _inbound.Values.Select(c => c.Counters).Concat(_outbound.Values.Select(s => s.Counters!));
+
     #region Setup
 
     /// <summary>Takes ownership of <paramref name="transport"/> and runs the client side of the handshake on it.</summary>
@@ -133,6 +145,23 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         _isClient = isClient;
         _serverAccess = serverAccess;
 
+        var started = Stopwatch.GetTimestamp();
+        try
+        {
+            await HandshakeAsync(transport, isClient, accessToken, serverAccess, token);
+        }
+        catch (Exception e) when (!token.IsCancellationRequested && !_lifetime.IsCancellationRequested)
+        {
+            _metrics?.HandshakeFailed(this, e);
+            throw;
+        }
+
+        _metrics?.HandshakeCompleted(this, started);
+    }
+
+    private async Task HandshakeAsync(ILinkTransportConnection transport, bool isClient, LinkAccessToken? accessToken,
+        LinkServerAccess? serverAccess, CancellationToken token)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
         timeout.CancelAfter(HandshakeTimeout);
         try
@@ -180,7 +209,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             await transportStream.Stream.WriteAsync(header, token);
 
             _outbound[descriptor.SystemType] = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
-                _sendBuffer, OnSendBufferFull);
+                _sendBuffer, OnSendBufferFull, new LinkChannelCounters(descriptor, LinkDirection.Transmit));
         }
     }
 
@@ -534,9 +563,13 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         if (_recording is { } recording)
             recording.Recorder.RecordReceived(recording.Connection, channel.Descriptor.SystemHash, methodId, payload);
 
+        channel.Counters.Count(methodId, MessageHeader.Size + payload.Length);
+        var timing = _metrics?.StartDispatchTiming(channel.Counters) ?? 0;
         try
         {
             channel.Descriptor.Dispatch(channel.Implementation, context, methodId, payload);
+            if (timing != 0)
+                _metrics!.DispatchTimed(channel.Descriptor, timing);
         }
         catch (RpcProtocolException)
         {
@@ -696,6 +729,8 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 _logger.LogDebug(e, "Error disposing connection");
             }
         }
+
+        _metrics?.ConnectionClosed(this);
     }
 
     private void Track(Task task) => _tasks.Add(task);
@@ -723,6 +758,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         public IRpcSystemDescriptor Descriptor { get; } = registration.Descriptor;
         public IRpcSystem Implementation { get; } = registration.Implementation;
         public u32 MappingId { get; } = mappingId;
+        public LinkChannelCounters Counters { get; } = new(registration.Descriptor, LinkDirection.Receive);
         public bool Ended { get; set; }
 
         public u8[]? Partial { get; private set; }
