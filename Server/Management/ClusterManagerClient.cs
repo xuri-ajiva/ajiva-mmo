@@ -1,123 +1,96 @@
 ﻿using System.Diagnostics;
 using System.Net;
-using System.Net.Quic;
 using Common;
-using Common.Config;
-using Common.Helpers;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
-using Common.Rpc;
+using Common.Networking.Link;
 using Common.SpacialPartitioning;
-using NetworkPackets;
 using Polly;
 using Server.Common.Config;
+using Server.Common.Management;
 using Server.Common.Networking;
 using Server.Common.Rpc;
-using Server.Common.Management;
+using Server.Common.SpacialPartitioning;
 
 namespace Server.Management;
 
+/// <summary>This worker's connection to the cluster manager: registers, gets its region, follows the cluster maps.</summary>
 public partial class ClusterManagerClient(
     ILogger<ClusterManagerClient> logger,
     QFactory factory,
     Instrumentation instrumentation,
     ServerConfiguration configuration,
     ClusterStateCache clusterStateCache,
-    WorkerManagementServer mmServer) : IHostedLifecycleService, IClusterWorkerPacketHandler<IQConnection>
+    WorkerManagementServer mmServer,
+    ILinkTokenIssuer? tokenIssuer = null) : IHostedLifecycleService, IClusterWorker, IClusterMapListener
 {
-    private readonly QClient _client = factory.CreateClient();
+    /// <summary>Only checked in the handshake; every connection attempt mints a new one.</summary>
+    private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
 
-    public void ReadyServer(ServerId server, IPEndPoint gameLocalEndPoint)
-    {
-        new ClusterManagementPackets.ServerReady(server, gameLocalEndPoint.Port).Send(_client.Connection!);
-    }
+    // Created in StartingAsync: creating a client resolves the RPC registry, which resolves this class.
+    private QClient? _client;
+
+    private QClient Client => _client ?? throw new InvalidOperationException("Not started.");
+
+    public void ReadyServer(IPEndPoint gameLocalEndPoint) => Client.GetProxy<IClusterRegistry>().Ready(null!, gameLocalEndPoint.Port);
 
     public async Task StartingAsync(CancellationToken cancellationToken)
     {
+        if (tokenIssuer is null)
+            throw new InvalidOperationException(
+                $"No {LinkTokenSigner.ConfigurationKey} configured, so this worker can't join the cluster. " +
+                "Start it through the Aspire app host or set the cluster's token key.");
+
         mmServer.Client = this;
+        _client = factory.CreateClient();
+        _client.HandlePacketsAsync();
         await Policy.Handle<Exception>()
             .WaitAndRetryForeverAsync(_ => TimeSpan.FromSeconds(5),
                 (exception, timeSpan) => logger.LogWarning(exception,
                     "Failed to connect to ClusterManager, retrying in {TimeSpan}", timeSpan))
-            .ExecuteAsync(
-                async ct => await _client.ConnectAsync(instrumentation, configuration.ClusterManagerAddress, ct),
-                cancellationToken);
+            .ExecuteAsync(async ct =>
+            {
+                _client.AccessToken = tokenIssuer.Issue(new LinkTokenClaims(LinkRole.Cluster, []), TokenLifetime);
+                await _client.ConnectAsync(instrumentation, configuration.ClusterManagerAddress, ct);
+            }, cancellationToken);
     }
 
     public async Task StartedAsync(CancellationToken cancellationToken)
     {
-        if (!_client.IsConnected)
-        {
-            throw new Exception("Failed to connect to ClusterManager");
-        }
-
         await mmServer.Server.WaitForReady();
         logger.LogInformation("Registering server with ClusterManager");
-        _client.GetProxy<IGatewayServerForWorkers>().RegisterServer(Guid.NewGuid().ToString("D"),
-            mmServer.LocalEndPoint!.Port, Stopwatch.GetTimestamp()
-        );
-
-        // Start handling management packets
-        _ = Task.Run(async () => await HandlePacketsLoop(cancellationToken), cancellationToken);
+        Client.GetProxy<IClusterRegistry>().Register(null!, Guid.NewGuid().ToString("D"),
+            mmServer.LocalEndPoint!.Port, Stopwatch.GetTimestamp());
     }
 
-    private async Task HandlePacketsLoop(CancellationToken token)
+    public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, GlobalTickInfo tickInfo)
     {
-        while (!token.IsCancellationRequested)
-        {
-            try
-            {
-                if (_client.Connection != null)
-                {
-                    _client.PollAsync();
-                    _client.HandlePackets((packetType, ref reader, userData) =>
-                    {
-                        logger.LogInformation("Received cluster managing packet: {PacketType}", packetType);
-                        ((IClusterWorkerPacketHandler<IQConnection>)this).AutoHandle(packetType, ref reader, userData);
-                    });
-                }
-
-                await Task.Delay(10, token);
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Error in cluster managing packet handling loop");
-            }
-        }
+        logger.LogDebug("ClusterManager assigned us server id {ServerId}", serverId);
+        mmServer.InitServer(serverId, gridInfo, assignment, tickInfo);
     }
 
-    // Handle packets from ClusterManager
-    public void Handle(Packets.Hello message, IQConnection connection) => Ignore.ForNow();
-
-    public void Handle(Packets.Disconnect message, IQConnection connection) => Ignore.ForNow();
-
-    public void Handle(Packets.Ping message, IQConnection connection) => Ignore.ForNow();
-
-    public void Handle(ClusterManagementPackets.InitServer message, IQConnection connection)
+    public void ClusterMapUpdate(RegionAssignment[] assignments)
     {
-        logger.LogDebug("Received init server packet for server {ServerId}", message.ServerId);
-        mmServer.InitServer(message);
-    }
-
-    public void Handle(ClusterManagementPackets.ClusterMapUpdate message, IQConnection connection)
-    {
-        logger.LogDebug("Received cluster map update with {Count} assignments",
-            message.Assignments.Length);
-        clusterStateCache.UpdateClusterMap(message.Assignments);
+        logger.LogDebug("Received cluster map update with {Count} assignments", assignments.Length);
+        clusterStateCache.UpdateClusterMap(assignments);
         mmServer.NotifyServerListUpdated();
     }
 
-    public void Handle(ClusterManagementPackets.ServerMapUpdate message, IQConnection connection)
+    public void ServerMapUpdate(ServerInfo[] servers)
     {
-        logger.LogDebug("Received server map update with {Count} servers",
-            message.Servers.Length);
-        clusterStateCache.UpdateServerMap(message.Servers);
+        logger.LogDebug("Received server map update with {Count} servers", servers.Length);
+        clusterStateCache.UpdateServerMap(servers);
         mmServer.NotifyServerListUpdated();
     }
-
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        if (_client is not null)
+            await _client.DisposeAsync();
+    }
+
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 }

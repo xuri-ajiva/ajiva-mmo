@@ -269,8 +269,6 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
             else
             {
                 _connections.TryAdd(qConnection, 0);
-                if (_asyncPacketHandling)
-                    qConnection.StreamHandler.PollContinuously(qConnection);
                 logger.LogInformation("Client {EndPoint} connected", endPoint);
                 try
                 {
@@ -281,6 +279,9 @@ public sealed class QServer(ILinkTransport transport, IPEndPoint endPoint, IServ
                     logger.LogError(e, "Error in OnClientConnected for {EndPoint}", endPoint);
                 }
 
+                // After OnClientConnected, so the listener knows the connection before its first call is dispatched.
+                if (_asyncPacketHandling)
+                    qConnection.StreamHandler.PollContinuously(qConnection);
                 return;
             }
         }

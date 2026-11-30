@@ -1,10 +1,10 @@
-﻿using Common.Networking;
-using Common.Networking.AjivaQuic;
+﻿using Common.Networking.AjivaQuic;
 using Common.SpacialPartitioning;
 
 namespace ClusterManager.Net;
 
-public record ManagementConnectionContext(IQConnection Connection)
+/// <summary>One peer on the management port. Only touched under <see cref="ClusterServer"/>'s state lock.</summary>
+public record ManagementConnectionContext(QServerConnection Connection)
 {
     public ServerId? ServerId { get; set; }
     public string? ServerName { get; set; }

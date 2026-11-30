@@ -1,135 +1,49 @@
-using System.Buffers;
-using System.Runtime.CompilerServices;
 using Common.Networking;
-using Common.Networking.AjivaQuic;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
-using MemoryPack;
-using MemoryPack.Internal;
-using NetworkPackets;
 using Server.Common.Networking;
 using Server.Common.SpacialPartitioning;
 
 namespace Server.Common.Rpc;
 
-// Server-to-server RPC systems: ClusterManager gateway <-> worker servers. Clients never see these.
+// Cluster manager <-> workers and tools, on the cluster manager's management port. Game clients never get these.
 
-[RpcSystem("IGatewayServerForWorkers", 1)]
-public partial interface IGatewayServerForWorkers : IRpcSystem
+/// <summary>Served by the cluster manager to <c>Cluster</c> peers: a worker joins the cluster.</summary>
+[RpcSystem("cluster.registry", 1)]
+public interface IClusterRegistry : IRpcSystem
 {
-    void RegisterServer(string name, i32 managementPort, i64 clientTimestamp);
-    void ServerReady(ServerId serverId, i32 gamePort);
-    void RegisterObserver();
+    /// <summary>
+    /// The worker answers <see cref="IClusterWorker.Init"/> on the same connection with its id and region.
+    /// <paramref name="clientTimestamp"/> is the worker's <c>Stopwatch</c> timestamp, echoed back for tick sync.
+    /// </summary>
+    void Register(IRpcContext context, string name, i32 managementPort, i64 clientTimestamp);
+
+    /// <summary>The worker's game server listens on <paramref name="gamePort"/>. From now on it gets map updates.</summary>
+    void Ready(IRpcContext context, i32 gamePort);
 }
 
-[RpcSystem("IClusterWorkerForGateway", 1)]
-public partial interface IClusterWorkerForGateway : IRpcSystem
+/// <summary>Served by the cluster manager to <c>Cluster</c> and <c>Management</c> peers: watch the cluster.</summary>
+[RpcSystem("cluster.observation", 1)]
+public interface IClusterObservation : IRpcSystem
 {
-    void InitServer(IRpcContext context, ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment,
-        GlobalTickInfo tickInfo);
-
-    void ClusterMapUpdate(IRpcContext context, RegionAssignment[] assignments);
-
-    void ServerMapUpdate(IRpcContext context, ServerInfo[] servers);
+    /// <summary>The peer gets the current maps on <see cref="IClusterMapListener"/> now and on every change.</summary>
+    void Observe(IRpcContext context);
 }
 
-/*[CompilerGenerated]
-public partial interface IClusterWorkerForGateway : IRpcSystem
+/// <summary>Implemented by workers; the cluster manager calls it after <see cref="IClusterRegistry.Register"/>.</summary>
+[RpcSystem("cluster.worker", 1)]
+public interface IClusterWorker : IRpcSystem
 {
-    string IRpcSystem.SystemHash =>
-        nameof(IClusterWorkerForGateway); // todo actual hash (for now just exact methods and parameters
-
-    void IRpcSystem.Dispatch(IRpcContext context, u16 methodId, ReadOnlySpan<u8> payload)
-    {
-        var reader = new MemoryPackReader(payload, null!);
-        switch (methodId)
-        {
-            case 1:
-            {
-                var arg_serverId = reader.ReadUnmanaged<global::Common.SpacialPartitioning.ServerId>();
-                var arg_gridInfo = reader.ReadUnmanaged<global::Common.SpacialPartitioning.SpacialGridInfo>();
-                var arg_assignment = reader.ReadUnmanaged<global::Common.SpacialPartitioning.RegionAssignment>();
-                var arg_tickInfo = reader.ReadUnmanaged<global::Common.Networking.GlobalTickInfo>();
-                InitServer(context, arg_serverId, arg_gridInfo, arg_assignment, arg_tickInfo);
-                break;
-            }
-            case 2:
-            {
-                var arg_assignments = reader.ReadArray<global::Common.SpacialPartitioning.RegionAssignment>();
-                ClusterMapUpdate(context, arg_assignments);
-                break;
-            }
-            case 3:
-            {
-                var arg_servers = reader.ReadArray<global::Common.SpacialPartitioning.ServerInfo>();
-                ServerMapUpdate(context, arg_servers);
-                break;
-            }
-            default:
-                context.Logger.LogWarning("Received call to unknown method id {MethodId} for system {SystemHash}",
-                    methodId,
-                    SystemHash);
-                break;
-        }
-    }
+    void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, GlobalTickInfo tickInfo);
 }
 
-[CompilerGenerated]
-file class ClusterWorkerForGatewayProxyRegistration : IRpcProxyRegistration
+/// <summary>
+/// Implemented by workers and observers. Every call carries the full map, so a receiver can always replace what it
+/// has; calls arrive in the order the cluster manager made the changes.
+/// </summary>
+[RpcSystem("cluster.map", 1)]
+public interface IClusterMapListener : IRpcSystem
 {
-    public string SystemHash { get; } = nameof(IClusterWorkerForGateway);
-    public Type SystemType { get; } = typeof(IClusterWorkerForGateway);
-    public Type ProxyType { get; } = typeof(ClusterWorkerForGatewayProxy);
+    void ClusterMapUpdate(RegionAssignment[] assignments);
+    void ServerMapUpdate(ServerInfo[] servers);
 }
-
-[CompilerGenerated]
-public static class ClusterWorkerForGatewayProxyRegistrationExtensions
-{
-    extension(IServiceCollection services)
-    {
-        public IServiceCollection Add()
-        {
-            return services.AddSingleton<IRpcProxyRegistration, ClusterWorkerForGatewayProxyRegistration>();
-        }
-    }
-}
-
-[CompilerGenerated]
-file class ClusterWorkerForGatewayProxy(IRpcContext context) : IClusterWorkerForGateway
-{
-    // ... other methods
-
-
-    public async ValueTask ServerMapUpdate(global::Common.SpacialPartitioning.ServerInfo[] servers)
-    {
-        var stream = context.StreamHandler.GetStreamFor<IClusterWorkerForGateway>();
-        var bufferWriter = stream.Writer;
-        var serializer = new SerializedMessage();
-        try
-        {
-            var writer = new MemoryPackWriter<ReusableLinkedArrayBufferWriter>(ref serializer.Writer, serializer.State);
-
-            writer.WriteArray(servers);
-            // write stuff here
-
-            writer.Flush();
-
-            new MessageHeader
-            {
-                MethodId = 3,
-                PayloadLength = (u32)serializer.Length
-            }.WriteTo(bufferWriter);
-
-            foreach (var memory in serializer)
-            {
-                bufferWriter.Write(memory.Span);
-            }
-        }
-        finally
-        {
-            serializer.Dispose();
-        }
-
-        await bufferWriter.FlushAsync();
-    }
-}*/

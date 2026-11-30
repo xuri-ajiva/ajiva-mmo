@@ -1,5 +1,6 @@
 using Common.Networking.AjivaQuic;
 using Common.Networking.Quic;
+using Common.Rpc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -71,6 +72,7 @@ public static class LinkServiceCollectionExtensions
     {
         services.TryAddSingleton<LinkTransports>();
         services.TryAddSingleton<QFactory>();
+        services.TryAddSingleton<RpcSystemRegistry>();
         configure(new LinkBuilder(services));
         services.TryAddSingleton<ILinkTokenValidator, NoLinkTokenValidator>();
         services.TryAddSingleton<ILinkAccessPolicy>(LinkAccessPolicy.TrustTokens);

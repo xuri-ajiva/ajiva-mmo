@@ -3,7 +3,9 @@ using Common.Config;
 using Serilog;
 using ClusterManager;
 using ClusterManager.Net;
+using Common.Networking.Rpc;
 using Server.Common.Config;
+using Server.Common.Rpc;
 
 var builder = Host.CreateApplicationBuilder(args);
 
@@ -27,6 +29,10 @@ services.AddSingleton(serverConfig);
 services.AddSingleton<ClusterMapService>();
 services.AddService<GatewayServer>();
 services.AddService<ClusterServer>();
+services.AddAsRpcSystem<IClusterRegistry, ClusterServer>();
+services.AddAsRpcSystem<IClusterObservation, ClusterServer>();
+services.AddClusterWorkerProxy();
+services.AddClusterMapListenerProxy();
 var iHost = builder.Build();
 
 await iHost.RunAsync();

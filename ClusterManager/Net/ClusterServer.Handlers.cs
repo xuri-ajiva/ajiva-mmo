@@ -2,153 +2,173 @@
 using System.Net;
 using Common.Networking;
 using Common.Networking.AjivaQuic;
+using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
-using MemoryPack;
-using NetworkPackets;
 using Server.Common.Networking;
+using Server.Common.SpacialPartitioning;
+using Server.Common.Rpc;
 
 namespace ClusterManager.Net;
 
-public record ClientInfo(IQConnection Connection);
+public record ClientInfo(QServerConnection Connection);
 
 public partial class ClusterServer
 {
-    private void HandlePackets(PacketType packetType, scoped ref MemoryPackReader reader, IQConnection userData)
+    /// <summary>
+    /// Guards <see cref="_peers"/> and orders map broadcasts: every peer sees the map changes in the order they
+    /// happened, even though calls from different peers are dispatched in parallel.
+    /// </summary>
+    private readonly Lock _stateLock = new();
+
+    private readonly Dictionary<QServerConnection, ManagementConnectionContext> _peers = [];
+
+    public string[] FindServersForConnection(QServerConnection connection)
     {
-        try
+        lock (_stateLock)
         {
-            if (!Connections.TryGetValue(userData, out var context)) return;
-            ((IClusterGatewayPacketHandler<ManagementConnectionContext>)this).AutoHandle(packetType, ref reader,
-                context);
-        }
-        catch (Exception e)
-        {
-            logger.LogError(e, "Error handling packet {PacketType} from {Client}", packetType, userData);
+            return _peers.Values
+                .Where(peer => peer.IsReady && peer.Connection.RemoteEndPoint is not null)
+                .Select(peer => new IPEndPoint(peer.Connection.RemoteEndPoint!.Address, peer.GamePort).ToString())
+                .ToArray();
         }
     }
 
-    public void Handle(ClusterManagementPackets.RegisterObserver message, ManagementConnectionContext userData)
-    {
-        userData.IsObserver = true;
-        logger.LogInformation("Registering observer server at {RemoteEndPoint}", userData.Connection.RemoteEndPoint);
-        var (assignments, servers) = clusterMapService.GetClusterState();
-        new ClusterManagementPackets.ServerMapUpdate(servers).Send(userData.Connection);
-        new ClusterManagementPackets.ClusterMapUpdate(assignments).Send(userData.Connection);
-    }
-
-    public void Handle(ClusterManagementPackets.RegisterServer message, ManagementConnectionContext userData)
+    public void Register(IRpcContext context, string name, i32 managementPort, i64 clientTimestamp)
     {
         // TODO use proper timestamp not a system tick DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var serverTimestamp = Stopwatch.GetTimestamp();
-        logger.LogInformation("Registering game server {ServerName} at {RemoteEndPoint}", message.Name,
-            userData.Connection.RemoteEndPoint);
+        var connection = (QServerConnection)context;
+        var address = connection.RemoteEndPoint?.Address.ToString()
+                      ?? throw new InvalidOperationException("Worker connection has no remote address.");
 
-        // Get server addresses
-        var address = userData.Connection.RemoteEndPoint.Address.ToString();
-
-        // Register server and assign region (serverId is allocated by ClusterMapService)
-        var (serverId, assignment) =
-            clusterMapService.RegisterServerAndAssignRegion(message.Name, address, message.ManagementPort);
-
-        // Update userData
-        userData.ServerId = serverId;
-        userData.ServerName = message.Name;
-        userData.ManagementPort = message.ManagementPort;
-
-        // Track server ID mapping
-        ServerIdToConnection[serverId] = userData.Connection;
-
-        // Send region assignment to the server
-        var nextTickInfo = _ticker.GetNextTickInfo();
-        new ClusterManagementPackets.InitServer(serverId, _spacialInfo, assignment,
-            new GlobalTickInfo(configuration.TickInterval, nextTickInfo.NextTick, serverTimestamp,
-                message.ClientTimestamp)).Send(
-            userData.Connection);
-
-        // Broadcast server map update to all other servers
-        BroadcastMapUpdates();
-
-        gatewayServer.NotifyServerListUpdated();
-
-        logger.LogInformation("Game server {ServerName} ({ServerId}) registered successfully",
-            message.Name, serverId);
-    }
-
-    private void BroadcastMapUpdates()
-    {
-        // Send full cluster state (all regions and servers)
-        var (assignments, servers) = clusterMapService.GetClusterState();
-
-        using var pServers = new ClusterManagementPackets.ServerMapUpdate(servers).ToMessage();
-        using var pAssignments = new ClusterManagementPackets.ClusterMapUpdate(assignments).ToMessage();
-
-        foreach (var gameServer in Connections.Values.Where(gs => gs.IsReady || gs.IsObserver))
+        ServerId serverId;
+        lock (_stateLock)
         {
-            gameServer.Connection.Send(pAssignments);
-            gameServer.Connection.Send(pServers);
-        }
-    }
-
-    public void Handle(ClusterManagementPackets.ServerReady message, ManagementConnectionContext userData)
-    {
-        userData.GamePort = message.GamePort;
-        userData.IsReady = true;
-        gatewayServer.NotifyServerListUpdated();
-
-        if (userData.ServerId.HasValue)
-        {
-            clusterMapService.MarkServerReady(userData.ServerId.Value, message.GamePort);
-            logger.LogInformation("Server {ServerId} marked as ready", userData.ServerId.Value);
-        }
-
-        BroadcastMapUpdates();
-    }
-
-    public void Handle(Packets.Disconnect message, ManagementConnectionContext userData)
-    {
-        logger.LogInformation("Received disconnect from {RemoteEndPoint}: {Reason}",
-            userData.Connection.RemoteEndPoint, message.Reason);
-        using var dc = new Packets.Disconnect("Disconnect packet received").ToMessage();
-        userData.Connection.Close(dc);
-    }
-
-
-    public void OnClientConnected(QServer server, IQConnection connection)
-    {
-        while (!Connections.TryAdd(connection, new ManagementConnectionContext(connection)))
-        {
-            Thread.Yield();
-        }
-
-        logger.LogInformation("Game server connected: {RemoteEndPoint}", connection.RemoteEndPoint);
-        new Packets.Hello(0, Packets.ServerType.Management).Send(connection);
-    }
-
-    public void OnClientDisconnected(IQConnection connection)
-    {
-        if (Connections.TryRemove(connection, out var gameServer))
-        {
-            // Unregister server from cluster map
-            if (gameServer.ServerId.HasValue)
+            if (!_peers.TryGetValue(connection, out var peer)) return; // disconnected while the call was queued
+            if (peer.ServerId is { } existing)
             {
-                ServerIdToConnection.TryRemove(gameServer.ServerId.Value, out _);
-                clusterMapService.UnregisterServer(gameServer.ServerId.Value);
-                BroadcastMapUpdates();
+                logger.LogWarning("Worker {ServerName} ({ServerId}) registered twice; ignoring", peer.ServerName, existing);
+                return;
             }
 
-            logger.LogInformation("Game server disconnected: {RemoteEndPoint}", connection.RemoteEndPoint);
+            logger.LogInformation("Registering game server {ServerName} at {RemoteEndPoint}", name, connection.RemoteEndPoint);
+            (serverId, var assignment) = clusterMapService.RegisterServerAndAssignRegion(name, address, managementPort);
+            peer.ServerId = serverId;
+            peer.ServerName = name;
+            peer.ManagementPort = managementPort;
+
+            var nextTickInfo = _ticker.GetNextTickInfo();
+            var tickInfo = new GlobalTickInfo(configuration.TickInterval, nextTickInfo.NextTick, serverTimestamp, clientTimestamp);
+            try
+            {
+                connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, tickInfo);
+            }
+            catch (RpcException e)
+            {
+                // Unregistered again by OnClientDisconnected.
+                logger.LogError(e, "Could not initialize worker {ServerName} ({ServerId}); disconnecting it", name, serverId);
+                _ = connection.DisconnectAsync(QCloseCodes.ProtocolError);
+                return;
+            }
+
+            BroadcastMapUpdates();
         }
+
+        gatewayServer.NotifyServerListUpdated();
+        logger.LogInformation("Game server {ServerName} ({ServerId}) registered successfully", name, serverId);
+    }
+
+    public void Ready(IRpcContext context, i32 gamePort)
+    {
+        var connection = (QServerConnection)context;
+        lock (_stateLock)
+        {
+            if (!_peers.TryGetValue(connection, out var peer)) return;
+            if (peer.ServerId is not { } serverId)
+            {
+                logger.LogWarning("Peer {RemoteEndPoint} reported ready without registering; ignoring", connection.RemoteEndPoint);
+                return;
+            }
+
+            peer.GamePort = gamePort;
+            peer.IsReady = true;
+            clusterMapService.MarkServerReady(serverId, gamePort);
+            logger.LogInformation("Server {ServerId} marked as ready", serverId);
+            BroadcastMapUpdates();
+        }
+
+        gatewayServer.NotifyServerListUpdated();
+    }
+
+    public void Observe(IRpcContext context)
+    {
+        var connection = (QServerConnection)context;
+        lock (_stateLock)
+        {
+            if (!_peers.TryGetValue(connection, out var peer)) return;
+            peer.IsObserver = true;
+            logger.LogInformation("Registering observer at {RemoteEndPoint}", connection.RemoteEndPoint);
+            var (assignments, servers) = clusterMapService.GetClusterState();
+            SendMaps(peer, assignments, servers);
+        }
+    }
+
+    /// <summary>Sends the full cluster state to every ready worker and observer. Call under <see cref="_stateLock"/>.</summary>
+    private void BroadcastMapUpdates()
+    {
+        var (assignments, servers) = clusterMapService.GetClusterState();
+        foreach (var peer in _peers.Values)
+        {
+            if (peer.IsReady || peer.IsObserver)
+                SendMaps(peer, assignments, servers);
+        }
+    }
+
+    private void SendMaps(ManagementConnectionContext peer, RegionAssignment[] assignments, ServerInfo[] servers)
+    {
+        try
+        {
+            var listener = peer.Connection.GetProxy<IClusterMapListener>();
+            listener.ClusterMapUpdate(assignments);
+            listener.ServerMapUpdate(servers);
+        }
+        catch (RpcConnectionClosedException)
+        {
+            // Going away; OnClientDisconnected cleans up.
+        }
+        catch (RpcSystemNotAvailableException e)
+        {
+            logger.LogWarning(e, "Peer {RemoteEndPoint} wants cluster maps but doesn't implement {System}",
+                peer.Connection.RemoteEndPoint, nameof(IClusterMapListener));
+        }
+    }
+
+    public void OnClientConnected(QServer server, QServerConnection connection)
+    {
+        lock (_stateLock)
+            _peers.Add(connection, new ManagementConnectionContext(connection));
+        logger.LogInformation("Cluster peer connected: {RemoteEndPoint} ({Access})", connection.RemoteEndPoint,
+            connection.Access);
+    }
+
+    public void OnClientDisconnected(QServerConnection connection)
+    {
+        lock (_stateLock)
+        {
+            if (!_peers.Remove(connection, out var peer)) return;
+            if (peer.ServerId is { } serverId)
+            {
+                clusterMapService.UnregisterServer(serverId);
+                BroadcastMapUpdates();
+            }
+        }
+
+        logger.LogInformation("Cluster peer disconnected: {RemoteEndPoint} ({Reason})", connection.RemoteEndPoint,
+            connection.LastDisconnect);
     }
 
     public void OnConnectionFailed(QServer server, IPEndPoint? connection, Exception exception)
     {
         logger.LogWarning(exception, "Connection failed: {RemoteEndPoint}", connection);
-    }
-
-    public void Handle(Packets.Ping message, ManagementConnectionContext userData) => Ignore();
-    public void Handle(Packets.Hello message, ManagementConnectionContext userData) => Ignore();
-
-    private static void Ignore()
-    {
     }
 }

@@ -39,10 +39,11 @@ public partial class WorkerManagementServer(
     private readonly CancellationTokenSource _cancellationTokenSource = new();
     private Task? _workerTask;
 
-    public void InitServer(ClusterManagementPackets.InitServer init)
+    public void InitServer(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment,
+        GlobalTickInfo tickInfo)
     {
-        AssignedRegion = init.Assignment;
-        LocalServerId = init.ServerId;
+        AssignedRegion = assignment;
+        LocalServerId = serverId;
 
         _ = AsyncHelper.Run(async () =>
         {
@@ -57,9 +58,9 @@ public partial class WorkerManagementServer(
 
             var config = services.GetRequiredService<GameServerInstanceConfig>();
 
-            config.GridInfo = init.GridInfo;
+            config.GridInfo = gridInfo;
             config.Id = LocalServerId;
-            config.TickInfo = init.TickInfo;
+            config.TickInfo = tickInfo;
             config.InitialRegion = AssignedRegion;
             config.ManagementServer = this;
 
@@ -67,7 +68,7 @@ public partial class WorkerManagementServer(
 
             await _worker.InitializeAsync();
             await _worker.StartAsync();
-            Client.ReadyServer(LocalServerId, _worker.ClientEndPoint!);
+            Client.ReadyServer(_worker.ClientEndPoint!);
         }, logger);
     }
 

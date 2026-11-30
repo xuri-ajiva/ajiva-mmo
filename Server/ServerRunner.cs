@@ -1,11 +1,13 @@
 ﻿using Common;
 using Common.Config;
+using Common.Networking.Rpc;
 using Server.Core;
 using Server.Management;
 using Server.Systems;
 using Server.Common.Config;
 using Server.Common.Core;
 using Server.Common.Management;
+using Server.Common.Rpc;
 
 namespace Server;
 
@@ -20,6 +22,9 @@ public class ServerRunner
         // Core services
         services.AddService<WorkerManagementServer>();
         services.AddService<ClusterManagerClient>();
+        services.AddAsRpcSystem<IClusterWorker, ClusterManagerClient>();
+        services.AddAsRpcSystem<IClusterMapListener, ClusterManagerClient>();
+        services.AddClusterRegistryProxy();
         
         services.AddSingleton<ClusterStateCache>();
         services.AddSingleton<NServerEcs>();
