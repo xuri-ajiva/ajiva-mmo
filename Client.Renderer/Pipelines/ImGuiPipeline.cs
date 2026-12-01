@@ -38,23 +38,7 @@ public class ImGuiPipeline(
             {
                 Module = shaderModulePtr,
                 EntryPoint = shader.VertexEntryPoint,
-                Buffers =
-                [
-                    new VertexBufferLayout()
-                    {
-                        ArrayStride = 5 * sizeof(f32),
-                        StepMode = VertexStepMode.Vertex,
-                        Attributes =
-                        [
-                            //in_position
-                            new VertexAttribute(VertexFormat.Float32x2, offset: 0, shaderLocation: 0),
-                            //in_texCoord
-                            new VertexAttribute(VertexFormat.Float32x2, offset: 2 * sizeof(f32), shaderLocation: 1),
-                            //in_color
-                            new VertexAttribute(VertexFormat.Unorm8x4, offset: 4 * sizeof(f32), shaderLocation: 2)
-                        ]
-                    }
-                ],
+                Buffers = shader.GetVertexBufferLayout(VertexStepMode.Vertex),
                 Constants = []
             },
             primitive: new PrimitiveState

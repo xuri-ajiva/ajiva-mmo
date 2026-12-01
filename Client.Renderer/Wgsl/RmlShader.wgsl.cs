@@ -27,8 +27,7 @@ public partial class RmlShader
 
     public partial struct Attributes(
         vec2 position,
-        //u32 packedColor,
-        vec4 color,
+        [VertexFormat(VertexInputFormat.Unorm8x4)] vec4 color,
         vec2 tex0Coord
     );
 

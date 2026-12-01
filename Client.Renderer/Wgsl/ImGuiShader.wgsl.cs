@@ -15,7 +15,7 @@ public partial class ImGuiShader
     public partial struct VertexInput(
         vec2 position,
         vec2 uv,
-        vec4 color
+        [VertexFormat(VertexInputFormat.Unorm8x4)] vec4 color
     );
 
     public partial struct Varyings(

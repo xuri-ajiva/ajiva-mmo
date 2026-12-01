@@ -21,42 +21,6 @@ public enum ShaderStage : int
     Force32 = 0x7FFFFFFF,
 }
 
-public enum VertexFormat : int
-{
-    Undefined = 0x0,
-    Uint8x2 = 0x1,
-    Uint8x4 = 0x2,
-    Sint8x2 = 0x3,
-    Sint8x4 = 0x4,
-    Unorm8x2 = 0x5,
-    Unorm8x4 = 0x6,
-    Snorm8x2 = 0x7,
-    Snorm8x4 = 0x8,
-    Uint16x2 = 0x9,
-    Uint16x4 = 0xA,
-    Sint16x2 = 0xB,
-    Sint16x4 = 0xC,
-    Unorm16x2 = 0xD,
-    Unorm16x4 = 0xE,
-    Snorm16x2 = 0xF,
-    Snorm16x4 = 0x10,
-    Float16x2 = 0x11,
-    Float16x4 = 0x12,
-    Float32 = 0x13,
-    Float32x2 = 0x14,
-    Float32x3 = 0x15,
-    Float32x4 = 0x16,
-    Uint32 = 0x17,
-    Uint32x2 = 0x18,
-    Uint32x3 = 0x19,
-    Uint32x4 = 0x1A,
-    Sint32 = 0x1B,
-    Sint32x2 = 0x1C,
-    Sint32x3 = 0x1D,
-    Sint32x4 = 0x1E,
-    Force32 = 0x7FFFFFFF,
-}
-
 /// <summary>
 /// Represents a binding group in the shader
 /// </summary>
@@ -87,8 +51,14 @@ public class VertexAttributeInfo
     public string Name { get; set; } = string.Empty;
     public uint Location { get; set; }
     public string TypeName { get; set; } = string.Empty;
-    public VertexFormat VertexFormat { get; set; }
+
+    /// <summary>A WebGPU <c>VertexFormat</c> member name; see <see cref="VertexFormats"/>.</summary>
+    public string FormatName { get; set; } = string.Empty;
+
     public string StructName { get; set; } = string.Empty;
+
+    /// <summary>The C# type whose memory layout matches the vertex buffer: the struct itself, or its Packed struct.</summary>
+    public string? LayoutTypeName { get; set; }
 }
 
 /// <summary>
@@ -133,6 +103,7 @@ public enum AttributeType
     Group,
     Binding,
     BindingMode,
+    VertexFormat,
 }
 
 public class TypeInOut
@@ -361,13 +332,47 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             counter = ref _targetCounter;
         }
 
+        var isVertexInput = _inAttributes.Contains(attributeList);
+        var fieldNames = new List<string>();
+        var bufferFields = new List<PackedVertexStruct.Field>();
+
         if (node.ParameterList is not null)
         {
             _writer.Indent++;
             foreach (var parameter in node.ParameterList.Parameters)
             {
-                // add fields to struct
                 var fieldName = parameter.Identifier.Text.ToPascalCase();
+                fieldNames.Add(fieldName);
+
+                uint? location = null;
+                bool buildIn = false;
+                AttributeSyntax? formatAttribute = null;
+                foreach (var attribute in parameter.AttributeLists.SelectMany(a => a.Attributes).ToList())
+                {
+                    var attributeType = GetAttributeType(attribute);
+                    if (attributeType == AttributeType.Builtin)
+                        buildIn = true;
+                    if (attributeType == AttributeType.VertexFormat)
+                    {
+                        formatAttribute = attribute;
+                    }
+                    else if (attributeType != AttributeType.Location)
+                    {
+                        VisitAttributeTyped(attribute, attributeType);
+                    }
+                    else if (attribute.ArgumentList?.Arguments.First().Expression.ToString() is { } str
+                             && uint.TryParse(str, out var loc))
+                    {
+                        location = loc;
+                    }
+                }
+
+                var format = buildIn ? null : ResolveVertexFormat(parameter, formatAttribute, isVertexInput);
+                if (format is not null)
+                    bufferFields.Add(new PackedVertexStruct.Field(fieldName, parameter.Identifier.Text,
+                        parameter.Type!.ToString(), formatAttribute is not null && format.IsPacked ? format : null));
+
+                // add fields to struct; they keep the shader type because the shader code is type-checked against them
                 fieldsImplementation = fieldsImplementation.AddMembers(FieldDeclaration(
                         VariableDeclaration(parameter.Type!)
                             .WithVariables(SingletonSeparatedList(
@@ -407,24 +412,6 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                     );
                 }
 
-                uint? location = null;
-                bool buildIn = false;
-                foreach (var attribute in parameter.AttributeLists.SelectMany(a => a.Attributes).ToList())
-                {
-                    var attributeType = GetAttributeType(attribute);
-                    if (attributeType == AttributeType.Builtin)
-                        buildIn = true;
-                    if (attributeType != AttributeType.Location)
-                    {
-                        VisitAttributeTyped(attribute, attributeType);
-                    }
-                    else if (attribute.ArgumentList?.Arguments.First().Expression.ToString() is { } str
-                             && uint.TryParse(str, out var loc))
-                    {
-                        location = loc;
-                    }
-                }
-
                 uint finLocation;
                 if (location is null)
                 {
@@ -450,17 +437,17 @@ internal class WgslVisitor : CSharpSyntaxVisitor
 
                 WriteLine($"{fieldName}: {_typemapper.Map(parameter.Type!)},");
 
-                // Record vertex attribute information
-                var attrInfo = new VertexAttributeInfo
+                // Builtins (vertex_index, position, frag_depth, ...) are neither buffer attributes nor color targets.
+                if (buildIn) continue;
+
+                attributeList.Add(new VertexAttributeInfo
                 {
                     Name = fieldName,
                     Location = finLocation,
                     TypeName = parameter.Type!.ToString(),
                     StructName = structName,
-                    VertexFormat = _typemapper.MapTypeToVertexFormat(parameter.Type!.ToString())
-                };
-
-                attributeList.Add(attrInfo);
+                    FormatName = format?.Name ?? string.Empty,
+                });
             }
 
             _writer.Indent--;
@@ -472,13 +459,66 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                 .WithBody(Block(
                     ReturnStatement(
                         ParseExpression($"$\"{structName}({string.Join(", ",
-                            attributeList.Select(a =>
-                                $"{a.Name}: {{ ({a.Name}).ToString() }}"))}))\"")
+                            fieldNames.Select(name =>
+                                $"{name}: {{ ({name}).ToString() }}"))}))\"")
                     )));
+        fieldsImplementation = fieldsImplementation.AddMembers(toStringOverride);
 
-        _generatedStructs.Add(fieldsImplementation.AddMembers(toStringOverride));
+        // With packed inputs, the shader-typed struct no longer matches the vertex buffer, so a nested Packed struct
+        // describes the buffer and the vertex buffer layout is computed from it.
+        if (bufferFields.Any(field => field.Format is not null))
+        {
+            fieldsImplementation = fieldsImplementation.AddMembers(
+                ParseMemberDeclaration(PackedVertexStruct.Source(structName, bufferFields))!);
+            foreach (var attribute in attributeList)
+                attribute.LayoutTypeName = $"{structName}.{PackedVertexStruct.Name}";
+        }
+
+        _generatedStructs.Add(fieldsImplementation);
         WriteLine("}");
         WriteLine();
+    }
+
+    /// <summary>
+    /// The buffer format of a struct member: the <c>[VertexFormat]</c> argument when given, otherwise the 32-bit format
+    /// of the shader type. Only vertex shader inputs come from vertex buffers; for other structs this returns null.
+    /// </summary>
+    private VertexFormatInfo? ResolveVertexFormat(ParameterSyntax parameter, AttributeSyntax? formatAttribute,
+        bool isVertexInput)
+    {
+        var typeName = parameter.Type!.ToString();
+        var parsed = VertexFormats.TryParseShaderType(typeName, out var kind, out var components);
+
+        if (formatAttribute is null)
+        {
+            if (!isVertexInput) return null;
+            if (parsed) return VertexFormats.Native(kind, components);
+            Report(WgslGeneratorRules.UnsupportedVertexInputTypeRule, parameter.GetLocation(), typeName);
+            return null;
+        }
+
+        if (!isVertexInput)
+        {
+            Report(WgslGeneratorRules.VertexFormatOutsideVertexInputRule, formatAttribute.GetLocation(),
+                parameter.Identifier.Text);
+            return null;
+        }
+
+        if (formatAttribute.ArgumentList?.Arguments.FirstOrDefault()?.Expression is not MemberAccessExpressionSyntax
+            { Name.Identifier.Text: var formatName } || !VertexFormats.TryGet(formatName, out var format))
+        {
+            Report(WgslGeneratorRules.UnknownVertexFormatRule, formatAttribute.GetLocation(),
+                formatAttribute.ArgumentList?.ToString() ?? "()");
+            return null;
+        }
+
+        if (!parsed || kind != format.Kind || components != format.Components)
+        {
+            Report(WgslGeneratorRules.VertexFormatMismatchRule, formatAttribute.GetLocation(), format.Name, typeName);
+            return null;
+        }
+
+        return format;
     }
 
     public override void VisitFieldDeclaration(FieldDeclarationSyntax node)
@@ -701,6 +741,10 @@ internal class WgslVisitor : CSharpSyntaxVisitor
 
             case AttributeType.BindingMode:
                 // Special case for var<access flags>
+                break;
+
+            case AttributeType.VertexFormat:
+                // Describes the vertex buffer, not the shader; read in VisitStructDeclaration.
                 break;
 
             default:

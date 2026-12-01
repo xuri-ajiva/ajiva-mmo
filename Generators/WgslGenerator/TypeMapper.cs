@@ -96,21 +96,6 @@ public class TypeMapper
         "textureLoad", "textureSample", "floor", "ceil", "max", "min", "sqrt", "pow", "array", "length", "dot",
         "normalize", "cross", "reflect", "refract", "mix", "step", "smoothstep", "distance", "fma"
     ];
-
-    // Helper method to map C# types to WebGPU vertex formats
-    public VertexFormat MapTypeToVertexFormat(string typeName)
-    {
-        return typeName switch
-        {
-            "vec2" or "Vector2" => VertexFormat.Float32x2,
-            "vec3" or "Vector3" => VertexFormat.Float32x3,
-            "vec4" or "Vector4" => VertexFormat.Float32x4,
-            "float" or "f32" => VertexFormat.Float32,
-            "uint" or "u32" => VertexFormat.Uint32,
-            "int" or "i32" => VertexFormat.Sint32,
-            _ => VertexFormat.Float32x4 // Default format for unknown types
-        };
-    }
 }
 
 public static class StringExtensions

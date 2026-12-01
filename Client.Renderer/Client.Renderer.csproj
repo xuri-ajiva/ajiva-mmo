@@ -6,6 +6,8 @@
         <Features>InterceptorsPreview</Features>
         <InterceptorsPreviewNamespaces>$(InterceptorsPreviewNamespaces);Microsoft.AspNetCore.Http.Generated;Client.Generated;System.Runtime.CompilerServices;Interception</InterceptorsPreviewNamespaces>
         <OutputType>Library</OutputType>
+        <!-- PROTOTYPE: the renderer still uses Silk; switches to WebGpuSharp with the port (docs/webgpu-plan.md, step 5). -->
+        <WgslGeneratorApi>Silk</WgslGeneratorApi>
     </PropertyGroup>
 
     <ItemGroup>

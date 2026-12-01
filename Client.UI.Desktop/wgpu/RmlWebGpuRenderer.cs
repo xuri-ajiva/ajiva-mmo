@@ -89,22 +89,7 @@ public unsafe class RmlWebGpuRenderer(
             pipelineLayout,
             vertex: new VertexState
             {
-                Buffers = //_currentShader.GetVertexBufferLayout(VertexStepMode.Vertex)
-                [
-                    new global::Silk.NET.WebGPU.Safe.VertexBufferLayout((u64)Marshal.SizeOf<Vertex>(),
-                        VertexStepMode.Vertex,
-                        [
-                            new VertexAttribute(VertexFormat.Float32x2,
-                                offset: (u64)Marshal.OffsetOf<Vertex>(nameof(Vertex.Position)),
-                                shaderLocation: 0),
-                            new VertexAttribute(VertexFormat.Unorm8x4,
-                                offset: (u64)Marshal.OffsetOf<Vertex>(nameof(Vertex.Colour)),
-                                shaderLocation: 1),
-                            new VertexAttribute(VertexFormat.Float32x2,
-                                offset: (u64)Marshal.OffsetOf<Vertex>(nameof(Vertex.TextureCoordinates)),
-                                shaderLocation: 2)
-                        ])
-                ],
+                Buffers = _currentShader.GetVertexBufferLayout(VertexStepMode.Vertex),
                 EntryPoint = shader.VertexEntryPoint,
                 Constants = [],
                 Module = module,

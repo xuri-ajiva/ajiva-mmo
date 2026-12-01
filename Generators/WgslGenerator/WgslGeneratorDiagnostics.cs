@@ -158,5 +158,45 @@ namespace WgslGenerator
             category: Category,
             defaultSeverity: DiagnosticSeverity.Warning,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor UnknownGpuApiRule = new(
+            id: "WGSL020",
+            title: "Unknown GPU API",
+            messageFormat: "WgslGeneratorApi '{0}' is not supported; use WebGpuSharp or Silk",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor UnknownVertexFormatRule = new(
+            id: "WGSL021",
+            title: "Unknown Vertex Format",
+            messageFormat: "[VertexFormat{0}] needs a VertexInputFormat member, for example VertexInputFormat.Unorm8x4",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor VertexFormatMismatchRule = new(
+            id: "WGSL022",
+            title: "Vertex Format Mismatch",
+            messageFormat: "Vertex format {0} cannot be read as '{1}': the component type (float, uint, sint) and the component count must match",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor VertexFormatOutsideVertexInputRule = new(
+            id: "WGSL023",
+            title: "Vertex Format Without Effect",
+            messageFormat: "[VertexFormat] on '{0}' has no effect: only vertex shader input structs are read from vertex buffers",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor UnsupportedVertexInputTypeRule = new(
+            id: "WGSL024",
+            title: "Unsupported Vertex Input Type",
+            messageFormat: "'{0}' cannot be a vertex input; use a scalar or a 2-4 component vector of f32, u32 or i32",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }
