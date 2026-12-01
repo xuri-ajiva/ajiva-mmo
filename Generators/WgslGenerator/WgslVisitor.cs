@@ -734,15 +734,21 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         }
 
         _writer.Indent -= 1;
-        var location = "";
+        Write(")");
+        if (returnType != "void")
+        {
+            var location = "";
 
-        // patching to add location to known types, user types are not our responsibility
-        if ((name == _entryPoints.Vertex?.EntryPoint || name == _entryPoints.Fragment?.EntryPoint ||
-             name == _entryPoints.Compute?.EntryPoint)
-            && _typemapper.KnownTypes.Contains(returnType))
-            location = "@location(0) ";
+            // patching to add location to known types, user types are not our responsibility
+            if ((name == _entryPoints.Vertex?.EntryPoint || name == _entryPoints.Fragment?.EntryPoint ||
+                 name == _entryPoints.Compute?.EntryPoint)
+                && _typemapper.KnownTypes.Contains(returnType))
+                location = "@location(0) ";
 
-        Write($") -> {location}{returnType} ");
+            Write($" -> {location}{returnType}");
+        }
+
+        Write(" ");
         EnsureBlockStatement(node.Body);
         WriteLine();
     }
