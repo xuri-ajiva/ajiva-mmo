@@ -49,12 +49,17 @@ public sealed class GpuContext : IDisposable
 
         string[] enabledToggles = [.. options.EnabledToggles];
         string[] disabledToggles = [.. options.DisabledToggles];
-        var instance = (enabledToggles.Length == 0 && disabledToggles.Length == 0
+        DawnInstanceOptions? dawnOptions = options.BackendValidation == DawnBackendValidationLevel.Disabled
+            ? null
+            : new DawnInstanceOptions(options.BackendValidation);
+        var instance = (OperatingSystem.IsBrowser() ||
+                        (enabledToggles.Length == 0 && disabledToggles.Length == 0 && dawnOptions is null)
                 ? WebGPU.CreateInstance()
                 : WebGPU.CreateInstance(new InstanceDescriptor
                 {
                     EnabledToggles = enabledToggles,
                     DisabledToggles = disabledToggles,
+                    DawnOptions = dawnOptions,
                 }))
             ?? throw new GpuUnavailableException("Dawn could not create a WebGPU instance.");
         Adapter? adapter = null;
@@ -93,6 +98,8 @@ public sealed class GpuContext : IDisposable
                     UncapturedErrorCallback = context.OnUncapturedError,
                 })
                 .WaitAsync(options.StartupTimeout, cancellationToken);
+            if (!OperatingSystem.IsBrowser())
+                context.Device.SetLoggingCallback(context.OnDawnLog);
             return context;
         }
         catch
@@ -126,9 +133,35 @@ public sealed class GpuContext : IDisposable
         _logger.LogInformation("GPU adapter {Device} ({Vendor}, {AdapterType}) on {Backend}, driver {Description}",
             AdapterInfo.Device, AdapterInfo.Vendor, AdapterInfo.AdapterType, AdapterInfo.BackendType,
             AdapterInfo.Description);
+
+        var diagnostics = Adapter.GetDiagnostics();
+        if (diagnostics.D3DShaderModel is { } shaderModel)
+            _logger.LogInformation("GPU D3D shader model {Major}.{Minor}", shaderModel / 10, shaderModel % 10);
+        if (diagnostics.VulkanDriverVersion is { } driverVersion)
+            _logger.LogInformation("GPU Vulkan driver version 0x{DriverVersion:X8}", driverVersion);
+        if (diagnostics.MemoryHeaps is { } heaps)
+        {
+            for (var index = 0; index < heaps.Count; index++)
+            {
+                var heap = heaps[index];
+                _logger.LogInformation("GPU heap {Heap} has {Size} bytes ({Properties})", index, heap.Size, heap.Properties);
+            }
+        }
+
+        ReadOnlySpan<TextureFormat> formats =
+            [TextureFormat.BGRA8Unorm, TextureFormat.RGBA8Unorm, TextureFormat.RGB10A2Unorm, TextureFormat.RGBA16Float];
+        foreach (var format in formats)
+        {
+            if (Adapter.GetFormatCapabilities(format) is not { } capabilities)
+                continue;
+
+            if (capabilities.DrmModifiers is { } modifiers)
+                _logger.LogInformation("GPU format {Format} reports {DrmModifiers} DRM modifiers", format, modifiers.Count);
+            else
+                _logger.LogDebug("GPU format {Format} reports no platform-specific capability data", format);
+        }
     }
 
-    // Both callbacks run on Dawn's event thread, not the render thread.
     private void OnDeviceLost(DeviceLostReason reason, ReadOnlySpan<byte> message)
     {
         if (reason is DeviceLostReason.Destroyed or DeviceLostReason.CallbackCancelled)
@@ -159,6 +192,20 @@ public sealed class GpuContext : IDisposable
 
         if (_options.BreakOnGpuError && Debugger.IsAttached)
             Debugger.Break();
+    }
+
+    private void OnDawnLog(LoggingType type, ReadOnlySpan<byte> message)
+    {
+        var level = type switch
+        {
+            LoggingType.Verbose => LogLevel.Debug,
+            LoggingType.Info => LogLevel.Information,
+            LoggingType.Warning => LogLevel.Warning,
+            LoggingType.Error => LogLevel.Error,
+            _ => LogLevel.Debug,
+        };
+        if (_logger.IsEnabled(level))
+            _logger.Log(level, "Dawn: {Message}", Encoding.UTF8.GetString(message));
     }
 }
 

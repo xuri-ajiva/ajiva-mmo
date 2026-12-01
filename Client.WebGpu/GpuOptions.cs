@@ -21,6 +21,9 @@ public sealed record class GpuOptions
     /// <summary>Dawn toggle names to disable on the instance and device.</summary>
     public IReadOnlyList<string> DisabledToggles { get; init; } = [];
 
+    /// <summary>Enables native Dawn backend validation through the instance shim. Ignored in browser builds.</summary>
+    public DawnBackendValidationLevel BackendValidation { get; init; }
+
     /// <summary>Falls back to <see cref="PresentMode.Fifo"/>, which every surface supports, when unavailable.</summary>
     public PresentMode PresentMode { get; init; } = PresentMode.Fifo;
 

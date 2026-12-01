@@ -2,6 +2,7 @@ using Xunit;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using WebGpuSharp;
 
 namespace Client.WebGpu.Tests;
@@ -27,8 +28,9 @@ public sealed class GpuContextHostTests
             new("Gpu:SurfaceColorDepth", "EightBit"),
             new("Gpu:TrackAllocations", "true"),
             new("Gpu:EnabledToggles:0", "allow_unsafe_apis"),
-            new("Gpu:EnabledToggles:1", "enable_backend_validation"),
-            new("Gpu:DisabledToggles:0", "dump_shaders"),
+            new("Gpu:EnabledToggles:1", "dump_shaders"),
+            new("Gpu:DisabledToggles:0", "use_dxc"),
+            new("Gpu:BackendValidation", "Partial"),
             new("Gpu:StartupTimeout", "00:00:05")).Build();
 
         var options = host.Services.GetRequiredService<GpuOptions>();
@@ -37,8 +39,9 @@ public sealed class GpuContextHostTests
         Assert.Equal(PresentMode.Mailbox, options.PresentMode);
         Assert.Equal(SurfaceColorDepth.EightBit, options.SurfaceColorDepth);
         Assert.True(options.TrackAllocations);
-        Assert.Equal(["allow_unsafe_apis", "enable_backend_validation"], options.EnabledToggles);
-        Assert.Equal(["dump_shaders"], options.DisabledToggles);
+        Assert.Equal(["allow_unsafe_apis", "dump_shaders"], options.EnabledToggles);
+        Assert.Equal(["use_dxc"], options.DisabledToggles);
+        Assert.Equal(DawnBackendValidationLevel.Partial, options.BackendValidation);
         Assert.Equal(TimeSpan.FromSeconds(5), options.StartupTimeout);
     }
 
@@ -97,19 +100,82 @@ public sealed class GpuContextHostTests
         Assert.False(disabled.IsLost);
     }
 
+    [Fact]
+    public async Task BackendValidation_ShimCreatesTheVulkanDeviceAndPreservesInstanceToggles()
+    {
+        var options = new GpuOptions { Backend = BackendType.Vulkan };
+        FeatureName[] baselineFeatures;
+        using (var baseline = await CreateAvailableContextAsync(options))
+            baselineFeatures = baseline.Adapter.GetFeatures();
+
+        using var context = await GpuContext.CreateAsync(
+            options with { BackendValidation = DawnBackendValidationLevel.Partial, EnabledToggles = ["allow_unsafe_apis"] },
+            new ListLogger<GpuContext>(), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(BackendType.Vulkan, context.AdapterInfo.BackendType);
+        Assert.NotEmpty(context.Adapter.GetFeatures().Except(baselineFeatures));
+        Assert.False(context.IsLost);
+    }
+
+    [Fact]
+    public async Task DawnDeviceLogging_ReachesTheContextLogger()
+    {
+        Assert.SkipWhen(OperatingSystem.IsBrowser(), "Requires native Dawn.");
+        var options = new GpuOptions { EnabledToggles = ["dump_shaders"] };
+        var shaderLog = new TaskCompletionSource<LogLevel>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lostLog = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var logger = new ListLogger<GpuContext>((level, message) =>
+        {
+            if (message.StartsWith("Dawn: ", StringComparison.Ordinal) &&
+                message.Contains("verify_dawn_logging", StringComparison.Ordinal))
+                shaderLog.TrySetResult(level);
+            if (message == "GPU device released (Destroyed)")
+                lostLog.TrySetResult();
+        });
+
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var context = await CreateAvailableContextAsync(options, logger);
+        using (context.Device.CreateShaderModuleWGSL(new ShaderModuleWGSLDescriptor
+               {
+                   Code = "@compute @workgroup_size(1) fn verify_dawn_logging() {}",
+               }))
+        {
+            Assert.Equal(LogLevel.Information, await shaderLog.Task.WaitAsync(options.StartupTimeout, cancellationToken));
+        }
+
+        context.Device.Destroy();
+        await lostLog.Task.WaitAsync(options.StartupTimeout, cancellationToken);
+        Assert.Throws<InvalidOperationException>(() => context.Device.SetLoggingCallback((_, _) => { }));
+    }
+
     [Theory]
     [InlineData(BackendType.D3D12)]
     [InlineData(BackendType.Vulkan)]
-    public async Task DeviceCreation_SucceedsWithBackendValidationName(BackendType backend)
+    public async Task AdapterDiagnostics_ReportsBackendPropertiesWhenAdvertised(BackendType backend)
     {
-        var options = new GpuOptions { Backend = backend };
-        using (await CreateAvailableContextAsync(options)) { }
+        var logger = new ListLogger<GpuContext>();
+        using var context = await CreateAvailableContextAsync(new GpuOptions { Backend = backend }, logger);
+        var adapter = context.Adapter;
+        var diagnostics = adapter.GetDiagnostics();
+        Assert.Equal((bool)adapter.HasFeature((FeatureName)0x00050014), diagnostics.MemoryHeaps is not null);
+        Assert.Equal((bool)adapter.HasFeature((FeatureName)0x00050015), diagnostics.D3DShaderModel.HasValue);
+        Assert.Equal((bool)adapter.HasFeature((FeatureName)0x00050016), diagnostics.VulkanDriverVersion.HasValue);
+        Assert.Equal((bool)adapter.HasFeature((FeatureName)0x00050017),
+            adapter.GetFormatCapabilities(TextureFormat.BGRA8Unorm).HasValue);
+        if (diagnostics.D3DShaderModel.HasValue)
+            Assert.Contains(logger.Entries, entry => entry.Message.StartsWith("GPU D3D shader model", StringComparison.Ordinal));
+        if (diagnostics.VulkanDriverVersion.HasValue)
+            Assert.Contains(logger.Entries, entry => entry.Message.StartsWith("GPU Vulkan driver version", StringComparison.Ordinal));
+    }
 
-        using var context = await GpuContext.CreateAsync(
-            options with { EnabledToggles = ["enable_backend_validation"] },
-            new ListLogger<GpuContext>(), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(backend, context.AdapterInfo.BackendType);
-        Assert.False(context.IsLost);
+    [Fact]
+    public void WgslLanguageFeatures_ListAndIndividualQueriesAgree()
+    {
+        using var instance = WebGPU.CreateInstance();
+        Assert.NotNull(instance);
+        var reportedFeatures = instance.GetWGSLLanguageFeatures();
+        Assert.NotEmpty(reportedFeatures);
+        foreach (var feature in Enum.GetValues<WGSLLanguageFeatureName>())
+            Assert.Equal(reportedFeatures.Contains(feature), (bool)instance.HasWGSLLanguageFeature(feature));
     }
 
     [Fact]
@@ -121,11 +187,11 @@ public sealed class GpuContextHostTests
         Assert.Null(surface?.GetCapabilities(context.Adapter));
     }
 
-    private static async Task<GpuContext> CreateAvailableContextAsync(GpuOptions options)
+    private static async Task<GpuContext> CreateAvailableContextAsync(GpuOptions options, ListLogger<GpuContext>? logger = null)
     {
         try
         {
-            return await GpuContext.CreateAsync(options, new ListLogger<GpuContext>(),
+            return await GpuContext.CreateAsync(options, logger ?? new ListLogger<GpuContext>(),
                 cancellationToken: TestContext.Current.CancellationToken);
         }
         catch (GpuUnavailableException e)
