@@ -1,0 +1,4 @@
+<Project>
+  <!-- Conditional so native/build.cs, which writes this file, still runs when it is missing. -->
+  <Import Project="native/Natives.targets" Condition="Exists('native/Natives.targets')" />
+</Project>

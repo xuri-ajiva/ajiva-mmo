@@ -95,6 +95,8 @@ for (var i = 1; i <= clients.Editor; i++)
         .WithExplicitStart();
 }
 
+builder.AddNativeLibraries();
+
 // TODO readd if the web client is developed:
 // builder.AddDotnetProject("web-1", "../Client.Web/Client.Web.csproj")
 //     .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway)
