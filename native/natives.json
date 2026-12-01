@@ -8,6 +8,7 @@
       "rev": "42d0e90fe3552a2a8e95ca8e506bc19bbda12729",
       "fetchDependenciesFlag": "DAWN_FETCH_DEPENDENCIES",
       "target": "webgpu_dawn",
+      "sidecar": "dawn-shim",
       "flags": [
         "CMAKE_TRY_COMPILE_CONFIGURATION=Release",
         "DAWN_BUILD_MONOLITHIC_LIBRARY=SHARED",
@@ -47,8 +48,8 @@
             "DAWN_DXC_ENABLE_ASSERTS_IN_NDEBUG=OFF",
             "DAWN_FORCE_SYSTEM_COMPONENT_LOAD=ON"
           ],
-          "outputs": [ "webgpu_dawn.dll" ],
-          "symbols": [ "webgpu_dawn.pdb" ]
+          "outputs": [ "webgpu_dawn.dll", "ajiva_dawn_shim.dll" ],
+          "symbols": [ "webgpu_dawn.pdb", "ajiva_dawn_shim.pdb" ]
         }
       }
     }

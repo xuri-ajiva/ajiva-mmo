@@ -9,6 +9,10 @@
     <!-- Our forks (WebGPUSharp, ...) are unpinned sibling checkouts of this repo. -->
     <AjivaExternalRoot Condition="'$(AjivaExternalRoot)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</AjivaExternalRoot>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Which GPU library WgslGenerator's binding helpers target: WebGpuSharp (default) or Silk. -->
+    <CompilerVisibleProperty Include="WgslGeneratorApi" />
+  </ItemGroup>
   <!-- Per-developer switches such as AjivaNativeDawn=debug; see native/Natives.local.props.example. -->
   <Import Project="native/Natives.local.props" Condition="Exists('native/Natives.local.props')" />
 </Project>

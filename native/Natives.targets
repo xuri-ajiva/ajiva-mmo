@@ -16,7 +16,9 @@
   </ItemGroup>
   <ItemGroup Condition="'$(_AjivaNativeDawnDir)' != '' And '$(_AjivaNativeRid)' == 'win-x64'">
     <_AjivaNativeDawnFile Include="$(_AjivaNativeDawnDir)webgpu_dawn.dll" Required="true" />
+    <_AjivaNativeDawnFile Include="$(_AjivaNativeDawnDir)ajiva_dawn_shim.dll" Required="true" />
     <_AjivaNativeDawnFile Include="$(_AjivaNativeDawnDir)webgpu_dawn.pdb" Required="false" />
+    <_AjivaNativeDawnFile Include="$(_AjivaNativeDawnDir)ajiva_dawn_shim.pdb" Required="false" />
   </ItemGroup>
   <ItemGroup Condition="'$(_AjivaNativeDawnDir)' != ''">
     <Watch Include="@(_AjivaNativeDawnFile)" />

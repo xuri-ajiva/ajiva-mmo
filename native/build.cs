@@ -105,6 +105,7 @@ sealed record Recipe(
     string Rev,
     string? FetchDependenciesFlag,
     string Target,
+    string? Sidecar,
     IReadOnlyList<string> Flags,
     string PackageConfig,
     IReadOnlyDictionary<string, IReadOnlyList<string>> Configs,
@@ -136,10 +137,11 @@ sealed record Recipe(
         var packaging = File.ReadAllText(packProject).ReplaceLineEndings("\n");
         var root = JsonNode.Parse(File.ReadAllText(file)) ?? throw new NativeBuildException($"{file} is empty.");
         var libs = root["libs"]?.AsObject() ?? throw new NativeBuildException($"{file} has no \"libs\" object.");
-        return libs.ToDictionary(lib => lib.Key, lib => Parse(lib.Key, lib.Value!.AsObject(), packaging));
+        return libs.ToDictionary(lib => lib.Key,
+            lib => Parse(lib.Key, lib.Value!.AsObject(), packaging, Path.GetDirectoryName(file)!));
     }
 
-    static Recipe Parse(string name, JsonObject json, string packaging)
+    static Recipe Parse(string name, JsonObject json, string packaging, string recipeDirectory)
     {
         string Required(string key) => json[key]?.GetValue<string>()
             ?? throw new NativeBuildException($"Recipe {name} is missing \"{key}\".");
@@ -165,11 +167,18 @@ sealed record Recipe(
         // Each config hashes the recipe with only its own config in it, so tuning the debug flags leaves the
         // release package version and build directory alone.
         var canonical = configs.Keys.ToDictionary(config => config, config => CanonicalFor(json, config));
+        var sidecar = json["sidecar"]?.GetValue<string>();
+        var sidecarSources = sidecar is null ? "" : string.Concat(
+            Directory.EnumerateFiles(Path.Combine(recipeDirectory, sidecar), "*", SearchOption.AllDirectories)
+                .Order(StringComparer.Ordinal)
+                .Select(file => Path.GetRelativePath(recipeDirectory, file).Replace('\\', '/') + "\n"
+                    + File.ReadAllText(file).ReplaceLineEndings("\n") + "\n"));
         return new Recipe(name, Required("package"), Required("upstreamVersion"), Required("description"),
             Required("git"), rev, json["fetchDependenciesFlag"]?.GetValue<string>(), Required("target"),
+            sidecar,
             Strings(json["flags"]), packageConfig, configs, rids,
             canonical.ToDictionary(c => c.Key, c => ShortHash(c.Value)),
-            ShortHash(canonical[packageConfig] + "\n" + packaging));
+            ShortHash(canonical[packageConfig] + "\n" + packaging + "\n" + sidecarSources));
     }
 
     static string CanonicalFor(JsonObject json, string config)
@@ -407,6 +416,7 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
         Fetch();
         Configure();
         Compile();
+        CompileSidecar();
         if (!Packaged)
         {
             Console.WriteLine($"Built {Build}");
@@ -457,6 +467,17 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
     void Compile() =>
         Tool.Run("cmake", ["--build", Build, "--target", recipe.Target, "--parallel", options.Jobs.ToString()],
             null, toolchain);
+
+    void CompileSidecar()
+    {
+        if (recipe.Sidecar is not { } sidecar) return;
+        var build = Path.Combine(Build, "ajiva-sidecar");
+        Tool.Run("cmake", ["-S", Path.Combine(paths.RepoRoot, "native", sidecar), "-B", build, "-G", "Ninja",
+            $"-DDAWN_SOURCE_DIR={Source}", $"-DDAWN_BUILD_DIR={Build}",
+            .. _flags.Where(flag => flag.StartsWith("CMAKE_", StringComparison.Ordinal)).Select(flag => $"-D{flag}")],
+            null, toolchain);
+        Tool.Run("cmake", ["--build", build, "--parallel", options.Jobs.ToString()], null, toolchain);
+    }
 
     IReadOnlyList<StagedFile> StageOutputs()
     {
