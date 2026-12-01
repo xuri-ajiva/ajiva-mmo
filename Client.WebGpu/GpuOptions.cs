@@ -1,0 +1,52 @@
+using WebGpuSharp;
+
+namespace Client.WebGpu;
+
+/// <summary>The <c>Gpu</c> configuration section: how the client picks and drives its GPU.</summary>
+public sealed record class GpuOptions
+{
+    public const string SectionName = "Gpu";
+
+    /// <summary>
+    /// The backend to request. <see cref="BackendType.Undefined"/> lets Dawn choose (D3D12 on Windows). Windows builds
+    /// of Dawn also include Vulkan, so switching needs no other build.
+    /// </summary>
+    public BackendType Backend { get; init; } = BackendType.Undefined;
+
+    public PowerPreference PowerPreference { get; init; } = PowerPreference.HighPerformance;
+
+    /// <summary>Falls back to <see cref="PresentMode.Fifo"/>, which every surface supports, when unavailable.</summary>
+    public PresentMode PresentMode { get; init; } = PresentMode.Fifo;
+
+    /// <summary>Falls back to 8 bits where the surface lacks it, for example a browser canvas.</summary>
+    public SurfaceColorDepth SurfaceColorDepth { get; init; } = SurfaceColorDepth.TenBit;
+
+    /// <summary>
+    /// Records where every WebGPU object was created, so leak reports name the allocation site. Costs a stack trace
+    /// per object; meant for debug sessions.
+    /// </summary>
+    public bool TrackAllocations { get; init; }
+
+    /// <summary>Breaks into an attached debugger on uncaptured GPU errors, at the call that caused them.</summary>
+    public bool BreakOnGpuError { get; init; } = true;
+
+    /// <summary>Upper bound for adapter and device requests at startup.</summary>
+    public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(15);
+}
+
+/// <summary>
+/// The swapchain's color depth. Pipelines that draw to the swapchain must use <see cref="GpuSurface.Format"/>,
+/// never a hard-coded format.
+/// </summary>
+public enum SurfaceColorDepth
+{
+    /// <summary>BGRA8Unorm, or RGBA8Unorm.</summary>
+    EightBit,
+
+    /// <summary>RGB10A2Unorm: less banding in gradients. The 2-bit alpha does not matter for an opaque window.</summary>
+    TenBit,
+
+    // TODO(WebGPUSharp fork): an Hdr case needs RGBA16Float plus a SurfaceColorManagement chained on
+    // SurfaceConfiguration (extended tone mapping, sRGB-linear or Display P3), which the managed
+    // SurfaceConfiguration cannot chain yet. The renderer then also needs an HDR output transform.
+}

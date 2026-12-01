@@ -1,0 +1,160 @@
+using System.Diagnostics;
+using System.Text;
+using WebGpuSharp;
+using WebGpuSharp.Marshalling;
+
+namespace Client.WebGpu;
+
+/// <summary>
+/// The WebGPU instance, adapter and device the client renders with. One per process; created at startup by
+/// <see cref="GpuContextHost"/> and disposed after rendering has stopped.
+/// </summary>
+public sealed class GpuContext : IDisposable
+{
+    private readonly ILogger _logger;
+    private readonly GpuOptions _options;
+    private int _lost;
+
+    private GpuContext(Instance instance, Adapter adapter, ILogger logger, GpuOptions options)
+    {
+        Instance = instance;
+        Adapter = adapter;
+        AdapterInfo = adapter.GetInfo();
+        _logger = logger;
+        _options = options;
+    }
+
+    public Instance Instance { get; }
+    public Adapter Adapter { get; }
+    public AdapterInfo AdapterInfo { get; }
+
+    // Assigned once in CreateAsync, before the context is handed out.
+    public Device Device { get; private set; } = null!;
+
+    /// <summary>The device's queue. Owned by the device; callers never dispose it.</summary>
+    public Queue Queue => Device.GetQueue();
+
+    /// <summary>True once the device was lost for a reason other than this context destroying it.</summary>
+    public bool IsLost => Volatile.Read(ref _lost) != 0;
+
+    /// <summary>
+    /// Creates the instance, picks an adapter for <see cref="GpuOptions.Backend"/> and requests a device with the
+    /// adapter's full limits and <paramref name="requiredFeatures"/>.
+    /// </summary>
+    /// <exception cref="GpuUnavailableException">No adapter matches, or it lacks a required feature.</exception>
+    public static async Task<GpuContext> CreateAsync(GpuOptions options, ILogger<GpuContext> logger,
+        IReadOnlyList<FeatureName>? requiredFeatures = null, CancellationToken cancellationToken = default)
+    {
+        WebGpuSafeHandle.TrackAllocations = options.TrackAllocations;
+        requiredFeatures ??= [];
+
+        // TODO(WebGPUSharp fork): wrap DawnTogglesDescriptor (chained on InstanceDescriptor and DeviceDescriptor) so
+        // GpuOptions can enable Dawn toggles such as enable_backend_validation and dump_shaders for debug sessions.
+        var instance = WebGPU.CreateInstance()
+            ?? throw new GpuUnavailableException("Dawn could not create a WebGPU instance.");
+        Adapter? adapter = null;
+        GpuContext? context = null;
+        try
+        {
+            adapter = await instance.RequestAdapterAsync(new RequestAdapterOptions
+                {
+                    BackendType = options.Backend,
+                    PowerPreference = options.PowerPreference,
+                    CompatibleSurface = null!,
+                })
+                .WaitAsync(options.StartupTimeout, cancellationToken)
+                ?? throw new GpuUnavailableException($"No adapter is available for backend {options.Backend}.");
+
+            context = new GpuContext(instance, adapter, logger, options);
+            context.LogAdapter();
+
+            var missing = requiredFeatures.Where(feature => !adapter.HasFeature(feature)).ToArray();
+            if (missing.Length > 0)
+                throw new GpuUnavailableException(
+                    $"{context.AdapterInfo.Device} lacks required features: {string.Join(", ", missing)}.");
+
+            var limits = adapter.GetLimits()
+                ?? throw new GpuUnavailableException("The adapter did not report its limits.");
+            FeatureName[] features = [.. requiredFeatures];
+            context.Device = await adapter.RequestDeviceAsync(new DeviceDescriptor
+                {
+                    Label = "MainDevice",
+                    RequiredFeatures = features,
+                    RequiredLimits = limits,
+                    DefaultQueue = new QueueDescriptor { Label = "MainQueue" },
+                    DeviceLostCallback = context.OnDeviceLost,
+                    UncapturedErrorCallback = context.OnUncapturedError,
+                })
+                .WaitAsync(options.StartupTimeout, cancellationToken);
+            return context;
+        }
+        catch
+        {
+            if (context is not null) context.Dispose();
+            else
+            {
+                adapter?.Dispose();
+                instance.Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Destroys the device, which frees its GPU memory at once, then releases the device, adapter and instance.</summary>
+    public void Dispose()
+    {
+        if (Device is { IsDisposed: false } device)
+        {
+            // TODO(WebGPUSharp fork): add Device.Destroy() next to Buffer.Destroy and Texture.Destroy.
+            WebGPUMarshal.GetHandle(device).Destroy();
+            device.Dispose();
+        }
+
+        Adapter.Dispose();
+        Instance.Dispose();
+    }
+
+    private void LogAdapter()
+    {
+        _logger.LogInformation("GPU adapter {Device} ({Vendor}, {AdapterType}) on {Backend}, driver {Description}",
+            AdapterInfo.Device, AdapterInfo.Vendor, AdapterInfo.AdapterType, AdapterInfo.BackendType,
+            AdapterInfo.Description);
+    }
+
+    // Both callbacks run on Dawn's event thread, not the render thread.
+    private void OnDeviceLost(DeviceLostReason reason, ReadOnlySpan<byte> message)
+    {
+        if (reason is DeviceLostReason.Destroyed or DeviceLostReason.CallbackCancelled)
+        {
+            _logger.LogDebug("GPU device released ({Reason})", reason);
+            return;
+        }
+
+        Volatile.Write(ref _lost, 1);
+        _logger.LogCritical("GPU device lost ({Reason}): {Message}", reason, Encoding.UTF8.GetString(message));
+    }
+
+    private void OnUncapturedError(ErrorType type, ReadOnlySpan<byte> message)
+    {
+        var text = Encoding.UTF8.GetString(message);
+        switch (type)
+        {
+            case ErrorType.Validation:
+                _logger.LogError("GPU validation error: {Message}", text);
+                break;
+            case ErrorType.OutOfMemory:
+                _logger.LogCritical("GPU out of memory: {Message}", text);
+                break;
+            default:
+                _logger.LogError("GPU {ErrorType} error: {Message}", type, text);
+                break;
+        }
+
+        if (_options.BreakOnGpuError && Debugger.IsAttached)
+            Debugger.Break();
+    }
+}
+
+/// <summary>The machine cannot provide the GPU the client needs.</summary>
+public sealed class GpuUnavailableException(string message) : Exception(message);

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3.mtp-v2"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Client.WebGpu\Client.WebGpu.csproj"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
+        <Using Include="Microsoft.Extensions.Logging"/>
+    </ItemGroup>
+
+</Project>
