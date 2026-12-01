@@ -24,6 +24,7 @@
     <PackageVersion Include="Hexa.NET.ImGui.Backends.SDL3" Version="1.0.18" />
     <PackageVersion Include="Hexa.NET.SDL3" Version="1.2.17" />
     <PackageVersion Include="Hexa.NET.Utilities" Version="2.2.9" />
+    <PackageVersion Include="JetBrains.Annotations" Version="2025.2.4" />
     <PackageVersion Include="ImpromptuNinjas.UltralightSharp" Version="1.2.0-beta-r11" />
     <PackageVersion Include="MemoryPack" Version="1.22.0" />
     <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="11.0.1" />
@@ -79,4 +80,6 @@
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="11.0.0" PrivateAssets="all" />
     <PackageVersion Include="TinyDialogsNet." Version="2.0.0" />
   </ItemGroup>
+  <!-- Conditional so native/build.cs, which writes this file, still runs when it is missing. -->
+  <Import Project="native/Natives.props" Condition="Exists('native/Natives.props')" />
 </Project>

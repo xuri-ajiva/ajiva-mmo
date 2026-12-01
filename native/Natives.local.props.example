@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Copy to native/Natives.local.props (git-ignored) to use local native builds instead of the Ajiva.Native.* packages.
+    Restore reads this file too, so the package's native assets are switched off consistently. Each value is:
+      package          the package from .native-feed (same as leaving it unset)
+      <config>         a local build from natives.json, e.g. debug (build it with the native tool: dawn, config debug)
+      <directory>      any directory holding the built files, e.g. your own CMake build of a fork
+    After a native rebuild, rebuild or restart the app (dotnet watch restarts it on its own).
+  -->
+  <PropertyGroup>
+    <AjivaNativeDawn>debug</AjivaNativeDawn>
+  </PropertyGroup>
+</Project>

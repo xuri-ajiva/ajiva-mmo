@@ -15,6 +15,12 @@
     <Project Path="../RmlUi.Net/RmlUi.Net/RmlUi.Net.csproj" />
     <Project Path="Libs/WebGPU-Wrappers-for-Silk.Net/Silk.NET.WebGPU.Safe/Silk.NET.WebGPU.Safe.csproj" />
   </Folder>
+  <Folder Name="/native/">
+    <File Path="native/build.cs" />
+    <File Path="native/natives.json" />
+    <File Path="native/Natives.props" />
+    <File Path="native/Natives.targets" />
+  </Folder>
   <Folder Name="/Safe/">
     <Project Path="Libs/WebGPU-Wrappers-for-Silk.Net/CodeGeneration/TemplatingLibrary/TemplatingLibrary.csproj" />
     <Project Path="Libs/WebGPU-Wrappers-for-Silk.Net/CodeGeneration/WebGPU.Yml/WebGPU.Yml.csproj" />

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Packs one staged native library. Invoked by native/build.cs, which passes the Native* properties. -->
+    <PropertyGroup>
+        <PackageId>$(NativePackageId)</PackageId>
+        <Version>$(NativePackageVersion)</Version>
+        <Description>$(NativeDescription)</Description>
+        <Authors>ajiva-mmo</Authors>
+        <IsPackable>true</IsPackable>
+        <IncludeBuildOutput>false</IncludeBuildOutput>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <EnableDefaultItems>false</EnableDefaultItems>
+        <GenerateDocumentationFile>false</GenerateDocumentationFile>
+        <!-- Native-only package: no lib/ folder is intended. -->
+        <NoWarn>$(NoWarn);NU5128</NoWarn>
+    </PropertyGroup>
+
+    <Target Name="CheckNativeProperties" BeforeTargets="Restore;Build;Pack">
+        <Error Condition="'$(NativePackageId)' == '' Or '$(NativePackageVersion)' == '' Or '$(NativeStageDir)' == ''"
+               Text="Run native/build.cs instead of packing this project directly." />
+    </Target>
+
+    <ItemGroup>
+        <!-- NuGet appends %(RecursiveDir) itself when PackagePath names a folder. -->
+        <None Include="$(NativeStageDir)runtimes/**" Pack="true" PackagePath="runtimes/" />
+        <None Include="$(NativeStageDir)ajiva-native.json" Pack="true" PackagePath="" />
+    </ItemGroup>
+</Project>

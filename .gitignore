@@ -6,3 +6,7 @@ obj/
 Logs/
 *.dll
 *.pdb
+bench/
+/AGENTS.local.md
+/.native-feed/*.nupkg
+/native/Natives.local.props

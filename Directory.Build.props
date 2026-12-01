@@ -5,4 +5,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- Our forks (WebGPUSharp, ...) are unpinned sibling checkouts of this repo. -->
+    <AjivaExternalRoot Condition="'$(AjivaExternalRoot)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</AjivaExternalRoot>
+  </PropertyGroup>
+  <!-- Per-developer switches such as AjivaNativeDawn=debug; see native/Natives.local.props.example. -->
+  <Import Project="native/Natives.local.props" Condition="Exists('native/Natives.local.props')" />
 </Project>

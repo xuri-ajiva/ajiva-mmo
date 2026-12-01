@@ -1,0 +1,56 @@
+{
+  "libs": {
+    "dawn": {
+      "package": "Ajiva.Native.Dawn",
+      "upstreamVersion": "155.0.0",
+      "description": "Dawn WebGPU implementation (webgpu_dawn) built from source for ajiva-mmo.",
+      "git": "https://dawn.googlesource.com/dawn",
+      "rev": "42d0e90fe3552a2a8e95ca8e506bc19bbda12729",
+      "fetchDependenciesFlag": "DAWN_FETCH_DEPENDENCIES",
+      "target": "webgpu_dawn",
+      "flags": [
+        "CMAKE_TRY_COMPILE_CONFIGURATION=Release",
+        "DAWN_BUILD_MONOLITHIC_LIBRARY=SHARED",
+        "DAWN_BUILD_SAMPLES=OFF",
+        "DAWN_BUILD_TESTS=OFF",
+        "DAWN_ENABLE_DESKTOP_GL=OFF",
+        "DAWN_ENABLE_OPENGLES=OFF",
+        "DAWN_ENABLE_NULL=OFF",
+        "DAWN_USE_GLFW=OFF",
+        "DAWN_ENABLE_SPIRV_VALIDATION=OFF",
+        "TINT_BUILD_TESTS=OFF",
+        "TINT_BUILD_CMD_TOOLS=OFF",
+        "TINT_BUILD_SPV_READER=OFF"
+      ],
+      "packageConfig": "release",
+      "configs": {
+        "release": {
+          "flags": [ "CMAKE_BUILD_TYPE=Release" ]
+        },
+        "debug": {
+          "flags": [ "CMAKE_BUILD_TYPE=RelWithDebInfo", "DAWN_ALWAYS_ASSERT=ON" ]
+        }
+      },
+      "rids": {
+        "win-x64": {
+          "flags": [
+            "CMAKE_POLICY_DEFAULT_CMP0091=NEW",
+            "CMAKE_POLICY_DEFAULT_CMP0092=NEW",
+            "CMAKE_POLICY_DEFAULT_CMP0141=NEW",
+            "CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded",
+            "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
+            "ABSL_MSVC_STATIC_RUNTIME=ON",
+            "DAWN_ENABLE_D3D12=ON",
+            "DAWN_ENABLE_D3D11=OFF",
+            "DAWN_ENABLE_VULKAN=ON",
+            "TINT_BUILD_SPV_WRITER=ON",
+            "DAWN_DXC_ENABLE_ASSERTS_IN_NDEBUG=OFF",
+            "DAWN_FORCE_SYSTEM_COMPONENT_LOAD=ON"
+          ],
+          "outputs": [ "webgpu_dawn.dll" ],
+          "symbols": [ "webgpu_dawn.pdb" ]
+        }
+      }
+    }
+  }
+}
