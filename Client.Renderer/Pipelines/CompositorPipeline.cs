@@ -1,5 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using Client.Wgsl;
+using Client.WebGpu.SilkBridge;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
 using Safe = Silk.NET.WebGPU.Safe;
@@ -102,18 +103,18 @@ namespace Client.Renderer.Pipelines
                 _shader.CreateBindGroup0(_api.Device, _textureBindGroupLayout, _uniformBuffer, inColor, inDepth,
                     inAccum, inReveal, inOverlay);
 
-            var cmd = _api.Device.CreateCommandEncoder("CompositorPass");
-            var pass = cmd.BeginRenderPass([
+            using var commands = _api.Device.EncodeCommands("CompositorPass");
+            using (var pass = commands.BeginRenderPass([
                 new Safe.RenderPassColorAttachment(view: output, null, loadOp: LoadOp.Load, storeOp: StoreOp.Store,
                     clearValue: default)
-            ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "CompositorPass");
+            ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "CompositorPass"))
+            {
+                pass.Encoder.SetPipeline(_pipeline);
+                pass.Encoder.SetBindGroup(0, _textureBindGroup.Value, dynamicOffsets: null);
+                pass.Encoder.Draw(3, 1, 0, 0);
+            }
 
-            pass.SetPipeline(_pipeline);
-            pass.SetBindGroup(0, _textureBindGroup.Value, dynamicOffsets: null);
-            pass.Draw(3, 1, 0, 0);
-            pass.End();
-
-            queue.Submit(cmd.Finish());
+            commands.Submit(queue);
         }
 
         public void Dispose()

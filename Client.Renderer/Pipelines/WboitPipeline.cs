@@ -2,6 +2,7 @@
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.Wgsl;
+using Client.WebGpu.SilkBridge;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
 using ColorTargetState = Silk.NET.WebGPU.Safe.ColorTargetState;
@@ -165,16 +166,12 @@ public class WboitPipeline(
             new ReadOnlySpan<SceneUniform>(ref sceneUniform));
     }
 
-    private CommandEncoderPtr _cmd;
-
-    public RenderPassEncoderPtr? BeginRenderPass(Extent3D sceneViewport)
+    internal RenderPass BeginRenderPass(CommandRecording commands)
     {
         if (!gbuffer.TryGetAlphaBlendViews(out var objectAndInstanceId, out var accum, out var reveal, out var depth))
-            return null;
+            return default;
 
-        _cmd = _api.Device.CreateCommandEncoder();
-
-        var pass = _cmd.BeginRenderPass([
+        return commands.BeginRenderPass([
                 new RenderPassColorAttachment(accum.View, null, LoadOp.Clear, StoreOp.Store, new Color(0, 0, 0, 0)),
                 new RenderPassColorAttachment(reveal.View, null, LoadOp.Clear, StoreOp.Store, new Color(1, 0, 0, 0)),
                 new RenderPassColorAttachment(objectAndInstanceId.View, null, LoadOp.Load, StoreOp.Store, default),
@@ -182,19 +179,14 @@ public class WboitPipeline(
             null,
             new RenderPassDepthStencilAttachment(depth.View, LoadOp.Load, StoreOp.Store, 1, true,
                 LoadOp.Undefined, StoreOp.Discard, 0, true), null, label: "WBOIT Accum Pass");
+    }
 
+    internal void ConfigureRenderPass(RenderPassEncoderPtr pass, Extent3D sceneViewport)
+    {
         pass.SetViewport(0, 0, sceneViewport.Width, sceneViewport.Height, 0, 1);
 
         pass.SetPipeline(pipeline);
         pass.SetBindGroup(0, sceneBindGroup, ReadOnlySpan<u32>.Empty);
-
-        return pass;
-    }
-
-    public CommandBufferPtr EndRenderPass(RenderPassEncoderPtr pass)
-    {
-        pass.End();
-        return _cmd.Finish("TemplePipeline");
     }
 
     public void Dispose()

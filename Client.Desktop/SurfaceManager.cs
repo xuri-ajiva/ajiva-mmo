@@ -1,5 +1,6 @@
 ﻿using Client.Desktop.Platform;
 using Client.Renderer;
+using Client.WebGpu.SilkBridge;
 using Common;
 using Hexa.NET.SDL3;
 using Silk.NET.Maths;
@@ -25,6 +26,8 @@ public class SurfaceManager(RendererApi api, ILogger<SurfaceManager> logger) : I
 
     public SurfaceUsageInfoGuard GetSurfaceTexture(SDLWindowPtr window, Vector2D<u32> requestedSize)
     {
+        if (requestedSize.X == 0 || requestedSize.Y == 0) return default;
+
         if (!_windowSurfaces.TryGetValue(window, out var surface))
         {
             surface = new SurfaceInfo(PlatformSystem.CreateWebGpuSurface(window, api.Instance))
@@ -35,14 +38,9 @@ public class SurfaceManager(RendererApi api, ILogger<SurfaceManager> logger) : I
             _windowSurfaces[window] = surface;
         }
 
-        surface.ReleaseView();
-
-        if (surface.Size != requestedSize)
+        if (surface.Size != requestedSize || surface.RequestReConfigure)
         {
             ReconfigureSurface(surface, requestedSize);
-            //TODO implement dynamic surface format selection based on capabilities and preferences
-            surface.Ptr.GetCapabilities(api.Adapter, out var capabilities);
-            var textureFormat = surface.Ptr.GetPreferredFormat(api.Adapter);
         }
 
         unsafe
@@ -51,7 +49,32 @@ public class SurfaceManager(RendererApi api, ILogger<SurfaceManager> logger) : I
                 requestedSize);
         }
 
-        return new SurfaceUsageInfoGuard(CanContinueRender(surface) ? surface : null, this);
+        using var acquire = Instrumentation.NamedTrace("Acquiring Surface Texture");
+        var frame = surface.Ptr.AcquireFrame(surface.Format, requestedSize.X, requestedSize.Y,
+            out var status, out var suboptimal);
+        surface.RequestReConfigure = suboptimal ||
+                                     status is SurfaceGetCurrentTextureStatus.Outdated
+                                         or SurfaceGetCurrentTextureStatus.Lost;
+        switch (status)
+        {
+            case SurfaceGetCurrentTextureStatus.Success:
+                return new SurfaceUsageInfoGuard(frame, surface, this);
+            case SurfaceGetCurrentTextureStatus.Outdated:
+            case SurfaceGetCurrentTextureStatus.Timeout:
+                break;
+            case SurfaceGetCurrentTextureStatus.Lost:
+                logger.LogWarning("Surface lost");
+                break;
+            case SurfaceGetCurrentTextureStatus.OutOfMemory:
+            case SurfaceGetCurrentTextureStatus.DeviceLost:
+                logger.LogCritical("Surface acquisition failed with {Status}", status);
+                break;
+            default:
+                logger.LogWarning("Unknown surface status: {Status}", status);
+                break;
+        }
+
+        return default;
     }
 
     public void LogError(Exception exception, string message) => logger.LogError(exception, message);
@@ -82,39 +105,6 @@ public class SurfaceManager(RendererApi api, ILogger<SurfaceManager> logger) : I
         });
     }
 
-    private bool CanContinueRender(SurfaceInfo info)
-    {
-        using var acquire = Instrumentation.NamedTrace("Acquiring Surface Texture");
-
-        (info.Texture, info.RequestReConfigure, var status) = info.Ptr.GetCurrentTexture();
-        switch (status)
-        {
-            case SurfaceGetCurrentTextureStatus.Success:
-                return true;
-            case SurfaceGetCurrentTextureStatus.Outdated:
-            case SurfaceGetCurrentTextureStatus.Timeout:
-                info.RequestReConfigure = true;
-                return true;
-            case SurfaceGetCurrentTextureStatus.Lost:
-                logger.LogError("Surface lost, cannot continue rendering");
-                info.RequestReConfigure = true;
-                return false;
-            case SurfaceGetCurrentTextureStatus.OutOfMemory:
-                logger.LogCritical("Out of memory, cannot continue rendering");
-                info.RequestReConfigure = true;
-                return false;
-            case SurfaceGetCurrentTextureStatus.DeviceLost:
-                logger.LogCritical("Device lost, cannot continue rendering");
-                info.RequestReConfigure = true;
-                return false;
-            case SurfaceGetCurrentTextureStatus.Force32:
-            default:
-                logger.LogWarning("Unknown surface status: {Status}, cannot continue rendering", status);
-                info.RequestReConfigure = true;
-                return true;
-        }
-    }
-
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StopAsync(CancellationToken cancellationToken)
@@ -122,7 +112,6 @@ public class SurfaceManager(RendererApi api, ILogger<SurfaceManager> logger) : I
         api.Poll();
         foreach (var surface in _windowSurfaces.Values)
         {
-            surface.Texture?.Release();
             surface.Ptr.Release();
         }
 

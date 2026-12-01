@@ -8,6 +8,7 @@ using Client.Wgsl;
 using GlmSharp;
 using Microsoft.Extensions.Logging;
 using RmlUiNet;
+using Client.WebGpu.SilkBridge;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
 using PrimitiveState = Silk.NET.WebGPU.Safe.PrimitiveState;
@@ -45,8 +46,6 @@ public unsafe class RmlWebGpuRenderer(
     public RenderTexture? OutputFramebuffer;
 
     private BindGroupPtr? _sceneBind;
-    private CommandEncoderPtr _cmd;
-    private RenderPassEncoderPtr _pass;
 
     public void Initialize()
     {
@@ -187,30 +186,29 @@ public unsafe class RmlWebGpuRenderer(
         _sceneBind = _currentShader!.CreateBindGroup0(loader.Api.Device, _sceneBindGroupLayoutPtr,
             _uniformBuffer.Buffer, _sampler, _translationBuffer.Buffer);
 
-        _cmd = loader.Api.Device.CreateCommandEncoder("Rml_UI_Command_Encoder");
-        _pass = _cmd.BeginRenderPass([
+        using var commands = loader.Api.Device.EncodeCommands("Rml_UI_Command_Encoder");
+        using (var pass = commands.BeginRenderPass([
             new RenderPassColorAttachment(view: outputView.View, null, loadOp: LoadOp.Clear, storeOp: StoreOp.Store,
                 clearValue: default)
-        ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "Rml_UI_Pass");
-
-        _pass.SetPipeline(_pipeline);
-        _pass.SetViewport(0, 0, width, height, 0, 1);
-
-        foreach (var pendingRender in _pendingRenders)
+        ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "Rml_UI_Pass"))
         {
-            ResolveGeometryRender(pendingRender);
-        }
+            pass.Encoder.SetPipeline(_pipeline);
+            pass.Encoder.SetViewport(0, 0, width, height, 0, 1);
 
-        _pass.End();
+            foreach (var pendingRender in _pendingRenders)
+            {
+                ResolveGeometryRender(pass.Encoder, pendingRender);
+            }
+        }
 
         using var queueGuard = loader.Api.EnterQueue();
         QueuePtr queue = queueGuard;
         _uniformBuffer!.QueuedWrite(new ReadOnlySpan<RmlShader.SceneUniform>(ref uniforms), queue);
         _translationBuffer.QueuedWrite(CollectionsMarshal.AsSpan(_translationUniforms), queue);
-        queue.Submit(_cmd.Finish());
+        commands.Submit(queue);
     }
 
-    private void ResolveGeometryRender(GeometryRender request)
+    private void ResolveGeometryRender(RenderPassEncoderPtr pass, GeometryRender request)
     {
         var (geometry, texture, translation) = request;
         var handle = geometry.ToInt32();
@@ -227,18 +225,18 @@ public unsafe class RmlWebGpuRenderer(
                 _currentShader?.CreateBindGroup1(loader.Api.Device, _textureBindGroupLayout, texHandle.Texture.View);
         }
 
-        _pass.SetBindGroup(0, _sceneBind!.Value, dynamicOffsets:
+        pass.SetBindGroup(0, _sceneBind!.Value, dynamicOffsets:
         [
             (u32)(translation * Unsafe.SizeOf<RmlShader.TranslationUniform>())
         ]);
 
-        _pass.SetBindGroup(1, textureBindGroup ?? _backupTextBind, dynamicOffsets: null);
+        pass.SetBindGroup(1, textureBindGroup ?? _backupTextBind, dynamicOffsets: null);
 
-        _pass.SetVertexBuffer(0, geomBuffers.VertexBuffer.Buffer, geomBuffers.VertexBuffer.OffsetBytes,
+        pass.SetVertexBuffer(0, geomBuffers.VertexBuffer.Buffer, geomBuffers.VertexBuffer.OffsetBytes,
             geomBuffers.VertexBuffer.Size);
-        _pass.SetIndexBuffer(geomBuffers.IndexBuffer.Buffer, IndexFormat.Uint32, geomBuffers.IndexBuffer.OffsetBytes,
+        pass.SetIndexBuffer(geomBuffers.IndexBuffer.Buffer, IndexFormat.Uint32, geomBuffers.IndexBuffer.OffsetBytes,
             geomBuffers.IndexBuffer.Size);
-        _pass.DrawIndexed(geomBuffers.IndexCount, 1, geomBuffers.FirstIndex,
+        pass.DrawIndexed(geomBuffers.IndexCount, 1, geomBuffers.FirstIndex,
             (i32)geomBuffers.BaseVertex, 0);
 
         _logger.LogTrace("Rendered geometry with handle {Handle} using texture {TextureHandle}", handle, texHandle);

@@ -1,6 +1,7 @@
 ﻿using System.Numerics;
 using System.Runtime.InteropServices;
 using Client.Wgsl;
+using Client.WebGpu.SilkBridge;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
 using Safe = Silk.NET.WebGPU.Safe;
@@ -114,18 +115,18 @@ public class DeferredPipeline : IDisposable
             inAlbedo, inNormal, inDepth,
             lightsBufferSize: (u64)Marshal.SizeOf<LightData>() * lightCount);
 
-        var cmd = _api.Device.CreateCommandEncoder("DeferredPipeline");
-        var pass = cmd.BeginRenderPass([
+        using var commands = _api.Device.EncodeCommands("DeferredPipeline");
+        using (var pass = commands.BeginRenderPass([
             new Safe.RenderPassColorAttachment(view: output, null, loadOp: LoadOp.Load, storeOp: StoreOp.Store,
                 clearValue: default)
-        ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "DeferredPipeline");
+        ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "DeferredPipeline"))
+        {
+            pass.Encoder.SetPipeline(_pipeline);
+            pass.Encoder.SetBindGroup(0, _textureBindGroup.Value, dynamicOffsets: null);
+            pass.Encoder.Draw(6, 1, 0, 0);
+        }
 
-        pass.SetPipeline(_pipeline);
-        pass.SetBindGroup(0, _textureBindGroup.Value, dynamicOffsets: null);
-        pass.Draw(6, 1, 0, 0);
-        pass.End();
-
-        queue.Submit(cmd.Finish());
+        commands.Submit(queue);
     }
 
     public void Dispose()

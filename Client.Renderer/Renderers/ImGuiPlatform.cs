@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Client.Common;
 using Client.Renderer.Resources;
+using Client.WebGpu.SilkBridge;
 using Client.Wgsl;
 using Common.Systems;
 using Hexa.NET.ImGui;
@@ -24,8 +25,7 @@ public partial class ImGuiPlatform(
 {
     private static readonly Memory<u8> PlatformName = new("Ajiva ImGui Renderer\0"u8.ToArray());
     private ImGuiContextPtr _context;
-    private Delegate _createDele = null!, _renderDele = null!, _updateDele = null!;
-    private u64 _currentTick;
+    private Delegate _renderDele = null!, _updateDele = null!;
 
     public unsafe bool Initialize(SDLWindowPtr windowWindow)
     {
@@ -49,8 +49,6 @@ public partial class ImGuiPlatform(
 
         var platformIo = ImGui.GetPlatformIO();
 
-        platformIo.RendererCreateWindow =
-            Marshal.GetFunctionPointerForDelegate(_createDele = OnCreateWindow).ToPointer();
         platformIo.RendererRenderWindow =
             Marshal.GetFunctionPointerForDelegate(_renderDele = OnRenderWindow).ToPointer();
         platformIo.RendererDestroyWindow =
@@ -72,23 +70,17 @@ public partial class ImGuiPlatform(
         if (!surfaceGuard.IsValid) return;
         using var queueGuard = loader.Api.EnterQueue();
 
-        var surfaceTexture = surfaceGuard.TextureView;
-        var cmd = loader.Api.Device.CreateCommandEncoder(label: "ImGui Composite");
-        var pass = cmd.BeginRenderPass([
-                new RenderPassColorAttachment(surfaceTexture, resolveTarget: null,
-                    LoadOp.Clear, StoreOp.Store, default)
-            ], null, null,
-            null);
-        RenderImDrawData(drawData, pass, surfaceGuard.Size);
+        using var commands = loader.Api.Device.EncodeCommands("ImGui Composite");
+        using (var pass = commands.BeginRenderPass([
+                   new RenderPassColorAttachment(surfaceGuard.TextureView, resolveTarget: null,
+                       LoadOp.Clear, StoreOp.Store, default)
+               ], null, null, null))
+        {
+            RenderImDrawData(drawData, pass.Encoder, surfaceGuard.Size);
+        }
 
-        pass.End();
-        queueGuard.Queue.Submit(cmd.Finish());
-    }
-
-    private unsafe void OnCreateWindow(ImGuiViewport* viewport)
-    {
-        var window = SDL.GetWindowFromID((u32)viewport->PlatformHandle);
-        surfaceManager.GetWindowSurfaceTexture(window).Dispose();
+        commands.Submit(queueGuard.Queue);
+        surfaceGuard.Present();
     }
 
     private unsafe void OnDestroyWindow(ImGuiViewport* viewport)
@@ -107,7 +99,7 @@ public partial class ImGuiPlatform(
 
     public void NewFrame(UpdateInfo info, Vector2D<i32> framebufferSize)
     {
-        _currentTick = info.Ticks;
+        _textureBindingFrame++;
         ImGui.SetCurrentContext(_context);
         var currentShader = shaderReloadManager.GetCurrentShader<IImGuiShader>();
         if ((_pipeline is null || !_pipeline.IsUpToDate(currentShader)) && !CreateDeviceObjects(currentShader))
@@ -133,13 +125,20 @@ public partial class ImGuiPlatform(
         ImGui.Render();
         ImGui.EndFrame();
 
-        if (ImGui.GetIO().ConfigFlags.HasFlag(ImGuiConfigFlags.ViewportsEnable))
+        try
         {
-            ImGui.UpdatePlatformWindows();
-            ImGui.RenderPlatformWindowsDefault();
-        }
+            if (ImGui.GetIO().ConfigFlags.HasFlag(ImGuiConfigFlags.ViewportsEnable))
+            {
+                ImGui.UpdatePlatformWindows();
+                ImGui.RenderPlatformWindowsDefault();
+            }
 
-        RenderWindow(mainWindow, ImGui.GetDrawData());
+            RenderWindow(mainWindow, ImGui.GetDrawData());
+        }
+        finally
+        {
+            ReleaseExternalTextureBindings();
+        }
     }
 
     public void OnEvent(ref AjivaEvent<SDLEvent> inputEvent)

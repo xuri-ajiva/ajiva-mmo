@@ -2,6 +2,7 @@
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.Wgsl;
+using Client.WebGpu.SilkBridge;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
 using Safe = Silk.NET.WebGPU.Safe;
@@ -106,18 +107,14 @@ public class GizmoPipeline
             new ReadOnlySpan<GizmoShader.SceneUniform>(ref sceneUniform));
     }
 
-    private CommandEncoderPtr _cmdEncoder;
-
-    public RenderPassEncoderPtr? BeginGizmoPass(Extent3D sceneViewport)
+    internal RenderPass BeginGizmoPass(CommandRecording commands)
     {
         if (!_gBuffer.TryGetOverlayPass(out var baseColor, out var objectId))
         {
-            return null;
+            return default;
         }
 
-        _cmdEncoder = _api.Device.CreateCommandEncoder("Gizmo Pass Encoder");
-
-        var pass = _cmdEncoder.BeginRenderPass(
+        return commands.BeginRenderPass(
             colorAttachments:
             [
                 new RenderPassColorAttachment { View = baseColor.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store },
@@ -127,10 +124,13 @@ public class GizmoPipeline
             depthStencilAttachment: null, // No depth attachment
             occlusionQuerySet: null
         );
+    }
+
+    internal void ConfigureGizmoPass(RenderPassEncoderPtr pass, Extent3D sceneViewport)
+    {
         pass.SetViewport(0, 0, sceneViewport.Width, sceneViewport.Height, 0, 1);
         pass.SetPipeline(_pipeline);
         pass.SetBindGroup(0, _sceneBindGroup, ReadOnlySpan<u32>.Empty);
-        return pass;
     }
 
 
@@ -146,12 +146,6 @@ public class GizmoPipeline
 
         pass.DrawIndexed((u32)(instances.Mesh.IndexBuffer.Size / sizeof(u32)),
             (u32)instances.InstanceInfos.Length, 0, 0, 0);
-    }
-
-    public CommandBufferPtr EndGizmoPass(RenderPassEncoderPtr pass)
-    {
-        pass.End();
-        return _cmdEncoder.Finish("Gizmo Pass Encoder");
     }
 
     public void Dispose()

@@ -9,6 +9,7 @@ using Client.Wgsl;
 using GlmSharp;
 using Hexa.NET.ImGui;
 using Hexa.NET.SDL3;
+using Interception;
 using Silk.NET.Maths;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
@@ -25,12 +26,12 @@ public partial class ImGuiPlatform
     private readonly List<u16> _indexDataCache = [];
     private AjivaBuffer<u16>? _indexBuffer;
 
-    internal record TextureBindCacheEntry(AjivaTexture Texture, BindGroupPtr? BindGroup)
-    {
-        public u64 LastUsedTick { get; set; } = 0;
-    }
+    internal record TextureBindCacheEntry(AjivaTexture Texture, BindGroupPtr? BindGroup);
+    private readonly record struct ExternalTextureBinding(TextureViewPtr View, BindGroupPtr BindGroup, u64 LastFrame);
 
     private readonly Dictionary<ImTextureID, TextureBindCacheEntry> _textures = [];
+    private readonly Dictionary<ImTextureID, ExternalTextureBinding> _externalTextureBindings = [];
+    private u64 _textureBindingFrame;
 
     private unsafe void RenderImDrawData(ImDrawDataPtr drawData, RenderPassEncoderPtr pass,
         Vector2D<u32> surfaceSize)
@@ -116,9 +117,7 @@ public partial class ImGuiPlatform
                 var pcmd = cmdList.CmdBuffer[cmdi];
                 if (pcmd.UserCallback != null) throw new NotSupportedException();
 
-                var bindCacheEntry = GetOrCreateTextureBindGroup(pcmd.TexRef);
-                bindCacheEntry.LastUsedTick = _currentTick;
-                pass.SetBindGroup(1, bindCacheEntry.BindGroup!.Value, null);
+                pass.SetBindGroup(1, GetOrCreateTextureBindGroup(pcmd.TexRef), null);
 
                 // Project scissor/clipping rectangles into framebuffer space
                 // Clamp to viewport as SetScissorRect() won't accept values that are off bounds
@@ -164,6 +163,13 @@ public partial class ImGuiPlatform
         _vertexBuffer = null;
         _indexBuffer?.Dispose();
         _indexBuffer = null;
+        ReleaseExternalTextureBindings(all: true);
+        foreach (var (id, entry) in _textures)
+        {
+            entry.BindGroup?.Release();
+            _textures[id] = entry with { BindGroup = null };
+        }
+
         _pipeline?.Dispose();
         _pipeline = null;
         var textures = ImGui.GetPlatformIO().Textures;
@@ -181,8 +187,8 @@ public partial class ImGuiPlatform
 
         if (_textures.Remove(tex.TexID, out var tuple))
         {
-            tuple.Texture?.Dispose();
             tuple.BindGroup?.Release();
+            tuple.Texture.Dispose();
         }
 
         tex.SetTexID(default);
@@ -190,34 +196,44 @@ public partial class ImGuiPlatform
         tex.SetStatus(ImTextureStatus.Destroyed);
     }
 
-    private unsafe TextureBindCacheEntry GetOrCreateTextureBindGroup(ImTextureRef imTextureRef)
+    [ExcludeFromInterception]
+    private unsafe BindGroupPtr GetOrCreateTextureBindGroup(ImTextureRef imTextureRef)
     {
         var textureId = imTextureRef.TexData is not null ? imTextureRef.TexData->TexID : imTextureRef.TexID;
 
         if (_textures.TryGetValue(textureId, out var tuple))
         {
-            if (tuple.BindGroup is not null) return tuple;
-
-            return _textures[textureId] =
-                new TextureBindCacheEntry(tuple.Texture, _pipeline!.CreateTextureBindGroup(tuple.Texture.View));
+            if (tuple.BindGroup is { } existing) return existing;
+            var binding = _pipeline!.CreateTextureBindGroup(tuple.Texture.View);
+            _textures[textureId] = tuple with { BindGroup = binding };
+            return binding;
         }
 
-        TextureViewPtr textureViewPtr;
-        if (loader.IsKnownTextureId(textureId, out var texture))
+        if (_externalTextureBindings.TryGetValue(textureId, out var external))
         {
-            textureViewPtr = texture.View;
-        }
-        else
-        {
-            logger.LogWarning(
-                "Texture with ID {ID} not found in texture map, creating a speculative bind group for it. This may indicate a problem with texture management in ImGui.",
-                textureId.Handle);
-            textureViewPtr = new TextureViewPtr(loader.Api.Wgpu, (TextureView*)(nint)textureId.Handle);
-            //loader.DefaultTexture.View;
+            if (external.LastFrame != _textureBindingFrame)
+                _externalTextureBindings[textureId] = external with { LastFrame = _textureBindingFrame };
+            return external.BindGroup;
         }
 
-        return _textures[textureId] =
-            new TextureBindCacheEntry(texture!, _pipeline!.CreateTextureBindGroup(textureViewPtr));
+        // Retaining the view keeps its address from being reused while it is a cache key.
+        var view = new TextureViewPtr(loader.Api.Wgpu, (TextureView*)(nint)textureId.Handle);
+        var bindGroup = _pipeline!.CreateTextureBindGroup(view);
+        view.Reference();
+        _externalTextureBindings[textureId] = new ExternalTextureBinding(view, bindGroup, _textureBindingFrame);
+        return bindGroup;
+    }
+
+    [ExcludeFromInterception]
+    private void ReleaseExternalTextureBindings(bool all = false)
+    {
+        foreach (var (id, binding) in _externalTextureBindings)
+        {
+            if (!all && binding.LastFrame == _textureBindingFrame) continue;
+            binding.BindGroup.Release();
+            binding.View.Release();
+            _externalTextureBindings.Remove(id);
+        }
     }
 
     private unsafe void UpdateTexture(ImTextureDataPtr tex)

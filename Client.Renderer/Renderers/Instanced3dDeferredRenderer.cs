@@ -5,6 +5,7 @@ using Client.Renderer.PbrRenderer;
 using Client.Renderer.Pipelines;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
+using Client.WebGpu.SilkBridge;
 using Client.Wgsl;
 using Common.Ecs;
 using Common.Systems;
@@ -236,50 +237,75 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     internal void DeferredMeshDraw(RenderTarget target, Extent3D sceneViewport)
     {
-        if (_pbrPipeline!.BeginGBufferPass() is { } pass)
+        DrawOpaqueMeshes(target.QueuePtr);
+        DrawTransparentMeshes(target.QueuePtr, sceneViewport);
+        DrawGizmos(target.QueuePtr, sceneViewport);
+    }
+
+    private void DrawOpaqueMeshes(QueuePtr queue)
+    {
+        using var commands = _api.Device.EncodeCommands("PBR_GBuffer_Encoder");
+        using (var pass = _pbrPipeline!.BeginGBufferPass(commands))
         {
+            if (!pass.IsValid) return;
+            _pbrPipeline.ConfigureGBufferPass(pass.Encoder);
+
             foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
             {
-                _pbrPipeline.DrawMesh(pass, meshBuffer);
+                _pbrPipeline.DrawMesh(pass.Encoder, meshBuffer);
             }
 
             foreach (var meshBuffer1 in DynamicInstances.OpaqueMeshes)
             {
-                _pbrPipeline.DrawMesh(pass, meshBuffer1);
+                _pbrPipeline.DrawMesh(pass.Encoder, meshBuffer1);
             }
-
-            target.QueuePtr.Submit(_pbrPipeline.EndGBufferPass(pass));
         }
 
-        if (_transparentPipeline!.BeginRenderPass(sceneViewport) is { } transparentPass)
+        commands.Submit(queue, "PBR_GBuffer_CommandBuffer");
+    }
+
+    private void DrawTransparentMeshes(QueuePtr queue, Extent3D sceneViewport)
+    {
+        using var commands = _api.Device.EncodeCommands();
+        using (var pass = _transparentPipeline!.BeginRenderPass(commands))
         {
+            if (!pass.IsValid) return;
+            _transparentPipeline.ConfigureRenderPass(pass.Encoder, sceneViewport);
+
             foreach (var instances in _sceneRenderCollection!.TransparentMeshes)
             {
-                _transparentPipeline.DrawMesh(transparentPass, instances);
+                _transparentPipeline.DrawMesh(pass.Encoder, instances);
             }
 
             foreach (var instances in DynamicInstances.TransparentMeshes)
             {
-                _transparentPipeline.DrawMesh(transparentPass, instances);
+                _transparentPipeline.DrawMesh(pass.Encoder, instances);
             }
-
-            target.QueuePtr.Submit(_transparentPipeline.EndRenderPass(transparentPass));
         }
 
-        if (_gizmoPipeline!.BeginGizmoPass(sceneViewport) is { } gizmoPass)
+        commands.Submit(queue, "WBOIT");
+    }
+
+    private void DrawGizmos(QueuePtr queue, Extent3D sceneViewport)
+    {
+        using var commands = _api.Device.EncodeCommands("Gizmo Pass Encoder");
+        using (var pass = _gizmoPipeline!.BeginGizmoPass(commands))
         {
+            if (!pass.IsValid) return;
+            _gizmoPipeline.ConfigureGizmoPass(pass.Encoder, sceneViewport);
+
             foreach (var instances in _sceneRenderCollection!.GizmoMeshes)
             {
-                _gizmoPipeline.DrawGizmos(gizmoPass, instances);
+                _gizmoPipeline.DrawGizmos(pass.Encoder, instances);
             }
 
             foreach (var instances in DynamicInstances.GizmoMeshes)
             {
-                _gizmoPipeline.DrawGizmos(gizmoPass, instances);
+                _gizmoPipeline.DrawGizmos(pass.Encoder, instances);
             }
-
-            target.QueuePtr.Submit(_gizmoPipeline.EndGizmoPass(gizmoPass));
         }
+
+        commands.Submit(queue, "Gizmo Pass Encoder");
     }
 
     [TraceInterception]
@@ -298,9 +324,6 @@ public class Instanced3dDeferredRenderer(
         }
 
 
-        var prevWidth = _finalSceneTexture.Width;
-        var prevHeight = _finalSceneTexture.Height;
-        var hasPrev = _finalSceneTexture.TryGetTargets(out var prevView);
         _sceneGBuffer.EnsureSize(width, height);
         _finalSceneTexture.EnsureSize(width, height);
 
@@ -349,12 +372,6 @@ public class Instanced3dDeferredRenderer(
 
         _compositorPipeline.Apply(queue, emissive.View, depth.DepthOnlyView, colorOutput.View, accum.View,
             reveal.View, overlay.View);
-
-        /*
-         TODO check if this is auto done
-         if (prevWidth != width && prevHeight != height && hasPrev)
-            target.ImguiController.RemoveTextureBindGroup(prevView.View);
-        */
 
         return colorOutput;
     }

@@ -3,6 +3,7 @@ using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.Wgsl;
+using Client.WebGpu.SilkBridge;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
 using Safe = Silk.NET.WebGPU.Safe;
@@ -248,20 +249,16 @@ public class PbrPipeline : IDisposable
     }
 
 
-    private CommandEncoderPtr _cmdEncoder;
-
-    public RenderPassEncoderPtr? BeginGBufferPass()
+    internal RenderPass BeginGBufferPass(CommandRecording commands)
     {
         // Get the G-Buffer texture views for the current frame
         if (!_gBuffer.TryGetPbrGBufferPassViews(out var baseColor, out var normal, out var mrao,
                 out var emissive, out var objectId, out var depthStencil))
         {
-            return null;
+            return default;
         }
 
-        _cmdEncoder = _api.Device.CreateCommandEncoder(label: "PBR_GBuffer_Encoder");
-
-        var pass = _cmdEncoder.BeginRenderPass(
+        return commands.BeginRenderPass(
             label: "PBR_GBuffer_Pass",
             colorAttachments:
             [
@@ -281,10 +278,12 @@ public class PbrPipeline : IDisposable
             ),
             occlusionQuerySet: null, maxDrawCount: null, timestampWrites: null
         );
+    }
 
+    internal void ConfigureGBufferPass(RenderPassEncoderPtr pass)
+    {
         pass.SetPipeline(_gBufferPipeline);
         pass.SetBindGroup(0, _gBufferSceneBindGroup, ReadOnlySpan<u32>.Empty);
-        return pass;
     }
 
     public void DrawMesh(RenderPassEncoderPtr pass, PbrInstancedMeshBuffer instance)
@@ -314,15 +313,6 @@ public class PbrPipeline : IDisposable
     }
 
 
-    public CommandBufferPtr EndGBufferPass(RenderPassEncoderPtr pass)
-    {
-        pass.End();
-        var cmdBuf = _cmdEncoder.Finish(label: "PBR_GBuffer_CommandBuffer");
-        _cmdEncoder.Release();
-        _cmdEncoder = default;
-        return cmdBuf;
-    }
-
 
     public void ApplyDeferredLighting(QueuePtr queue, BufferPtr lightsBuffer, u32 lightCount)
     {
@@ -348,8 +338,8 @@ public class PbrPipeline : IDisposable
             baseColor.View, normal.View, mrao.View, depth.View // Pass IBL textures here if used
         );
 
-        var cmd = _api.Device.CreateCommandEncoder(label: "PBR_Deferred_Encoder");
-        var pass = cmd.BeginRenderPass(
+        using var commands = _api.Device.EncodeCommands(label: "PBR_Deferred_Encoder");
+        using (var pass = commands.BeginRenderPass(
             label: "PBR_Deferred_Pass",
             colorAttachments:
             [
@@ -357,16 +347,15 @@ public class PbrPipeline : IDisposable
             ],
             depthStencilAttachment: null,
             occlusionQuerySet: null, maxDrawCount: null, timestampWrites: null
-        );
+        ))
+        {
+            pass.Encoder.SetPipeline(_deferredLightingPipeline);
+            pass.Encoder.SetBindGroup(0, _deferredSceneBindGroup.Value, ReadOnlySpan<u32>.Empty);
+            pass.Encoder.SetBindGroup(1, _deferredTextureBindGroup.Value, ReadOnlySpan<u32>.Empty);
+            pass.Encoder.Draw(3, 1, 0, 0); // Draw fullscreen triangle
+        }
 
-        pass.SetPipeline(_deferredLightingPipeline);
-        pass.SetBindGroup(0, _deferredSceneBindGroup.Value, ReadOnlySpan<u32>.Empty);
-        pass.SetBindGroup(1, _deferredTextureBindGroup.Value, ReadOnlySpan<u32>.Empty);
-        pass.Draw(3, 1, 0, 0); // Draw fullscreen triangle
-        pass.End();
-
-        queue.Submit(cmd.Finish(label: "PBR_Deferred_CommandBuffer"));
-        cmd.Release();
+        commands.Submit(queue, label: "PBR_Deferred_CommandBuffer");
     }
 
     public void Dispose()

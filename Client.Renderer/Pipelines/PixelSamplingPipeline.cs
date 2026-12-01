@@ -1,6 +1,7 @@
 ﻿using System.Runtime.CompilerServices;
 using Client.Wgsl;
 using GlmSharp;
+using Client.WebGpu.SilkBridge;
 using Silk.NET.WebGPU;
 using Silk.NET.WebGPU.Safe;
 
@@ -90,16 +91,17 @@ public class PixelSamplingPipeline : IDisposable
         _bindGroup = _shader.CreateBindGroup0(_api.Device, _bindGroupLayout, _inputBuffer, _resultStorageBuffer,
             depthTexture, objecTextureViewPtr);
 
-        var cmd = _api.Device.CreateCommandEncoder("PixelReaderCommandEncoder");
-        var pass = cmd.BeginComputePass(null, "PixelReaderPass");
-        pass.SetPipeline(_computePipeline);
-        pass.SetBindGroup(0, _bindGroup.Value, null);
-        pass.DispatchWorkgroups(1, 1, 1);
-        pass.End();
+        using var commands = _api.Device.EncodeCommands("PixelReaderCommandEncoder");
+        using (var pass = commands.BeginComputePass(null, "PixelReaderPass"))
+        {
+            pass.Encoder.SetPipeline(_computePipeline);
+            pass.Encoder.SetBindGroup(0, _bindGroup.Value, null);
+            pass.Encoder.DispatchWorkgroups(1, 1, 1);
+        }
 
-        cmd.CopyBufferToBuffer(_resultStorageBuffer, 0, _resultStagingBuffer, 0, (u32)Unsafe.SizeOf<Result>());
-
-        queue.Submit(cmd.Finish());
+        commands.Encoder.CopyBufferToBuffer(_resultStorageBuffer, 0, _resultStagingBuffer, 0,
+            (u32)Unsafe.SizeOf<Result>());
+        commands.Submit(queue);
     }
 
     public Task RequestResultBufferMapping()

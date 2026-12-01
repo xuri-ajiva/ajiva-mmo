@@ -33,11 +33,12 @@ public class VirtualFramebuffer : IDisposable
     private readonly string? _label;
     private readonly DevicePtr _device;
 
-    public TextureFormat? DepthStencilFormat => _depthStencil?.Format;
+    public TextureFormat? DepthStencilFormat => _hasDepthStencil ? _depthStencil.Format : null;
     public TextureFormat GetFormat(i32 index) => _colorTargets[index].Format;
 
-    private ColorTarget[] _colorTargets;
-    private DepthStencilTarget? _depthStencil;
+    private readonly ColorTarget[] _colorTargets;
+    private readonly bool _hasDepthStencil;
+    private DepthStencilTarget _depthStencil;
 
     public u32 Width { get; private set; }
     public u32 Height { get; private set; }
@@ -54,20 +55,20 @@ public class VirtualFramebuffer : IDisposable
         );
 
         if (depthStencilFormat is { } format)
+        {
+            _hasDepthStencil = true;
             _depthStencil = new DepthStencilTarget(format, null, null, null);
+        }
 
         EnsureSize(width, height);
-
-        Height = height;
-        Width = width;
     }
 
-    public bool HasViews => Width * Height != 0;
+    public bool HasViews => Width != 0 && Height != 0;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetColorTarget(i32 index, out ColorTargetView colorTarget)
     {
-        if (Width * Height == 0)
+        if (!HasViews)
         {
             colorTarget = default;
             return false;
@@ -83,23 +84,22 @@ public class VirtualFramebuffer : IDisposable
 
     public bool TryGetDepthTarget(out DepthStencilTargetView? depthTarget)
     {
-        if (Width * Height == 0)
+        if (!HasViews)
         {
             depthTarget = null;
             return false;
         }
 
-        if (!_depthStencil.HasValue)
+        if (!_hasDepthStencil)
         {
             depthTarget = null;
             return true;
         }
 
-        var ds = _depthStencil.GetValueOrDefault();
         depthTarget = new DepthStencilTargetView(
-            ds.Tex.GetValueOrDefault(),
-            ds.View.GetValueOrDefault(),
-            ds.DepthOnlyView.GetValueOrDefault()
+            _depthStencil.Tex.GetValueOrDefault(),
+            _depthStencil.View.GetValueOrDefault(),
+            _depthStencil.DepthOnlyView.GetValueOrDefault()
         );
 
         return true;
@@ -110,24 +110,29 @@ public class VirtualFramebuffer : IDisposable
         if (width == Width && height == Height)
             return;
 
-        Width = width;
-        Height = height;
+        Release();
+        if (width == 0 || height == 0) return;
 
+        try
+        {
+            CreateTargets(width, height);
+            Width = width;
+            Height = height;
+        }
+        catch
+        {
+            Release();
+            throw;
+        }
+    }
+
+    private void CreateTargets(u32 width, u32 height)
+    {
         const TextureUsage usageFlags = TextureUsage.RenderAttachment | TextureUsage.TextureBinding;
-
-        foreach (var t in _colorTargets)
-            t.Tex?.Destroy();
-
-        _depthStencil?.Tex?.Destroy();
-
-        if (width * height == 0)
-            return;
 
         for (var i = 0; i < _colorTargets.Length; i++)
         {
             ref var target = ref _colorTargets[i];
-            target.Tex?.Release();
-            
             target.Tex = _device.CreateTexture(usageFlags, TextureDimension.Dimension2D,
                 new Extent3D(width, height, 1),
                 target.Format, 1, 1, new ReadOnlySpan<TextureFormat>(in target.Format),
@@ -139,10 +144,9 @@ public class VirtualFramebuffer : IDisposable
         }
 
 
-        if (_depthStencil is null) return;
+        if (!_hasDepthStencil) return;
 
-        var depthTarget = _depthStencil.Value;
-        depthTarget.Tex?.Release();
+        ref var depthTarget = ref _depthStencil;
         depthTarget.Tex = _device.CreateTexture(usageFlags, TextureDimension.Dimension2D,
             new Extent3D(width, height, 1),
             depthTarget.Format, 1, 1, new ReadOnlySpan<TextureFormat>(in depthTarget.Format),
@@ -157,21 +161,28 @@ public class VirtualFramebuffer : IDisposable
             TextureViewDimension.Dimension2D,
             TextureAspect.DepthOnly, 0, 1, 0, 1,
             label: _label == null ? null : $"{_label}:DepthStencil_View(Depth)");
-
-        _depthStencil = depthTarget;
     }
 
     public void Release()
     {
-        foreach (var t in _colorTargets)
+        foreach (ref var target in _colorTargets.AsSpan())
         {
-            t.Tex?.Destroy();
-            t.View?.Release();
+            target.View?.Release();
+            target.View = null;
+            target.Tex?.Destroy();
+            target.Tex?.Release();
+            target.Tex = null;
         }
 
-        _depthStencil?.Tex?.Destroy();
-        _depthStencil?.View?.Release();
-        _depthStencil?.DepthOnlyView?.Release();
+        _depthStencil.View?.Release();
+        _depthStencil.View = null;
+        _depthStencil.DepthOnlyView?.Release();
+        _depthStencil.DepthOnlyView = null;
+        _depthStencil.Tex?.Destroy();
+        _depthStencil.Tex?.Release();
+        _depthStencil.Tex = null;
+        Width = 0;
+        Height = 0;
     }
 
     public void Dispose()
