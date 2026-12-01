@@ -103,7 +103,7 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
                 continue;
 
             if (methodSymbol.IsGenericMethod) continue;
-            if (methodSymbol.IsExtensionMethod) continue;
+            if (methodSymbol.IsExtensionMethod || methodSymbol.ContainingType?.IsExtension == true) continue;
             if (methodSymbol.IsVirtual) continue;
             if (methodSymbol.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal
                 or Accessibility.NotApplicable)) continue;
