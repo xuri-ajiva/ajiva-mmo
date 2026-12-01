@@ -2,9 +2,21 @@
     <PropertyGroup>
         <OutputType>Exe</OutputType>
         <IsPackable>false</IsPackable>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <WgslGeneratorApi>WebGpuSharp</WgslGeneratorApi>
     </PropertyGroup>
     <ItemGroup>
         <ProjectReference Include="../Client.WebGpu/Client.WebGpu.csproj" />
-        <ProjectReference Include="../Client.Renderer/Client.Renderer.csproj" />
+        <ProjectReference Include="../Generators/WgslGenerator/WgslGenerator.csproj" OutputItemType="Analyzer"
+                          ReferenceOutputAssembly="false" />
+        <PackageReference Include="GlmSharp-netstandard" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- The renderer's shader, built here with WebGPUSharp bindings while the renderer itself still uses Silk. -->
+        <Compile Include="../Client.Renderer/Wgsl/ObjectSamplingShader.wgsl.cs" Link="Wgsl/ObjectSamplingShader.wgsl.cs" />
+        <Compile Include="../Client.Renderer/Wgsl/BuiltIn.cs" Link="Wgsl/BuiltIn.cs" />
+        <Compile Include="../Client.Renderer/Wgsl/BuiltIn.g.cs" Link="Wgsl/BuiltIn.g.cs" />
+        <Compile Include="../Client.Renderer/Wgsl/IWgslShader.cs" Link="Wgsl/IWgslShader.cs" />
+        <Compile Include="../Common/GlobalUsings.cs" Link="GlobalUsings.cs" />
     </ItemGroup>
 </Project>

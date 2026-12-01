@@ -4,7 +4,7 @@ using WebGpuSharp.FFI;
 namespace Client.WebGpu;
 
 /// <summary>
-/// The native window a surface presents to. Hosts build one from their windowing system (SDL on desktop); the
+/// The window or canvas a surface presents to. Hosts supply a native window or a browser canvas selector; the
 /// closed set makes <see cref="CreateSurface"/> fail to compile until a new platform case is handled.
 /// </summary>
 public closed record class SurfaceSource
@@ -15,8 +15,7 @@ public closed record class SurfaceSource
     public sealed record class MetalLayer(nint Layer) : SurfaceSource;
     public sealed record class AndroidNativeWindow(nint Window) : SurfaceSource;
 
-    // TODO(WebGPUSharp fork): add an HtmlCanvas(string Selector) case for the browser host. Needs a wrapper for
-    // EmscriptenSurfaceSourceCanvasHTMLSelector (SType 0x40000) and a SurfaceDescriptor constructor taking it.
+    public sealed record class HtmlCanvas(string Selector) : SurfaceSource;
 
     /// <summary>Creates the surface. The handles must stay valid until the returned surface is disposed.</summary>
     internal Surface? CreateSurface(Instance instance, string label) => this switch
@@ -26,15 +25,13 @@ public closed record class SurfaceSource
         WaylandSurface source => Create(instance, source, label),
         MetalLayer source => Create(instance, source, label),
         AndroidNativeWindow source => Create(instance, source, label),
+        HtmlCanvas source => Create(instance, source, label),
     };
-
-    // Each source struct starts with a ChainedStruct that Dawn reads by SType; WebGPUSharp leaves it unset.
 
     private static unsafe Surface? Create(Instance instance, WindowsHwnd source, string label)
     {
         var ffi = new SurfaceSourceWindowsHWNDFFI
         {
-            Chain = new ChainedStruct { SType = SType.SurfaceSourceWindowsHWND },
             Hinstance = (void*)source.Hinstance,
             Hwnd = (void*)source.Hwnd,
         };
@@ -45,7 +42,6 @@ public closed record class SurfaceSource
     {
         var ffi = new SurfaceSourceXlibWindowFFI
         {
-            Chain = new ChainedStruct { SType = SType.SurfaceSourceXlibWindow },
             Display = (void*)source.Display,
             Window = source.Window,
         };
@@ -56,7 +52,6 @@ public closed record class SurfaceSource
     {
         var ffi = new SurfaceSourceWaylandSurfaceFFI
         {
-            Chain = new ChainedStruct { SType = SType.SurfaceSourceWaylandSurface },
             Display = (void*)source.Display,
             Surface = (void*)source.Surface,
         };
@@ -67,7 +62,6 @@ public closed record class SurfaceSource
     {
         var ffi = new SurfaceSourceMetalLayerFFI
         {
-            Chain = new ChainedStruct { SType = SType.SurfaceSourceMetalLayer },
             Layer = (void*)source.Layer,
         };
         return instance.CreateSurface(new SurfaceDescriptor(ref ffi) { Label = label });
@@ -77,9 +71,11 @@ public closed record class SurfaceSource
     {
         var ffi = new SurfaceSourceAndroidNativeWindowFFI
         {
-            Chain = new ChainedStruct { SType = SType.SurfaceSourceAndroidNativeWindow },
             Window = (void*)source.Window,
         };
         return instance.CreateSurface(new SurfaceDescriptor(ref ffi) { Label = label });
     }
+
+    private static Surface? Create(Instance instance, HtmlCanvas source, string label) =>
+        instance.CreateSurface(new SurfaceDescriptor(source.Selector) { Label = label });
 }

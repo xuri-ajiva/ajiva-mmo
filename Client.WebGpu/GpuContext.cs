@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Text;
 using WebGpuSharp;
-using WebGpuSharp.Marshalling;
 
 namespace Client.WebGpu;
 
@@ -48,9 +47,15 @@ public sealed class GpuContext : IDisposable
         WebGpuSafeHandle.TrackAllocations = options.TrackAllocations;
         requiredFeatures ??= [];
 
-        // TODO(WebGPUSharp fork): wrap DawnTogglesDescriptor (chained on InstanceDescriptor and DeviceDescriptor) so
-        // GpuOptions can enable Dawn toggles such as enable_backend_validation and dump_shaders for debug sessions.
-        var instance = WebGPU.CreateInstance()
+        string[] enabledToggles = [.. options.EnabledToggles];
+        string[] disabledToggles = [.. options.DisabledToggles];
+        var instance = (enabledToggles.Length == 0 && disabledToggles.Length == 0
+                ? WebGPU.CreateInstance()
+                : WebGPU.CreateInstance(new InstanceDescriptor
+                {
+                    EnabledToggles = enabledToggles,
+                    DisabledToggles = disabledToggles,
+                }))
             ?? throw new GpuUnavailableException("Dawn could not create a WebGPU instance.");
         Adapter? adapter = null;
         GpuContext? context = null;
@@ -82,6 +87,8 @@ public sealed class GpuContext : IDisposable
                     RequiredFeatures = features,
                     RequiredLimits = limits,
                     DefaultQueue = new QueueDescriptor { Label = "MainQueue" },
+                    EnabledToggles = enabledToggles,
+                    DisabledToggles = disabledToggles,
                     DeviceLostCallback = context.OnDeviceLost,
                     UncapturedErrorCallback = context.OnUncapturedError,
                 })
@@ -106,8 +113,7 @@ public sealed class GpuContext : IDisposable
     {
         if (Device is { IsDisposed: false } device)
         {
-            // TODO(WebGPUSharp fork): add Device.Destroy() next to Buffer.Destroy and Texture.Destroy.
-            WebGPUMarshal.GetHandle(device).Destroy();
+            device.Destroy();
             device.Dispose();
         }
 

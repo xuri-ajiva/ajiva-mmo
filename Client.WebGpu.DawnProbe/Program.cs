@@ -94,24 +94,17 @@ static async Task ReadBackObjectSampleAsync(Device device, ConcurrentQueue<strin
         Usage = BufferUsage.MapRead | BufferUsage.CopyDst
     });
 
-    IWgslShader shader = new ObjectSamplingShader();
-    using var module = device.CreateShaderModuleWGSL(new ShaderModuleWGSLDescriptor { Code = shader.ShaderSource });
+    // Everything below comes from the generator's WebGPUSharp helpers, so Dawn validates the generated layouts too.
+    IObjectSamplingShader shader = new ObjectSamplingShader();
+    using var layout = shader.CreateBindGroupLayout0(device);
+    using var pipelineLayout = shader.CreatePipelineLayout(device, layout);
+    using var module = shader.CreateShaderModule(device);
     using var pipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
     {
-        Compute = new() { Module = module, EntryPoint = "main" }
+        Layout = pipelineLayout,
+        Compute = new() { Module = module, EntryPoint = shader.ComputeEntryPoint }
     });
-    using var layout = pipeline.GetBindGroupLayout(0);
-    using var bindings = device.CreateBindGroup(new BindGroupDescriptor
-    {
-        Layout = layout,
-        Entries =
-        [
-            new() { Binding = 0, Buffer = input },
-            new() { Binding = 1, Buffer = resultBuffer },
-            new() { Binding = 2, TextureView = depth },
-            new() { Binding = 3, TextureView = idsView }
-        ]
-    });
+    using var bindings = shader.CreateBindGroup0(device, layout, input, resultBuffer, depth, idsView);
 
     using (var commands = device.CreateCommandEncoder())
     {

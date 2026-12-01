@@ -15,6 +15,12 @@ public sealed record class GpuOptions
 
     public PowerPreference PowerPreference { get; init; } = PowerPreference.HighPerformance;
 
+    /// <summary>Dawn toggle names to enable on the instance and device.</summary>
+    public IReadOnlyList<string> EnabledToggles { get; init; } = [];
+
+    /// <summary>Dawn toggle names to disable on the instance and device.</summary>
+    public IReadOnlyList<string> DisabledToggles { get; init; } = [];
+
     /// <summary>Falls back to <see cref="PresentMode.Fifo"/>, which every surface supports, when unavailable.</summary>
     public PresentMode PresentMode { get; init; } = PresentMode.Fifo;
 
@@ -46,7 +52,6 @@ public enum SurfaceColorDepth
     /// <summary>RGB10A2Unorm: less banding in gradients. The 2-bit alpha does not matter for an opaque window.</summary>
     TenBit,
 
-    // TODO(WebGPUSharp fork): an Hdr case needs RGBA16Float plus a SurfaceColorManagement chained on
-    // SurfaceConfiguration (extended tone mapping, sRGB-linear or Display P3), which the managed
-    // SurfaceConfiguration cannot chain yet. The renderer then also needs an HDR output transform.
+    // TODO: an Hdr case needs RGBA16Float, SurfaceColorManagement, and an HDR output transform in the renderer. Native
+    // Dawn rejects SurfaceColorManagement (m155 and current main), so this works in the browser build only for now.
 }
