@@ -1,11 +1,12 @@
-﻿using System.Diagnostics;
+﻿using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Threading.Channels;
+using Client.WebGpu;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using WgslGenerator;
+using WebGpuSharp;
 
 namespace Client.Wgsl;
 
@@ -18,18 +19,31 @@ public interface IShaderManager
 public class ShaderReloadManager : IHostedService, IShaderManager
 {
     private readonly ILogger<ShaderReloadManager> _logger;
-    private Dictionary<string, object> _shaders = [];
+
+    // Read by render threads, replaced by the reload thread.
+    private readonly ConcurrentDictionary<string, IWgslShader> _shaders = [];
+    private readonly GpuContextHost _gpuHost;
     private readonly FileSystemWatcher _watcher;
-    private readonly CSharpGeneratorDriver _driver;
     private readonly IConfigurationSection _config;
     private readonly Channel<string> _shaderChannel;
     private readonly CancellationTokenSource _cancellationTokenSource;
     private readonly MemoryStream _assemblyStream;
+
     private readonly AssemblyLoadContext _assemblyLoadContext;
 
+    // One shader file is checked at a time: the reload thread and ValidateShaderFilesAsync share the compiler and the
+    // assembly stream, and publish results in order.
+    private readonly SemaphoreSlim _checkLock = new(1, 1);
+
+    // Latest result per shader file and the source it came from. Written under _checkLock, read by the editor through
+    // the snapshot.
+    private readonly ConcurrentDictionary<string, (string Source, ShaderValidationResult Result)> _fileResults =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private volatile ShaderValidationResult[] _fileResultsSnapshot = [];
+
     private Task _shaderTask = Task.CompletedTask;
-    private List<SyntaxTree> _syntaxTrees = [];
-    private List<PortableExecutableReference> _references = [];
+    private ShaderCompiler _compiler = null!;
     private u32 _counter = 0;
     private readonly string _watcherPath;
 
@@ -58,25 +72,25 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         var ctor = type.DeclaredConstructors?.FirstOrDefault();
         if (ctor is not null)
         {
-            _shaders[name] = ctor.Invoke(null);
-            return (T)_shaders[name];
+            return (T)_shaders.GetOrAdd(name, (IWgslShader)ctor.Invoke(null));
         }
 
         _logger.LogError("Failed to find constructor in shader type: {Name}", name);
         return default!;
     }
 
-    public ShaderReloadManager(IHostEnvironment environment, IConfiguration config, ILogger<ShaderReloadManager> logger)
+    public ShaderReloadManager(IHostEnvironment environment, IConfiguration config, GpuContextHost gpuHost,
+        ILogger<ShaderReloadManager> logger)
     {
+        _gpuHost = gpuHost;
         _config = config.GetSection(nameof(ShaderReloadManager));
         _logger = logger;
-        _watcherPath = Path.Combine(environment.ContentRootPath, _config["Path"] ?? "Shaders");
+        _watcherPath = Path.GetFullPath(Path.Combine(environment.ContentRootPath, _config["Path"] ?? "Shaders"));
         _watcher = new FileSystemWatcher(_watcherPath)
         {
             NotifyFilter = NotifyFilters.LastWrite,
             Filter = "*.wgsl.cs",
         };
-        _driver = CSharpGeneratorDriver.Create(new WgslShaderGenerator());
         _shaderChannel = Channel.CreateUnbounded<string>();
         _cancellationTokenSource = new CancellationTokenSource();
         _assemblyStream = new MemoryStream();
@@ -103,33 +117,16 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         _watcher.Error += OnError;
         _watcher.EnableRaisingEvents = true;
         _logger.LogInformation("Watching Path {Path}", _watcherPath);
-        _shaderTask = ShaderThread();
 
         var configurationSection = _config.GetRequiredSection("RequiredFiles");
-        var files = configurationSection
-            .GetChildren().Select(x => x.Value).ToArray();
-        foreach (var t in files)
-        {
-            _syntaxTrees.Add(CSharpSyntaxTree.ParseText(File.ReadAllText(t!),
-                cancellationToken: cancellationToken));
-        }
+        var supportTrees = configurationSection.GetChildren()
+            .Select(file =>
+                CSharpSyntaxTree.ParseText(File.ReadAllText(file.Value!), cancellationToken: cancellationToken))
+            .ToArray();
+        _compiler = new ShaderCompiler(supportTrees);
+        _logger.LogInformation("Loaded {Count} syntax trees", supportTrees.Length);
 
-        _logger.LogInformation("Loaded {Count} syntax trees", _syntaxTrees.Count);
-
-        _references.AddRange(AppDomain.CurrentDomain.GetAssemblies()
-            .Where(a => !a.IsDynamic && !string.IsNullOrWhiteSpace(a.Location))
-            .Select(a => MetadataReference.CreateFromFile(a.Location)));
-
-        _references.AddRange(MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(GlmSharp.glm).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(System.Numerics.Complex).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(WebGpuSharp.Device).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(IWgslShader).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(BuiltIn).Assembly.Location),
-            MetadataReference.CreateFromFile(typeof(DynamicAttribute).Assembly.Location));
-
-        _logger.LogInformation("Loaded {Count} assemblies", _references.Count);
-
+        _shaderTask = ShaderThread();
         return _shaderTask.IsCompleted ? _shaderTask : Task.CompletedTask;
     }
 
@@ -139,6 +136,12 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         _cancellationTokenSource.Cancel();
         return Task.CompletedTask;
     }
+
+    /// <summary>
+    /// The latest result per shader file, ordered by name: from hot reloads, including failed compilations, and from
+    /// <see cref="ValidateShaderFilesAsync"/>.
+    /// </summary>
+    public IReadOnlyList<ShaderValidationResult> ShaderFileResults => _fileResultsSnapshot;
 
     private async Task ShaderThread()
     {
@@ -151,91 +154,136 @@ public class ShaderReloadManager : IHostedService, IShaderManager
             {
                 try
                 {
-                    CompileShader(fullPath);
-                    _counter++;
+                    var source = await File.ReadAllTextAsync(fullPath, cancellationToken);
+                    var (shader, result) =
+                        await CheckFileAsync(fullPath, source, _assemblyLoadContext, cancellationToken);
+                    if (shader is not null && result.IsValid)
+                    {
+                        _shaders[shader.GetType().Name] = shader;
+                        _logger.LogInformation("Swapped in shader {Name}", result.ShaderName);
+                        continue;
+                    }
+
+                    _logger.LogError("Shader {Name} failed, keeping the current shader", result.ShaderName);
+                    foreach (var line in result.Describe())
+                    {
+                        _logger.LogError("{ShaderMessage:l}", line);
+                    }
                 }
                 catch (Exception e)
                 {
-                    _logger.LogError(e, "Failed to compile shader");
+                    _logger.LogError(e, "Failed to reload shader {FullPath}", fullPath);
                 }
             }
         }
     }
 
-    [RequiresAssemblyFiles("Calls System.Reflection.Assembly.Location")]
-    private void CompileShader(string fullPath)
+    /// <summary>
+    /// Compiles and validates the shader files in the watched folder the way hot reload does, without swapping any of
+    /// them in, so the results reflect the files on disk rather than the shaders in use.
+    /// </summary>
+    /// <param name="force">Also recheck files whose source has not changed since their last result.</param>
+    public async Task<IReadOnlyList<ShaderValidationResult>> ValidateShaderFilesAsync(bool force = false,
+        CancellationToken cancellationToken = default)
+    {
+        var files = Directory.GetFiles(_watcherPath, "*.wgsl.cs");
+        var context = new AssemblyLoadContext(nameof(ValidateShaderFilesAsync), isCollectible: true);
+        try
+        {
+            foreach (var path in files)
+            {
+                var source = await File.ReadAllTextAsync(path, cancellationToken);
+                if (force || !_fileResults.TryGetValue(path, out var cached) || cached.Source != source)
+                    await CheckFileAsync(path, source, context, cancellationToken);
+            }
+        }
+        finally
+        {
+            context.Unload();
+        }
+
+        await _checkLock.WaitAsync(cancellationToken);
+        try
+        {
+            foreach (var deleted in _fileResults.Keys.Except(files, StringComparer.OrdinalIgnoreCase))
+                _fileResults.TryRemove(deleted, out _);
+            PublishResults();
+        }
+        finally
+        {
+            _checkLock.Release();
+        }
+
+        return ShaderFileResults;
+    }
+
+    private async Task<(IWgslShader? Shader, ShaderValidationResult Result)> CheckFileAsync(string fullPath,
+        string source, AssemblyLoadContext context, CancellationToken cancellationToken)
+    {
+        await _checkLock.WaitAsync(cancellationToken);
+        try
+        {
+            var (shader, errors) = CompileShader(fullPath, source, context);
+            var result = shader is null
+                ? ShaderValidationResult.CompileFailed(Path.GetFileName(fullPath).Replace(".wgsl.cs", ""), fullPath,
+                    errors)
+                : await new ShaderValidator(_gpuHost.Context.Device).ValidateAsync(shader, cancellationToken);
+            _fileResults[fullPath] = (source, result);
+            PublishResults();
+            return (shader, result);
+        }
+        finally
+        {
+            _checkLock.Release();
+        }
+    }
+
+    private void PublishResults() => _fileResultsSnapshot =
+    [
+        .. _fileResults.Values.Select(entry => entry.Result)
+            .OrderBy(result => result.ShaderName, StringComparer.Ordinal)
+    ];
+
+    /// <returns>A new instance of the compiled shader, or null and the errors when compiling failed.</returns>
+    private (IWgslShader? Shader, IReadOnlyList<ShaderMessage> Errors) CompileShader(string fullPath, string source,
+        AssemblyLoadContext context)
     {
         var start = Stopwatch.GetTimestamp();
-        var shaderTree = CSharpSyntaxTree.ParseText(File.ReadAllText(fullPath));
-        var compilation = CSharpCompilation.Create(nameof(ShaderReloadManager) + _counter,
-            [shaderTree],
-            [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)]);
-
-        var run = _driver.RunGenerators(compilation);
-        var result = run.GetRunResult();
-        _logger.LogInformation("Generated {Count} trees in {ElapsedTime}", result.GeneratedTrees.Length,
-            run.GetTimingInfo().ElapsedTime);
-        foreach (var diagnostic in result.Diagnostics)
-        {
-            _logger.LogInformation("{Diagnostic}", diagnostic);
-        }
-
-        // we only need the last tree as this is the one that was generated
-        var compilationWithReferences = CSharpCompilation.Create(nameof(ShaderReloadManager) + _counter,
-                _syntaxTrees, _references,
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true))
-            //.AddReferences(compilation.ToMetadataReference())
-            .AddSyntaxTrees(shaderTree, result.GeneratedTrees[^1]);
-
         _assemblyStream.SetLength(0);
-        var emitResult = compilationWithReferences.Emit(_assemblyStream);
+        var result = _compiler.Compile(nameof(ShaderReloadManager) + _counter++, fullPath, source, _assemblyStream);
+        _logger.LogDebug("Generated shader code in {ElapsedTime:F1}ms", result.GeneratorTime.TotalMilliseconds);
 
-        if (!emitResult.Success)
-        {
-            _logger.LogError("Failed to compile shader: {FullPath}", fullPath);
-            foreach (var diagnostic in emitResult.Diagnostics)
-            {
-                switch (diagnostic.Severity)
-                {
-                    case DiagnosticSeverity.Info:
-                        _logger.LogInformation("{Diagnostic}", diagnostic);
-                        break;
-                    case DiagnosticSeverity.Warning:
-                        _logger.LogWarning("{Diagnostic}", diagnostic);
-                        break;
-                    case DiagnosticSeverity.Error:
-                        _logger.LogError("{Diagnostic}", diagnostic);
-                        break;
-                    case DiagnosticSeverity.Hidden:
-                    default:
-                        break;
-                }
-            }
-
-            return;
-        }
+        // Generator errors fail the build too, so they fail a reload even when the C# compiled.
+        ShaderMessage[] errors =
+        [
+            .. result.GeneratorDiagnostics.Concat(result.Diagnostics)
+                .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+                .Select(diagnostic => ToMessage(diagnostic, fullPath))
+        ];
+        if (!result.Success || errors.Length > 0)
+            return (null, errors);
 
         _assemblyStream.Position = 0;
-        var asm = _assemblyLoadContext.LoadFromStream(_assemblyStream);
-
-        var shaderType = asm.DefinedTypes
+        var shaderType = context.LoadFromStream(_assemblyStream).DefinedTypes
             .FirstOrDefault(t => typeof(IWgslShader).IsAssignableFrom(t));
-        if (shaderType is null)
-        {
-            _logger.LogError("Failed to find shader type in assembly: {FullPath}", fullPath);
-            return;
-        }
+        if (shaderType?.DeclaredConstructors.FirstOrDefault() is not { } ctor)
+            return (null, [
+                new ShaderMessage(CompilationMessageType.Error,
+                    "The compiled file has no constructible IWgslShader type", 0, 0, 0)
+            ]);
 
-        var ctor = shaderType.DeclaredConstructors?.FirstOrDefault();
-        if (ctor is not null)
-        {
-            _shaders[shaderType.Name] = ctor.Invoke(null);
-            _logger.LogInformation("Loaded shader: {FullPath} in {ElapsedTime}", fullPath,
-                Stopwatch.GetElapsedTime(start));
-        }
-        else
-        {
-            _logger.LogError("Failed to find constructor in shader type: {FullPath}", fullPath);
-        }
+        _logger.LogInformation("Compiled shader {FullPath} in {ElapsedTime:F1}ms", fullPath,
+            Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        return ((IWgslShader)ctor.Invoke(null), []);
+    }
+
+    /// <summary>A compiler diagnostic as a message on the shader file's line; elsewhere (generated code) unmapped.</summary>
+    private static ShaderMessage ToMessage(Diagnostic diagnostic, string fullPath)
+    {
+        var span = diagnostic.Location.GetLineSpan();
+        return string.Equals(span.Path, fullPath, StringComparison.OrdinalIgnoreCase)
+            ? new ShaderMessage(CompilationMessageType.Error, $"{diagnostic.Id}: {diagnostic.GetMessage()}", 0, 0,
+                span.StartLinePosition.Line + 1)
+            : new ShaderMessage(CompilationMessageType.Error, diagnostic.ToString(), 0, 0, 0);
     }
 }

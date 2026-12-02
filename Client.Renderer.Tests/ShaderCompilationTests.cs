@@ -8,7 +8,8 @@ namespace Client.Renderer.Tests;
 
 /// <summary>
 /// Compiles the generated WGSL of every renderer shader with Dawn's WGSL front end (Tint), which is stricter than the
-/// generator's own checks, so translation mistakes show up here instead of as GPU errors at runtime.
+/// generator's own checks, so translation mistakes show up here instead of as GPU errors at runtime. Uses the same
+/// <see cref="ShaderValidator"/> as hot reload and the editor.
 /// </summary>
 public sealed class ShaderCompilationTests
 {
@@ -29,30 +30,48 @@ public sealed class ShaderCompilationTests
         var cancellationToken = TestContext.Current.CancellationToken;
         var shader = (IWgslShader)Activator.CreateInstance(typeof(IWgslShader).Assembly.GetType(shaderTypeName)!)!;
 
-        GpuContext context;
+        using var context = await CreateContextOrSkipAsync(cancellationToken);
+        var result = await new ShaderValidator(context.Device).ValidateAsync(shader, cancellationToken);
+
+        Assert.True(result.IsValid, string.Join(Environment.NewLine, result.Describe()));
+    }
+
+    [Fact]
+    public async Task BrokenWgsl_IsRejectedWithLineAndColumn()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        const string wgsl = """
+                            @fragment
+                            fn fs_main() -> @location(0) vec4<f32> {
+                                return vec4<f32>(undefinedValue, 0.0, 0.0, 1.0);
+                            }
+                            """;
+
+        using var context = await CreateContextOrSkipAsync(cancellationToken);
+        var result = await new ShaderValidator(context.Device)
+            .ValidateAsync("Broken", wgsl, [10, 11, 12, 13], "Broken.wgsl.cs", cancellationToken);
+
+        Assert.False(result.IsValid);
+        Assert.NotNull(result.Error);
+        var error = Assert.Single(result.Messages, message => message.Type == CompilationMessageType.Error);
+        Assert.Contains("undefinedValue", error.Text);
+        Assert.Equal(3ul, error.Line);
+        Assert.Equal(22ul, error.Column);
+        Assert.Equal(12, error.SourceLine);
+        Assert.Contains(result.Describe(), line => line.StartsWith("Broken.wgsl.cs(12): error: "));
+    }
+
+    private static async Task<GpuContext> CreateContextOrSkipAsync(CancellationToken cancellationToken)
+    {
         try
         {
-            context = await GpuContext.CreateAsync(new GpuOptions { BreakOnGpuError = false },
+            return await GpuContext.CreateAsync(new GpuOptions { BreakOnGpuError = false },
                 NullLogger<GpuContext>.Instance, cancellationToken: cancellationToken);
         }
         catch (GpuUnavailableException exception)
         {
             Assert.Skip($"No Dawn adapter: {exception.Message}");
-            return;
-        }
-
-        using (context)
-        {
-            var device = context.Device;
-            device.PushErrorScope(ErrorFilter.Validation);
-            using (device.CreateShaderModuleWGSL(shaderTypeName,
-                       new ShaderModuleWGSLDescriptor { Code = shader.ShaderSource }))
-            {
-            }
-
-            var (errorType, message) = await device.PopErrorScopeAsync()
-                .WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
-            Assert.True(errorType == ErrorType.NoError, $"{shaderTypeName}: {message}");
+            throw;
         }
     }
 }

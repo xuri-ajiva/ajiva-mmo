@@ -49,6 +49,7 @@ var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfigur
 builder.Services.AddScoped<EditorLayer>();
 builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();
 builder.Services.AddScoped<IEditorWidget, EntityWidgets>();
+builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
 builder.Services.AddService<ManagementClient>();
 builder.Services.AddAsRpcSystem<IClusterMapListener, ManagementClient>();
 builder.Services.AddAsRpcSystem<ISpawnCoordinator, ManagementClient>();
