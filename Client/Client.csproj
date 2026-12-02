@@ -25,7 +25,6 @@
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
         <PackageReference Include="Polly" />
-        <PackageReference Include="NativeFileDialogExtendedSharp" />
 
         <PackageReference Include="Silk.NET.Assimp" />
         <PackageReference Include="SixLabors.ImageSharp" />

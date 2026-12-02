@@ -765,7 +765,7 @@ public static class SelfTest
         catch (Exception e)
         {
             _failures++;
-            Console.WriteLine($"FAIL  {name} ({e.GetType().Name}: {e.Message})");
+            Console.WriteLine($"FAIL  {name} ({e})");
         }
     }
 
@@ -784,7 +784,7 @@ public static class SelfTest
         catch (Exception e)
         {
             _failures++;
-            Console.WriteLine($"FAIL  {name} ({e.GetType().Name}: {e.Message})");
+            Console.WriteLine($"FAIL  {name} ({e})");
         }
 
         return Task.CompletedTask;

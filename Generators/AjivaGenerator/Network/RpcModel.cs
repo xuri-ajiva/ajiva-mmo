@@ -17,7 +17,9 @@ internal readonly struct EquatableArray<T>(ImmutableArray<T> array) : IEquatable
 {
     public static readonly EquatableArray<T> Empty = new(ImmutableArray<T>.Empty);
 
+#pragma warning disable EPS11 // default(EquatableArray<T>) is valid: AsImmutableArray maps a default array to Empty.
     private readonly ImmutableArray<T> _array = array;
+#pragma warning restore EPS11
 
     public ImmutableArray<T> AsImmutableArray() => _array.IsDefault ? ImmutableArray<T>.Empty : _array;
     public int Count => AsImmutableArray().Length;

@@ -5,7 +5,7 @@ namespace Client.UI.Desktop.RmlInterfaces;
 
 internal class FileInterfaceImple : FileInterface
 {
-    private FileStream[] _openFiles = [];
+    private FileStream?[] _openFiles = [];
     private FreeList _freeList = new(2);
 
     public override IntPtr Open(string path)
@@ -14,13 +14,14 @@ internal class FileInterfaceImple : FileInterface
         var handle = _freeList.GetFreeId();
         lock (this)
         {
-            Array.Resize(ref _openFiles, handle + 1);
+            if (_openFiles.Length <= handle)
+                Array.Resize(ref _openFiles, handle + 1);
         }
 
         _openFiles[handle] = fs;
         return handle;
     }
-    
+
     public override void Close(IntPtr file)
     {
         var handle = file.ToInt32();
@@ -34,8 +35,7 @@ internal class FileInterfaceImple : FileInterface
 
     public override u64 Read(u64 size, IntPtr file, out byte[] bytes)
     {
-        var handle = file.ToInt32();
-        var fs = _openFiles[handle];
+        var fs = GetOpenFile(file);
         bytes = new byte[size];
         var read = fs.Read(bytes, 0, (i32)size);
         return (u64)read;
@@ -43,8 +43,7 @@ internal class FileInterfaceImple : FileInterface
 
     public override bool Seek(IntPtr file, u32 offset, i32 origin)
     {
-        var handle = file.ToInt32();
-        var fs = _openFiles[handle];
+        var fs = GetOpenFile(file);
         SeekOrigin seekOrigin = origin switch
         {
             0 => SeekOrigin.Begin,
@@ -58,17 +57,19 @@ internal class FileInterfaceImple : FileInterface
 
     public override u64 Tell(IntPtr file)
     {
-        var handle = file.ToInt32();
-        var fs = _openFiles[handle];
+        var fs = GetOpenFile(file);
         return (u64)fs.Position;
     }
 
     public override u64 Length(IntPtr file)
     {
-        var handle = file.ToInt32();
-        var fs = _openFiles[handle];
+        var fs = GetOpenFile(file);
         return (u64)fs.Length;
     }
+
+    private FileStream GetOpenFile(IntPtr file)
+        => _openFiles[file.ToInt32()] ??
+           throw new ObjectDisposedException(nameof(FileStream), $"RmlUi file handle {file} is closed.");
 
     public override string LoadFile(string path)
     {

@@ -393,7 +393,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             {
                 Logger.LogError(ex, "Error processing/uploading texture for '{Label}'.", label ?? path);
                 return false;
-                throw;
             }
             finally
             {
@@ -407,8 +406,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             Logger.LogCritical(e, "Failed to synchronously load texture {Path}", path);
             throw;
         }
-
-        return false;
     }
 
     private string FindFile(string filePath)

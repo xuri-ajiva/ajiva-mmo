@@ -14,7 +14,7 @@ public delegate EntityId EntityGenerator(IGameWorld world, Vector3 position, Qua
 public class Prefab
 {
     public required string Name { get; set; }
-    public EntityGenerator Generator { get; set; }
+    public required EntityGenerator Generator { get; set; }
 }
 
 public static class AssetRegistry

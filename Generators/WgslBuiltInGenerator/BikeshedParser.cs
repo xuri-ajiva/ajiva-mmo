@@ -20,8 +20,8 @@ internal struct Parameter
 
 public class Constraint
 {
-    public string Generic;
-    public string ConstraintType;
+    public required string Generic;
+    public required string ConstraintType;
 }
 
 internal record FunctionDef(

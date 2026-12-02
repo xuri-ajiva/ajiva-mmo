@@ -52,9 +52,11 @@ public sealed class ShaderCompiler(IEnumerable<SyntaxTree> supportTrees)
 
         // Only the generated class (the last tree). The attribute and I{Shader} interface come from the loaded shader
         // library: renderer code casts to that interface, so the reloaded class has to implement the same type.
+#pragma warning disable EPS10 // The optional cryptoPublicKey defaults to a default ImmutableArray, which Roslyn reads as empty.
         var compilation = CSharpCompilation.Create(assemblyName,
             [.. _supportTrees, shaderTree, .. generated.GeneratedTrees.TakeLast(1)], _references,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+#pragma warning restore EPS10
         var emit = compilation.Emit(output);
 
         return new ShaderCompileResult(emit.Success, generated.Diagnostics, emit.Diagnostics,

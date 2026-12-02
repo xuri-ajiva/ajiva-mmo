@@ -11,6 +11,8 @@ public static class EcsAttributesGenerator
 {
     public static void GenerateAttributes(IncrementalGeneratorPostInitializationContext context)
     {
+        // Embedded types stay invisible to referencing projects, so each project's own copy never conflicts (CS0436).
+        context.AddEmbeddedAttributeDefinition();
         var sourceCode = GenerateAttributeSourceCode();
         context.AddSource("EcsAttributes.g.cs", SourceText.From(sourceCode, Encoding.UTF8));
     }
@@ -27,7 +29,8 @@ public static class EcsAttributesGenerator
             /// Defines where a component can exist
             /// </summary>
             [Flags]
-            public enum ComponentScope
+            [global::Microsoft.CodeAnalysis.Embedded]
+            internal enum ComponentScope
             {
                 /// <summary>Server only - not available on client</summary>
                 Server = 1 << 0,
@@ -43,7 +46,8 @@ public static class EcsAttributesGenerator
             /// Defines how a component synchronizes over the network
             /// </summary>
             [Flags] 
-            public enum ComponentSync
+            [global::Microsoft.CodeAnalysis.Embedded]
+            internal enum ComponentSync
             {
                 /// <summary>No network synchronization</summary>
                 None = 0,
@@ -62,7 +66,8 @@ public static class EcsAttributesGenerator
             /// Storage and behavior flags for components
             /// </summary>
             [Flags]
-            public enum ComponentFlags
+            [global::Microsoft.CodeAnalysis.Embedded]
+            internal enum ComponentFlags
             {
                 None = 0,
                 
@@ -92,7 +97,8 @@ public static class EcsAttributesGenerator
             /// Marks a struct as an ECS component with specified scope, sync, and storage behavior
             /// </summary>
             [AttributeUsage(AttributeTargets.Struct)]
-            public class EcsComponentAttribute : Attribute
+            [global::Microsoft.CodeAnalysis.Embedded]
+            internal class EcsComponentAttribute : Attribute
             {
                 public ComponentScope Scope { get; }
                 public ComponentSync Sync { get; }

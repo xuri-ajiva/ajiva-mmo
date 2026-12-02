@@ -42,7 +42,7 @@ var observer = builder.AddResource(new ClusterObserverResource("cluster-observer
     })
     .WithParentRelationship(clusterManager)
     .WithCommand("reconnect", "Reconnect",
-        context => context.ServiceProvider.GetRequiredService<ClusterObserver>().ReconnectAsync(),
+        context => context.Services.GetRequiredService<ClusterObserver>().ReconnectAsync(),
         new CommandOptions { Description = "Drop the observer's connection to the cluster manager and connect again" })
     .ExcludeFromManifest();
 builder.Services.AddLink(link => link.AddQuic());

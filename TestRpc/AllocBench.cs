@@ -186,8 +186,9 @@ public static class AllocBench
 
         Console.WriteLine();
         Console.WriteLine($"Sampled allocation sources during the rich round trips (~100 KB per sample, {Iterations:N0} round trips):");
-        var total = sampler.BytesByType.Values.Sum();
-        foreach (var (type, bytes) in sampler.BytesByType.OrderByDescending(kv => kv.Value).Take(15))
+        var samples = sampler.BytesByType.ToArray();
+        var total = samples.Sum(kv => kv.Value);
+        foreach (var (type, bytes) in samples.OrderByDescending(kv => kv.Value).Take(15))
             Console.WriteLine($"  {bytes * 100.0 / total,5:F1}%  ~{bytes / (f64)Iterations,6:F1} B/rt  {type}");
 
         await client.DisposeAsync();

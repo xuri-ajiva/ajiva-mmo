@@ -35,6 +35,7 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
     [Experimental("RSEXPERIMENTAL002")]
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
+        context.RegisterPostInitializationOutput(initializationContext => initializationContext.AddEmbeddedAttributeDefinition());
         context.RegisterPostInitializationOutput(initializationContext => initializationContext.AddSource(
             "InterceptsLocationAttribute.g.cs",
             $"""
@@ -43,9 +44,11 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
 
              namespace {Namespace};
              [AttributeUsage(AttributeTargets.All, Inherited = false, AllowMultiple = false)]
+             [global::Microsoft.CodeAnalysis.Embedded]
              internal sealed partial class ExcludeFromInterception : Attribute;
 
              [AttributeUsage(AttributeTargets.Method | AttributeTargets.Class, Inherited = false, AllowMultiple = false)]
+             [global::Microsoft.CodeAnalysis.Embedded]
              internal sealed partial class TraceInterception : Attribute;
              """));
 
@@ -191,9 +194,9 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
                     ?
                     [
                         $"{methodSymbol.ReceiverType!.ToDisplayString()} __target__",
-                        ..parameters.Select(p => p.ToDisplayString())
+                        ..parameters.Select(ParameterDeclaration)
                     ]
-                    : parameters.Select(p => p.ToDisplayString()));
+                    : parameters.Select(ParameterDeclaration));
 
             sb.AppendLine();
             sb.Append("    ");
@@ -256,6 +259,35 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
 
 
         ctx.AddSource("InterceptorsGenerated.g.cs", sbFinal.ToString());
+    }
+
+    private static readonly HashSet<string> NullableAnalysisAttributes =
+    [
+        "AllowNullAttribute", "DisallowNullAttribute", "MaybeNullAttribute", "MaybeNullWhenAttribute",
+        "NotNullAttribute", "NotNullWhenAttribute", "NotNullIfNotNullAttribute",
+    ];
+
+    /// <summary>
+    /// The interceptor must repeat the nullable-analysis attributes of the intercepted parameter
+    /// (e.g. <c>[NotNull] object? argument</c>), otherwise the compiler reports a nullability mismatch (CS9159).
+    /// </summary>
+    private static string ParameterDeclaration(IParameterSymbol p)
+    {
+        var sb = new StringBuilder();
+        foreach (var attribute in p.GetAttributes())
+        {
+            if (attribute.AttributeClass is not { } attributeClass
+                || attributeClass.ContainingNamespace?.ToDisplayString() != "System.Diagnostics.CodeAnalysis"
+                || !NullableAnalysisAttributes.Contains(attributeClass.Name))
+                continue;
+
+            sb.Append("[global::").Append(attributeClass.ToDisplayString());
+            if (attribute.ConstructorArguments.Length > 0)
+                sb.Append('(').Append(string.Join(", ", attribute.ConstructorArguments.Select(a => a.ToCSharpString()))).Append(')');
+            sb.Append("] ");
+        }
+
+        return sb.Append(p.ToDisplayString()).ToString();
     }
 
     private static string ArgName(IParameterSymbol p)

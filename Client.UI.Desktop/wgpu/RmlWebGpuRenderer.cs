@@ -66,12 +66,20 @@ public unsafe class RmlWebGpuRenderer(
         return slotBytes / elementSize;
     }
 
+    [MemberNotNullWhen(true, nameof(_pipeline), nameof(_currentShader), nameof(_uniformBuffer), nameof(_translationBuffer),
+        nameof(OutputFramebuffer), nameof(_sceneBindGroupLayout), nameof(_textureBindGroupLayout), nameof(_sampler),
+        nameof(_backupTextBind))]
+    private bool PipelineReady =>
+        _pipeline is not null && _currentShader is not null && _uniformBuffer is not null &&
+        _translationBuffer is not null && OutputFramebuffer is not null && _sceneBindGroupLayout is not null &&
+        _textureBindGroupLayout is not null && _sampler is not null && _backupTextBind is not null;
+
     [MemberNotNull(nameof(_pipeline), nameof(_currentShader), nameof(_uniformBuffer), nameof(_translationBuffer),
         nameof(OutputFramebuffer), nameof(_sceneBindGroupLayout), nameof(_textureBindGroupLayout), nameof(_sampler),
         nameof(_backupTextBind))]
     private void RecreatePipelineIfNeeded(IRmlShader shader)
     {
-        if (_currentShader == shader && _pipeline is not null) return;
+        if (_currentShader == shader && PipelineReady) return;
         RetirePipelineObjects();
         _currentShader = shader;
         var device = loader.Gpu.Device;

@@ -4,6 +4,8 @@
         <OutputType>Exe</OutputType>
         <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
         <IsPackable>false</IsPackable>
+        <!-- RPC016: the contract tests cover the writable Span<T> view on purpose. -->
+        <NoWarn>$(NoWarn);RPC016</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>

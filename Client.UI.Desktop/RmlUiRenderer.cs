@@ -100,7 +100,7 @@ public class RmlUiRenderer(ILoggerFactory logger, IServiceProvider services, u32
         _doc?.Show();
     }
 
-    public async Task<string> ExecuteJavaScript(string script)
+    public async Task<string?> ExecuteJavaScript(string script)
     {
         _logger.LogDebug("Executing JavaScript");
         if (_doc == null)
