@@ -17,8 +17,7 @@ namespace Client.Game;
 [ExcludeFromInterception]
 public class PlayerInputSystem(
     ClientNetworkManager networkManager,
-    ICamera camera,
-    ILogger<PlayerInputSystem> logger)
+    ICamera camera)
     : IAjivaLayer, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
 {
     public Vector3 CurrentPosition { get; set; }

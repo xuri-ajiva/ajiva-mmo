@@ -8,7 +8,16 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.Extensions.Hosting"/>
+        <PackageReference Include="NativeFileDialogExtendedSharp"/>
     </ItemGroup>
+
+    <!-- The package ships the native nfd.dll in lib/, so NuGet also offers it as a compile reference (MSB3246).
+         It still has to be copied to the output, which RuntimeCopyLocalItems does on its own. -->
+    <Target Name="DropNativeNfdCompileReference" AfterTargets="ResolveLockFileReferences">
+        <ItemGroup>
+            <Reference Remove="@(Reference)" Condition="'%(Reference.NuGetPackageId)' == 'NativeFileDialogExtendedSharp' and '%(Reference.Filename)' == 'nfd'"/>
+        </ItemGroup>
+    </Target>
 
     <ItemGroup>
         <Compile Include="../Common/GlobalUsings.cs"/>

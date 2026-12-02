@@ -90,7 +90,7 @@ public class ExampleGameHudLayer : IUiRenderLayer
         // Example: Update health and score
         _playerScore += 10;
 
-        _renderer.ExecuteJavaScript($@"
+        RunScript($@"
             if (document.getElementById('health')) {{
                 document.getElementById('health').innerText = 'Health: {_playerHealth}';
                 document.getElementById('score').innerText = 'Score: {_playerScore}';
@@ -104,9 +104,24 @@ public class ExampleGameHudLayer : IUiRenderLayer
         UpdateHudStats();
     }
 
+    /// <summary>Runs a HUD script without blocking the frame; a failure is logged instead of going unobserved.</summary>
+    private void RunScript(string script) => _ = RunScriptAsync(script);
+
+    private async Task RunScriptAsync(string script)
+    {
+        try
+        {
+            await _renderer.ExecuteJavaScript(script);
+        }
+        catch (Exception e)
+        {
+            _logger.LogError(e, "HUD script failed");
+        }
+    }
+
     private void LoadCSS()
     {
-        _renderer.ExecuteJavaScript(@"
+        RunScript(@"
 const style = document.createElement('style');
 style.textContent = `
     

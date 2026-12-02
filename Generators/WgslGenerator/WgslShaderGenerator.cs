@@ -542,17 +542,17 @@ public class WgslShaderGenerator : IIncrementalGenerator
         // public string VertexEntryPoint { get; }
         // public string FragmentEntryPoint { get; }
 
-        if (entryPoints.Vertex?.EntryPoint is not null)
+        if (entryPoints.Vertex?.EntryPoint is { } vertex)
             yield return CreatePropWithValue("VertexEntryPoint",
-                LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(entryPoints.Vertex?.EntryPoint)));
+                LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(vertex)));
 
-        if (entryPoints.Fragment?.EntryPoint is not null)
+        if (entryPoints.Fragment?.EntryPoint is { } fragment)
             yield return CreatePropWithValue("FragmentEntryPoint",
-                LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(entryPoints.Fragment?.EntryPoint)));
+                LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(fragment)));
 
-        if (entryPoints.Compute?.EntryPoint is not null)
+        if (entryPoints.Compute?.EntryPoint is { } compute)
             yield return CreatePropWithValue("ComputeEntryPoint",
-                LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(entryPoints.Compute?.EntryPoint)));
+                LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(compute)));
     }
 
     private static PropertyDeclarationSyntax CreatePropWithValue(string name, ExpressionSyntax value)

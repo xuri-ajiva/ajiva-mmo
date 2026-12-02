@@ -579,10 +579,11 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
         {
             await _io.DisposeAsync();
         }
+#pragma warning disable ERP022 // The connection is gone either way; the reason was recorded by Terminate.
         catch (Exception)
         {
-            // The connection is gone either way; the reason was recorded by Terminate.
         }
+#pragma warning restore ERP022
     }
 
     private void ThrowIfEnded()

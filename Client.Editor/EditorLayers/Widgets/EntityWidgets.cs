@@ -18,7 +18,6 @@ using WebGpuSharp;
 namespace Client.Editor.EditorLayers.Widgets;
 
 public class EntityWidgets(
-    ILogger<EntityWidgets> _logger,
     NClientEcsWorld world,
     IRenderableInstanceCollectionBuilder renderBuilder,
     Instanced3dDeferredRenderer renderer,

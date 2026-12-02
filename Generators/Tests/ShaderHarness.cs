@@ -56,11 +56,13 @@ internal static class ShaderHarness
     /// <param name="api">The <c>WgslGeneratorApi</c> value, or null to leave the property unset.</param>
     public static GeneratorRun Run(string? api, params string[] shaderSources)
     {
+#pragma warning disable EPS10 // The optional cryptoPublicKey defaults to a default ImmutableArray, which Roslyn reads as empty.
         var input = CSharpCompilation.Create($"Shaders_{Guid.NewGuid():N}",
             [.. SupportTrees.Value, .. shaderSources.Select(Parse)],
             References.Value,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true,
                 nullableContextOptions: NullableContextOptions.Enable));
+#pragma warning restore EPS10
 
         var globalOptions = new Dictionary<string, string>();
         if (api is not null) globalOptions["build_property.WgslGeneratorApi"] = api;

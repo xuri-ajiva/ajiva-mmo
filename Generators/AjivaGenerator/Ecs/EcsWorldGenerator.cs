@@ -258,14 +258,14 @@ internal static class EcsWorldGenerator
             sb.AppendLine($"            value = _data_{name}[id.Value];");
             sb.AppendLine("            return true;");
             sb.AppendLine("        }");
+            sb.AppendLine("        value = default;");
+            sb.AppendLine("        return false;");
         }
         else // Sparse
         {
             sb.AppendLine($"        return _data_{name}.TryGetValue(id.Value, out value);");
         }
 
-        sb.AppendLine("        value = default;");
-        sb.AppendLine("        return false;");
         sb.AppendLine("    }");
         sb.AppendLine();
 

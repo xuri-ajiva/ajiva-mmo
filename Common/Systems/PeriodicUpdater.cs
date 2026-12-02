@@ -223,7 +223,7 @@ public class PeriodicUpdater : IHostedLifecycleService
         InitRunners();
     }
 
-    private async Task InitRunners()
+    private void InitRunners()
     {
         if (Running) return;
         Running = true;
@@ -242,8 +242,6 @@ public class PeriodicUpdater : IHostedLifecycleService
 
             r.StartDynamicUpdater(interval);
         }
-
-        await Task.WhenAny(_updateData.Select(x => x.Value.Started));
     }
 
 
@@ -333,7 +331,11 @@ public class PeriodicUpdater : IHostedLifecycleService
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StartingAsync(CancellationToken cancellationToken) => InitRunners();
+    public Task StartingAsync(CancellationToken cancellationToken)
+    {
+        InitRunners();
+        return Task.CompletedTask;
+    }
     public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StoppingAsync(CancellationToken cancellationToken) => StopRunners();
     public Task StoppedAsync(CancellationToken cancellationToken) => DisposeRunners();

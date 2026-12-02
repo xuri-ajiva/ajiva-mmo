@@ -6,8 +6,6 @@ public static class GCHelper
 {
     public static void RunGCFree(Action action, [CallerMemberName] string caller = null!)
     {
-        action();
-        return;
         if (!GC.TryStartNoGCRegion(10 * 1024 * 1024))
         {
             action();

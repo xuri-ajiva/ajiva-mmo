@@ -339,8 +339,11 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
         if (type is IArrayTypeSymbol array)
         {
-            return new Codec("{0}.WriteArray({1});",
-                $"reader.ReadArray<{array.ElementType.ToDisplayString(CodeFormat)}>(){bang}", null, notPackable);
+            var read = $"reader.ReadArray<{array.ElementType.ToDisplayString(CodeFormat)}>(){bang}";
+            // ReadArray<T> returns T?[]; the cast drops the element annotation for non-nullable reference elements (CS8620).
+            if (array.ElementType.IsReferenceType && array.ElementType.NullableAnnotation != NullableAnnotation.Annotated)
+                read = $"({typeName}{(annotatedNullable ? "?" : "")}){read}";
+            return new Codec("{0}.WriteArray({1});", read, null, notPackable);
         }
 
         if (type.TypeKind == TypeKind.Enum || type.IsUnmanagedType)

@@ -440,7 +440,6 @@ public unsafe class ModelHelper(ILogger<ModelHelper> logger)
 
         static i32 ParseI32(ReadOnlySpan<u8> span) => BitConverter.ToInt32(span[..4]);
         static f32 ParseF32(ReadOnlySpan<u8> span) => BitConverter.ToSingle(span[..4]);
-        static f64 ParseF64(ReadOnlySpan<u8> span) => BitConverter.ToDouble(span[..8]);
 
         static Vector3 ParseVector3F32(ReadOnlySpan<u8> span)
         {

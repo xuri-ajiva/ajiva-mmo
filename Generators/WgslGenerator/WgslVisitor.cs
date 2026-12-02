@@ -393,7 +393,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         }
 
         var isVertexInput = _inAttributes.Contains(attributeList);
-        var fieldNames = new List<string>();
+        var toStringParts = new List<string>();
         var bufferFields = new List<PackedVertexStruct.Field>();
 
         if (node.ParameterList is not null)
@@ -404,7 +404,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             {
                 _sourceLine = LineOf(parameter);
                 var fieldName = parameter.Identifier.Text.ToPascalCase();
-                fieldNames.Add(fieldName);
+                toStringParts.Add($"{fieldName}: {ToStringHole(fieldName, parameter.Type!)}");
 
                 uint? location = null;
                 bool buildIn = false;
@@ -523,12 +523,11 @@ internal class WgslVisitor : CSharpSyntaxVisitor
 
         var toStringOverride =
             MethodDeclaration(ParseTypeName("string"), Identifier("ToString"))
-                .WithModifiers(TokenList(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.OverrideKeyword)))
+                .WithModifiers(TokenList(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.OverrideKeyword),
+                    Token(SyntaxKind.ReadOnlyKeyword)))
                 .WithBody(Block(
                     ReturnStatement(
-                        ParseExpression($"$\"{structName}({string.Join(", ",
-                            fieldNames.Select(name =>
-                                $"{name}: {{ ({name}).ToString() }}"))}))\"")
+                        ParseExpression($"$\"{structName}({string.Join(", ", toStringParts)})\"")
                     )));
         fieldsImplementation = fieldsImplementation.AddMembers(toStringOverride);
 
@@ -545,6 +544,27 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         _generatedStructs.Add(fieldsImplementation);
         WriteLine("}");
         WriteLine();
+    }
+
+    /// <summary>
+    /// The interpolated-string text that prints one struct field. GlmSharp matrices and arrays have no useful
+    /// <c>ToString</c>, so matrices print their fields column by column (fields, so a readonly member makes no copy)
+    /// and arrays print their element type and length.
+    /// </summary>
+    private static string ToStringHole(string fieldName, TypeSyntax type)
+    {
+        if (type is IdentifierNameSyntax { Identifier.Text: ['m', 'a', 't', var dimChar] } && dimChar is >= '2' and <= '4')
+        {
+            var dim = dimChar - '0';
+            var columns = Enumerable.Range(0, dim).Select(c =>
+                "(" + string.Join(", ", Enumerable.Range(0, dim).Select(r => $"{{{fieldName}.m{c}{r}}}")) + ")");
+            return "[" + string.Join("; ", columns) + "]";
+        }
+
+        if (type is ArrayTypeSyntax array)
+            return $"{array.ElementType}[{{{fieldName}?.Length}}]";
+
+        return $"{{{fieldName}}}";
     }
 
     /// <summary>

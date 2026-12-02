@@ -309,7 +309,7 @@ class Program
             .Serve<IPingPongSystem>(LinkRole.Public)
             .Calls<IChatClientSystem>(LinkRole.Public)
             .Calls<IPingPongSystem>(LinkRole.Public);
-        var chatServer = provider.GetRequiredService<IChatServerSystem>() as ChatServer;
+        var chatServer = (ChatServer)provider.GetRequiredService<IChatServerSystem>();
         chatServer.SetServer(server);
 
         server.Start(new SevlListener());
