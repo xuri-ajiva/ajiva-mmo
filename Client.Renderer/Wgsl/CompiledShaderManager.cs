@@ -1,0 +1,34 @@
+namespace Client.Wgsl;
+
+/// <summary>
+/// Serves the shaders compiled into this assembly, whose WGSL the generator produced at build time. For hosts that
+/// cannot compile C# at runtime (the browser, Native AOT), so they never reload shaders.
+/// </summary>
+public sealed class CompiledShaderManager : IShaderManager
+{
+    // Listed explicitly rather than found by reflection, so trimming keeps them and a missing one fails loudly.
+    private readonly IWgslShader[] _shaders =
+    [
+        new CompositorShader(),
+        new DeferredShader(),
+        new GizmoShader(),
+        new ImGuiShader(),
+        new ObjectSamplingShader(),
+        new PbrDeferredLightingShader(),
+        new PbrGBufferShader(),
+        new RmlShader(),
+        new TempleShader(),
+        new WboitAccumShader(),
+    ];
+
+    /// <exception cref="InvalidOperationException">No compiled shader implements <typeparamref name="T"/>.</exception>
+    public T GetCurrentShader<T>() where T : IWgslShader
+    {
+        foreach (var shader in _shaders)
+        {
+            if (shader is T match) return match;
+        }
+
+        throw new InvalidOperationException($"No compiled shader implements {typeof(T).Name}.");
+    }
+}
