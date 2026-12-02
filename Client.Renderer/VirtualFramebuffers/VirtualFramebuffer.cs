@@ -126,12 +126,14 @@ public class VirtualFramebuffer : IDisposable
     private void CreateTargets(u32 width, u32 height)
     {
         const TextureUsage usageFlags = TextureUsage.RenderAttachment | TextureUsage.TextureBinding;
+        // CopySrc lets a host without a UI layer copy a finished color target straight into its surface.
+        const TextureUsage colorUsageFlags = usageFlags | TextureUsage.CopySrc;
         var device = _loader.Gpu.Device;
 
         for (var i = 0; i < _colorTargets.Length; i++)
         {
             ref var target = ref _colorTargets[i];
-            target.Tex = CreateTexture(device, target.Format, width, height, usageFlags,
+            target.Tex = CreateTexture(device, target.Format, width, height, colorUsageFlags,
                 _label == null ? null : $"{_label}:{target.Name}");
             target.View = CreateView(target.Tex, target.Format, TextureAspect.All,
                 _label == null ? null : $"{_label}:{target.Name}_View");

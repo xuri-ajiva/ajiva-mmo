@@ -29,6 +29,7 @@
         <Project Path="TestRpc/TestRpc.csproj" />
     </Folder>
     <Project Path="ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj" />
+    <Project Path="Client.Browser/Client.Browser.csproj" />
     <Project Path="Client.Common/Client.Common.csproj" />
     <Project Path="Client.Desktop/Client.Desktop.csproj" />
     <Project Path="Client.Editor/Client.Editor.csproj" />

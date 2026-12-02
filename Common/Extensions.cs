@@ -59,7 +59,6 @@ public static class Extensions
             {
                 metrics
                     .AddMeter(serviceName, "Ajiva.*")
-                    .AddAspNetCoreInstrumentation()
                     .AddHttpClientInstrumentation()
                     .AddRuntimeInstrumentation();
             })
@@ -68,11 +67,6 @@ public static class Extensions
                 tracing
                     .AddSource(serviceName)
                     .AddSource(builder.Environment.ApplicationName)
-                    .AddAspNetCoreInstrumentation(tracing =>
-                    {
-                        // Exclude health check requests from tracing
-                        // tracing.Filter = context => !context.Request.Path.StartsWithSegments(HealthEndpointPath) && !context.Request.Path.StartsWithSegments(AlivenessEndpointPath)
-                    })
                     // Uncomment the following line to enable gRPC instrumentation (requires the OpenTelemetry.Instrumentation.GrpcNetClient package)
                     //.AddGrpcClientInstrumentation()
                     .AddHttpClientInstrumentation();

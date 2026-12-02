@@ -31,6 +31,22 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper)
         Version++;
     }
 
+    /// <summary>
+    /// Loads a level built in code (a floor, a grid of PBR cubes, the transparent cubes and the gizmo), for hosts
+    /// without model files, such as the browser.
+    /// </summary>
+    public void LoadProceduralLevel()
+    {
+        var oldCollection = RenderableInstances;
+        var newCollection = new RenderableInstanceCollection();
+        newCollection.OpaqueMeshes.AddRange(CreateProceduralCubes());
+        newCollection.TransparentMeshes.AddRange(CreateTransparentCubes());
+        newCollection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
+        RenderableInstances = newCollection;
+        oldCollection.Dispose();
+        Version++;
+    }
+
     public void UnloadLevel()
     {
         RenderableInstances.Dispose();
@@ -109,6 +125,38 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper)
 
         return buffers;
     }
+
+    private PbrInstancedMeshBuffer[] CreateProceduralCubes()
+    {
+        var floor = new PbrGBufferShader.Instance();
+        floor.SetTransform(Matrix4x4.CreateScale(new Vector3(20, 0.1f, 20)) *
+                           Matrix4x4.CreateTranslation(new Vector3(4, -1, 4)));
+
+        const i32 gridSize = 5;
+        var cubes = new PbrGBufferShader.Instance[gridSize * gridSize];
+        for (var i = 0; i < cubes.Length; i++)
+        {
+            var position = new Vector3(i % gridSize * 2.5f - 1, 1, i / gridSize * 2.5f - 1);
+            cubes[i].SetTransform(Matrix4x4.CreateScale(0.8f) *
+                                  Matrix4x4.CreateFromYawPitchRoll(i * 0.4f, 0, 0) *
+                                  Matrix4x4.CreateTranslation(position));
+        }
+
+        return
+        [
+            CreateCubeBuffer(ModelHelper.PbrMaterialExamples.WornLeather(), "ProceduralFloor", floor),
+            CreateCubeBuffer(ModelHelper.PbrMaterialExamples.PolishedChrome(), "ProceduralCubes", cubes),
+        ];
+    }
+
+    private PbrInstancedMeshBuffer CreateCubeBuffer(PbrGBufferShader.PbrMaterialUniform material, string label,
+        params PbrGBufferShader.Instance[] instances) =>
+        new(_loader.DefaultPbrCubeMesh, material,
+            _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+                label: $"{label}::ModelUniformBuffer"),
+            _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
+                $"{label}::InstanceBuffer"),
+            instances);
 
     public OitInstancedMeshBuffer[] CreateTransparentCubes()
     {

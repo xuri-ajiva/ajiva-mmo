@@ -11,6 +11,7 @@
     
     <ItemGroup>
         <Compile Include="../Common/GlobalUsings.cs"/>
+        <PackageReference Include="Microsoft.Extensions.Hosting"/>
         <ProjectReference Include="..\Common\Common.csproj"/>
         <ProjectReference Include="..\Server.Common\Server.Common.csproj"/>
         <ProjectReference Include="..\Generators\InterceptionTraceGenerator\InterceptionTraceGenerator.csproj" OutputItemType="Analyzer"/>

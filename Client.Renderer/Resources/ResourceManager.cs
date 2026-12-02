@@ -243,6 +243,14 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         TextureUsage usage = TextureUsage.TextureBinding, string? label = null, u32 mipLevels = 8,
         TextureFormat format = TextureFormat.RGBA8Unorm, TextureAspect aspect = TextureAspect.All)
     {
+        // PROTOTYPE: the browser has no file system to load from. A real version fetches prebuilt GPU-format
+        // textures over HTTP through an asset source shared with the desktop client.
+        if (OperatingSystem.IsBrowser())
+        {
+            Logger.LogDebug("No asset source in the browser yet; {Path} keeps the default texture", path);
+            return;
+        }
+
         start:
         if (!_loadedTextures.TryAdd(path, target))
         {

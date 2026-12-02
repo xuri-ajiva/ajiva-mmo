@@ -15,8 +15,7 @@ public closed record class SurfaceSource
     public sealed record class MetalLayer(nint Layer) : SurfaceSource;
     public sealed record class AndroidNativeWindow(nint Window) : SurfaceSource;
 
-    // TODO(verify): untested in a browser. The fork null-terminates the selector because emdawnwebgpu reads it as a
-    // C string (WebGPUSharp 6ff4703, src/ffi/InstanceHandle.cs); confirm once the browser host exists.
+    /// <summary>A canvas found by CSS selector, for example <c>#canvas</c>. Browser builds only.</summary>
     public sealed record class HtmlCanvas(string Selector) : SurfaceSource;
 
     /// <summary>Creates the surface. The handles must stay valid until the returned surface is disposed.</summary>

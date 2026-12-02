@@ -13,16 +13,22 @@ public sealed class GpuSurface : IDisposable
     private readonly GpuContext _context;
     private readonly ILogger _logger;
     private readonly string _label;
+    private readonly TextureUsage _usage;
     private bool _configured;
     private bool _reconfigure = true;
     private SurfaceGetCurrentTextureStatus? _reportedFailure;
 
+    /// <param name="usage">
+    /// How frames are written. Add <see cref="TextureUsage.CopyDst"/> to copy a finished image into them instead of
+    /// rendering.
+    /// </param>
     public GpuSurface(GpuContext context, SurfaceSource source, GpuOptions options, ILogger<GpuSurface> logger,
-        string label = "Surface")
+        string label = "Surface", TextureUsage usage = TextureUsage.RenderAttachment)
     {
         _context = context;
         _logger = logger;
         _label = label;
+        _usage = usage;
         Surface = source.CreateSurface(context.Instance, label)
             ?? throw new GpuUnavailableException($"Dawn could not create surface '{label}' from {source}.");
         try
@@ -97,7 +103,7 @@ public sealed class GpuSurface : IDisposable
         {
             Device = _context.Device,
             Format = Format,
-            Usage = TextureUsage.RenderAttachment,
+            Usage = _usage,
             AlphaMode = CompositeAlphaMode.Auto,
             Width = width,
             Height = height,
@@ -177,7 +183,14 @@ public readonly ref struct SurfaceFrame : IDisposable
     public u32 Height => _surface.Height;
     public TextureFormat Format => _surface.Format;
 
-    public void Present() => _surface.Surface.Present();
+    /// <summary>
+    /// Presents on native surfaces. A browser canvas presents by itself when control returns to the event loop, and
+    /// emdawnwebgpu aborts on <c>wgpuSurfacePresent</c>, so this does nothing there.
+    /// </summary>
+    public void Present()
+    {
+        if (!OperatingSystem.IsBrowser()) _surface.Surface.Present();
+    }
 
     public void Dispose()
     {
