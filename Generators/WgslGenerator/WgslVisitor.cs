@@ -301,6 +301,9 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     }
 
 
+    private static bool IsIntegral(string wgslType) =>
+        wgslType is "u32" or "i32" || wgslType.EndsWith("<u32>") || wgslType.EndsWith("<i32>");
+
     public override void VisitStructDeclaration(StructDeclarationSyntax node)
     {
         var structName = node.Identifier.Text;
@@ -313,8 +316,12 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         var fieldsImplementation = StructDeclaration(Identifier(structName))
             .WithModifiers(node.Modifiers);
 
+        // Only entry point inputs and outputs carry @location; Tint rejects it elsewhere, for example on a matrix in a
+        // uniform struct.
         uint dummy = 0;
         ref var counter = ref dummy;
+        var isStageIo = true;
+        var isVaryings = _entryPoints.Vertex?.ReturnType == structName;
         if (_entryPoints.Vertex?.Parameters.Contains(structName) == true)
         {
             _inAttributes.Add(attributeList);
@@ -330,6 +337,10 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                 Report(WgslGeneratorRules.MultipleFragmentOutputsRule, node.GetLocation(), structName);
             _outAttribute ??= attributeList;
             counter = ref _targetCounter;
+        }
+        else
+        {
+            isStageIo = false;
         }
 
         var isVertexInput = _inAttributes.Contains(attributeList);
@@ -424,10 +435,15 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                         counter = finLocation;
                 }
 
+                var wgslType = _typemapper.Map(parameter.Type!);
+
                 // builtin location is not allowed
-                if (!buildIn)
+                if (!buildIn && isStageIo)
                 {
-                    WriteLine($"@location({finLocation})");
+                    // WGSL only allows flat interpolation for integer varyings.
+                    WriteLine(isVaryings && IsIntegral(wgslType)
+                        ? $"@location({finLocation}) @interpolate(flat)"
+                        : $"@location({finLocation})");
                     counter++;
                 }
                 else
@@ -435,7 +451,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                     WriteLine();
                 }
 
-                WriteLine($"{fieldName}: {_typemapper.Map(parameter.Type!)},");
+                WriteLine($"{fieldName}: {wgslType},");
 
                 // Builtins (vertex_index, position, frag_depth, ...) are neither buffer attributes nor color targets.
                 if (buildIn) continue;
