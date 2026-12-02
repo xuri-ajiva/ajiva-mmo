@@ -1,41 +1,43 @@
 <Solution>
     <Configurations>
-        <Platform Name="Any CPU"/>
-        <Platform Name="x64"/>
-        <Platform Name="x86"/>
+        <Platform Name="Any CPU" />
+        <Platform Name="x64" />
+        <Platform Name="x86" />
     </Configurations>
     <Folder Name="/Generators/">
-        <Project Path="Generators/AjivaGenerator/AjivaGenerator.csproj"/>
-        <Project Path="Generators/InterceptionTraceGenerator/InterceptionTraceGenerator.csproj"/>
-        <Project Path="Generators/Tests/Generator.Tests.csproj"/>
-        <Project Path="Generators/WgslBuiltInGenerator/WgslBuiltInGenerator.csproj"/>
-        <Project Path="Generators/WgslGenerator/WgslGenerator.csproj"/>
+        <Project Path="Generators/AjivaGenerator/AjivaGenerator.csproj" />
+        <Project Path="Generators/InterceptionTraceGenerator/InterceptionTraceGenerator.csproj" />
+        <Project Path="Generators/Tests/Generator.Tests.csproj" />
+        <Project Path="Generators/WgslBuiltInGenerator/WgslBuiltInGenerator.csproj" />
+        <Project Path="Generators/WgslGenerator/WgslGenerator.csproj" />
     </Folder>
     <Folder Name="/Libs/">
-        <Project Path="../RmlUi.Net/RmlUi.Net/RmlUi.Net.csproj"/>
-        <Project Path="../WebGPUSharp/WebGpuSharp.csproj"/>
+        <Project Path="../RmlUi.Net/RmlUi.Net/RmlUi.Net.csproj" />
+        <Project Path="../WebGPUSharp/WebGpuSharp.csproj" />
     </Folder>
     <Folder Name="/native/">
-        <File Path="native/build.cs"/>
-        <File Path="native/natives.json"/>
-        <File Path="native/Natives.props"/>
-        <File Path="native/Natives.targets"/>
+        <File Path="native/build.cs" />
+        <File Path="native/natives.json" />
+        <File Path="native/Natives.props" />
+        <File Path="native/Natives.targets" />
     </Folder>
-    <Project Path="ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj"/>
-    <Project Path="Client.Common/Client.Common.csproj"/>
-    <Project Path="Client.Desktop/Client.Desktop.csproj"/>
-    <Project Path="Client.Editor/Client.Editor.csproj"/>
-    <Project Path="Client.Renderer/Client.Renderer.csproj"/>
-    <Project Path="Client.Renderer.Tests/Client.Renderer.Tests.csproj"/>
-    <Project Path="Client.UI.Desktop/Client.UI.Desktop.csproj"/>
-    <Project Path="Client.WebGpu/Client.WebGpu.csproj"/>
-    <Project Path="Client.WebGpu.DawnProbe/Client.WebGpu.DawnProbe.csproj"/>
-    <Project Path="Client.WebGpu.Tests/Client.WebGpu.Tests.csproj"/>
-    <Project Path="Client/Client.csproj"/>
-    <Project Path="ClusterManager\ClusterManager.csproj"/>
-    <Project Path="Common/Common.csproj"/>
-    <Project Path="Common.Tests/Common.Tests.csproj"/>
-    <Project Path="Server.Common/Server.Common.csproj"/>
-    <Project Path="Server/Server.csproj"/>
-    <Project Path="TestRpc/TestRpc.csproj"/>
+    <Folder Name="/Tests/">
+        <Project Path="Client.Renderer.Tests/Client.Renderer.Tests.csproj" />
+        <Project Path="Client.WebGpu.DawnProbe/Client.WebGpu.DawnProbe.csproj" />
+        <Project Path="Client.WebGpu.Tests/Client.WebGpu.Tests.csproj" />
+        <Project Path="Common.Tests/Common.Tests.csproj" />
+        <Project Path="TestRpc/TestRpc.csproj" />
+    </Folder>
+    <Project Path="ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj" />
+    <Project Path="Client.Common/Client.Common.csproj" />
+    <Project Path="Client.Desktop/Client.Desktop.csproj" />
+    <Project Path="Client.Editor/Client.Editor.csproj" />
+    <Project Path="Client.Renderer/Client.Renderer.csproj" />
+    <Project Path="Client.UI.Desktop/Client.UI.Desktop.csproj" />
+    <Project Path="Client.WebGpu/Client.WebGpu.csproj" />
+    <Project Path="Client/Client.csproj" />
+    <Project Path="ClusterManager\ClusterManager.csproj" />
+    <Project Path="Common/Common.csproj" />
+    <Project Path="Server.Common/Server.Common.csproj" />
+    <Project Path="Server/Server.csproj" />
 </Solution>

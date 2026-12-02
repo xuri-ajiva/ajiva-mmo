@@ -214,22 +214,28 @@ Rendering, desktop integration, simulation, cluster management, and source gener
 | `ClusterManager` | Registration, region assignment, maps, and client discovery |
 | `Generators` | Shader, ECS, packet, built-in, and tracing generators |
 | `ajiva-mmo.AppHost` | Aspire orchestration for local development |
-| `Libs/WebGPU-Wrappers-for-Silk.Net` | WebGPU wrapper submodule |
 
 ## Development
 
-Use .NET 10 with preview C# features, initialize the submodule, and build the editor. Local setup still needs external assets and path adjustments.
+Use .NET 11 with preview C# features, clone the sibling checkouts, build Dawn, and build the editor. Local setup still needs external assets and path adjustments.
 
-The projects target .NET 10 and use preview C# features. Desktop rendering requires the native SDL3/wgpu dependencies and a compatible graphics device; networking requires .NET QUIC support. Windows is the current local development environment. Platform-specific surface creation code is present for other systems, but this README does not claim those platforms have been tested.
+The projects target .NET 11 and use preview C# features. Desktop rendering requires a self-built Dawn, the SDL3 native dependencies and a compatible graphics device; networking requires .NET QUIC support. Windows is the current local development environment. Platform-specific surface creation code is present for other systems, but this README does not claim those platforms have been tested.
 
-Initialize the WebGPU wrapper submodule before building:
+The solution references two forks as sibling checkouts next to this repository: `../WebGPUSharp` (branch `ajiva/deterministic-disposal`) and `../RmlUi.Net`. Dawn is built from source into the local package feed:
 
 ```sh
-git submodule update --init --recursive
+GIT_LFS_SKIP_SMUDGE=1 git clone -b ajiva/deterministic-disposal https://github.com/xuri-ajiva/WebGPUSharp.git ../WebGPUSharp
+dotnet run native/build.cs -- dawn
 dotnet build Client.Editor/Client.Editor.csproj
 ```
 
 Client startup expects `Client` as its working directory so that configuration, resources, and shader watcher paths resolve correctly. The editor launch profile and the project's `RunWorkingDirectory` setting both select that directory, including when Aspire launches it through `dotnet run --no-launch-profile`. Configuration lives in `Client/appsettings.json`; the local process topology is configured in `ajiva-mmo.AppHost/appsettings.json`.
+
+On Windows, the following command starts the editor on D3D12 with a 1280×720 window and automatic cluster connection disabled.
+
+```powershell
+dotnet run --project Client.Editor --no-launch-profile -- --ClientConfiguration:AutoConnect=false --Gpu:Backend=D3D12 --Window:Width=1280 --Window:Height=720
+```
 
 The AppHost configuration currently requests four server instances and one editor. Its entry point is:
 

@@ -8,7 +8,7 @@ using Common.Assets;
 namespace Server.Common.Rpc;
 
 // Editor (and other tools) <-> a worker's management port. Game clients never get these.
-// TODO: worker <-> worker (border proxies or entity migration) is not designed yet; see docs/network-migration-plan.md.
+// TODO: worker <-> worker (border proxies or entity migration) is not designed yet; see docs/worker-to-worker-plan.md.
 
 /// <summary>
 /// Served by workers to <c>Management</c> peers: spawn a prefab on several workers at the same tick. The worker

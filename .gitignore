@@ -10,3 +10,10 @@ bench/
 /AGENTS.local.md
 /.native-feed/*.nupkg
 /native/Natives.local.props
+
+# runtime output: RenderDoc settings, network captures, Ultra traces, editor backups
+*.cap
+*.ajrp
+*.aqrep
+ultra_*.json.gz
+*~
