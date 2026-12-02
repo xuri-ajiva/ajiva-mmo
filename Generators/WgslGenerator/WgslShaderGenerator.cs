@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -269,6 +269,11 @@ public class WgslShaderGenerator : IIncrementalGenerator
                 .WithBaseList(BaseList([SimpleBaseType(ParseName($"I{className}"))]))
                 .AddMembers(CreatePropWithValue(ShaderSource,
                     LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(shaderSource, shaderSource))))
+                .AddMembers(ParseMemberDeclaration(
+                    $"public ReadOnlySpan<int> ShaderSourceMap => [{string.Join(", ", wgslVisitor.GetSourceMap())}];")!)
+                .AddMembers(CreatePropWithValue("ShaderSourceFile",
+                    LiteralExpression(SyntaxKind.StringLiteralExpression,
+                        Literal(classDeclarationSyntax.SyntaxTree.FilePath))))
                 .AddMembers(members.ToArray())
                 .AddMembers(generatedStructs.ToArray()));
 

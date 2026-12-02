@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Linq;
 using Xunit;
 
@@ -63,5 +63,27 @@ public sealed class GeneratedBindingsTests
         Assert.NotNull(source);
         Assert.Contains("@vertex", source);
         Assert.Contains("@fragment", source);
+    }
+
+    [Fact]
+    public void ShaderSourceMap_PointsEachWgslLineAtItsCSharpLine()
+    {
+        const string probe = """
+                             public static class SourceMapProbe
+                             {
+                                 public static int[] Map(Client.Wgsl.IWgslShader shader) => shader.ShaderSourceMap.ToArray();
+                             }
+                             """;
+        var csharp = ShaderHarness.ReadShader("GizmoShader.wgsl.cs").Split('\n');
+        var assembly = ShaderHarness.Run("WebGpuSharp", ShaderHarness.ReadShader("GizmoShader.wgsl.cs"), probe).Load();
+        var shader = System.Activator.CreateInstance(assembly.GetType("Client.Wgsl.GizmoShader")!)!;
+        var wgsl = ((string)shader.GetType().GetProperty("ShaderSource")!.GetValue(shader)!).Split('\n');
+        var map = (int[])assembly.GetType("SourceMapProbe")!.GetMethod("Map")!.Invoke(null, [shader])!;
+
+        Assert.Equal(wgsl.Length, map.Length);
+        string CSharpLineOf(string wgslLine) => csharp[map[System.Array.FindIndex(wgsl, line => line.Contains(wgslLine))] - 1];
+        Assert.Contains("var worldPos = instanceTransform", CSharpLineOf("let worldPos = instanceTransform"));
+        Assert.Contains("mat4 projection", CSharpLineOf("Projection: mat4x4<f32>"));
+        Assert.Equal(0, map[0]);
     }
 }

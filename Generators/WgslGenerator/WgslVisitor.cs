@@ -154,6 +154,10 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     private uint _varyngsCounter = 0;
     private uint _targetCounter = 0;
 
+    // Builder offset of every write and the 1-based C# line it came from (0: none), for the WGSL to C# source map.
+    private readonly List<(int Offset, int Line)> _writeOrigins = new();
+    private int _sourceLine;
+
     public WgslVisitor(Compilation compilation, ClassDeclarationSyntax classDeclarationSyntax, VisitorMode mode)
     {
         _compilation = compilation;
@@ -184,6 +188,48 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         return _builder.ToString();
     }
 
+    /// <summary>
+    /// The 1-based C# line of every line of <see cref="GetResult"/>, 0 where a line has no C# origin. A line maps to
+    /// the write that produced its first non-whitespace character.
+    /// </summary>
+    public int[] GetSourceMap()
+    {
+        var wgsl = GetResult();
+        var map = new List<int>();
+        var origin = 0;
+        for (var lineStart = 0; lineStart <= wgsl.Length;)
+        {
+            var lineEnd = wgsl.IndexOf('\n', lineStart);
+            if (lineEnd < 0) lineEnd = wgsl.Length;
+
+            var content = lineStart;
+            while (content < lineEnd && char.IsWhiteSpace(wgsl[content])) content++;
+            while (origin + 1 < _writeOrigins.Count && _writeOrigins[origin + 1].Offset <= content) origin++;
+            map.Add(_writeOrigins.Count > 0 && _writeOrigins[origin].Offset <= content ? _writeOrigins[origin].Line : 0);
+
+            lineStart = lineEnd + 1;
+        }
+
+        return map.ToArray();
+    }
+
+    public override void Visit(SyntaxNode? node)
+    {
+        if (node is null) return;
+
+        var outer = _sourceLine;
+        _sourceLine = LineOf(node);
+        base.Visit(node);
+        _sourceLine = outer;
+    }
+
+    private static int LineOf(SyntaxNode node) => node.GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+
+    private void RecordOrigin()
+    {
+        _writeOrigins.Add((_builder.Length, _sourceLine));
+    }
+
 
     private void Report(DiagnosticDescriptor descriptor, Location location, params object[]? messageArgs)
     {
@@ -197,6 +243,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     {
         if (_mode == VisitorMode.Generate)
         {
+            RecordOrigin();
             _writer.Write(text);
         }
     }
@@ -205,6 +252,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     {
         if (_mode == VisitorMode.Generate)
         {
+            RecordOrigin();
             _writer.Write(text);
         }
     }
@@ -213,6 +261,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     {
         if (_mode == VisitorMode.Generate)
         {
+            RecordOrigin();
             _writer.WriteLine(text);
         }
     }
@@ -350,8 +399,10 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         if (node.ParameterList is not null)
         {
             _writer.Indent++;
+            var structLine = _sourceLine;
             foreach (var parameter in node.ParameterList.Parameters)
             {
+                _sourceLine = LineOf(parameter);
                 var fieldName = parameter.Identifier.Text.ToPascalCase();
                 fieldNames.Add(fieldName);
 
@@ -466,6 +517,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                 });
             }
 
+            _sourceLine = structLine;
             _writer.Indent--;
         }
 
