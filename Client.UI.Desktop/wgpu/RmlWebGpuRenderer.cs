@@ -45,9 +45,25 @@ public unsafe class RmlWebGpuRenderer(
 
     private BindGroup? _sceneBind;
 
+    // Each draw binds one TranslationUniform through a dynamic offset, which must be a multiple of the device's
+    // minUniformBufferOffsetAlignment (256 on most adapters). Draw i's uniform therefore sits at element
+    // i * _translationSlotElements, and the elements in between are padding.
+    private u32 _translationSlotElements;
+
     public void Initialize()
     {
         _memoryPool.Initialize();
+        _translationSlotElements = TranslationSlotElements(loader.Gpu.Device.GetLimits().MinUniformBufferOffsetAlignment);
+    }
+
+    private static u32 TranslationSlotElements(u32 offsetAlignment)
+    {
+        var elementSize = (u32)Unsafe.SizeOf<RmlShader.TranslationUniform>();
+        var slotBytes = (elementSize + offsetAlignment - 1) / offsetAlignment * offsetAlignment;
+        if (slotBytes % elementSize != 0)
+            throw new InvalidOperationException(
+                $"The uniform offset alignment {offsetAlignment} is not a multiple of TranslationUniform's {elementSize} bytes.");
+        return slotBytes / elementSize;
     }
 
     [MemberNotNull(nameof(_pipeline), nameof(_currentShader), nameof(_uniformBuffer), nameof(_translationBuffer),
@@ -240,7 +256,7 @@ public unsafe class RmlWebGpuRenderer(
             textureBindGroup = texHandle.BindGroup;
         }
 
-        pass.SetBindGroup(0, _sceneBind!, (u32)(translation * Unsafe.SizeOf<RmlShader.TranslationUniform>()));
+        pass.SetBindGroup(0, _sceneBind!, (u32)translation * (u32)Unsafe.SizeOf<RmlShader.TranslationUniform>());
 
         pass.SetBindGroup(1, textureBindGroup ?? _backupTextBind!);
 
@@ -267,12 +283,15 @@ public unsafe class RmlWebGpuRenderer(
 
     public override void RenderGeometry(IntPtr geometry, Vector2f translation, IntPtr texture)
     {
+        var element = _translationUniforms.Count;
         _translationUniforms.Add(new RmlShader.TranslationUniform
         {
             Translation = new vec2(translation.X, translation.Y),
             HasTexture = texture.ToInt32()
         });
-        _pendingRenders.Add(new GeometryRender(geometry, texture, _translationUniforms.Count - 1));
+        for (var i = 1; i < _translationSlotElements; i++)
+            _translationUniforms.Add(default);
+        _pendingRenders.Add(new GeometryRender(geometry, texture, element));
     }
 
     public override void ReleaseGeometry(IntPtr geometry)
