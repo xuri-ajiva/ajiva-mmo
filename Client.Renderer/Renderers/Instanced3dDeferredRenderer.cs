@@ -5,21 +5,19 @@ using Client.Renderer.PbrRenderer;
 using Client.Renderer.Pipelines;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
-using Client.WebGpu.SilkBridge;
+using Client.WebGpu;
 using Client.Wgsl;
 using Common.Ecs;
 using Common.Systems;
 using GlmSharp;
 using Interception;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer.Renderers;
 
 public class Instanced3dDeferredRenderer(
     ILogger<Instanced3dDeferredRenderer> logger,
     IShaderManager shaderManager,
-    RendererApi api,
     ResourceManager loader,
     ICamera camera,
     Scene scene,
@@ -28,7 +26,6 @@ public class Instanced3dDeferredRenderer(
 {
     private readonly ILogger<Instanced3dDeferredRenderer> _logger = logger;
     private readonly IShaderManager _shaderManager = shaderManager;
-    private readonly RendererApi _api = api;
     private readonly ResourceManager _loader = loader;
     private readonly Scene _scene = scene;
     private readonly IRenderableInstanceCollectionBuilder _renderBuilder = renderBuilder;
@@ -61,23 +58,23 @@ public class Instanced3dDeferredRenderer(
         _logger.LogDebug("Creating View Buffers");
 
         _sceneGBuffer = GBuffer.Create(
-            _api.Device,
+            _loader,
             // PBR Formats
-            baseColorAlphaFormat: TextureFormat.Bgra8Unorm, // Index 0
-            worldNormalFormat: TextureFormat.Rgb10A2Unorm, // Index 1
-            metallicRoughnessAoFormat: TextureFormat.Rgba8Unorm, // Index 2
-            emissiveFormat: TextureFormat.Rgba16float, // Index 3 // R11G11B10Float
+            baseColorAlphaFormat: TextureFormat.BGRA8Unorm, // Index 0
+            worldNormalFormat: TextureFormat.RGB10A2Unorm, // Index 1
+            metallicRoughnessAoFormat: TextureFormat.RGBA8Unorm, // Index 2
+            emissiveFormat: TextureFormat.RGBA16Float, // Index 3 // R11G11B10Float
             // Other Formats
             objectAndInstanceIdFormat: TextureFormat.RG32Uint, // Index 4
-            accumFormat: TextureFormat.Rgba32float, // Index 5
+            accumFormat: TextureFormat.RGBA16Float, // Index 5: blendable and filterable without optional features
             revealFormat: TextureFormat.R8Unorm, // Index 7
             // Depth/Stencil
-            depthStencilFormat: TextureFormat.Depth32float, // Or Depth24PlusStencil8
+            depthStencilFormat: TextureFormat.Depth32Float, // Or Depth24PlusStencil8
             label: "SceneGBuffer_PBR"
         );
 
         _finalSceneTexture =
-            RenderTexture.Create(_api.Device, _sceneGBuffer.BaseColorAlphaFormat, label: "FinalSceneTexture");
+            RenderTexture.Create(_loader, _sceneGBuffer.BaseColorAlphaFormat, label: "FinalSceneTexture");
 
         _logger.LogDebug("Creating Model Buffers");
 
@@ -112,32 +109,32 @@ public class Instanced3dDeferredRenderer(
         if (_pbrPipeline?.IsUpToDate(pbrGBuffer, pbrDeferred) != true)
         {
             _pbrPipeline?.Dispose();
-            _pbrPipeline = PbrPipeline.Create(_api, _loader, pbrGBuffer, pbrDeferred, _sceneGBuffer!);
+            _pbrPipeline = PbrPipeline.Create(_loader, pbrGBuffer, pbrDeferred, _sceneGBuffer!);
         }
 
         if (_compositorPipeline?.IsUpToDate(compositor) != true)
         {
             _compositorPipeline?.Dispose();
-            _compositorPipeline = CompositorPipeline.Create(_api, compositor, _sceneGBuffer!.BaseColorAlphaFormat);
+            _compositorPipeline = CompositorPipeline.Create(_loader, compositor, _sceneGBuffer!.BaseColorAlphaFormat);
         }
 
         if (_samplingPipeline?.IsUpToDate(objectSamplingShader) != true)
         {
             _samplingPipeline?.Dispose();
-            _samplingPipeline = PixelSamplingPipeline.Create(_api, objectSamplingShader);
+            _samplingPipeline = PixelSamplingPipeline.Create(_loader, objectSamplingShader);
         }
 
         if (_transparentPipeline?.IsUpToDate(wboitAccum) != true)
         {
             _transparentPipeline?.Dispose();
-            _transparentPipeline = WboitPipeline.Create(_api, _loader, wboitAccum,
+            _transparentPipeline = WboitPipeline.Create(_loader, wboitAccum,
                 _sceneGBuffer!);
         }
 
         if (_gizmoPipeline?.IsUpToDate(gizmoShader) != true)
         {
             _gizmoPipeline?.Dispose();
-            _gizmoPipeline = GizmoPipeline.Create(_api, _loader, gizmoShader, _sceneGBuffer!);
+            _gizmoPipeline = GizmoPipeline.Create(_loader, gizmoShader, _sceneGBuffer!);
         }
     }
 
@@ -155,7 +152,7 @@ public class Instanced3dDeferredRenderer(
 
         _renderBuilder.UpdateDrawEntities(info, DynamicInstances);
 
-        UpdateScene(target.QueuePtr, DynamicInstances);
+        UpdateScene(target.Queue, DynamicInstances);
 
         DeferredMeshDraw(target, sceneViewport);
     }
@@ -165,14 +162,14 @@ public class Instanced3dDeferredRenderer(
     internal void UniformUpdate(UpdateInfo info, RenderTarget target, Extent3D sceneViewport)
     {
         _camera.AspectRatio = sceneViewport.Width / (f32)sceneViewport.Height;
-        _pbrPipeline!.WriteGBufferSceneUniforms(target.QueuePtr, new PbrGBufferShader.SceneUniform
+        _pbrPipeline!.WriteGBufferSceneUniforms(target.Queue, new PbrGBufferShader.SceneUniform
         {
             ViewRef = _camera.ViewMatrix,
             ProjectionRef = _camera.ProjectionMatrix,
             CameraPositionRef = _camera.Position,
             Time = info.TotalTime
         });
-        _transparentPipeline!.WriteUniformBuffer(target.QueuePtr, new WboitAccumShader.SceneUniform
+        _transparentPipeline!.WriteUniformBuffer(target.Queue, new WboitAccumShader.SceneUniform
         {
             ViewProjectionRef = _camera.ViewProjectionMatrix,
             CameraPositionRef = _camera.Position,
@@ -186,33 +183,33 @@ public class Instanced3dDeferredRenderer(
         GizmoUniform.ObjectId = u32.MaxValue;
         GizmoUniform.ViewportSize = new vec2(sceneViewport.Width, sceneViewport.Height);
 
-        _gizmoPipeline!.WriteSceneUniforms(target.QueuePtr, GizmoUniform);
+        _gizmoPipeline!.WriteSceneUniforms(target.Queue, GizmoUniform);
 
         if (_sceneRenderCollection != _scene.RenderableInstances || _sceneRenderCollection == null)
         {
             _sceneRenderCollection = _scene.RenderableInstances;
             foreach (var buffer in _scene.RenderableInstances.OpaqueMeshes)
             {
-                buffer.CreateAndWriteBuffers(target.QueuePtr, _loader);
+                buffer.CreateAndWriteBuffers(target.Queue, _loader);
                 _pbrPipeline.RecreateMaterialBindGroup(buffer);
             }
 
             foreach (var buffer in _scene.RenderableInstances.TransparentMeshes)
             {
-                buffer.CreateAndWriteBuffers(target.QueuePtr, _loader);
+                buffer.CreateAndWriteBuffers(target.Queue, _loader);
                 _transparentPipeline.RecreateBindGroup(buffer);
             }
 
             foreach (var buffer in _scene.RenderableInstances.GizmoMeshes)
             {
-                buffer.CreateAndWriteBuffers(target.QueuePtr, _loader);
+                buffer.CreateAndWriteBuffers(target.Queue, _loader);
             }
         }
     }
 
 
     [TraceInterception]
-    private void UpdateScene(QueuePtr queue, RenderableInstanceCollection dynamicInstances)
+    private void UpdateScene(Queue queue, RenderableInstanceCollection dynamicInstances)
     {
         foreach (var buffer in dynamicInstances.OpaqueMeshes)
         {
@@ -237,76 +234,79 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     internal void DeferredMeshDraw(RenderTarget target, Extent3D sceneViewport)
     {
-        DrawOpaqueMeshes(target.QueuePtr);
-        DrawTransparentMeshes(target.QueuePtr, sceneViewport);
-        DrawGizmos(target.QueuePtr, sceneViewport);
+        DrawOpaqueMeshes(target.Queue);
+        DrawTransparentMeshes(target.Queue, sceneViewport);
+        DrawGizmos(target.Queue, sceneViewport);
     }
 
-    private void DrawOpaqueMeshes(QueuePtr queue)
+    private void DrawOpaqueMeshes(Queue queue)
     {
-        using var commands = _api.Device.EncodeCommands("PBR_GBuffer_Encoder");
-        using (var pass = _pbrPipeline!.BeginGBufferPass(commands))
+        using var commands = CreateEncoder("PBR_GBuffer_Encoder");
+        if (!_pbrPipeline!.TryBeginGBufferPass(commands, out var pass)) return;
+        using (pass)
         {
-            if (!pass.IsValid) return;
-            _pbrPipeline.ConfigureGBufferPass(pass.Encoder);
+            _pbrPipeline.ConfigureGBufferPass(pass);
 
             foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
             {
-                _pbrPipeline.DrawMesh(pass.Encoder, meshBuffer);
+                _pbrPipeline.DrawMesh(pass, meshBuffer);
             }
 
             foreach (var meshBuffer1 in DynamicInstances.OpaqueMeshes)
             {
-                _pbrPipeline.DrawMesh(pass.Encoder, meshBuffer1);
+                _pbrPipeline.DrawMesh(pass, meshBuffer1);
             }
         }
 
-        commands.Submit(queue, "PBR_GBuffer_CommandBuffer");
+        commands.FinishAndSubmit(queue);
     }
 
-    private void DrawTransparentMeshes(QueuePtr queue, Extent3D sceneViewport)
+    private void DrawTransparentMeshes(Queue queue, Extent3D sceneViewport)
     {
-        using var commands = _api.Device.EncodeCommands();
-        using (var pass = _transparentPipeline!.BeginRenderPass(commands))
+        using var commands = CreateEncoder("WBOIT");
+        if (!_transparentPipeline!.TryBeginRenderPass(commands, out var pass)) return;
+        using (pass)
         {
-            if (!pass.IsValid) return;
-            _transparentPipeline.ConfigureRenderPass(pass.Encoder, sceneViewport);
+            _transparentPipeline.ConfigureRenderPass(pass, sceneViewport);
 
             foreach (var instances in _sceneRenderCollection!.TransparentMeshes)
             {
-                _transparentPipeline.DrawMesh(pass.Encoder, instances);
+                _transparentPipeline.DrawMesh(pass, instances);
             }
 
             foreach (var instances in DynamicInstances.TransparentMeshes)
             {
-                _transparentPipeline.DrawMesh(pass.Encoder, instances);
+                _transparentPipeline.DrawMesh(pass, instances);
             }
         }
 
-        commands.Submit(queue, "WBOIT");
+        commands.FinishAndSubmit(queue);
     }
 
-    private void DrawGizmos(QueuePtr queue, Extent3D sceneViewport)
+    private void DrawGizmos(Queue queue, Extent3D sceneViewport)
     {
-        using var commands = _api.Device.EncodeCommands("Gizmo Pass Encoder");
-        using (var pass = _gizmoPipeline!.BeginGizmoPass(commands))
+        using var commands = CreateEncoder("Gizmo Pass Encoder");
+        if (!_gizmoPipeline!.TryBeginGizmoPass(commands, out var pass)) return;
+        using (pass)
         {
-            if (!pass.IsValid) return;
-            _gizmoPipeline.ConfigureGizmoPass(pass.Encoder, sceneViewport);
+            _gizmoPipeline.ConfigureGizmoPass(pass, sceneViewport);
 
             foreach (var instances in _sceneRenderCollection!.GizmoMeshes)
             {
-                _gizmoPipeline.DrawGizmos(pass.Encoder, instances);
+                _gizmoPipeline.DrawGizmos(pass, instances);
             }
 
             foreach (var instances in DynamicInstances.GizmoMeshes)
             {
-                _gizmoPipeline.DrawGizmos(pass.Encoder, instances);
+                _gizmoPipeline.DrawGizmos(pass, instances);
             }
         }
 
-        commands.Submit(queue, "Gizmo Pass Encoder");
+        commands.FinishAndSubmit(queue);
     }
+
+    private CommandEncoder CreateEncoder(string label) =>
+        _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor { Label = label });
 
     [TraceInterception]
     public VirtualFramebuffer.ColorTargetView? Render(UpdateInfo info, RenderTarget target, u32 width, u32 height,
@@ -328,9 +328,8 @@ public class Instanced3dDeferredRenderer(
         _finalSceneTexture.EnsureSize(width, height);
 
         CreatePipelines();
-        var mappingTask = _samplingPipeline.RequestResultBufferMapping();
-        _api.Poll();
-        PixelReadResult = _samplingPipeline.ReadResult(mappingTask);
+        if (_samplingPipeline.TryReadResult() is { } pixelRead)
+            PixelReadResult = pixelRead;
 
         if (!_sceneGBuffer.TryGetCompositorOutputView(out var emissive, out var objectAndInstanceId, out var accum,
                 out var reveal, out var overlay, out var depth) ||
@@ -340,7 +339,7 @@ public class Instanced3dDeferredRenderer(
             return null;
         }
 
-        var queue = target.QueuePtr;
+        var queue = target.Queue;
         Render(info, target, new Extent3D(width, height, 1));
 
         if (PixelReadRequest is { x: > 0, y: >= 0 } request && request.x < width && request.y < height)
@@ -385,16 +384,19 @@ public class Instanced3dDeferredRenderer(
 
         _compositorPipeline?.Dispose();
         _pbrPipeline?.Dispose();
+        _samplingPipeline?.Dispose();
+        _transparentPipeline?.Dispose();
+        _gizmoPipeline?.Dispose();
 
-        _lightsBuffer.Buffer.Destroy();
+        _lightsBuffer.Dispose();
 
-        // set all null
         _sceneGBuffer = null;
         _finalSceneTexture = null;
-
-        DynamicInstances.Dispose();
         _compositorPipeline = null;
         _pbrPipeline = null;
+        _samplingPipeline = null;
+        _transparentPipeline = null;
+        _gizmoPipeline = null;
         _lightsBuffer = null!;
     }
 }

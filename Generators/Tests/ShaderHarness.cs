@@ -14,8 +14,7 @@ namespace WgslGenerator.Tests;
 
 /// <summary>
 /// Runs <see cref="WgslShaderGenerator"/> over shader sources the way a consuming project would: with the renderer's
-/// BuiltIn shader library, the global numeric aliases, GlmSharp, both GPU libraries and a chosen
-/// <c>WgslGeneratorApi</c>.
+/// BuiltIn shader library, the global numeric aliases, GlmSharp, WebGPUSharp and a chosen <c>WgslGeneratorApi</c>.
 /// </summary>
 internal static class ShaderHarness
 {
@@ -37,8 +36,7 @@ internal static class ShaderHarness
         Type[] anchors =
         [
             typeof(object), typeof(GlmSharp.glm), typeof(System.Numerics.Vector3), typeof(DynamicAttribute),
-            typeof(WebGpuSharp.Device), typeof(Silk.NET.WebGPU.Adapter), typeof(Silk.NET.WebGPU.Safe.AdapterInfo),
-            typeof(Silk.NET.Core.RawImage),
+            typeof(WebGpuSharp.Device),
         ];
         return
         [

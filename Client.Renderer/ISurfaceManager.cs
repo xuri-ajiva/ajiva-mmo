@@ -1,64 +1,25 @@
-﻿using Common;
-using Client.WebGpu.SilkBridge;
+﻿using Client.WebGpu;
 using Hexa.NET.SDL3;
-using JetBrains.Annotations;
-using Silk.NET.Maths;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer;
 
-public class SurfaceInfo(SurfacePtr ptr)
-{
-    public SurfacePtr Ptr { get; } = ptr;
-    public Vector2D<u32> Size { get; set; }
-    public bool RequestReConfigure { get; set; }
-    public TextureFormat Format { get; set; }
-    public PresentMode PresentMode { get; set; }
-}
-
-[MustDisposeResource]
-public readonly ref struct SurfaceUsageInfoGuard : IDisposable
-{
-    private readonly SurfaceFrame _frame;
-    private readonly SurfaceInfo _info;
-    private readonly ISurfaceManager _manager;
-
-    public SurfaceUsageInfoGuard([HandlesResourceDisposal] SurfaceFrame frame, SurfaceInfo info, ISurfaceManager manager)
-    {
-        _frame = frame;
-        _info = info;
-        _manager = manager;
-    }
-
-    public bool IsValid => _frame.IsValid;
-    public TextureViewPtr TextureView => _frame.View;
-    public Vector2D<u32> Size => new(_frame.Width, _frame.Height);
-
-    public void Present()
-    {
-        if (!IsValid) return;
-        try
-        {
-            using var present = Instrumentation.NamedTrace("Presenting");
-            _frame.Present();
-        }
-        catch (Exception e)
-        {
-            _manager.LogError(e, "Error presenting surface");
-            _info.RequestReConfigure = true;
-        }
-    }
-
-    public void Dispose() => _frame.Dispose();
-}
-
+/// <summary>
+/// Owns one <see cref="GpuSurface"/> per SDL window. The surface is created on first use and released with
+/// <see cref="ReleaseWindowSurface"/> before its window is destroyed. Render thread only.
+/// </summary>
 public interface ISurfaceManager
 {
-    TextureFormat DefaultSurfaceFormat { get; }
-    PresentMode DefaultPresentMode { get; }
-    SurfaceUsageInfoGuard GetWindowSurfaceTexture(SDLWindowPtr window);
-    SurfaceUsageInfoGuard GetSurfaceTexture(SDLWindowPtr window, Vector2D<u32> requestedSize);
-    void LogError(Exception exception, string message);
-    void ReleaseWindowSurfaceTexture(SDLWindowPtr window);
+    /// <summary>
+    /// The swapchain format of <paramref name="window"/>'s surface. Pipelines that draw to the window must use it.
+    /// </summary>
+    TextureFormat GetSurfaceFormat(SDLWindowPtr window);
+
+    /// <summary>
+    /// Acquires the window's next frame at its current pixel size. Returns false when nothing should be drawn this
+    /// frame, for example while the window is minimized.
+    /// </summary>
+    bool TryAcquireFrame(SDLWindowPtr window, out SurfaceFrame frame);
+
+    void ReleaseWindowSurface(SDLWindowPtr window);
 }

@@ -8,7 +8,7 @@ using Common.Ecs;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using Interception;
-using Silk.NET.WebGPU;
+using WebGpuSharp;
 
 namespace Client.Renderer.Instancing;
 

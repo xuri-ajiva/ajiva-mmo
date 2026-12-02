@@ -11,8 +11,7 @@ using Hexa.NET.ImGui;
 using Hexa.NET.SDL3;
 using Interception;
 using Silk.NET.Maths;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 using SixLabors.ImageSharp.PixelFormats;
 
 namespace Client.Renderer.Renderers;
@@ -26,14 +25,14 @@ public partial class ImGuiPlatform
     private readonly List<u16> _indexDataCache = [];
     private AjivaBuffer<u16>? _indexBuffer;
 
-    internal record TextureBindCacheEntry(AjivaTexture Texture, BindGroupPtr? BindGroup);
-    private readonly record struct ExternalTextureBinding(TextureViewPtr View, BindGroupPtr BindGroup, u64 LastFrame);
+    internal record TextureBindCacheEntry(AjivaTexture Texture, BindGroup? BindGroup);
+    private readonly record struct ExternalTextureBinding(TextureView View, BindGroup BindGroup, u64 LastFrame);
 
     private readonly Dictionary<ImTextureID, TextureBindCacheEntry> _textures = [];
     private readonly Dictionary<ImTextureID, ExternalTextureBinding> _externalTextureBindings = [];
     private u64 _textureBindingFrame;
 
-    private unsafe void RenderImDrawData(ImDrawDataPtr drawData, RenderPassEncoderPtr pass,
+    private unsafe void RenderImDrawData(ImDrawDataPtr drawData, RenderPassEncoder pass,
         Vector2D<u32> surfaceSize)
     {
         if (drawData.CmdListsCount == 0) return;
@@ -58,8 +57,7 @@ public partial class ImGuiPlatform
         var vertexDataSpan = CollectionsMarshal.AsSpan(_vertexDataCache);
         var indexDataSpan = CollectionsMarshal.AsSpan(_indexDataCache);
 
-        using var guard = loader.Api.EnterQueue();
-        var queue = guard.Queue;
+        var queue = loader.Gpu.Queue;
         var vertexOffsetInVertices = 0;
         var indexOffsetInElements = 0;
         for (var i = 0; i < drawData.CmdListsCount; i++)
@@ -98,7 +96,7 @@ public partial class ImGuiPlatform
         pass.SetVertexBuffer(0, _vertexBuffer!.Buffer, _vertexBuffer.OffsetBytes, _vertexBuffer.Size);
         pass.SetIndexBuffer(_indexBuffer!.Buffer, IndexFormat.Uint16, _indexBuffer.OffsetBytes, _indexBuffer.Size);
         pass.SetPipeline(_pipeline!.Pipeline);
-        pass.SetBindGroup(0, _pipeline.BindGroup0, null);
+        pass.SetBindGroup(0, _pipeline.BindGroup0);
 
         drawData.ScaleClipRects(io.DisplayFramebufferScale);
 
@@ -117,7 +115,7 @@ public partial class ImGuiPlatform
                 var pcmd = cmdList.CmdBuffer[cmdi];
                 if (pcmd.UserCallback != null) throw new NotSupportedException();
 
-                pass.SetBindGroup(1, GetOrCreateTextureBindGroup(pcmd.TexRef), null);
+                pass.SetBindGroup(1, GetOrCreateTextureBindGroup(pcmd.TexRef));
 
                 // Project scissor/clipping rectangles into framebuffer space
                 // Clamp to viewport as SetScissorRect() won't accept values that are off bounds
@@ -142,7 +140,7 @@ public partial class ImGuiPlatform
         }
     }
 
-    private bool CreateDeviceObjects(IImGuiShader currentShader)
+    private void CreateDeviceObjects(IImGuiShader currentShader, TextureFormat surfaceFormat)
     {
         if (_pipeline is not null)
             InvalidateDeviceObjects();
@@ -152,9 +150,7 @@ public partial class ImGuiPlatform
         _indexBuffer ??= loader.CreateBuffer<u16>(BufferUsage.Index | BufferUsage.CopyDst, 2000,
             label: "ImGui Index Buffer");
 
-        _pipeline = ImGuiPipeline.Create(loader, currentShader, TextureFormat.Bgra8Unorm);
-
-        return true;
+        _pipeline = ImGuiPipeline.Create(loader, currentShader, surfaceFormat);
     }
 
     private void InvalidateDeviceObjects()
@@ -166,7 +162,7 @@ public partial class ImGuiPlatform
         ReleaseExternalTextureBindings(all: true);
         foreach (var (id, entry) in _textures)
         {
-            entry.BindGroup?.Release();
+            if (entry.BindGroup is not null) loader.Retire(entry.BindGroup);
             _textures[id] = entry with { BindGroup = null };
         }
 
@@ -187,7 +183,7 @@ public partial class ImGuiPlatform
 
         if (_textures.Remove(tex.TexID, out var tuple))
         {
-            tuple.BindGroup?.Release();
+            if (tuple.BindGroup is not null) loader.Retire(tuple.BindGroup);
             tuple.Texture.Dispose();
         }
 
@@ -197,7 +193,7 @@ public partial class ImGuiPlatform
     }
 
     [ExcludeFromInterception]
-    private unsafe BindGroupPtr GetOrCreateTextureBindGroup(ImTextureRef imTextureRef)
+    private unsafe BindGroup GetOrCreateTextureBindGroup(ImTextureRef imTextureRef)
     {
         var textureId = imTextureRef.TexData is not null ? imTextureRef.TexData->TexID : imTextureRef.TexID;
 
@@ -217,9 +213,8 @@ public partial class ImGuiPlatform
         }
 
         // Retaining the view keeps its address from being reused while it is a cache key.
-        var view = new TextureViewPtr(loader.Api.Wgpu, (TextureView*)(nint)textureId.Handle);
+        var view = ImGuiTextureIds.RetainView(textureId);
         var bindGroup = _pipeline!.CreateTextureBindGroup(view);
-        view.Reference();
         _externalTextureBindings[textureId] = new ExternalTextureBinding(view, bindGroup, _textureBindingFrame);
         return bindGroup;
     }
@@ -230,8 +225,8 @@ public partial class ImGuiPlatform
         foreach (var (id, binding) in _externalTextureBindings)
         {
             if (!all && binding.LastFrame == _textureBindingFrame) continue;
-            binding.BindGroup.Release();
-            binding.View.Release();
+            loader.Retire(binding.BindGroup);
+            loader.Retire(binding.View);
             _externalTextureBindings.Remove(id);
         }
     }
@@ -258,10 +253,10 @@ public partial class ImGuiPlatform
                 TextureUsage.TextureBinding | TextureUsage.CopyDst | TextureUsage.RenderAttachment,
                 "ImGui Texture", 1,
                 new Extent3D { Width = (u32)tex.Width, Height = (u32)tex.Height, DepthOrArrayLayers = 1 },
-                TextureFormat.Rgba8Unorm,
+                TextureFormat.RGBA8Unorm,
                 TextureAspect.All));
 
-            ImTextureID id = texture.View.GetIntPtr();
+            var id = texture.View.ImGuiId;
             _textures.Add(id, new TextureBindCacheEntry(texture, null));
 
             // Store identifiers

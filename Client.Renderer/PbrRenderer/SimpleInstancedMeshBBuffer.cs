@@ -1,6 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using Client.Renderer.Resources;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer.PbrRenderer;
 
@@ -17,7 +17,7 @@ public class SimpleInstancedMeshBBuffer<TAttributes, TInstance>(
     internal readonly List<TInstance> _instanceInfos = [..instanceInfos];
     public Span<TInstance> InstanceInfos => CollectionsMarshal.AsSpan(_instanceInfos);
 
-    public void CreateAndWriteBuffers(QueuePtr queue, ResourceManager loader)
+    public void CreateAndWriteBuffers(Queue queue, ResourceManager loader)
     {
         ReadOnlySpan<TInstance> data = InstanceInfos;
         if (InstanceBuffer.Count < (u64)data.Length)

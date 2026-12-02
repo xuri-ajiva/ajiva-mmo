@@ -3,51 +3,46 @@ using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.Wgsl;
-using Client.WebGpu.SilkBridge;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
-using Safe = Silk.NET.WebGPU.Safe;
-using RenderPassColorAttachment = Silk.NET.WebGPU.Safe.RenderPassColorAttachment;
-using RenderPassDepthStencilAttachment = Silk.NET.WebGPU.Safe.RenderPassDepthStencilAttachment;
+using Client.WebGpu;
+using WebGpuSharp;
+using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.Renderer.Pipelines;
 
 public class PbrPipeline : IDisposable
 {
-    private readonly RendererApi _api;
     private readonly ResourceManager _loader;
     private readonly GBuffer _gBuffer;
     private readonly IPbrGBufferShader _gBufferShader;
     private readonly IPbrDeferredLightingShader _deferredShader;
 
-    private readonly RenderPipelinePtr _gBufferPipeline;
-    private readonly RenderPipelinePtr _deferredLightingPipeline;
-    private readonly BindGroupLayoutPtr _gBufferSceneLayout; // Group 0 (GBuffer Pass)
-    private readonly BindGroupLayoutPtr _gBufferMaterialLayout; // Group 1 (GBuffer Pass - Material Uniform)
-    private readonly BindGroupLayoutPtr _gBufferTextureLayout; // Group 2 (GBuffer Pass - Textures)
-    private readonly BindGroupLayoutPtr _deferredSceneLayout; // Group 0 (Deferred Pass)
-    private readonly BindGroupLayoutPtr _deferredTextureLayout; // Group 1 (Deferred Pass - GBuffer Textures)
-    private readonly SamplerPtr _materialSampler; // Linear/Aniso for materials
+    private readonly RenderPipeline _gBufferPipeline;
+    private readonly RenderPipeline _deferredLightingPipeline;
+    private readonly BindGroupLayout _gBufferSceneLayout; // Group 0 (GBuffer Pass)
+    private readonly BindGroupLayout _gBufferMaterialLayout; // Group 1 (GBuffer Pass - Material Uniform)
+    private readonly BindGroupLayout _gBufferTextureLayout; // Group 2 (GBuffer Pass - Textures)
+    private readonly BindGroupLayout _deferredSceneLayout; // Group 0 (Deferred Pass)
+    private readonly BindGroupLayout _deferredTextureLayout; // Group 1 (Deferred Pass - GBuffer Textures)
+    private readonly Sampler _materialSampler; // Linear/Aniso for materials
 
     private readonly AjivaBuffer<PbrGBufferShader.SceneUniform> _gBufferSceneUniformBuffer;
     private readonly AjivaBuffer<PbrDeferredLightingShader.SceneUniforms> _deferredSceneUniformBuffer;
 
-    private readonly BindGroupPtr _gBufferSceneBindGroup; // Group 0 (GBuffer)
-    private BindGroupPtr? _deferredSceneBindGroup; // Group 0 (Deferred) - Updated per frame
-    private BindGroupPtr? _deferredTextureBindGroup; // Group 1 (Deferred) - Updated per frame
+    private readonly BindGroup _gBufferSceneBindGroup; // Group 0 (GBuffer)
+    private BindGroup? _deferredSceneBindGroup; // Group 0 (Deferred) - Updated per frame
+    private BindGroup? _deferredTextureBindGroup; // Group 1 (Deferred) - Updated per frame
 
 
     private PbrPipeline(
-        RendererApi api, ResourceManager loader, GBuffer gBuffer, IPbrGBufferShader gBufferShader,
-        IPbrDeferredLightingShader deferredShader, RenderPipelinePtr gBufferPipeline,
-        RenderPipelinePtr deferredLightingPipeline, BindGroupLayoutPtr gBufferSceneLayout,
-        BindGroupLayoutPtr gBufferMaterialLayout, BindGroupLayoutPtr gBufferTextureLayout,
-        BindGroupLayoutPtr deferredSceneLayout, BindGroupLayoutPtr deferredTextureLayout, SamplerPtr materialSampler,
+        ResourceManager loader, GBuffer gBuffer, IPbrGBufferShader gBufferShader,
+        IPbrDeferredLightingShader deferredShader, RenderPipeline gBufferPipeline,
+        RenderPipeline deferredLightingPipeline, BindGroupLayout gBufferSceneLayout,
+        BindGroupLayout gBufferMaterialLayout, BindGroupLayout gBufferTextureLayout,
+        BindGroupLayout deferredSceneLayout, BindGroupLayout deferredTextureLayout, Sampler materialSampler,
         AjivaBuffer<PbrGBufferShader.SceneUniform> gBufferSceneUniformBuffer,
         AjivaBuffer<PbrDeferredLightingShader.SceneUniforms> deferredSceneUniformBuffer,
-        BindGroupPtr gBufferSceneBindGroup)
+        BindGroup gBufferSceneBindGroup)
     {
-        _api = api;
         _loader = loader;
         _gBuffer = gBuffer;
         _gBufferShader = gBufferShader;
@@ -65,28 +60,34 @@ public class PbrPipeline : IDisposable
         _gBufferSceneBindGroup = gBufferSceneBindGroup;
     }
 
-    public static PbrPipeline Create(RendererApi api, ResourceManager loader, IPbrGBufferShader gBufferShader,
+    public static PbrPipeline Create(ResourceManager loader, IPbrGBufferShader gBufferShader,
         IPbrDeferredLightingShader deferredShader, GBuffer gBuffer)
     {
-        var device = api.Device;
+        var device = loader.Gpu.Device;
 
         var gBufferSceneLayout = gBufferShader.CreateBindGroupLayout0(device);
         var gBufferMaterialLayout = gBufferShader.CreateBindGroupLayout1(device);
         var gBufferTextureLayout = gBufferShader.CreateBindGroupLayout2(device);
-        var gBufferPipelineLayout =
+        using var gBufferPipelineLayout =
             gBufferShader.CreatePipelineLayout(device, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout);
 
         var deferredSceneLayout = deferredShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0);
         var deferredTextureLayout = deferredShader.CreateBindGroupLayout1(device);
-        var deferredPipelineLayout =
+        using var deferredPipelineLayout =
             deferredShader.CreatePipelineLayout(device, deferredSceneLayout, deferredTextureLayout);
 
-        var materialSampler = device.CreateSampler(AddressMode.Repeat, AddressMode.Repeat, AddressMode.ClampToEdge,
-            FilterMode.Linear, FilterMode.Linear, MipmapFilterMode.Linear, // Consider Anisotropy
-            lodMinClamp: 0, lodMaxClamp: 16, compare: CompareFunction.Undefined);
-        /*var gBufferSampler = device.CreateSampler(AddressMode.ClampToEdge, AddressMode.ClampToEdge,
-            AddressMode.ClampToEdge, FilterMode.Nearest, FilterMode.Nearest, MipmapFilterMode.Nearest,
-            lodMinClamp: 0, lodMaxClamp: 1, compare: CompareFunction.Undefined); */
+        var materialSampler = device.CreateSampler(new SamplerDescriptor
+        {
+            Label = "PBR Material Sampler",
+            AddressModeU = AddressMode.Repeat,
+            AddressModeV = AddressMode.Repeat,
+            AddressModeW = AddressMode.ClampToEdge,
+            MagFilter = FilterMode.Linear,
+            MinFilter = FilterMode.Linear,
+            MipmapFilter = MipmapFilterMode.Linear, // Consider Anisotropy
+            LodMinClamp = 0,
+            LodMaxClamp = 16,
+        }) ?? throw new InvalidOperationException("Dawn could not create the PBR material sampler.");
 
         var gBufferSceneUniformBuffer = loader.CreateBuffer<PbrGBufferShader.SceneUniform>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "PBR GBuffer Scene Uniforms");
@@ -96,115 +97,107 @@ public class PbrPipeline : IDisposable
         var gBufferSceneBindGroup =
             gBufferShader.CreateBindGroup0(device, gBufferSceneLayout, gBufferSceneUniformBuffer.Buffer);
 
-        var gBufferModule = gBufferShader.CreateShaderModule(device, gBufferPipelineLayout);
-        if (!api.DoShaderValidation(gBufferModule))
-        {
-            api._logger.LogError("Shader module validation failed for shader {ShaderName}", gBufferShader.GetType().Name);
-            throw new InvalidOperationException($"Shader module validation failed for shader {gBufferShader.GetType().Name}");
-        }
-        var deferredModule = deferredShader.CreateShaderModule(device, deferredPipelineLayout);
-        if (!api.DoShaderValidation(deferredModule))
-        {
-            api._logger.LogError("Shader module validation failed for shader {ShaderName}", deferredShader.GetType().Name);
-            throw new InvalidOperationException($"Shader module validation failed for shader {deferredShader.GetType().Name}");
-        }
+        using var gBufferModule = gBufferShader.CreateShaderModule(device);
+        using var deferredModule = deferredShader.CreateShaderModule(device);
 
-        var gBufferPipeline = device.CreateRenderPipeline(
-            label: "PBR_GBufferPipeline",
-            layout: gBufferPipelineLayout,
-            vertex: new Safe.VertexState
+        var gBufferPipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+        {
+            Label = "PBR_GBufferPipeline",
+            Layout = gBufferPipelineLayout,
+            Vertex = new VertexState
             {
                 Module = gBufferModule,
                 EntryPoint = gBufferShader.VertexEntryPoint,
-                Buffers = gBufferShader.GetVertexBufferLayout(VertexStepMode.Vertex,
-                    VertexStepMode.Instance), // Assuming shader provides this
-                Constants = []
+                Buffers = gBufferShader.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance),
             },
-            primitive: new Safe.PrimitiveState
+            Primitive = new PrimitiveState
             {
                 Topology = PrimitiveTopology.TriangleList,
-                FrontFace = FrontFace.Ccw,
+                FrontFace = FrontFace.CCW,
                 CullMode = CullMode.Back // Standard culling for opaque
             },
-            depthStencil: new DepthStencilState
+            DepthStencil = new DepthStencilState
             {
                 Format = gBuffer.DepthStencilFormat,
                 DepthCompare = CompareFunction.LessEqual,
-                DepthWriteEnabled = true,
+                DepthWriteEnabled = OptionalBool.True,
                 StencilFront = new StencilFaceState { Compare = CompareFunction.Always }, // Configure stencil if needed
                 StencilBack = new StencilFaceState { Compare = CompareFunction.Always }
             },
-            multisample: new MultisampleState { Count = 1, Mask = u32.MaxValue },
-            fragment: new Safe.FragmentState
+            Fragment = new FragmentState
             {
                 Module = gBufferModule,
                 EntryPoint = gBufferShader.FragmentEntryPoint,
                 // Define G-Buffer outputs using formats from the GBuffer object
                 Targets = gBufferShader.ColorTarget(
-                    baseColorAlpha: new Safe.ColorTargetState(gBuffer.BaseColorAlphaFormat, null, ColorWriteMask.All),
-                    worldNormal: new Safe.ColorTargetState(gBuffer.WorldNormalFormat, null, ColorWriteMask.All),
-                    metallicRoughnessAO: new Safe.ColorTargetState(gBuffer.MetallicRoughnessAoFormat, null,
-                        ColorWriteMask.All),
-                    emissive: new Safe.ColorTargetState(gBuffer.EmissiveFormat, null, ColorWriteMask.All),
-                    objectAndInstanceId: new Safe.ColorTargetState(gBuffer.ObjectAndInstanceIdFormat, null,
-                        ColorWriteMask.All)
+                    baseColorAlpha: Opaque(gBuffer.BaseColorAlphaFormat),
+                    worldNormal: Opaque(gBuffer.WorldNormalFormat),
+                    metallicRoughnessAO: Opaque(gBuffer.MetallicRoughnessAoFormat),
+                    emissive: Opaque(gBuffer.EmissiveFormat),
+                    objectAndInstanceId: Opaque(gBuffer.ObjectAndInstanceIdFormat)
                 ),
-                Constants = []
             }
-        );
+        });
 
-        var deferredLightingPipeline = device.CreateRenderPipeline(
-            label: "PBR_DeferredLightingPipeline",
-            layout: deferredPipelineLayout,
-            vertex: new Safe.VertexState
+        var deferredLightingPipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+        {
+            Label = "PBR_DeferredLightingPipeline",
+            Layout = deferredPipelineLayout,
+            Vertex = new VertexState
             {
                 Module = deferredModule,
                 EntryPoint = deferredShader.VertexEntryPoint,
-                Buffers = [],
-                Constants = []
             },
-            primitive: new Safe.PrimitiveState
+            Primitive = new PrimitiveState
             {
                 Topology = PrimitiveTopology.TriangleList,
-                FrontFace = FrontFace.Ccw,
+                FrontFace = FrontFace.CCW,
                 CullMode = CullMode.None // No culling for fullscreen pass
             },
-            depthStencil: null,
-            multisample: new MultisampleState { Count = 1, Mask = u32.MaxValue },
-            fragment: new Safe.FragmentState
+            Fragment = new FragmentState
             {
                 Module = deferredModule,
                 EntryPoint = deferredShader.FragmentEntryPoint,
                 Targets =
                 [
-                    new Safe.ColorTargetState(gBuffer.EmissiveFormat, blendState: (
-                        color: new BlendComponent(BlendOperation.Add, BlendFactor.One, BlendFactor.One),
-                        alpha: new BlendComponent(BlendOperation.Add, BlendFactor.One, BlendFactor.Zero)
-                    ), writeMask: ColorWriteMask.All)
+                    new ColorTargetState
+                    {
+                        Format = gBuffer.EmissiveFormat,
+                        Blend = new BlendState
+                        {
+                            Color = new BlendComponent
+                            {
+                                Operation = BlendOperation.Add, SrcFactor = BlendFactor.One,
+                                DstFactor = BlendFactor.One
+                            },
+                            Alpha = new BlendComponent
+                            {
+                                Operation = BlendOperation.Add, SrcFactor = BlendFactor.One,
+                                DstFactor = BlendFactor.Zero
+                            },
+                        },
+                        WriteMask = ColorWriteMask.All
+                    }
                 ],
-                Constants = []
             }
-        );
+        });
 
-        // Release intermediate resources
-        gBufferModule.Release();
-        deferredModule.Release();
-        gBufferPipelineLayout.Release();
-        deferredPipelineLayout.Release();
-
-        return new PbrPipeline(api, loader, gBuffer, gBufferShader, deferredShader, gBufferPipeline,
+        return new PbrPipeline(loader, gBuffer, gBufferShader, deferredShader, gBufferPipeline,
             deferredLightingPipeline, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout,
             deferredSceneLayout, deferredTextureLayout, materialSampler, gBufferSceneUniformBuffer,
             deferredSceneUniformBuffer, gBufferSceneBindGroup);
+
+        static ColorTargetState Opaque(TextureFormat format) =>
+            new() { Format = format, WriteMask = ColorWriteMask.All };
     }
 
-    public void WriteGBufferSceneUniforms(QueuePtr queue, PbrGBufferShader.SceneUniform sceneUniform)
+    public void WriteGBufferSceneUniforms(Queue queue, PbrGBufferShader.SceneUniform sceneUniform)
     {
         queue.WriteBuffer(_gBufferSceneUniformBuffer.Buffer, _gBufferSceneUniformBuffer.OffsetBytes,
             new ReadOnlySpan<PbrGBufferShader.SceneUniform>(ref sceneUniform));
     }
 
-    public void WriteDeferredSceneUniforms(QueuePtr queue, PbrDeferredLightingShader.SceneUniforms sceneUniform)
+    public void WriteDeferredSceneUniforms(Queue queue, PbrDeferredLightingShader.SceneUniforms sceneUniform)
     {
         queue.WriteBuffer(_deferredSceneUniformBuffer.Buffer, _deferredSceneUniformBuffer.OffsetBytes,
             new ReadOnlySpan<PbrDeferredLightingShader.SceneUniforms>(ref sceneUniform));
@@ -219,9 +212,9 @@ public class PbrPipeline : IDisposable
         if (materialData.TextureBindGroupHash != textureHash)
         {
             materialData.TextureBindGroupHash = textureHash;
-            materialData.TextureBindGroup?.Release();
+            if (materialData.TextureBindGroup is not null) _loader.Retire(materialData.TextureBindGroup);
 
-            materialData.TextureBindGroup = _gBufferShader.CreateBindGroup2(_api.Device,
+            materialData.TextureBindGroup = _gBufferShader.CreateBindGroup2(_loader.Gpu.Device,
                 _gBufferTextureLayout,
                 _materialSampler,
                 materialData.BaseColorTexture?.View ?? _loader.DefaultTexture.View,
@@ -237,9 +230,9 @@ public class PbrPipeline : IDisposable
         if (materialData.MaterialBindGroupHash != materialHash)
         {
             materialData.MaterialBindGroupHash = materialHash;
-            materialData.MaterialBindGroup?.Release();
+            if (materialData.MaterialBindGroup is not null) _loader.Retire(materialData.MaterialBindGroup);
 
-            materialData.MaterialBindGroup = _gBufferShader.CreateBindGroup1(_api.Device,
+            materialData.MaterialBindGroup = _gBufferShader.CreateBindGroup1(_loader.Gpu.Device,
                 _gBufferMaterialLayout,
                 materialData.UniformBuffer.Buffer,
                 ubMaterialOffset: materialData.UniformBuffer.OffsetBytes,
@@ -249,44 +242,53 @@ public class PbrPipeline : IDisposable
     }
 
 
-    internal RenderPass BeginGBufferPass(CommandRecording commands)
+    /// <summary>Begins the G-buffer pass, or returns false while the G-buffer has no size.</summary>
+    internal bool TryBeginGBufferPass(CommandEncoder commands, out RenderPassEncoder pass)
     {
-        // Get the G-Buffer texture views for the current frame
         if (!_gBuffer.TryGetPbrGBufferPassViews(out var baseColor, out var normal, out var mrao,
                 out var emissive, out var objectId, out var depthStencil))
         {
-            return default;
+            pass = default;
+            return false;
         }
 
-        return commands.BeginRenderPass(
-            label: "PBR_GBuffer_Pass",
-            colorAttachments:
+        pass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = "PBR_GBuffer_Pass",
+            ColorAttachments =
             [
-                new RenderPassColorAttachment(baseColor.View, null, LoadOp.Clear, StoreOp.Store, new Color(0, 0, 0, 0)),
-                new RenderPassColorAttachment(normal.View, null, LoadOp.Clear, StoreOp.Store,
-                    new Color(0.5, 0.5, 0.5, 0)),
-                new RenderPassColorAttachment(mrao.View, null, LoadOp.Clear, StoreOp.Store,
-                    new Color(0, 0.5, 1, 0)), // Clear M=0, R=0.5, AO=1
-                new RenderPassColorAttachment(emissive.View, null, LoadOp.Clear, StoreOp.Store, new Color(0, 0, 0, 0)),
-                new RenderPassColorAttachment(objectId.View, null, LoadOp.Clear, StoreOp.Store, new Color(0, 0, 0, 0))
+                Clear(baseColor.View, new Color(0, 0, 0, 0)),
+                Clear(normal.View, new Color(0.5, 0.5, 0.5, 0)),
+                Clear(mrao.View, new Color(0, 0.5, 1, 0)), // Clear M=0, R=0.5, AO=1
+                Clear(emissive.View, new Color(0, 0, 0, 0)),
+                Clear(objectId.View, new Color(0, 0, 0, 0))
             ],
-            depthStencilAttachment: new RenderPassDepthStencilAttachment(
-                view: depthStencil.View,
-                depthLoadOp: LoadOp.Clear, depthStoreOp: StoreOp.Store, depthClearValue: 1.0f, depthReadOnly: false,
-                stencilLoadOp: LoadOp.Undefined, stencilStoreOp: StoreOp.Discard, stencilClearValue: 0,
-                stencilReadOnly: true // Adjust stencil if used
-            ),
-            occlusionQuerySet: null, maxDrawCount: null, timestampWrites: null
-        );
+            DepthStencilAttachment = new RenderPassDepthStencilAttachment
+            {
+                View = depthStencil.View,
+                DepthLoadOp = LoadOp.Clear,
+                DepthStoreOp = StoreOp.Store,
+                DepthClearValue = 1.0f,
+                DepthReadOnly = false,
+                // The depth format has no stencil aspect, so the stencil load and store ops stay undefined.
+                StencilReadOnly = true,
+            },
+        });
+        return true;
+
+        static RenderPassColorAttachment Clear(TextureView view, Color clearValue) => new()
+        {
+            View = view, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = clearValue
+        };
     }
 
-    internal void ConfigureGBufferPass(RenderPassEncoderPtr pass)
+    internal void ConfigureGBufferPass(RenderPassEncoder pass)
     {
         pass.SetPipeline(_gBufferPipeline);
-        pass.SetBindGroup(0, _gBufferSceneBindGroup, ReadOnlySpan<u32>.Empty);
+        pass.SetBindGroup(0, _gBufferSceneBindGroup);
     }
 
-    public void DrawMesh(RenderPassEncoderPtr pass, PbrInstancedMeshBuffer instance)
+    public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance)
     {
         if (instance.InstanceInfos.Length == 0) return;
 
@@ -301,8 +303,8 @@ public class PbrPipeline : IDisposable
         }
 
 
-        pass.SetBindGroup(1, materialBindGroup.Value, ReadOnlySpan<u32>.Empty);
-        pass.SetBindGroup(2, textureBindGroup.Value, ReadOnlySpan<u32>.Empty);
+        pass.SetBindGroup(1, materialBindGroup);
+        pass.SetBindGroup(2, textureBindGroup);
 
 
         pass.SetVertexBuffer(0, vertexBuffer.Buffer, vertexBuffer.OffsetBytes, vertexBuffer.Size);
@@ -314,7 +316,7 @@ public class PbrPipeline : IDisposable
 
 
 
-    public void ApplyDeferredLighting(QueuePtr queue, BufferPtr lightsBuffer, u32 lightCount)
+    public void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount)
     {
         // Get G-Buffer views needed as input for the lighting pass
         if (!_gBuffer.TryGetPbrDeferredInputViews(out var baseColor, out var normal, out var mrao,
@@ -324,55 +326,57 @@ public class PbrPipeline : IDisposable
             return;
         }
 
-        _deferredSceneBindGroup?.Release();
-        _deferredTextureBindGroup?.Release();
+        if (_deferredSceneBindGroup is not null) _loader.Retire(_deferredSceneBindGroup);
+        if (_deferredTextureBindGroup is not null) _loader.Retire(_deferredTextureBindGroup);
 
         // Create BindGroup 0 (Scene Uniforms, Lights)
-        _deferredSceneBindGroup = _deferredShader.CreateBindGroup0(_api.Device, _deferredSceneLayout,
+        _deferredSceneBindGroup = _deferredShader.CreateBindGroup0(_loader.Gpu.Device, _deferredSceneLayout,
             _deferredSceneUniformBuffer.Buffer, lightsBuffer, ubSceneOffset: _deferredSceneUniformBuffer.OffsetBytes,
             ubSceneSize: _deferredSceneUniformBuffer.Size,
             lightsBufferSize: (u64)Marshal.SizeOf<PbrDeferredLightingShader.LightData>() * lightCount);
 
         // Create BindGroup 1 (G-Buffer Textures + Sampler)
-        _deferredTextureBindGroup = _deferredShader.CreateBindGroup1(_api.Device, _deferredTextureLayout,
+        _deferredTextureBindGroup = _deferredShader.CreateBindGroup1(_loader.Gpu.Device, _deferredTextureLayout,
             baseColor.View, normal.View, mrao.View, depth.View // Pass IBL textures here if used
         );
 
-        using var commands = _api.Device.EncodeCommands(label: "PBR_Deferred_Encoder");
-        using (var pass = commands.BeginRenderPass(
-            label: "PBR_Deferred_Pass",
-            colorAttachments:
-            [
-                new RenderPassColorAttachment(emissive.View, null, LoadOp.Load, StoreOp.Store, default)
-            ],
-            depthStencilAttachment: null,
-            occlusionQuerySet: null, maxDrawCount: null, timestampWrites: null
-        ))
+        using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
         {
-            pass.Encoder.SetPipeline(_deferredLightingPipeline);
-            pass.Encoder.SetBindGroup(0, _deferredSceneBindGroup.Value, ReadOnlySpan<u32>.Empty);
-            pass.Encoder.SetBindGroup(1, _deferredTextureBindGroup.Value, ReadOnlySpan<u32>.Empty);
-            pass.Encoder.Draw(3, 1, 0, 0); // Draw fullscreen triangle
+            Label = "PBR_Deferred_Encoder"
+        });
+        using (var pass = commands.BeginRenderPass(new RenderPassDescriptor
+               {
+                   Label = "PBR_Deferred_Pass",
+                   ColorAttachments =
+                   [
+                       new RenderPassColorAttachment { View = emissive.View, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store }
+                   ],
+               }))
+        {
+            pass.SetPipeline(_deferredLightingPipeline);
+            pass.SetBindGroup(0, _deferredSceneBindGroup);
+            pass.SetBindGroup(1, _deferredTextureBindGroup);
+            pass.Draw(3, 1, 0, 0); // Draw fullscreen triangle
         }
 
-        commands.Submit(queue, label: "PBR_Deferred_CommandBuffer");
+        commands.FinishAndSubmit(queue);
     }
 
     public void Dispose()
     {
-        GC.SuppressFinalize(this);
-        // Release owned resources
-        _deferredSceneBindGroup?.Release();
-        _deferredTextureBindGroup?.Release();
-        _gBufferSceneBindGroup.Release(); // Was created with layout
-        _gBufferPipeline.Release();
-        _deferredLightingPipeline.Release();
-        _gBufferSceneLayout.Release();
-        _gBufferMaterialLayout.Release();
-        _gBufferTextureLayout.Release();
-        _deferredSceneLayout.Release();
-        _deferredTextureLayout.Release();
-        _materialSampler.Release();
+        if (_deferredSceneBindGroup is not null) _loader.Retire(_deferredSceneBindGroup);
+        if (_deferredTextureBindGroup is not null) _loader.Retire(_deferredTextureBindGroup);
+        _loader.Retire(_gBufferSceneBindGroup);
+        _loader.Retire(_gBufferPipeline);
+        _loader.Retire(_deferredLightingPipeline);
+        _loader.Retire(_gBufferSceneLayout);
+        _loader.Retire(_gBufferMaterialLayout);
+        _loader.Retire(_gBufferTextureLayout);
+        _loader.Retire(_deferredSceneLayout);
+        _loader.Retire(_deferredTextureLayout);
+        _loader.Retire(_materialSampler);
+        _gBufferSceneUniformBuffer.Dispose();
+        _deferredSceneUniformBuffer.Dispose();
     }
 
     public bool IsUpToDate(IPbrGBufferShader gBufferShader, IPbrDeferredLightingShader deferredShader)

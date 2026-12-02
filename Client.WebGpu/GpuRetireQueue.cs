@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using WebGpuSharp;
+using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.WebGpu;
 
@@ -20,6 +22,29 @@ public sealed class GpuRetireQueue(ILogger<GpuRetireQueue> logger) : IDisposable
     {
         ArgumentNullException.ThrowIfNull(resource);
         _pending.Enqueue(resource);
+    }
+
+    /// <summary>Destroys the buffer's memory, then releases it, in the next flush.</summary>
+    public void Retire(Buffer buffer) => Retire(new Destruction(buffer, buffer.Destroy));
+
+    /// <summary>Destroys the texture's memory, then releases it, in the next flush. Its views are retired separately.</summary>
+    public void Retire(Texture texture) => Retire(new Destruction(texture, texture.Destroy));
+
+    private sealed class Destruction(IDisposable resource, Action destroy) : IDisposable
+    {
+        public void Dispose()
+        {
+            try
+            {
+                destroy();
+            }
+            finally
+            {
+                resource.Dispose();
+            }
+        }
+
+        public override string ToString() => resource.ToString() ?? nameof(Destruction);
     }
 
     /// <summary>

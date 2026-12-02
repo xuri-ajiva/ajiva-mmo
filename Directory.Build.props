@@ -10,7 +10,7 @@
     <AjivaExternalRoot Condition="'$(AjivaExternalRoot)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</AjivaExternalRoot>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Which GPU library WgslGenerator's binding helpers target: WebGpuSharp (default) or Silk. -->
+    <!-- Which GPU library WgslGenerator's binding helpers target; WebGpuSharp (the default) is the only one so far. -->
     <CompilerVisibleProperty Include="WgslGeneratorApi" />
   </ItemGroup>
   <!-- Per-developer switches such as AjivaNativeDawn=debug; see native/Natives.local.props.example. -->

@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using System.Threading.Channels;
 using Client.Renderer.PbrRenderer;
-using Silk.NET.WebGPU;
+using Client.Renderer.Renderers;
+using Client.WebGpu;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
 using SixLabors.ImageSharp.Processing;
@@ -13,17 +13,34 @@ using System.Runtime.CompilerServices;
 using Common.Helpers;
 using Hexa.NET.ImGui;
 using Silk.NET.Maths;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer.Resources;
 
 using System;
 
-public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
+/// <summary>
+/// Creates and caches textures, meshes and buffers, and loads assets on background threads. It is a hosted service and
+/// therefore constructed before the GPU exists; <see cref="Gpu"/> is available from <c>StartingAsync</c> on.
+/// </summary>
+public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue, ILogger<ResourceManager> logger)
     : IHostedLifecycleService
 {
     public readonly ILogger<ResourceManager> Logger = logger;
-    public readonly RendererApi Api = api;
+
+    public GpuContext Gpu => gpuHost.Context;
+
+    /// <summary>
+    /// Disposes <paramref name="resource"/> in the Retire stage at the end of the frame, after the frame's commands
+    /// were submitted. Use it for any GPU object that commands being recorded may still reference. Any thread.
+    /// </summary>
+    public void Retire(IDisposable resource) => retireQueue.Retire(resource);
+
+    /// <inheritdoc cref="GpuRetireQueue.Retire(WebGpuSharp.Buffer)"/>
+    public void Retire(WebGpuSharp.Buffer buffer) => retireQueue.Retire(buffer);
+
+    /// <inheritdoc cref="GpuRetireQueue.Retire(Texture)"/>
+    public void Retire(Texture texture) => retireQueue.Retire(texture);
 
     #region Textures
 
@@ -41,7 +58,7 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
     {
         var extent3D = new Extent3D(64, 64, 1);
         var tex = CreateTexture(TextureUsage.TextureBinding, "DefaultTexture", 1, extent3D,
-            TextureFormat.Rgba8Unorm, TextureAspect.All);
+            TextureFormat.RGBA8Unorm, TextureAspect.All);
 
         Span<Rgba32> data = stackalloc Rgba32[(i32)(extent3D.Width * extent3D.Height)];
 
@@ -52,26 +69,26 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
         var defaultTexture = AjivaTexture.FromData(tex);
 
         var normalTex = CreateTexture(TextureUsage.TextureBinding, "DefaultNormal", 1, extent3D,
-            TextureFormat.Rgba8Unorm, TextureAspect.All);
+            TextureFormat.RGBA8Unorm, TextureAspect.All);
         ResourceGenerator.GenerateNormalMap(data, (i32)extent3D.Width, (i32)extent3D.Height);
         normalTex.WriteTexture<Rgba32>(data, extent3D);
         var defaultNormal = AjivaTexture.FromData(normalTex);
 
         var roughnessTex = CreateTexture(TextureUsage.TextureBinding, "DefaultRoughness", 1, extent3D,
-            TextureFormat.Rgba8Unorm, TextureAspect.All);
+            TextureFormat.RGBA8Unorm, TextureAspect.All);
         ResourceGenerator.GenerateRoughnessMap(data, (i32)extent3D.Width, (i32)extent3D.Height);
         roughnessTex.WriteTexture<Rgba32>(data, extent3D);
         var defaultRoughness = AjivaTexture.FromData(roughnessTex);
 
         var emissiveTex = CreateTexture(TextureUsage.TextureBinding, "DefaultEmissive", 1, extent3D,
-            TextureFormat.Rgba8Unorm, TextureAspect.All);
+            TextureFormat.RGBA8Unorm, TextureAspect.All);
         ResourceGenerator.GenerateEmissiveMap(data, (i32)extent3D.Width, (i32)extent3D.Height);
         emissiveTex.WriteTexture<Rgba32>(data, extent3D);
         var defaultEmissive = AjivaTexture.FromData(emissiveTex);
 
         var metallicRoughnessTex = CreateTexture(TextureUsage.TextureBinding, "DefaultMetallicRoughnessAO", 1,
             extent3D,
-            TextureFormat.Rgba8Unorm, TextureAspect.All);
+            TextureFormat.RGBA8Unorm, TextureAspect.All);
         ResourceGenerator.GenerateMetallicRoughnessAoMap(data, (i32)extent3D.Width, (i32)extent3D.Height);
         metallicRoughnessTex.WriteTexture<Rgba32>(data, extent3D);
         var defaultMetallicRoughnessAo = AjivaTexture.FromData(metallicRoughnessTex);
@@ -224,7 +241,7 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
 
     public void AsyncTextureLoad(string path, AjivaTexture target,
         TextureUsage usage = TextureUsage.TextureBinding, string? label = null, u32 mipLevels = 8,
-        TextureFormat format = TextureFormat.Rgba8Unorm, TextureAspect aspect = TextureAspect.All)
+        TextureFormat format = TextureFormat.RGBA8Unorm, TextureAspect aspect = TextureAspect.All)
     {
         start:
         if (!_loadedTextures.TryAdd(path, target))
@@ -260,7 +277,7 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
     }
 
     public AjivaTexture AsyncTextureLoad(string path, TextureUsage usage = TextureUsage.TextureBinding,
-        string? label = null, u32 mipLevels = 8, TextureFormat format = TextureFormat.Rgba8Unorm,
+        string? label = null, u32 mipLevels = 8, TextureFormat format = TextureFormat.RGBA8Unorm,
         TextureAspect aspect = TextureAspect.All)
     {
         var result = DefaultTexture.Clone(label ?? Path.GetFileNameWithoutExtension(path));
@@ -345,14 +362,14 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
 
         Logger.LogDebug("Successfully loaded texture '{Label}' with {EffectiveMipLevels} mip levels.", label ?? path,
             effectiveMipLevels);
-        DisposeLater(tmpTexture);
+        tmpTexture.Dispose();
     }
 
     public bool SimpleSyncTextureLoad(string path,
         out TextureData texture,
         TextureUsage usage = TextureUsage.TextureBinding,
         string? label = null,
-        TextureFormat format = TextureFormat.Rgba8Unorm, TextureAspect aspect = TextureAspect.All)
+        TextureFormat format = TextureFormat.RGBA8Unorm, TextureAspect aspect = TextureAspect.All)
     {
         try
         {
@@ -488,19 +505,38 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
     public TextureData CreateTexture(TextureUsage usage, string label, u32 mipLevels, Extent3D extent3D,
         TextureFormat format, TextureAspect aspect)
     {
-        var texture = Api.Device.CreateTexture(
-            usage | TextureUsage.CopyDst,
-            TextureDimension.Dimension2D,
-            extent3D,
-            format,
-            mipLevelCount: mipLevels,
-            sampleCount: 1,
-            viewFormats: [format],
-            label: label);
+        var texture = Gpu.Device.CreateTexture(new TextureDescriptor
+        {
+            Label = label,
+            Usage = usage | TextureUsage.CopyDst,
+            Dimension = TextureDimension.D2,
+            Size = extent3D,
+            Format = format,
+            MipLevelCount = mipLevels,
+            SampleCount = 1,
+        });
 
-        var textureView = texture.CreateView(format, TextureViewDimension.Dimension2D,
-            aspect, baseMipLevel: 0, mipLevelCount: 1, baseArrayLayer: 0, arrayLayerCount: 1,
-            label: $"{label} - View");
+        TextureView textureView;
+        try
+        {
+            textureView = texture.CreateView(new TextureViewDescriptor
+            {
+                Label = $"{label} - View",
+                Format = format,
+                Dimension = TextureViewDimension.D2,
+                Aspect = aspect,
+                BaseMipLevel = 0,
+                MipLevelCount = 1,
+                BaseArrayLayer = 0,
+                ArrayLayerCount = 1,
+            });
+        }
+        catch
+        {
+            texture.Destroy();
+            texture.Dispose();
+            throw;
+        }
 
         Logger.LogDebug("Created texture {Label}", label);
         return new TextureData(this, label, texture, textureView, extent3D, aspect, mipLevels);
@@ -525,24 +561,16 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
         var result = new AjivaBuffer<T>(this, label, default, usage, 0, true);
         result.ResizeWithoutDataPreserve((u64)data.Length);
 
-        // result.WriteBuffer(data);
-        // Do not use queue here, as it is not guaranteed that the span is available after this method
-        // Accutualy Unmap dose issue a queue submit, so this is not needed
-        // w.r.t. that the map dose copy the data to a memory location that is guaranteed to be available
-        using (var guard = Api.EnterQueue())
-        {
-            result.QueuedWrite(data, guard.Queue);
-        }
+        // Queue.WriteBuffer copies the data before it returns, so the span does not have to outlive this call.
+        result.QueuedWrite(data, Gpu.Queue);
 
         Logger.LogDebug("Created buffer {Label} with {Count} items ({Type}).", label, data.Length, typeof(T).Name);
         return result;
     }
 
     public BufferRange CreateBufferRaw(BufferUsage usage, u64 sizeInBytes, string? label) =>
-        new(Api.Device.CreateBuffer(usage, sizeInBytes, mappedAtCreation: false, label), 0, sizeInBytes);
-
-    private readonly Channel<IDisposable> _disposables =
-        Channel.CreateUnbounded<IDisposable>(new UnboundedChannelOptions { SingleReader = true });
+        new(Gpu.Device.CreateBuffer(new BufferDescriptor { Label = label, Usage = usage, Size = sizeInBytes }), 0,
+            sizeInBytes);
 
     #endregion
 
@@ -620,41 +648,21 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
 
     #endregion
 
-    public void DisposeLater(IDisposable? disposable)
-    {
-        if (disposable is null) return;
-        // skip textures that are not supposed to be cleaned up (clone of default textures)
-        //if (disposable is AjivaTexture) return;
-
-        while (!_disposables.Writer.TryWrite(disposable))
-        {
-            Logger.LogWarning("Disposables Channel Full, waiting for space");
-            Thread.Sleep(10);
-        }
-    }
-
-    public void DoCollection()
-    {
-        while (_disposables.Reader.TryRead(out var disposable))
-        {
-            try
-            {
-                Logger.LogDebug("Disposing {Disposable}", disposable);
-                disposable.Dispose();
-            }
-            catch (Exception e)
-            {
-                Logger.LogError(e, "Failed to dispose {Disposable}", disposable);
-            }
-        }
-    }
-
     public Task StartingAsync(CancellationToken cancellationToken) => InitDefaultResources();
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        DoCollection();
+        IAjivaVersionedObject[] defensiveCopies =
+        [
+            DefaultTexture, DefaultNormal, DefaultRoughness, DefaultEmissive, DefaultMetallicRoughnessAo,
+            DefaultPbrCubeMesh, DefaultTransparentCubeMesh, DefaultGizmoCubeMesh
+        ];
+        foreach (var copy in defensiveCopies)
+        {
+            copy.Dispose();
+        }
+
         foreach (var texture in _internal)
         {
             texture.Dispose();
@@ -677,7 +685,7 @@ public class ResourceManager(RendererApi api, ILogger<ResourceManager> logger)
     {
         foreach (var texture in _loadedTextures.Values)
         {
-            if (!texture.View.GetIntPtr().Equals((nint)textureId.Handle)) continue;
+            if (!texture.View.ImGuiId.Equals(textureId)) continue;
             ajivaTexture = texture;
             return true;
         }

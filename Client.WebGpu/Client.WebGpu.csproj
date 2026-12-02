@@ -12,6 +12,5 @@
         <PackageReference Include="Microsoft.Extensions.Hosting" />
         <PackageReference Include="Ajiva.Native.Dawn" />
         <ProjectReference Include="$(AjivaExternalRoot)WebGPUSharp/WebGpuSharp.csproj" />
-        <ProjectReference Include="../Libs/WebGPU-Wrappers-for-Silk.Net/Silk.NET.WebGPU.Safe/Silk.NET.WebGPU.Safe.csproj" />
     </ItemGroup>
 </Project>

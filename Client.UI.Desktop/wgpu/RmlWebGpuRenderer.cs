@@ -8,12 +8,8 @@ using Client.Wgsl;
 using GlmSharp;
 using Microsoft.Extensions.Logging;
 using RmlUiNet;
-using Client.WebGpu.SilkBridge;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
-using PrimitiveState = Silk.NET.WebGPU.Safe.PrimitiveState;
-using RenderPassColorAttachment = Silk.NET.WebGPU.Safe.RenderPassColorAttachment;
-using VertexState = Silk.NET.WebGPU.Safe.VertexState;
+using Client.WebGpu;
+using WebGpuSharp;
 
 namespace Client.UI.Desktop.wgpu;
 
@@ -25,10 +21,12 @@ public unsafe class RmlWebGpuRenderer(
     u32 height = 1080)
     : RenderInterface
 {
-    private class TextureAndBindGroup(AjivaTexture texture, BindGroupPtr? bindGroup)
+    // The bind group is only valid with the layout it was created for, which changes when the shader reloads.
+    private class TextureAndBindGroup(AjivaTexture texture)
     {
-        public AjivaTexture Texture { get; set; } = texture;
-        public BindGroupPtr? BindGroup { get; set; } = bindGroup;
+        public AjivaTexture Texture { get; } = texture;
+        public BindGroup? BindGroup { get; set; }
+        public BindGroupLayout? BindGroupLayout { get; set; }
     }
 
     private readonly GeometryMemoryPool<Vertex> _memoryPool = new(loader, loggerFactory.CreateLogger<GeometryMemoryPool<Vertex>>());
@@ -37,15 +35,15 @@ public unsafe class RmlWebGpuRenderer(
     private readonly ILogger<RmlWebGpuRenderer> _logger = loggerFactory.CreateLogger<RmlWebGpuRenderer>();
 
     private IRmlShader? _currentShader;
-    private BindGroupLayoutPtr _sceneBindGroupLayoutPtr, _textureBindGroupLayout;
-    private RenderPipelinePtr _pipeline;
-    private SamplerPtr _sampler;
+    private BindGroupLayout? _sceneBindGroupLayout, _textureBindGroupLayout;
+    private RenderPipeline? _pipeline;
+    private Sampler? _sampler;
     private AjivaBuffer<RmlShader.SceneUniform>? _uniformBuffer;
     private AjivaBuffer<RmlShader.TranslationUniform>? _translationBuffer;
-    private BindGroupPtr _backupTextBind;
+    private BindGroup? _backupTextBind;
     public RenderTexture? OutputFramebuffer;
 
-    private BindGroupPtr? _sceneBind;
+    private BindGroup? _sceneBind;
 
     public void Initialize()
     {
@@ -53,89 +51,104 @@ public unsafe class RmlWebGpuRenderer(
     }
 
     [MemberNotNull(nameof(_pipeline), nameof(_currentShader), nameof(_uniformBuffer), nameof(_translationBuffer),
-        nameof(OutputFramebuffer))]
+        nameof(OutputFramebuffer), nameof(_sceneBindGroupLayout), nameof(_textureBindGroupLayout), nameof(_sampler),
+        nameof(_backupTextBind))]
     private void RecreatePipelineIfNeeded(IRmlShader shader)
     {
-        if (_currentShader == shader) return;
+        if (_currentShader == shader && _pipeline is not null) return;
+        RetirePipelineObjects();
         _currentShader = shader;
-        var device = loader.Api.Device;
+        var device = loader.Gpu.Device;
         _uniformBuffer ??= loader.CreateBuffer<RmlShader.SceneUniform>(BufferUsage.CopyDst | BufferUsage.Uniform, 1,
             "Rml_Scene_Uniform_Buffer");
         _translationBuffer ??= loader.CreateBuffer<RmlShader.TranslationUniform>(
             BufferUsage.CopyDst | BufferUsage.Uniform, 1,
             "Rml_Translation_Uniform_Buffer");
         OutputFramebuffer ??=
-            RenderTexture.Create(device, TextureFormat.Rgba8Unorm, width, height, "Rml_Output_Framebuffer");
+            RenderTexture.Create(loader, TextureFormat.RGBA8Unorm, width, height, "Rml_Output_Framebuffer");
 
-        _sceneBindGroupLayoutPtr = shader.CreateBindGroupLayout0(device, ubTranslationHasDynamicOffset: true);
+        _sceneBindGroupLayout = shader.CreateBindGroupLayout0(device, ubTranslationHasDynamicOffset: true);
         _textureBindGroupLayout = shader.CreateBindGroupLayout1(device);
 
-        _backupTextBind =
-            _currentShader.CreateBindGroup1(device, _textureBindGroupLayout, loader.DefaultTexture.View);
+        _backupTextBind = shader.CreateBindGroup1(device, _textureBindGroupLayout, loader.DefaultTexture.View);
 
-        var pipelineLayout = shader.CreatePipelineLayout(device, _sceneBindGroupLayoutPtr, _textureBindGroupLayout);
-        
-        var module = shader.CreateShaderModule(device, pipelineLayout);
-        if (!loader.Api.DoShaderValidation(module))
+        using var pipelineLayout = shader.CreatePipelineLayout(device, _sceneBindGroupLayout, _textureBindGroupLayout);
+        using var module = shader.CreateShaderModule(device);
+
+        _pipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
         {
-            _logger.LogError("Shader module validation failed for shader {ShaderName}", shader.GetType().Name);
-             throw new InvalidOperationException($"Shader module validation failed for shader {shader.GetType().Name}");
-        }
-
-        if (_pipeline != default)
-            _pipeline.Release();
-
-        _pipeline = device.CreateRenderPipeline(
-            pipelineLayout,
-            vertex: new VertexState
+            Label = "Rml_Render_Pipeline",
+            Layout = pipelineLayout,
+            Vertex = new VertexState
             {
-                Buffers = _currentShader.GetVertexBufferLayout(VertexStepMode.Vertex),
-                EntryPoint = shader.VertexEntryPoint,
-                Constants = [],
                 Module = module,
+                EntryPoint = shader.VertexEntryPoint,
+                Buffers = shader.GetVertexBufferLayout(VertexStepMode.Vertex),
             },
-            primitive: new PrimitiveState
+            Primitive = new PrimitiveState
             {
                 CullMode = CullMode.None,
-                FrontFace = FrontFace.Ccw,
+                FrontFace = FrontFace.CCW,
                 StripIndexFormat = IndexFormat.Undefined,
                 Topology = PrimitiveTopology.TriangleList
             },
-            depthStencil: null,
-            multisample: new MultisampleState
+            Fragment = new FragmentState
             {
-                Count = 1,
-                Mask = u32.MaxValue
-            },
-            fragment: new Silk.NET.WebGPU.Safe.FragmentState
-            {
-                Constants = [],
-                EntryPoint = shader.FragmentEntryPoint,
                 Module = module,
+                EntryPoint = shader.FragmentEntryPoint,
                 Targets =
                 [
-                    new Silk.NET.WebGPU.Safe.ColorTargetState(OutputFramebuffer.ColorFormat,
-                        (
+                    new ColorTargetState
+                    {
+                        Format = OutputFramebuffer.ColorFormat,
+                        Blend = new BlendState
+                        {
                             // One 1 - Src Alpha Add
-                            color: new BlendComponent(BlendOperation.Add, BlendFactor.One,
-                                BlendFactor.OneMinusSrcAlpha),
+                            Color = new BlendComponent
+                            {
+                                Operation = BlendOperation.Add, SrcFactor = BlendFactor.One,
+                                DstFactor = BlendFactor.OneMinusSrcAlpha
+                            },
                             // One 1 - Src Alpha Subtract RGBA
-                            alpha: new BlendComponent(BlendOperation.Add, BlendFactor.One,
-                                BlendFactor.OneMinusSrcAlpha)
-                        ),
-                        ColorWriteMask.All)
+                            Alpha = new BlendComponent
+                            {
+                                Operation = BlendOperation.Add, SrcFactor = BlendFactor.One,
+                                DstFactor = BlendFactor.OneMinusSrcAlpha
+                            },
+                        },
+                        WriteMask = ColorWriteMask.All
+                    }
                 ]
             },
-            label: "Rml_Render_Pipeline"
-        );
-        module.Release();
-        pipelineLayout.Release();
-        _sampler = device.CreateSampler(AddressMode.Repeat, AddressMode.Repeat,
-            AddressMode.Repeat,
-            magFilter: FilterMode.Linear, minFilter: FilterMode.Linear, mipmapFilter: MipmapFilterMode.Nearest,
-            lodMinClamp: 0, lodMaxClamp: 0, compare: CompareFunction.Undefined);
+        });
+        _sampler = device.CreateSampler(new SamplerDescriptor
+        {
+            AddressModeU = AddressMode.Repeat,
+            AddressModeV = AddressMode.Repeat,
+            AddressModeW = AddressMode.Repeat,
+            MagFilter = FilterMode.Linear,
+            MinFilter = FilterMode.Linear,
+            MipmapFilter = MipmapFilterMode.Nearest,
+            LodMinClamp = 0,
+            LodMaxClamp = 0,
+        }) ?? throw new InvalidOperationException("Dawn could not create the RmlUi sampler.");
     }
 
+    private void RetirePipelineObjects()
+    {
+        RetireIfSet(ref _sceneBind);
+        RetireIfSet(ref _backupTextBind);
+        RetireIfSet(ref _pipeline);
+        RetireIfSet(ref _sampler);
+        RetireIfSet(ref _sceneBindGroupLayout);
+        RetireIfSet(ref _textureBindGroupLayout);
+    }
+
+    private void RetireIfSet<T>(ref T? resource) where T : class, IDisposable
+    {
+        if (resource is not null) loader.Retire(resource);
+        resource = null;
+    }
 
     public void StartCapture()
     {
@@ -153,7 +166,7 @@ public unsafe class RmlWebGpuRenderer(
         var shader = shaderReloadManager.GetCurrentShader<IRmlShader>();
         RecreatePipelineIfNeeded(shader);
 
-        _sceneBind?.Release();
+        RetireIfSet(ref _sceneBind);
 
         OutputFramebuffer.TryGetTargets(out var outputView);
 
@@ -168,32 +181,42 @@ public unsafe class RmlWebGpuRenderer(
         if (_translationBuffer.Count < (u64)_translationUniforms.Count)
             _translationBuffer.ResizeWithoutDataPreserve((u64)_translationUniforms.Count);
 
-        _sceneBind = _currentShader!.CreateBindGroup0(loader.Api.Device, _sceneBindGroupLayoutPtr,
+        var gpu = loader.Gpu;
+        _sceneBind = _currentShader.CreateBindGroup0(gpu.Device, _sceneBindGroupLayout,
             _uniformBuffer.Buffer, _sampler, _translationBuffer.Buffer);
 
-        using var commands = loader.Api.Device.EncodeCommands("Rml_UI_Command_Encoder");
-        using (var pass = commands.BeginRenderPass([
-            new RenderPassColorAttachment(view: outputView.View, null, loadOp: LoadOp.Clear, storeOp: StoreOp.Store,
-                clearValue: default)
-        ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "Rml_UI_Pass"))
+        using var commands = gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
         {
-            pass.Encoder.SetPipeline(_pipeline);
-            pass.Encoder.SetViewport(0, 0, width, height, 0, 1);
+            Label = "Rml_UI_Command_Encoder"
+        });
+        using (var pass = commands.BeginRenderPass(new RenderPassDescriptor
+               {
+                   Label = "Rml_UI_Pass",
+                   ColorAttachments =
+                   [
+                       new RenderPassColorAttachment
+                       {
+                           View = outputView.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store
+                       }
+                   ],
+               }))
+        {
+            pass.SetPipeline(_pipeline);
+            pass.SetViewport(0, 0, width, height, 0, 1);
 
             foreach (var pendingRender in _pendingRenders)
             {
-                ResolveGeometryRender(pass.Encoder, pendingRender);
+                ResolveGeometryRender(pass, pendingRender);
             }
         }
 
-        using var queueGuard = loader.Api.EnterQueue();
-        QueuePtr queue = queueGuard;
-        _uniformBuffer!.QueuedWrite(new ReadOnlySpan<RmlShader.SceneUniform>(ref uniforms), queue);
+        var queue = gpu.Queue;
+        _uniformBuffer.QueuedWrite(new ReadOnlySpan<RmlShader.SceneUniform>(ref uniforms), queue);
         _translationBuffer.QueuedWrite(CollectionsMarshal.AsSpan(_translationUniforms), queue);
-        commands.Submit(queue);
+        commands.FinishAndSubmit(queue);
     }
 
-    private void ResolveGeometryRender(RenderPassEncoderPtr pass, GeometryRender request)
+    private void ResolveGeometryRender(RenderPassEncoder pass, GeometryRender request)
     {
         var (geometry, texture, translation) = request;
         var handle = geometry.ToInt32();
@@ -203,19 +226,23 @@ public unsafe class RmlWebGpuRenderer(
             return;
         }
 
-        BindGroupPtr? textureBindGroup = null;
-        if (_textureBindings.TryGet(texture.ToInt32(), out var texHandle))
+        BindGroup? textureBindGroup = null;
+        if (_textureBindings.TryGet(texture.ToInt32(), out var texHandle) && texHandle is not null)
         {
-            textureBindGroup = texHandle.BindGroup ??=
-                _currentShader?.CreateBindGroup1(loader.Api.Device, _textureBindGroupLayout, texHandle.Texture.View);
+            if (texHandle.BindGroupLayout != _textureBindGroupLayout)
+            {
+                if (texHandle.BindGroup is not null) loader.Retire(texHandle.BindGroup);
+                texHandle.BindGroup = _currentShader!.CreateBindGroup1(loader.Gpu.Device, _textureBindGroupLayout!,
+                    texHandle.Texture.View);
+                texHandle.BindGroupLayout = _textureBindGroupLayout;
+            }
+
+            textureBindGroup = texHandle.BindGroup;
         }
 
-        pass.SetBindGroup(0, _sceneBind!.Value, dynamicOffsets:
-        [
-            (u32)(translation * Unsafe.SizeOf<RmlShader.TranslationUniform>())
-        ]);
+        pass.SetBindGroup(0, _sceneBind!, (u32)(translation * Unsafe.SizeOf<RmlShader.TranslationUniform>()));
 
-        pass.SetBindGroup(1, textureBindGroup ?? _backupTextBind, dynamicOffsets: null);
+        pass.SetBindGroup(1, textureBindGroup ?? _backupTextBind!);
 
         pass.SetVertexBuffer(0, geomBuffers.VertexBuffer.Buffer, geomBuffers.VertexBuffer.OffsetBytes,
             geomBuffers.VertexBuffer.Size);
@@ -230,9 +257,8 @@ public unsafe class RmlWebGpuRenderer(
 
     public override IntPtr CompileGeometry(Vertex* vertices, i32 vertexCount, i32* indices, i32 indexCount)
     {
-        using var queue = loader.Api.EnterQueue();
         var geometryRent = _memoryPool.Rent(new ReadOnlySpan<Vertex>(vertices, vertexCount),
-            new ReadOnlySpan<u32>(indices, indexCount), queue);
+            new ReadOnlySpan<u32>(indices, indexCount), loader.Gpu.Queue);
         var handle = _geometryBuffers.Register(geometryRent);
         _logger.LogTrace("Compiled geometry with handle {Handle}: {VertexCount} vertices, {IndexCount} indices", handle,
             vertexCount, indexCount);
@@ -268,10 +294,10 @@ public unsafe class RmlWebGpuRenderer(
     {
         var texture = loader.SimpleSyncTextureLoad(source, out var img)
             ? AjivaTexture.FromData(img)
-            : loader.DefaultTexture;
+            : loader.DefaultTexture.Reference();
 
         textureDimensions = new Vector2i((i32)texture.Size.Width, (i32)texture.Size.Height);
-        return _textureBindings.Register(new TextureAndBindGroup(texture, null));
+        return _textureBindings.Register(new TextureAndBindGroup(texture));
     }
 
     public override IntPtr GenerateTexture(u8* source, i32 numBytes, Vector2i dimensions)
@@ -279,10 +305,10 @@ public unsafe class RmlWebGpuRenderer(
         var pixelData = new ReadOnlySpan<u8>(source, numBytes);
         var img = AjivaTexture.FromData(loader.CreateTexture(TextureUsage.CopyDst | TextureUsage.TextureBinding,
             "UI_Generated_Texture", 1, new Extent3D((u32)dimensions.X, (u32)dimensions.Y, 1),
-            TextureFormat.Rgba8Unorm, TextureAspect.All));
+            TextureFormat.RGBA8Unorm, TextureAspect.All));
         img.WriteTexture(MemoryMarshal.Cast<u8, u32>(pixelData), new Extent3D((u32)dimensions.X, (u32)dimensions.Y, 1));
 
-        return _textureBindings.Register(new TextureAndBindGroup(img, null));
+        return _textureBindings.Register(new TextureAndBindGroup(img));
     }
 
     public override void ReleaseTexture(IntPtr textureHandle)
@@ -290,6 +316,7 @@ public unsafe class RmlWebGpuRenderer(
         var handle = textureHandle.ToInt32();
         if (_textureBindings.TryGet(handle, out var texBinding))
         {
+            if (texBinding.BindGroup is not null) loader.Retire(texBinding.BindGroup);
             texBinding.Texture.Dispose();
             _textureBindings.Unregister(handle);
             _logger.LogTrace("Released texture with handle {Handle}", handle);
@@ -325,6 +352,10 @@ public unsafe class RmlWebGpuRenderer(
         base.Dispose(disposing);
 
         _memoryPool.Dispose();
+        RetirePipelineObjects();
+        _uniformBuffer?.Dispose();
+        _translationBuffer?.Dispose();
+        OutputFramebuffer?.Release();
     }
 
     public string DebugInfo()

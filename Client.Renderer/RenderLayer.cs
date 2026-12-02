@@ -1,5 +1,5 @@
 ﻿using Common.Systems;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer;
 
@@ -8,7 +8,7 @@ public interface IRenderLayer : IAjivaLayer
     void Render(UpdateInfo info, RenderTarget target);
 }
 
-public readonly ref struct RenderTarget(in QueuePtr queuePtr)
+public readonly ref struct RenderTarget(Queue queue)
 {
-    public readonly ref readonly QueuePtr QueuePtr = ref queuePtr;
+    public Queue Queue { get; } = queue;
 }

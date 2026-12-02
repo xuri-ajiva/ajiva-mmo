@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using RmlUiNet;
 using RmlUiNet.Input;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.UI.Desktop;
 
@@ -112,7 +112,7 @@ public class RmlUiRenderer(ILoggerFactory logger, IServiceProvider services, u32
         return "";
     }
 
-    public void Update(float deltaTime, QueuePtr targetQueuePtr)
+    public void Update(float deltaTime, Queue queue)
     {
         using var trace = Instrumentation.NamedTrace("start_frame");
         if (_doc?.GetElementById("fps") is not { } el) return;

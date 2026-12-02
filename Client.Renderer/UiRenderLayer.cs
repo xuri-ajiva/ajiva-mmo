@@ -4,9 +4,9 @@ using Client.Common;
 using Client.Renderer.Resources;
 using Client.UI;
 using Common.Systems;
+using Client.Renderer.Renderers;
 using Hexa.NET.ImGui;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer;
 
@@ -85,14 +85,14 @@ public class UiRenderLayer : IUiRenderLayer, IRenderLayer, IEventHandler<AjivaKe
     {
         if (!_enabled || !_uiRenderer.IsReady) return;
 
-        _uiRenderer.Update(info.DeltaTime, target.QueuePtr);
+        _uiRenderer.Update(info.DeltaTime, target.Queue);
         /*var texture = _uiRenderer.GetTexture();
         if (texture == null) return;
 
         // Upload texture to GPU if dirty
         if (texture.IsDirty)
         {
-            UploadTextureToGpu(texture, target.QueuePtr);
+            UploadTextureToGpu(texture, target.Queue);
             texture.MarkClean();
         }*/
 
@@ -113,7 +113,7 @@ public class UiRenderLayer : IUiRenderLayer, IRenderLayer, IEventHandler<AjivaKe
                 {
                     TextureOffset = ImGui.GetCursorScreenPos();
                     var contentRegionAvail = ImGui.GetContentRegionAvail();
-                    ImGui.Image(new ImTextureRef(texId: text.GetTextureView().GetIntPtr()),
+                    ImGui.Image(new ImTextureRef(texId: text.GetTextureView().ImGuiId),
                         new Vector2(text.Width, text.Height));
                     TextureVisibleSize = ImGui.GetItemRectSize();
                     //clip visible size to content region available
@@ -209,14 +209,14 @@ public class UiRenderLayer : IUiRenderLayer, IRenderLayer, IEventHandler<AjivaKe
         // but optimized for fullscreen quad with alpha blending
     }
 
-    private unsafe void UploadTextureToGpu(IUiTexture texture, QueuePtr queue)
+    private unsafe void UploadTextureToGpu(IUiTexture texture, Queue queue)
     {
         _gpuTexture ??= _loader.CreateTexture(
             TextureUsage.TextureBinding | TextureUsage.CopyDst,
             "UI Texture",
             1,
             new Extent3D(texture.Width, texture.Height, 1),
-            TextureFormat.Bgra8UnormSrgb, // BGRA8_UNORM_SRGB
+            TextureFormat.BGRA8UnormSrgb, // BGRA8_UNORM_SRGB
             TextureAspect.All
         );
 

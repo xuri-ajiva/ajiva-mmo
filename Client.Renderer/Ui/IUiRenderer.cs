@@ -1,4 +1,4 @@
-﻿using Silk.NET.WebGPU.Safe;
+﻿using WebGpuSharp;
 
 namespace Client.UI;
 
@@ -32,7 +32,7 @@ public interface IUiRenderer : IDisposable
     /// <summary>
     /// Update the UI renderer (call every frame)
     /// </summary>
-    void Update(float deltaTime, QueuePtr targetQueuePtr);
+    void Update(float deltaTime, Queue queue);
 
     /// <summary>
     /// Resize the UI surface

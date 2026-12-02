@@ -4,7 +4,7 @@ using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Wgsl;
 using GlmSharp;
-using Silk.NET.WebGPU;
+using WebGpuSharp;
 
 namespace Client.Renderer;
 

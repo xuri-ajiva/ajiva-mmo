@@ -1,6 +1,6 @@
 ﻿using Client.Renderer.Resources;
 using Client.Wgsl;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer.PbrRenderer;
 
@@ -15,9 +15,9 @@ public class PbrInstancedMeshBuffer(
         (mesh, materialUniform, uniformBuffer, instanceBuffer, instanceInfos)
 {
     // bind groups
-    public BindGroupPtr? TextureBindGroup { get; set; }
+    public BindGroup? TextureBindGroup { get; set; }
     public i32 TextureBindGroupHash { get; set; }
-    public BindGroupPtr? MaterialBindGroup { get; set; }
+    public BindGroup? MaterialBindGroup { get; set; }
     public i32 MaterialBindGroupHash { get; set; }
 
     // values
@@ -27,8 +27,8 @@ public class PbrInstancedMeshBuffer(
     public AjivaTexture? EmissiveTexture;
 
     public void Deconstruct(out AjivaBuffer<PbrGBufferShader.Attributes> vertexBuffer, out AjivaBuffer<u32> indexBuffer,
-        out AjivaBuffer<PbrGBufferShader.Instance>? instanceBuffer, out BindGroupPtr? textureBindGroup,
-        out BindGroupPtr? materialBindGroup, out List<PbrGBufferShader.Instance> instanceInfos)
+        out AjivaBuffer<PbrGBufferShader.Instance>? instanceBuffer, out BindGroup? textureBindGroup,
+        out BindGroup? materialBindGroup, out List<PbrGBufferShader.Instance> instanceInfos)
     {
         vertexBuffer = Mesh.VertexBuffer;
         indexBuffer = Mesh.IndexBuffer;
@@ -41,7 +41,10 @@ public class PbrInstancedMeshBuffer(
     public override void Dispose()
     {
         base.Dispose();
-        TextureBindGroup?.Release();
+        if (TextureBindGroup is { } textureBindGroup)
+            Mesh.Loader.Retire(textureBindGroup);
+        if (MaterialBindGroup is { } materialBindGroup)
+            Mesh.Loader.Retire(materialBindGroup);
 
         BaseColorTexture?.Dispose();
         NormalTexture?.Dispose();

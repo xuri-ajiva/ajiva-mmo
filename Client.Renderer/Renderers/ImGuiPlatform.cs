@@ -3,16 +3,15 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Client.Common;
 using Client.Renderer.Resources;
-using Client.WebGpu.SilkBridge;
+using Client.WebGpu;
 using Client.Wgsl;
+using Common;
 using Common.Systems;
 using Hexa.NET.ImGui;
 using Hexa.NET.SDL3;
 using Silk.NET.Maths;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 using ImGuiImplSDL3 = Hexa.NET.ImGui.Backends.SDL3.ImGuiImplSDL3;
-using RenderPassColorAttachment = Silk.NET.WebGPU.Safe.RenderPassColorAttachment;
 
 namespace Client.Renderer.Renderers;
 
@@ -25,10 +24,12 @@ public partial class ImGuiPlatform(
 {
     private static readonly Memory<u8> PlatformName = new("Ajiva ImGui Renderer\0"u8.ToArray());
     private ImGuiContextPtr _context;
+    private SDLWindowPtr _mainWindow;
     private Delegate _renderDele = null!, _updateDele = null!;
 
     public unsafe bool Initialize(SDLWindowPtr windowWindow)
     {
+        _mainWindow = windowWindow;
         _context = ImGui.CreateContext();
         ImGui.SetCurrentContext(_context);
 
@@ -64,29 +65,59 @@ public partial class ImGuiPlatform(
         RenderWindow(window, viewport->DrawData);
     }
 
-    private unsafe void RenderWindow(SDLWindowPtr window, ImDrawDataPtr drawData)
+    private void RenderWindow(SDLWindowPtr window, ImDrawDataPtr drawData)
     {
-        using var surfaceGuard = surfaceManager.GetWindowSurfaceTexture(window);
-        if (!surfaceGuard.IsValid) return;
-        using var queueGuard = loader.Api.EnterQueue();
-
-        using var commands = loader.Api.Device.EncodeCommands("ImGui Composite");
-        using (var pass = commands.BeginRenderPass([
-                   new RenderPassColorAttachment(surfaceGuard.TextureView, resolveTarget: null,
-                       LoadOp.Clear, StoreOp.Store, default)
-               ], null, null, null))
+        if (!surfaceManager.TryAcquireFrame(window, out var frame)) return;
+        using (frame)
         {
-            RenderImDrawData(drawData, pass.Encoder, surfaceGuard.Size);
-        }
+            if (frame.Format != _pipeline!.OutputFormat)
+            {
+                LogFormatMismatchOnce(frame.Format);
+                return;
+            }
 
-        commands.Submit(queueGuard.Queue);
-        surfaceGuard.Present();
+            var gpu = loader.Gpu;
+            using var commands = gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
+            {
+                Label = "ImGui Composite"
+            });
+            using (var pass = commands.BeginRenderPass(new RenderPassDescriptor
+                   {
+                       Label = "ImGui Composite",
+                       ColorAttachments =
+                       [
+                           new RenderPassColorAttachment
+                           {
+                               View = frame.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store
+                           }
+                       ],
+                   }))
+            {
+                RenderImDrawData(drawData, pass, new Vector2D<u32>(frame.Width, frame.Height));
+            }
+
+            commands.FinishAndSubmit(gpu.Queue);
+            using var present = Instrumentation.NamedTrace("Presenting");
+            frame.Present();
+        }
+    }
+
+    private bool _formatMismatchLogged;
+
+    // Every surface on one adapter picks its format by the same rule, so this only fires if a platform window ends
+    // up on a display that reports different formats.
+    private void LogFormatMismatchOnce(TextureFormat format)
+    {
+        if (_formatMismatchLogged) return;
+        _formatMismatchLogged = true;
+        logger.LogError("ImGui window surface uses {Format}, but the ImGui pipeline targets {PipelineFormat}; " +
+                        "the window is not drawn", format, _pipeline!.OutputFormat);
     }
 
     private unsafe void OnDestroyWindow(ImGuiViewport* viewport)
     {
         var window = SDL.GetWindowFromID((u32)viewport->PlatformHandle);
-        surfaceManager.ReleaseWindowSurfaceTexture(window);
+        surfaceManager.ReleaseWindowSurface(window);
     }
 
     public void Teardown()
@@ -102,11 +133,9 @@ public partial class ImGuiPlatform(
         _textureBindingFrame++;
         ImGui.SetCurrentContext(_context);
         var currentShader = shaderReloadManager.GetCurrentShader<IImGuiShader>();
-        if ((_pipeline is null || !_pipeline.IsUpToDate(currentShader)) && !CreateDeviceObjects(currentShader))
-        {
-            logger.LogError("Failed to create ImGui device objects");
-            throw new Exception("Failed to create ImGui device");
-        }
+        var surfaceFormat = surfaceManager.GetSurfaceFormat(_mainWindow);
+        if (_pipeline is null || !_pipeline.IsUpToDate(currentShader, surfaceFormat))
+            CreateDeviceObjects(currentShader, surfaceFormat);
 
         var io = ImGui.GetIO();
         if (framebufferSize is { X: > 0, Y: > 0 })

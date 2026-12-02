@@ -1,6 +1,6 @@
 ﻿using Client.Renderer.Resources;
 using Client.Wgsl;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer.PbrRenderer;
 
@@ -14,14 +14,14 @@ public class OitInstancedMeshBuffer(
         WboitAccumShader.ModelUniform>(mesh, modelUniform, uniformBuffer, instanceBuffer, instanceInfos)
 {
     // bind groups
-    public BindGroupPtr? ModelBindGroup { get; set; }
+    public BindGroup? ModelBindGroup { get; set; }
     public i32 ModelBindGroupHash { get; set; }
 
     public required AjivaTexture AlbedoTexture;
     public AjivaTexture? EmissionTexture;
 
     public void Deconstruct(out AjivaBuffer<WboitAccumShader.Attributes> vertexBuffer, out AjivaBuffer<u32> indexBuffer,
-        out AjivaBuffer<WboitAccumShader.Instance>? instanceBuffer, out BindGroupPtr? modelBindGroup,
+        out AjivaBuffer<WboitAccumShader.Instance>? instanceBuffer, out BindGroup? modelBindGroup,
         out List<WboitAccumShader.Instance> instanceInfos)
     {
         vertexBuffer = Mesh.VertexBuffer;
@@ -35,7 +35,8 @@ public class OitInstancedMeshBuffer(
     {
         base.Dispose();
         
-        ModelBindGroup?.Release();
+        if (ModelBindGroup is { } modelBindGroup)
+            Mesh.Loader.Retire(modelBindGroup);
 
         AlbedoTexture?.Dispose();
         EmissionTexture?.Dispose();

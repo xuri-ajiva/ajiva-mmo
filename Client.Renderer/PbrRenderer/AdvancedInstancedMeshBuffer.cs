@@ -1,6 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using Client.Renderer.Resources;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer.PbrRenderer;
 
@@ -27,7 +27,7 @@ public class AdvancedInstancedMeshBuffer<TAttributes, TInstance, TModelUniform>(
     public readonly List<TInstance> _instanceInfos = [..instanceInfos];
     public Span<TInstance> InstanceInfos => CollectionsMarshal.AsSpan(_instanceInfos);
 
-    public void CreateAndWriteBuffers(QueuePtr queue, ResourceManager loader)
+    public void CreateAndWriteBuffers(Queue queue, ResourceManager loader)
     {
         UniformBuffer.QueuedWrite(new ReadOnlySpan<TModelUniform>(ref MaterialUniform), queue);
 

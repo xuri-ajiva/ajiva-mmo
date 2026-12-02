@@ -1,5 +1,5 @@
-﻿using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+﻿using Client.Renderer.Resources;
+using WebGpuSharp;
 
 namespace Client.Renderer.VirtualFramebuffers
 {
@@ -17,10 +17,10 @@ namespace Client.Renderer.VirtualFramebuffers
             _framebuffer = framebuffer;
         }
 
-        public static RenderTexture Create(DevicePtr device,
+        public static RenderTexture Create(ResourceManager loader,
             TextureFormat colorFormat, u32 width = 0, u32 height = 0, string? label = null)
         {
-            var framebuffer = new VirtualFramebuffer(device, [
+            var framebuffer = new VirtualFramebuffer(loader, [
                 ("Color", colorFormat)
             ], null, width, height, label: label);
 

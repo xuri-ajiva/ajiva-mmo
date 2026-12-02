@@ -1,23 +1,31 @@
 ﻿using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
+using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.Renderer.Resources;
 
+/// <summary>
+/// A typed GPU buffer that grows on demand. Owns its <see cref="Buffer"/> when <c>cleanUp</c> is set; replaced and
+/// disposed buffers are retired to the end of the frame, because commands being recorded may still reference them.
+/// </summary>
 public class AjivaBuffer<T>(
     ResourceManager loader,
     string? label,
-    BufferPtr buffer,
+    Buffer? buffer,
     BufferUsage usage,
     u64 count,
     bool cleanUp)
     : IAjivaVersionedObject where T : unmanaged
 {
+    private i32 _disposed;
+
     public BufferUsage Usage { get; } = usage;
     public static readonly u32 SizeOfT = (u32)Unsafe.SizeOf<T>();
-    public BufferPtr Buffer { get; private set; } = buffer;
+
+    // Null only until the first ResizeWithoutDataPreserve, which ResourceManager.CreateBuffer always calls.
+    public Buffer Buffer { get; private set; } = buffer!;
     public u64 OffsetBytes { get; private set; } = 0;
     public u64 Count { get; private set; } = count;
     public u64 Size => Count * SizeOfT;
@@ -25,49 +33,44 @@ public class AjivaBuffer<T>(
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         GC.SuppressFinalize(this);
-        if (!cleanUp) return;
-        loader.Logger.LogTrace("Destroying Buffer {Buffer}", Buffer.GetIntPtr());
-        Buffer.Destroy();
-        Buffer.Release();
+        RetireBuffer(Buffer);
     }
 
     ~AjivaBuffer()
     {
-        loader.Logger.LogTrace("Finalizing AjivaBuffer {Buffer}", Buffer.GetIntPtr());
-        Dispose();
+        if (Volatile.Read(ref _disposed) != 0 || !cleanUp || Buffer is null) return;
+        loader.Logger.LogWarning("AjivaBuffer {Label} was not disposed; retiring its buffer", label);
+        loader.Retire(Buffer);
     }
 
     public u64 Version { get; private set; } = IAjivaVersionedObject.Sentinel;
 
-    public void WriteBuffer(ReadOnlySpan<T> data)
-    {
-        loader.Logger.LogTrace("Writing Buffer {Buffer} with {Size} new values", Buffer.GetIntPtr(), data.Length);
-        var mappedBuffer = Buffer.GetMappedRange<T>(UIntPtr.Zero, (nuint)Size);
-        data.CopyTo(mappedBuffer);
-        Buffer.Unmap();
-    }
-
-    public void QueuedWrite(ReadOnlySpan<T> data, QueuePtr queue)
+    public void QueuedWrite(ReadOnlySpan<T> data, Queue queue)
         => QueuedWrite(data, 0, queue);
 
-    public unsafe void QueuedWrite(ReadOnlySpan<T> data, u32 startElement, QueuePtr queue)
+    /// <summary>
+    /// Writes <paramref name="data"/> at element <paramref name="startElement"/>. WebGPU needs write sizes in multiples
+    /// of 4 bytes, so a trailing partial word (an odd number of u16 indices) is written zero-padded; the buffer's
+    /// 16-byte size rounding leaves room for it.
+    /// </summary>
+    public void QueuedWrite(ReadOnlySpan<T> data, u32 startElement, Queue queue)
     {
         if (loader.Logger.IsEnabled(LogLevel.Trace))
-            loader.Logger.LogTrace("Queued Writing Buffer {Buffer} with {Size} new values", Buffer.GetIntPtr(),
-                data.Length);
-        var source = new Span<byte>(
-            Unsafe.AsPointer(ref MemoryMarshal.GetReference(data)),
-            (i32)((data.Length * SizeOfT + 15) / 16 * 16));
-        if (queue == default)
-        {
-            using var guard = loader.Api.EnterQueue();
-            guard.Queue.WriteBuffer(Buffer, OffsetBytes + startElement * SizeOfT, source);
-        }
-        else
-        {
-            queue.WriteBuffer(Buffer, OffsetBytes + startElement * SizeOfT, source);
-        }
+            loader.Logger.LogTrace("Queued Writing Buffer {Label} with {Size} new values", label, data.Length);
+
+        var bytes = MemoryMarshal.AsBytes(data);
+        var offset = OffsetBytes + startElement * SizeOfT;
+        var alignedLength = bytes.Length & ~3;
+        if (alignedLength > 0)
+            queue.WriteBuffer(Buffer, offset, bytes[..alignedLength]);
+        if (alignedLength == bytes.Length) return;
+
+        Span<byte> tail = stackalloc byte[4];
+        tail.Clear();
+        bytes[alignedLength..].CopyTo(tail);
+        queue.WriteBuffer(Buffer, offset + (u64)alignedLength, (ReadOnlySpan<byte>)tail);
     }
 
     public void ResizeWithoutDataPreserve(u64 newCount, bool forceNewBuffer = false)
@@ -77,16 +80,18 @@ public class AjivaBuffer<T>(
             return;
         }
 
-        if (Count != 0 && Buffer != default)
-        {
-            Buffer.Release();
-        }
-
+        var previous = Buffer;
         var range = loader.CreateBufferRaw(Usage, NextValidBufferSize(newCount * SizeOfT), label);
         Debug.Assert(range.Size >= newCount * SizeOfT);
-        Debug.Assert(range.Buffer != default);
         Buffer = range.Buffer;
         OffsetBytes = range.Offset;
         Count = newCount;
+        RetireBuffer(previous);
+    }
+
+    private void RetireBuffer(Buffer? retired)
+    {
+        if (!cleanUp || retired is null) return;
+        loader.Retire(retired);
     }
 }

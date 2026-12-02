@@ -1,97 +1,80 @@
 ﻿using System.Runtime.InteropServices;
+using Client.Renderer.Resources;
+using Client.WebGpu;
 using Client.Wgsl;
-using Client.WebGpu.SilkBridge;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
-using Safe = Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 using static Client.Wgsl.CompositorShader;
+using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.Renderer.Pipelines
 {
     public class CompositorPipeline : IDisposable
     {
-        private readonly RendererApi _api;
-        private readonly RenderPipelinePtr _pipeline;
-        private readonly BindGroupLayoutPtr _textureBindGroupLayout;
-        private readonly BufferPtr _uniformBuffer;
+        private readonly ResourceManager _loader;
+        private readonly RenderPipeline _pipeline;
+        private readonly BindGroupLayout _textureBindGroupLayout;
+        private readonly Buffer _uniformBuffer;
         private readonly ICompositorShader _shader;
 
-        private BindGroupPtr? _textureBindGroup;
+        private BindGroup? _textureBindGroup;
 
-        private CompositorPipeline(RendererApi api, RenderPipelinePtr pipeline,
-            BindGroupLayoutPtr textureBindGroupLayout,
-            BufferPtr uniformBuffer, ICompositorShader shader)
+        private CompositorPipeline(ResourceManager loader, RenderPipeline pipeline,
+            BindGroupLayout textureBindGroupLayout,
+            Buffer uniformBuffer, ICompositorShader shader)
         {
-            _api = api;
+            _loader = loader;
             _pipeline = pipeline;
             _textureBindGroupLayout = textureBindGroupLayout;
             _uniformBuffer = uniformBuffer;
             _shader = shader;
         }
 
-        public static CompositorPipeline Create(RendererApi api, ICompositorShader shader,
+        public static CompositorPipeline Create(ResourceManager loader, ICompositorShader shader,
             TextureFormat outputTextureFormat)
         {
-            var device = api.Device;
-            var uniformBuffer = device.CreateBuffer(BufferUsage.CopyDst | BufferUsage.Uniform,
-                (u64)Marshal.SizeOf<Uniforms>());
+            var device = loader.Gpu.Device;
+            var uniformBuffer = device.CreateBuffer(new BufferDescriptor
+            {
+                Label = "Compositor Uniforms",
+                Usage = BufferUsage.CopyDst | BufferUsage.Uniform,
+                Size = (u64)Marshal.SizeOf<Uniforms>(),
+            });
 
             var textureBindGroupLayout = shader.CreateBindGroupLayout0(device);
+            using var pipelineLayout = shader.CreatePipelineLayout(device, textureBindGroupLayout);
+            using var module = shader.CreateShaderModule(device);
 
-            var pipelineLayout = shader.CreatePipelineLayout(device, textureBindGroupLayout);
-
-            var module = shader.CreateShaderModule(api.Device, pipelineLayout);
-            if (!api.DoShaderValidation(module))
+            var pipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
-                api._logger.LogError("Shader module validation failed for shader {ShaderName}", shader.GetType().Name);
-                throw new InvalidOperationException($"Shader module validation failed for shader {shader.GetType().Name}");
-            }
-
-            var pipeline = device.CreateRenderPipeline(
-                pipelineLayout,
-                vertex: new Safe.VertexState
+                Label = "CompositorPipeline",
+                Layout = pipelineLayout,
+                Vertex = new VertexState
                 {
-                    Buffers = [],
+                    Module = module,
                     EntryPoint = shader.VertexEntryPoint,
-                    Constants = [],
-                    Module = module
                 },
-                primitive: new Safe.PrimitiveState
+                Primitive = new PrimitiveState
                 {
                     CullMode = CullMode.Back,
-                    FrontFace = FrontFace.Ccw,
+                    FrontFace = FrontFace.CCW,
                     StripIndexFormat = IndexFormat.Undefined,
                     Topology = PrimitiveTopology.TriangleList
                 },
-                depthStencil: null,
-                multisample: new MultisampleState
+                Fragment = new FragmentState
                 {
-                    Count = 1,
-                    Mask = u32.MaxValue
-                },
-                fragment: new Safe.FragmentState
-                {
-                    Constants = [],
-                    EntryPoint = shader.FragmentEntryPoint,
                     Module = module,
-                    Targets =
-                    [
-                        new Safe.ColorTargetState(outputTextureFormat,
-                            blendState: null, ColorWriteMask.All)
-                    ]
+                    EntryPoint = shader.FragmentEntryPoint,
+                    Targets = [new ColorTargetState { Format = outputTextureFormat, WriteMask = ColorWriteMask.All }]
                 },
-                label: "CompositorPipeline"
-            );
+            });
 
-            module.Release();
-            pipelineLayout.Release();
-            return new CompositorPipeline(api, pipeline, textureBindGroupLayout, uniformBuffer, shader);
+            return new CompositorPipeline(loader, pipeline, textureBindGroupLayout, uniformBuffer, shader);
         }
 
-        public void Apply(QueuePtr queue, TextureViewPtr inColor, TextureViewPtr inDepth, TextureViewPtr output,
-            TextureViewPtr inAccum, TextureViewPtr inReveal, TextureViewPtr inOverlay)
+        public void Apply(Queue queue, TextureView inColor, TextureView inDepth, TextureView output,
+            TextureView inAccum, TextureView inReveal, TextureView inOverlay)
         {
-            _textureBindGroup?.Release();
+            if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
 
             var uniforms = new Uniforms
             {
@@ -100,29 +83,36 @@ namespace Client.Renderer.Pipelines
 
             queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));
             _textureBindGroup =
-                _shader.CreateBindGroup0(_api.Device, _textureBindGroupLayout, _uniformBuffer, inColor, inDepth,
+                _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout, _uniformBuffer, inColor, inDepth,
                     inAccum, inReveal, inOverlay);
 
-            using var commands = _api.Device.EncodeCommands("CompositorPass");
-            using (var pass = commands.BeginRenderPass([
-                new Safe.RenderPassColorAttachment(view: output, null, loadOp: LoadOp.Load, storeOp: StoreOp.Store,
-                    clearValue: default)
-            ], timestampWrites: null, depthStencilAttachment: null, occlusionQuerySet: null, label: "CompositorPass"))
+            using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
             {
-                pass.Encoder.SetPipeline(_pipeline);
-                pass.Encoder.SetBindGroup(0, _textureBindGroup.Value, dynamicOffsets: null);
-                pass.Encoder.Draw(3, 1, 0, 0);
+                Label = "CompositorPass"
+            });
+            using (var pass = commands.BeginRenderPass(new RenderPassDescriptor
+                   {
+                       Label = "CompositorPass",
+                       ColorAttachments =
+                       [
+                           new RenderPassColorAttachment { View = output, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store }
+                       ],
+                   }))
+            {
+                pass.SetPipeline(_pipeline);
+                pass.SetBindGroup(0, _textureBindGroup);
+                pass.Draw(3, 1, 0, 0);
             }
 
-            commands.Submit(queue);
+            commands.FinishAndSubmit(queue);
         }
 
         public void Dispose()
         {
-            _textureBindGroup?.Release();
-            _pipeline.Release();
-            _textureBindGroupLayout.Release();
-            _uniformBuffer.Destroy();
+            if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
+            _loader.Retire(_pipeline);
+            _loader.Retire(_textureBindGroupLayout);
+            _loader.Retire(_uniformBuffer);
         }
 
         public bool IsUpToDate(ICompositorShader compositor) => _shader == compositor;

@@ -10,6 +10,7 @@ using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Renderers;
 using Client.Renderer.Resources;
+using Client.WebGpu;
 using Client.Wgsl;
 using Common;
 using Common.Config;
@@ -49,7 +50,7 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<ClientConnectionLayer>();
 
 
-        services.AddService<RendererApi>();
+        services.AddWebGpu(builder.Configuration, DawnFeatures.ForMultiThreadedDevice);
         services.AddService<ResourceManager>();
 
         services.AddService<PeriodicUpdater>();

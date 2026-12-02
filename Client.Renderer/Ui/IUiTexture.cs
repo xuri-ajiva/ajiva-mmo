@@ -1,4 +1,4 @@
-﻿using Silk.NET.WebGPU.Safe;
+﻿using WebGpuSharp;
 
 namespace Client.UI;
 
@@ -14,7 +14,7 @@ public interface IUiTexture
     /// </summary>
     ReadOnlySpan<byte> GetPixelData();
     
-    TextureViewPtr GetTextureView();
+    TextureView GetTextureView();
 
     /// <summary>
     /// Width of the texture

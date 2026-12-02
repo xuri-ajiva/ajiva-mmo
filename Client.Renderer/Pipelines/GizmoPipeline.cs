@@ -2,34 +2,28 @@
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.Wgsl;
-using Client.WebGpu.SilkBridge;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
-using Safe = Silk.NET.WebGPU.Safe;
-using RenderPassColorAttachment = Silk.NET.WebGPU.Safe.RenderPassColorAttachment;
+using WebGpuSharp;
 
 namespace Client.Renderer.Pipelines;
 
 public class GizmoPipeline
 {
-    private readonly RendererApi _api;
     private readonly ResourceManager _loader;
     private readonly GBuffer _gBuffer;
     private readonly IGizmoShader _shader;
 
-    private readonly RenderPipelinePtr _pipeline;
-    private readonly BindGroupLayoutPtr _sceneLayout; // Group 0
+    private readonly RenderPipeline _pipeline;
+    private readonly BindGroupLayout _sceneLayout; // Group 0
 
     private readonly AjivaBuffer<GizmoShader.SceneUniform> _sceneUniformBuffer;
-    private readonly BindGroupPtr _sceneBindGroup; // Group 0
+    private readonly BindGroup _sceneBindGroup; // Group 0
 
     private GizmoPipeline(
-        RendererApi api, ResourceManager loader, GBuffer gBuffer, IGizmoShader shader,
-        RenderPipelinePtr pipeline, BindGroupLayoutPtr sceneLayout,
+        ResourceManager loader, GBuffer gBuffer, IGizmoShader shader,
+        RenderPipeline pipeline, BindGroupLayout sceneLayout,
         AjivaBuffer<GizmoShader.SceneUniform> sceneUniformBuffer,
-        BindGroupPtr sceneBindGroup)
+        BindGroup sceneBindGroup)
     {
-        _api = api;
         _loader = loader;
         _gBuffer = gBuffer;
         _shader = shader;
@@ -39,12 +33,12 @@ public class GizmoPipeline
         _sceneBindGroup = sceneBindGroup;
     }
 
-    public static GizmoPipeline Create(RendererApi api, ResourceManager loader, IGizmoShader shader, GBuffer gBuffer)
+    public static GizmoPipeline Create(ResourceManager loader, IGizmoShader shader, GBuffer gBuffer)
     {
-        var device = api.Device;
+        var device = loader.Gpu.Device;
 
         var sceneLayout = shader.CreateBindGroupLayout0(device);
-        var pipelineLayout = shader.CreatePipelineLayout(device, sceneLayout);
+        using var pipelineLayout = shader.CreatePipelineLayout(device, sceneLayout);
 
         var sceneUniformBuffer = loader.CreateBuffer<GizmoShader.SceneUniform>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Gizmo Scene Uniforms");
@@ -52,89 +46,95 @@ public class GizmoPipeline
         var sceneBindGroup = shader.CreateBindGroup0(device, sceneLayout, sceneUniformBuffer.Buffer,
             ubSceneSize: sceneUniformBuffer.Size);
 
-        var shaderModule = shader.CreateShaderModule(device, pipelineLayout);
-        if (!api.DoShaderValidation(shaderModule))
+        using var shaderModule = shader.CreateShaderModule(device);
+
+        var pipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
         {
-            api._logger.LogError("Shader module validation failed for shader {ShaderName}", shader.GetType().Name);
-            throw new InvalidOperationException($"Shader module validation failed for shader {shader.GetType().Name}");
-        }
-        
-        var pipeline = device.CreateRenderPipeline(
-            label: "GizmoPipeline",
-            layout: pipelineLayout,
-            vertex: new Safe.VertexState
+            Label = "GizmoPipeline",
+            Layout = pipelineLayout,
+            Vertex = new VertexState
             {
                 Module = shaderModule,
                 EntryPoint = shader.VertexEntryPoint,
                 Buffers = shader.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance),
-                Constants = []
             },
-            primitive: new Safe.PrimitiveState
+            Primitive = new PrimitiveState
             {
                 Topology = PrimitiveTopology.TriangleList,
-                FrontFace = FrontFace.Ccw,
+                FrontFace = FrontFace.CCW,
                 CullMode = CullMode.None // Gizmos might be visible from inside
             },
-            depthStencil: null, // Always on top, no depth test/write
-            multisample: new MultisampleState { Count = 1, Mask = u32.MaxValue },
-            fragment: new Safe.FragmentState
+            DepthStencil = null, // Always on top, no depth test/write
+            Fragment = new FragmentState
             {
                 Module = shaderModule,
                 EntryPoint = shader.FragmentEntryPoint,
                 Targets = shader.ColorTarget(
-                    color: new Safe.ColorTargetState(gBuffer.OverlayChannelFormat, blendState: (
-                        color: new BlendComponent(BlendOperation.Add, BlendFactor.OneMinusSrcAlpha,
-                            BlendFactor.OneMinusDstAlpha),
-                        alpha: new BlendComponent(BlendOperation.Add, BlendFactor.One, BlendFactor.Zero)
-                    ), writeMask: ColorWriteMask.All),
-                    objectAndInstanceId: new Safe.ColorTargetState(gBuffer.ObjectAndInstanceIdFormat, blendState: null,
-                        writeMask: ColorWriteMask.All)
+                    color: new ColorTargetState
+                    {
+                        Format = gBuffer.OverlayChannelFormat,
+                        Blend = new BlendState
+                        {
+                            Color = new BlendComponent
+                            {
+                                Operation = BlendOperation.Add, SrcFactor = BlendFactor.OneMinusSrcAlpha,
+                                DstFactor = BlendFactor.OneMinusDstAlpha
+                            },
+                            Alpha = new BlendComponent
+                            {
+                                Operation = BlendOperation.Add, SrcFactor = BlendFactor.One,
+                                DstFactor = BlendFactor.Zero
+                            },
+                        },
+                        WriteMask = ColorWriteMask.All
+                    },
+                    objectAndInstanceId: new ColorTargetState
+                    {
+                        Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All
+                    }
                 ),
-                Constants = []
             }
-        );
+        });
 
-        shaderModule.Release();
-        pipelineLayout.Release();
-
-        return new GizmoPipeline(api, loader, gBuffer, shader, pipeline, sceneLayout, sceneUniformBuffer,
-            sceneBindGroup);
+        return new GizmoPipeline(loader, gBuffer, shader, pipeline, sceneLayout, sceneUniformBuffer, sceneBindGroup);
     }
 
-    public void WriteSceneUniforms(QueuePtr queue, GizmoShader.SceneUniform sceneUniform)
+    public void WriteSceneUniforms(Queue queue, GizmoShader.SceneUniform sceneUniform)
     {
         queue.WriteBuffer(_sceneUniformBuffer.Buffer, _sceneUniformBuffer.OffsetBytes,
             new ReadOnlySpan<GizmoShader.SceneUniform>(ref sceneUniform));
     }
 
-    internal RenderPass BeginGizmoPass(CommandRecording commands)
+    /// <summary>Begins the overlay pass, or returns false while the G-buffer has no size.</summary>
+    internal bool TryBeginGizmoPass(CommandEncoder commands, out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetOverlayPass(out var baseColor, out var objectId))
         {
-            return default;
+            pass = default;
+            return false;
         }
 
-        return commands.BeginRenderPass(
-            colorAttachments:
+        pass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = "Gizmo Pass",
+            ColorAttachments =
             [
                 new RenderPassColorAttachment { View = baseColor.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store },
                 new RenderPassColorAttachment { View = objectId.View, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store },
             ],
-            timestampWrites: null,
-            depthStencilAttachment: null, // No depth attachment
-            occlusionQuerySet: null
-        );
+        });
+        return true;
     }
 
-    internal void ConfigureGizmoPass(RenderPassEncoderPtr pass, Extent3D sceneViewport)
+    internal void ConfigureGizmoPass(RenderPassEncoder pass, Extent3D sceneViewport)
     {
         pass.SetViewport(0, 0, sceneViewport.Width, sceneViewport.Height, 0, 1);
         pass.SetPipeline(_pipeline);
-        pass.SetBindGroup(0, _sceneBindGroup, ReadOnlySpan<u32>.Empty);
+        pass.SetBindGroup(0, _sceneBindGroup);
     }
 
-
-    public void DrawGizmos(RenderPassEncoderPtr pass, SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance> instances)
+    public void DrawGizmos(RenderPassEncoder pass,
+        SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance> instances)
     {
         pass.SetVertexBuffer(0, instances.Mesh.VertexBuffer.Buffer,
             instances.Mesh.VertexBuffer.OffsetBytes, instances.Mesh.VertexBuffer.Size);
@@ -150,9 +150,9 @@ public class GizmoPipeline
 
     public void Dispose()
     {
-        _pipeline.Release();
-        _sceneLayout.Release();
-        _sceneBindGroup.Release();
+        _loader.Retire(_pipeline);
+        _loader.Retire(_sceneLayout);
+        _loader.Retire(_sceneBindGroup);
         _sceneUniformBuffer.Dispose();
     }
 

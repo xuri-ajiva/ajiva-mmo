@@ -1,7 +1,6 @@
 ﻿using System.Runtime.InteropServices;
 using Client.Renderer.Resources;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Renderer;
 
@@ -207,7 +206,7 @@ public class GeometryMemoryPool<T>(ResourceManager resourceManager, ILogger<Geom
     /// <summary>
     /// Rents a contiguous range from the memory pool for geometry data.
     /// </summary>
-    public GeometryRent<T> Rent(ReadOnlySpan<T> vertices, ReadOnlySpan<u32> indices, QueuePtr queue)
+    public GeometryRent<T> Rent(ReadOnlySpan<T> vertices, ReadOnlySpan<u32> indices, Queue queue)
     {
         if (!_isInitialized)
             throw new InvalidOperationException("GeometryMemoryPool must be initialized before use");
@@ -282,7 +281,7 @@ public class GeometryMemoryPool<T>(ResourceManager resourceManager, ILogger<Geom
         return (_indexBuffers.Count - 1, newOffset);
     }
 
-    private void WriteToVertexBuffer(i32 bufferIdx, u32 offset, ReadOnlySpan<T> data, QueuePtr queue)
+    private void WriteToVertexBuffer(i32 bufferIdx, u32 offset, ReadOnlySpan<T> data, Queue queue)
     {
         queue.WriteBuffer(
             _vertexBuffers[bufferIdx].Buffer.Buffer,
@@ -291,7 +290,7 @@ public class GeometryMemoryPool<T>(ResourceManager resourceManager, ILogger<Geom
         );
     }
 
-    private void WriteToIndexBuffer(i32 bufferIdx, u32 offset, ReadOnlySpan<u32> data, QueuePtr queue)
+    private void WriteToIndexBuffer(i32 bufferIdx, u32 offset, ReadOnlySpan<u32> data, Queue queue)
     {
         queue.WriteBuffer(
             _indexBuffers[bufferIdx].Buffer.Buffer,
@@ -326,7 +325,7 @@ public class GeometryMemoryPool<T>(ResourceManager resourceManager, ILogger<Geom
     /// Compacts fragmented buffers by copying used data to new buffers and updating rents.
     /// Uses the provided command encoder for buffer copy operations.
     /// </summary>
-    public void Compact(CommandEncoderPtr commandEncoder)
+    public void Compact(CommandEncoder commandEncoder)
     {
         logger.LogInformation("Starting geometry buffer compaction");
 
@@ -357,7 +356,7 @@ public class GeometryMemoryPool<T>(ResourceManager resourceManager, ILogger<Geom
         logger.LogInformation("Compaction complete");
     }
 
-    private void CompactVertexBuffer(CommandEncoderPtr commandEncoder, i32 bufferIdx)
+    private void CompactVertexBuffer(CommandEncoder commandEncoder, i32 bufferIdx)
     {
         var oldPool = _vertexBuffers[bufferIdx];
         var usedAllocations = oldPool.Allocations.Where(a => a.IsUsed).OrderBy(a => a.Offset).ToList();
@@ -422,7 +421,7 @@ public class GeometryMemoryPool<T>(ResourceManager resourceManager, ILogger<Geom
             oldPool.Capacity);
     }
 
-    private void CompactIndexBuffer(CommandEncoderPtr commandEncoder, i32 bufferIdx)
+    private void CompactIndexBuffer(CommandEncoder commandEncoder, i32 bufferIdx)
     {
         var oldPool = _indexBuffers[bufferIdx];
         var usedAllocations = oldPool.Allocations.Where(a => a.IsUsed).OrderBy(a => a.Offset).ToList();

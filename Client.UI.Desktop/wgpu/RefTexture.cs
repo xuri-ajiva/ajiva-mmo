@@ -1,16 +1,16 @@
 ﻿using GlmSharp;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.UI.Desktop.wgpu;
 
-public class RefTexture(TextureViewPtr view, vec2 size) : IUiTexture
+public class RefTexture(TextureView view, vec2 size) : IUiTexture
 {
     public ReadOnlySpan<byte> GetPixelData()
     {
         throw new NotImplementedException();
     }
 
-    public TextureViewPtr GetTextureView()
+    public TextureView GetTextureView()
     {
         return view;
     }

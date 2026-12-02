@@ -1,21 +1,19 @@
 ﻿using System.Runtime.CompilerServices;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
-using ImageCopyTexture = Silk.NET.WebGPU.Safe.ImageCopyTexture;
+using WebGpuSharp;
 
 namespace Client.Renderer.Resources;
 
 public class TextureData(
     ResourceManager loader,
     string label,
-    TexturePtr texture,
-    TextureViewPtr view,
+    Texture texture,
+    TextureView view,
     Extent3D size,
     TextureAspect aspect,
     u32 mipLevels) : GpuResource<TextureData>(loader, label)
 {
-    public TexturePtr Texture { get; private set; } = texture;
-    public TextureViewPtr View { get; private set; } = view;
+    public Texture Texture { get; private set; } = texture;
+    public TextureView View { get; private set; } = view;
     public Extent3D Size { get; private set; } = size;
     public TextureAspect Aspect { get; private set; } = aspect;
     public u32 MipLevels { get; private set; } = mipLevels;
@@ -49,10 +47,8 @@ public class TextureData(
             writeSize.Height = Size.Height >> iMipLevel;
         }
 
-        using var guard = Loader.Api.EnterQueue();
-
-        guard.Queue.WriteTexture(
-            new ImageCopyTexture
+        Loader.Gpu.Queue.WriteTexture(
+            new TexelCopyTextureInfo
             {
                 Texture = Texture,
                 MipLevel = mipLevel,
@@ -60,7 +56,7 @@ public class TextureData(
                 Aspect = Aspect
             },
             data,
-            new TextureDataLayout
+            new TexelCopyBufferLayout
             {
                 Offset = 0,
                 BytesPerRow = (u32)(writeSize.Width * Unsafe.SizeOf<T>()),
@@ -69,13 +65,12 @@ public class TextureData(
             writeSize);
     }
 
-
     protected override void Destroy()
     {
-        View.Release();
+        View.Dispose();
         Texture.Destroy();
+        Texture.Dispose();
     }
-
 
     public void Swap(TextureData other)
     {
@@ -112,8 +107,8 @@ public class AjivaTexture : GpuResourceHandle<TextureData>
     }
 
     public static AjivaTexture FromData(TextureData data) => new(data);
-    public TexturePtr Texture => Data.Texture;
-    public TextureViewPtr View => Data.View;
+    public Texture Texture => Data.Texture;
+    public TextureView View => Data.View;
     public Extent3D Size => Data.Size;
     public TextureAspect Aspect => Data.Aspect;
     public u32 MipLevels => Data.MipLevels;
@@ -127,8 +122,6 @@ public class AjivaTexture : GpuResourceHandle<TextureData>
         return new AjivaTexture(Data);
     }
 
-    //public static implicit operator AjivaTexture(TextureData texture) => texture.Reference();
-    //public static implicit operator TexturePtr(AjivaTexture texture) => texture.Texture;
     public AjivaTexture Clone(string? label)
     {
         var clone = Data.Clone(label);

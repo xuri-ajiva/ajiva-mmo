@@ -6,20 +6,19 @@ namespace WgslGenerator.Tests;
 
 public sealed class GeneratedBindingsTests
 {
-    public static TheoryData<string, string> ShadersAndApis()
+    public static TheoryData<string> Shaders()
     {
-        var data = new TheoryData<string, string>();
+        var data = new TheoryData<string>();
         foreach (var file in Directory.GetFiles(ShaderHarness.ShaderDirectory, "*.wgsl.cs").Select(Path.GetFileName))
-        foreach (var api in new[] { "WebGpuSharp", "Silk" })
-            data.Add(file!, api);
+            data.Add(file!);
         return data;
     }
 
     [Theory]
-    [MemberData(nameof(ShadersAndApis))]
-    public void RendererShader_CompilesForApi(string shaderFile, string api)
+    [MemberData(nameof(Shaders))]
+    public void RendererShader_Compiles(string shaderFile)
     {
-        var run = ShaderHarness.Run(api, ShaderHarness.ReadShader(shaderFile));
+        var run = ShaderHarness.Run("WebGpuSharp", ShaderHarness.ReadShader(shaderFile));
         run.AssertClean();
     }
 

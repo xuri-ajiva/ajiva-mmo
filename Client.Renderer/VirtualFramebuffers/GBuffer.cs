@@ -1,5 +1,5 @@
-﻿using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
+﻿using Client.Renderer.Resources;
+using WebGpuSharp;
 using static Client.Renderer.VirtualFramebuffers.VirtualFramebuffer;
 
 namespace Client.Renderer.VirtualFramebuffers;
@@ -27,7 +27,7 @@ public class GBuffer : IDisposable
         _framebuffer = framebuffer;
     }
 
-    public static GBuffer Create(DevicePtr device, TextureFormat baseColorAlphaFormat, TextureFormat worldNormalFormat,
+    public static GBuffer Create(ResourceManager loader, TextureFormat baseColorAlphaFormat, TextureFormat worldNormalFormat,
         TextureFormat metallicRoughnessAoFormat, TextureFormat emissiveFormat, TextureFormat objectAndInstanceIdFormat,
         TextureFormat accumFormat, TextureFormat revealFormat, TextureFormat depthStencilFormat,
         u32 width = 0, u32 height = 0,
@@ -46,7 +46,7 @@ public class GBuffer : IDisposable
             ("overlay_color_pass", baseColorAlphaFormat) // 7
         };
 
-        var framebuffer = new VirtualFramebuffer(device, attachments, depthStencilFormat, width, height, label);
+        var framebuffer = new VirtualFramebuffer(loader, attachments, depthStencilFormat, width, height, label);
 
         var gBuffer = new GBuffer(framebuffer);
         gBuffer.EnsureSize(width, height); // Initial size ensure

@@ -6,7 +6,7 @@ using Client.Wgsl;
 using Common.Ecs;
 using Common.Systems;
 using Interception;
-using Silk.NET.WebGPU;
+using WebGpuSharp;
 
 namespace Client.Renderer.Instancing;
 
