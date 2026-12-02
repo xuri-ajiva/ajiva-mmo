@@ -162,7 +162,7 @@ namespace WgslGenerator
         public static readonly DiagnosticDescriptor UnknownGpuApiRule = new(
             id: "WGSL020",
             title: "Unknown GPU API",
-            messageFormat: "WgslGeneratorApi '{0}' is not supported; use WebGpuSharp or Silk",
+            messageFormat: "WgslGeneratorApi '{0}' is not supported; use WebGpuSharp",
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);

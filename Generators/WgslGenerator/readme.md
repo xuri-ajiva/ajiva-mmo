@@ -17,8 +17,8 @@ render or compute pipeline.
 
 ## Output library
 
-The MSBuild property `WgslGeneratorApi` chooses what the helpers are written against: `WebGpuSharp` (default) or
-`Silk` (used by `Client.Renderer` until it is ported). `Directory.Build.props` makes the property visible to the
+The MSBuild property `WgslGeneratorApi` chooses what the helpers are written against. `WebGpuSharp` (the default) is
+the only value so far; anything else is reported as WGSL020. `Directory.Build.props` makes the property visible to the
 generator.
 
 ## Packed vertex inputs
@@ -42,4 +42,4 @@ count must match the declared type (WGSL022).
 ## Diagnostics
 
 `WGSL0xx` diagnostics are defined in `WgslGeneratorDiagnostics.cs`. Tests are in `Generators/Tests`; they compile
-every renderer shader against both output libraries.
+every renderer shader together with its generated helpers.

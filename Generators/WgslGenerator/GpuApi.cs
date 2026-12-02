@@ -1,12 +1,11 @@
 using System.Collections.Generic;
-using System.Linq;
 
 namespace WgslGenerator;
 
 /// <summary>
 /// The GPU library the generated binding helpers are written against, chosen per project with the MSBuild property
-/// <c>WgslGeneratorApi</c> (<c>WebGpuSharp</c> by default, or <c>Silk</c>). Everything that differs between the
-/// libraries lives here; the shader translation itself does not depend on it.
+/// <c>WgslGeneratorApi</c>. <c>WebGpuSharp</c> (the default) is the only one so far. Everything library-specific lives
+/// here; the shader translation itself does not depend on it.
 /// </summary>
 internal abstract class GpuApi
 {
@@ -16,7 +15,6 @@ internal abstract class GpuApi
     public static GpuApi? For(string? name) => name switch
     {
         null or "" or "WebGpuSharp" => new WebGpuSharpApi(),
-        "Silk" => new SilkApi(),
         _ => null,
     };
 
@@ -150,84 +148,4 @@ internal sealed class WebGpuSharpApi : GpuApi
 
     public override string CreateShaderModule(string shaderSource, ShaderEntryInfo entryPoints) =>
         $"device.CreateShaderModuleWGSL(label, new {Ns}ShaderModuleWGSLDescriptor {{ Code = {shaderSource} }})";
-}
-
-// PROTOTYPE: output for Silk.NET.WebGPU.Safe, kept until Client.Renderer is ported to WebGPUSharp
-// (docs/webgpu-plan.md, step 5), then deleted together with WgslGeneratorApi=Silk.
-internal sealed class SilkApi : GpuApi
-{
-    private const string Safe = "global::Silk.NET.WebGPU.Safe.";
-
-    public override string[] Usings => ["Silk.NET.WebGPU", "Silk.NET.WebGPU.Safe"];
-
-    public override string Device => Safe + "DevicePtr";
-    public override string BindGroupLayout => Safe + "BindGroupLayoutPtr";
-    public override string BindGroup => Safe + "BindGroupPtr";
-    public override string PipelineLayout => Safe + "PipelineLayoutPtr";
-    public override string Buffer => "BufferPtr";
-    public override string Sampler => "SamplerPtr";
-    public override string TextureView => "TextureViewPtr";
-    public override string ShaderModule => "ShaderModulePtr";
-    public override string VertexBufferLayout => Safe + "VertexBufferLayout";
-    public override string VertexStepMode => "VertexStepMode";
-    public override string TextureViewDimension => "TextureViewDimension";
-
-    public override string ViewDimension(string wgslTypeName) => "TextureViewDimension." + (
-        wgslTypeName.Contains("3d") ? "Dimension3D"
-        : wgslTypeName.Contains("1d") ? "Dimension1D"
-        : wgslTypeName.Contains("2d_array") ? "Dimension2DArray"
-        : wgslTypeName.Contains("cube_array") ? "DimensionCubeArray"
-        : wgslTypeName.Contains("cube") ? "DimensionCube"
-        : "Dimension2D");
-
-    public override string LayoutEntry(BindingEntryInfo entry)
-    {
-        const string stages = "ShaderStage.Vertex | ShaderStage.Fragment | ShaderStage.Compute";
-        return entry.BindingType switch
-        {
-            BindingType.Uniform or BindingType.Storage or BindingType.ReadOnlyStorage =>
-                $"{Safe}BindGroupLayoutEntries.Buffer({entry.Binding}, {stages}, BufferBindingType.{entry.BindingType}, " +
-                $"{MinSize(entry)}, {entry.Name}HasDynamicOffset)",
-            BindingType.Filtering or BindingType.NonFiltering or BindingType.Comparison =>
-                $"{Safe}BindGroupLayoutEntries.Sampler({entry.Binding}, {stages}, SamplerBindingType.{entry.BindingType})",
-            _ =>
-                $"{Safe}BindGroupLayoutEntries.Texture({entry.Binding}, {stages}, TextureSampleType.{entry.TextureFormat}, " +
-                $"{entry.Name}ViewDimension, {entry.Name}Multisampled)",
-        };
-    }
-
-    public override string CreateBindGroupLayout(IReadOnlyList<string> entries) =>
-        $"device.CreateBindGroupLayout([{Join(entries)}], label: label)";
-
-    public override string BindGroupEntry(BindingEntryInfo entry) => entry.BindingType switch
-    {
-        BindingType.Uniform or BindingType.Storage or BindingType.ReadOnlyStorage =>
-            $"{Safe}BindGroupEntries.Buffer({entry.Binding}, {entry.Name}Buffer, {entry.Name}Offset, {Size(entry)})",
-        BindingType.Filtering or BindingType.NonFiltering or BindingType.Comparison =>
-            $"{Safe}BindGroupEntries.Sampler({entry.Binding}, {entry.Name})",
-        _ => $"{Safe}BindGroupEntries.Texture({entry.Binding}, {entry.Name}View)",
-    };
-
-    public override string CreateBindGroup(IReadOnlyList<string> entries) =>
-        $"device.CreateBindGroup(layout, [{Join(entries)}], label: label)";
-
-    public override string VertexAttribute(string formatName, string offset, uint location) =>
-        $"new global::Silk.NET.WebGPU.VertexAttribute(VertexFormat.{formatName}, offset: (uint){offset}, shaderLocation: {location})";
-
-    public override string VertexBufferLayoutValue(string stride, string stepMode, IReadOnlyList<string> attributes) =>
-        $"new {VertexBufferLayout}((uint){stride}, {stepMode}, [{Join(attributes)}])";
-
-    public override string CreatePipelineLayout(IReadOnlyList<string> bindGroupLayouts) =>
-        $"device.CreatePipelineLayout([{Join(bindGroupLayouts)}], label: label)";
-
-    public override IReadOnlyList<(string Type, string Name)> ShaderModuleParameters =>
-        [(PipelineLayout, "pipelineLayout"), ("string", "label")];
-
-    public override string CreateShaderModule(string shaderSource, ShaderEntryInfo entryPoints)
-    {
-        var hints = new[] { entryPoints.Fragment, entryPoints.Vertex, entryPoints.Compute }
-            .Where(entry => entry?.EntryPoint is not null)
-            .Select(entry => $"new {Safe}ShaderModuleCompilationHint(\"{entry!.EntryPoint}\", pipelineLayout)");
-        return $"device.CreateShaderModuleWGSL({shaderSource}, [{string.Join(", ", hints)}], label: label)";
-    }
 }
