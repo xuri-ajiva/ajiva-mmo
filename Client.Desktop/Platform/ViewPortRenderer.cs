@@ -4,7 +4,6 @@ using Client.Renderer.Renderers;
 using Common.Systems;
 using GlmSharp;
 using Hexa.NET.ImGui;
-using Silk.NET.WebGPU.Safe;
 
 namespace Client.Desktop.Platform;
 
@@ -47,7 +46,7 @@ public class ViewPortRenderer(Instanced3dDeferredRenderer renderer) : IRenderLay
             unsafe
             {
                 //imDrawListPtr.AddImage(color0.GetIntPtr(), new Vector2(0, 0), new Vector2(width, height));
-                ImGui.Image(new ImTextureRef(texId: colorOutput.View.GetIntPtr()), new Vector2(width, height));
+                ImGui.Image(new ImTextureRef(texId: colorOutput.View.ImGuiId), new Vector2(width, height));
                 _isSceneViewHovered = ImGui.IsItemHovered();
             }
         }

@@ -1,7 +1,7 @@
 ﻿using System.Runtime.InteropServices;
 using Client.Config;
+using Client.WebGpu;
 using Hexa.NET.SDL3;
-using Silk.NET.WebGPU.Safe;
 
 namespace Client.Desktop.Platform;
 
@@ -21,19 +21,20 @@ public class PlatformSystem(ILogger<PlatformSystem> logger)
         logger.LogInformation("PlatformSystem Shutdown");
     }
 
-    public static unsafe SurfacePtr CreateWebGpuSurface(SDLWindowPtr window, InstancePtr instance)
+    /// <summary>The native window behind <paramref name="window"/>, for creating its WebGPU surface.</summary>
+    public static unsafe SurfaceSource CreateSurfaceSource(SDLWindowPtr window)
     {
         var props = SDL.GetWindowProperties(window);
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
-            var hwnd = (IntPtr)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WIN32_HWND_POINTER, null);
-            var hInstance = (IntPtr)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, null);
-            return instance.CreateSurfaceFromWindowsHWND(hwnd, hInstance, "canvas");
+            var hwnd = (nint)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WIN32_HWND_POINTER, null);
+            var hInstance = (nint)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WIN32_INSTANCE_POINTER, null);
+            return new SurfaceSource.WindowsHwnd(hInstance, hwnd);
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Create("BROWSER")))
         {
-            return instance.CreateSurfaceFromHTMLCanvas(selector: "canvas", label: "canvas surface");
+            return new SurfaceSource.HtmlCanvas("canvas");
         }
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
@@ -41,13 +42,12 @@ public class PlatformSystem(ILogger<PlatformSystem> logger)
             var driverVersion = SDL.GetCurrentVideoDriverS();
             return driverVersion switch
             {
-                "x11" => instance.CreateSurfaceFromXlibWindow(
-                    (IntPtr)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_X11_DISPLAY_POINTER, null),
-                    (u32)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_X11_WINDOW_NUMBER, null), "x11 surface"),
-                "wayland" => instance.CreateSurfaceFromWaylandSurface(
-                    (IntPtr)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, null),
-                    (IntPtr)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, null),
-                    "wayland surface"),
+                "x11" => new SurfaceSource.XlibWindow(
+                    (nint)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_X11_DISPLAY_POINTER, null),
+                    (u64)SDL.GetNumberProperty(props, SDL.SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)),
+                "wayland" => new SurfaceSource.WaylandSurface(
+                    (nint)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, null),
+                    (nint)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, null)),
                 _ => throw new PlatformNotSupportedException(
                     $"Your platform is not supported! {SDL.GetPlatformS()}, with video driver {driverVersion}")
             };
@@ -55,16 +55,16 @@ public class PlatformSystem(ILogger<PlatformSystem> logger)
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX))
         {
-            return instance.CreateSurfaceFromMetalLayer(
-                (IntPtr)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, null), "metal surface");
+            // TODO(verify): Dawn needs a CAMetalLayer (SDL_Metal_CreateView + SDL_Metal_GetLayer); this passes the
+            // UIKit window pointer the previous code used and has never run on macOS.
+            return new SurfaceSource.MetalLayer(
+                (nint)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, null));
         }
-
 
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Create("ANDROID")))
         {
-            return instance.CreateSurfaceFromAndroidNativeWindow(
-                (IntPtr)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, null),
-                "android surface");
+            return new SurfaceSource.AndroidNativeWindow(
+                (nint)SDL.GetPointerProperty(props, SDL.SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, null));
         }
 
         throw new PlatformNotSupportedException($"Your platform is not supported! {SDL.GetPlatformS()}");

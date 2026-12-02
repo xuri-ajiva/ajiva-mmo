@@ -1,6 +1,7 @@
 ﻿using Client.Common;
 using Client.Config;
 using Client.Renderer;
+using Client.WebGpu;
 using Common.Systems;
 using Hexa.NET.SDL3;
 
@@ -8,7 +9,7 @@ namespace Client.Desktop.Platform;
 
 public class WindowingLayer(
     WindowConfig config,
-    RendererApi api,
+    GpuContext gpu,
     LayerStack layerStack,
     IHostApplicationLifetime lifetime,
     ILogger<WindowingLayer> logger) : IRenderLayer
@@ -29,8 +30,7 @@ public class WindowingLayer(
         if (config is { Width: { } w, Height: { } h })
             SDL.SetWindowSize(MainWindow, w, h);
         SDL.ShowWindow(MainWindow);
-        var properties = api.Adapter.GetProperties();
-        SDL.SetWindowTitle(MainWindow, $"Ajiva MMO {properties.BackendType} {properties.Name}");
+        SDL.SetWindowTitle(MainWindow, $"Ajiva MMO {gpu.AdapterInfo.BackendType} {gpu.AdapterInfo.Device}");
     }
 
     public SDLWindowPtr MainWindow { get; set; }

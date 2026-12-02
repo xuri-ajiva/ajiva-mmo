@@ -5,6 +5,7 @@ using Client.Common;
 using Client.Desktop.Platform;
 using Client.Renderer;
 using Client.Renderer.Renderers;
+using Client.WebGpu;
 using Common;
 using Common.Systems;
 using Hexa.NET.ImGui;
@@ -19,27 +20,29 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
     private readonly ILogger<AjivaImGuiLayer> _logger;
     private readonly LayerStack _layerStack;
 
-    private readonly RendererApi _api;
+    private readonly GpuContext _gpu;
+    private readonly GpuRetireQueue _retireQueue;
+    private readonly GpuLeakReporter _leakReporter;
     private readonly PeriodicUpdater _periodicUpdater;
 
     private ImFontPtr _quicksandFont;
     private readonly IServiceProvider _serviceProvider;
     private readonly WindowingLayer _windowingLayer;
     private readonly ImGuiPlatform _imGuiPlatform;
-    private readonly ISurfaceManager _surfaceManager;
 
-    public AjivaImGuiLayer(ILogger<AjivaImGuiLayer> logger, LayerStack layerStack, RendererApi api,
-        PeriodicUpdater periodicUpdater, IServiceProvider serviceProvider,
-        WindowingLayer windowingLayer, ImGuiPlatform imGuiPlatform, ISurfaceManager surfaceManager)
+    public AjivaImGuiLayer(ILogger<AjivaImGuiLayer> logger, LayerStack layerStack, GpuContext gpu,
+        GpuRetireQueue retireQueue, GpuLeakReporter leakReporter, PeriodicUpdater periodicUpdater,
+        IServiceProvider serviceProvider, WindowingLayer windowingLayer, ImGuiPlatform imGuiPlatform)
     {
         _logger = logger;
         _layerStack = layerStack;
-        _api = api;
+        _gpu = gpu;
+        _retireQueue = retireQueue;
+        _leakReporter = leakReporter;
         _periodicUpdater = periodicUpdater;
         _serviceProvider = serviceProvider;
         _windowingLayer = windowingLayer;
         _imGuiPlatform = imGuiPlatform;
-        _surfaceManager = surfaceManager;
         // find all types that implement IAjivaLayer
 #if DEBUG
         _layerTypes = [];
@@ -112,20 +115,37 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
         var window = _windowingLayer.MainWindow;
         i32 width = 0, height = 0;
         SDL.GetWindowSize(window, ref width, ref height);
-        using var guard = _api.EnterQueue();
 
-        _imGuiPlatform.NewFrame(info, new Vector2D<i32>(width, height));
-        var renderTarget = new RenderTarget(in guard.Queue);
         try
         {
-            ActualRender(info, renderTarget);
-        }
-        catch (Exception e)
-        {
-            _logger.LogWarning(e, "Exception during rendering");
-        }
+            _imGuiPlatform.NewFrame(info, new Vector2D<i32>(width, height));
+            var renderTarget = new RenderTarget(_gpu.Queue);
+            try
+            {
+                ActualRender(info, renderTarget);
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning(e, "Exception during rendering");
+            }
 
-        _imGuiPlatform.EndFrame(_windowingLayer.MainWindow);
+            _imGuiPlatform.EndFrame(_windowingLayer.MainWindow);
+        }
+        finally
+        {
+            Retire();
+        }
+    }
+
+    /// <summary>
+    /// The frame's Retire stage: everything was submitted and presented, so GPU objects retired during the frame (from
+    /// any thread) can be disposed now.
+    /// </summary>
+    private void Retire()
+    {
+        using var retire = Instrumentation.NamedTrace("Retire");
+        _retireQueue.Flush();
+        _leakReporter.ReportLeaks();
     }
 
 

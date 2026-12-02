@@ -1,121 +1,60 @@
 ﻿using Client.Desktop.Platform;
 using Client.Renderer;
-using Client.WebGpu.SilkBridge;
+using Client.WebGpu;
 using Common;
 using Hexa.NET.SDL3;
-using Silk.NET.Maths;
-using Silk.NET.WebGPU;
-using Silk.NET.WebGPU.Safe;
-using SurfaceConfiguration = Silk.NET.WebGPU.Safe.SurfaceConfiguration;
+using WebGpuSharp;
 
 namespace Client.Desktop;
 
-public class SurfaceManager(RendererApi api, ILogger<SurfaceManager> logger) : ISurfaceManager, IHostedService
+/// <summary>
+/// Maps SDL windows to <see cref="GpuSurface"/>s. Constructed before the GPU exists (it is a hosted service), so the
+/// context is taken from <see cref="GpuContextHost"/> when the first surface is created.
+/// </summary>
+public sealed class SurfaceManager(GpuContextHost gpuHost, GpuOptions options, ILogger<GpuSurface> surfaceLogger)
+    : ISurfaceManager, IHostedService
 {
-    public TextureFormat DefaultSurfaceFormat => TextureFormat.Bgra8Unorm;
-    public PresentMode DefaultPresentMode => PresentMode.Fifo;
-    private readonly Dictionary<SDLWindowPtr, SurfaceInfo> _windowSurfaces = new();
+    private readonly Dictionary<SDLWindowPtr, GpuSurface> _surfaces = new();
 
-    public SurfaceUsageInfoGuard GetWindowSurfaceTexture(SDLWindowPtr window)
+    public TextureFormat GetSurfaceFormat(SDLWindowPtr window) => GetOrCreateSurface(window).Format;
+
+    public bool TryAcquireFrame(SDLWindowPtr window, out SurfaceFrame frame)
     {
         var width = 0;
         var height = 0;
         SDL.GetWindowSizeInPixels(window, ref width, ref height);
-        return GetSurfaceTexture(window, new Vector2D<u32>((u32)width, (u32)height));
-    }
 
-    public SurfaceUsageInfoGuard GetSurfaceTexture(SDLWindowPtr window, Vector2D<u32> requestedSize)
-    {
-        if (requestedSize.X == 0 || requestedSize.Y == 0) return default;
-
-        if (!_windowSurfaces.TryGetValue(window, out var surface))
-        {
-            surface = new SurfaceInfo(PlatformSystem.CreateWebGpuSurface(window, api.Instance))
-            {
-                Format = DefaultSurfaceFormat,
-                PresentMode = DefaultPresentMode
-            };
-            _windowSurfaces[window] = surface;
-        }
-
-        if (surface.Size != requestedSize || surface.RequestReConfigure)
-        {
-            ReconfigureSurface(surface, requestedSize);
-        }
-
-        unsafe
-        {
-            logger.LogTrace("Acquiring surface texture for window {Window} with size {Size}", (nint)window.Handle,
-                requestedSize);
-        }
-
+        var surface = GetOrCreateSurface(window);
         using var acquire = Instrumentation.NamedTrace("Acquiring Surface Texture");
-        var frame = surface.Ptr.AcquireFrame(surface.Format, requestedSize.X, requestedSize.Y,
-            out var status, out var suboptimal);
-        surface.RequestReConfigure = suboptimal ||
-                                     status is SurfaceGetCurrentTextureStatus.Outdated
-                                         or SurfaceGetCurrentTextureStatus.Lost;
-        switch (status)
-        {
-            case SurfaceGetCurrentTextureStatus.Success:
-                return new SurfaceUsageInfoGuard(frame, surface, this);
-            case SurfaceGetCurrentTextureStatus.Outdated:
-            case SurfaceGetCurrentTextureStatus.Timeout:
-                break;
-            case SurfaceGetCurrentTextureStatus.Lost:
-                logger.LogWarning("Surface lost");
-                break;
-            case SurfaceGetCurrentTextureStatus.OutOfMemory:
-            case SurfaceGetCurrentTextureStatus.DeviceLost:
-                logger.LogCritical("Surface acquisition failed with {Status}", status);
-                break;
-            default:
-                logger.LogWarning("Unknown surface status: {Status}", status);
-                break;
-        }
-
-        return default;
+        return surface.TryAcquireFrame((u32)Math.Max(width, 0), (u32)Math.Max(height, 0), out frame);
     }
 
-    public void LogError(Exception exception, string message) => logger.LogError(exception, message);
-
-    public void ReleaseWindowSurfaceTexture(SDLWindowPtr window)
+    public void ReleaseWindowSurface(SDLWindowPtr window)
     {
-        if (_windowSurfaces.TryGetValue(window, out var surface))
-        {
-            surface.Ptr.Release();
-            _windowSurfaces.Remove(window);
-        }
+        if (_surfaces.Remove(window, out var surface))
+            surface.Dispose();
     }
 
-    private void ReconfigureSurface(SurfaceInfo surface, Vector2D<u32> requestedSize)
+    private unsafe GpuSurface GetOrCreateSurface(SDLWindowPtr window)
     {
-        using var reconfigure = Instrumentation.NamedTrace("Reconfiguring Surface");
-        surface.Size = requestedSize;
-        surface.Ptr.Configure(new SurfaceConfiguration
-        {
-            AlphaMode = CompositeAlphaMode.Auto,
-            Device = api.Device,
-            Usage = TextureUsage.RenderAttachment,
-            Format = surface.Format,
-            ViewFormats = [surface.Format],
-            Width = requestedSize.X,
-            Height = requestedSize.Y,
-            PresentMode = surface.PresentMode
-        });
+        if (_surfaces.TryGetValue(window, out var surface)) return surface;
+
+        surface = new GpuSurface(gpuHost.Context, PlatformSystem.CreateSurfaceSource(window), options, surfaceLogger,
+            $"Window 0x{(nint)window.Handle:X}");
+        _surfaces[window] = surface;
+        return surface;
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
-        api.Poll();
-        foreach (var surface in _windowSurfaces.Values)
+        foreach (var surface in _surfaces.Values)
         {
-            surface.Ptr.Release();
+            surface.Dispose();
         }
 
-        _windowSurfaces.Clear();
+        _surfaces.Clear();
         return Task.CompletedTask;
     }
 }

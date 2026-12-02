@@ -13,7 +13,7 @@ using Common.Ecs;
 using Common.Systems;
 using Hexa.NET.ImGui;
 using NativeFileDialogExtendedSharp;
-using Silk.NET.WebGPU.Safe;
+using WebGpuSharp;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
@@ -129,11 +129,6 @@ public class EntityWidgets(
 
             ImGui.Separator();
 
-            if (ImGui.Button("Collect Resources"))
-            {
-                loader.DoCollection();
-            }
-
             if (ImGui.Button("Load Sponza"))
             {
                 scene.LoadLevel("Sponza");
@@ -178,7 +173,7 @@ public class EntityWidgets(
                 {
                     unsafe
                     {
-                        if (ImGui.ImageButton("ChooseTextureA", new ImTextureRef(texId: texture.View.GetIntPtr()),
+                        if (ImGui.ImageButton("ChooseTextureA", new ImTextureRef(texId: texture.View.ImGuiId),
                                 new Vector2(imageButtonSize)))
                         {
                             _ = Task.Run(() =>
@@ -189,9 +184,9 @@ public class EntityWidgets(
 
                                 if (pickResult.Status != NfdStatus.Ok) return;
 
-                                using var clone = texture.Clone("TMP_CLONE_FOR_UI");
+                                var clone = texture.Clone("TMP_CLONE_FOR_UI");
                                 loader.AsyncTextureLoad(pickResult.Path, clone);
-                                loader.DisposeLater(selectedBuffer.BaseColorTexture);
+                                if (selectedBuffer.BaseColorTexture is { } replaced) loader.Retire(replaced);
                                 selectedBuffer.BaseColorTexture = clone;
                             });
                         }
@@ -202,7 +197,7 @@ public class EntityWidgets(
                 {
                     unsafe
                     {
-                        if (ImGui.ImageButton("ChooseTextureN", new ImTextureRef(texId: normalTexture.View.GetIntPtr()),
+                        if (ImGui.ImageButton("ChooseTextureN", new ImTextureRef(texId: normalTexture.View.ImGuiId),
                                 new Vector2(imageButtonSize)))
                         {
                             _ = Task.Run(() =>
@@ -213,9 +208,9 @@ public class EntityWidgets(
 
                                 if (pickResult.Status != NfdStatus.Ok) return;
 
-                                using var clone = normalTexture.Clone("TMP_CLONE_FOR_UI");
+                                var clone = normalTexture.Clone("TMP_CLONE_FOR_UI");
                                 loader.AsyncTextureLoad(pickResult.Path, clone);
-                                loader.DisposeLater(selectedBuffer.NormalTexture);
+                                if (selectedBuffer.NormalTexture is { } replaced) loader.Retire(replaced);
                                 selectedBuffer.NormalTexture = clone;
                             });
                         }
@@ -226,7 +221,7 @@ public class EntityWidgets(
                 {
                     unsafe
                     {
-                        if (ImGui.ImageButton("ChooseTextureE", new ImTextureRef(texId: emission.View.GetIntPtr()),
+                        if (ImGui.ImageButton("ChooseTextureE", new ImTextureRef(texId: emission.View.ImGuiId),
                                 new Vector2(imageButtonSize)))
                         {
                             _ = Task.Run(() =>
@@ -237,9 +232,9 @@ public class EntityWidgets(
 
                                 if (pickResult.Status != NfdStatus.Ok) return;
 
-                                using var clone = emission.Clone("TMP_CLONE_FOR_UI");
+                                var clone = emission.Clone("TMP_CLONE_FOR_UI");
                                 loader.AsyncTextureLoad(pickResult.Path, clone);
-                                loader.DisposeLater(selectedBuffer.EmissiveTexture);
+                                if (selectedBuffer.EmissiveTexture is { } replaced) loader.Retire(replaced);
                                 selectedBuffer.EmissiveTexture = clone;
                             });
                         }
@@ -311,11 +306,11 @@ public class EntityWidgets(
 
                 ImGui.Text("Default Textures");
 
-                void RenderTexture(IntPtr texture)
+                void RenderTexture(TextureView texture)
                 {
                     unsafe
                     {
-                        ImGui.Image(new ImTextureRef(texId: texture), new Vector2(_textureSize, _textureSize));
+                        ImGui.Image(new ImTextureRef(texId: texture.ImGuiId), new Vector2(_textureSize, _textureSize));
                         imageCount++;
                         if (imageCount % imagesPerRow != 0)
                         {
@@ -325,9 +320,9 @@ public class EntityWidgets(
                 }
 
                 // Show default textures
-                RenderTexture(loader.DefaultTexture.View.GetIntPtr());
-                RenderTexture(loader.DefaultNormal.View.GetIntPtr());
-                RenderTexture(loader.DefaultRoughness.View.GetIntPtr());
+                RenderTexture(loader.DefaultTexture.View);
+                RenderTexture(loader.DefaultNormal.View);
+                RenderTexture(loader.DefaultRoughness.View);
 
                 ImGui.Separator();
                 imageCount = 0;
@@ -335,7 +330,7 @@ public class EntityWidgets(
                 // Show other textures
                 foreach (var ajivaTexture in loader.GetAllTextures())
                 {
-                    RenderTexture(ajivaTexture.View.GetIntPtr());
+                    RenderTexture(ajivaTexture.View);
                 }
             }
 
