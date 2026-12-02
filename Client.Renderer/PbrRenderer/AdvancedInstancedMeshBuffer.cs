@@ -1,5 +1,4 @@
-﻿using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using Client.Renderer.Resources;
 using Silk.NET.WebGPU.Safe;
 
@@ -32,12 +31,13 @@ public class AdvancedInstancedMeshBuffer<TAttributes, TInstance, TModelUniform>(
     {
         UniformBuffer.QueuedWrite(new ReadOnlySpan<TModelUniform>(ref MaterialUniform), queue);
 
-        if (InstanceBuffer.Size < (u64)InstanceInfos.Length * (u64)Unsafe.SizeOf<TInstance>())
+        ReadOnlySpan<TInstance> data = InstanceInfos;
+        if (InstanceBuffer.Count < (u64)data.Length)
         {
-            InstanceBuffer.ResizeWithoutDataPreserve((u64)InstanceInfos.Length * (u64)Unsafe.SizeOf<TInstance>());
+            InstanceBuffer.ResizeWithoutDataPreserve((u64)data.Length);
         }
 
-        InstanceBuffer.QueuedWrite(InstanceInfos, queue);
+        InstanceBuffer.QueuedWrite(data, queue);
     }
 
     public virtual void Dispose()
