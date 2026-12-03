@@ -257,23 +257,63 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             return;
         }
 
-        _ = AsyncHelper.Run(async () =>
+        // The load holds its own reference: if every handle is released mid-load, dropping it after the swap retires
+        // the loaded texture instead of leaking it.
+        var data = target.Data;
+        data.AddRef();
+        StartLoad($"texture {path}", async ct =>
         {
+            if (Volatile.Read(ref data.RefCount) <= 1)
+            {
+                Logger.LogDebug("Skipped loading texture {Path}: no handle references it anymore", path);
+                return;
+            }
+
+            await LoadTextureAndMips(path, data, usage, label ?? Path.GetFileNameWithoutExtension(path),
+                mipLevels, format, aspect, ct);
+        }, onCompleted: data.Dispose);
+    }
+
+    // Never disposed, so a load requested after StopAsync gets a cancelled token instead of an ObjectDisposedException.
+    private readonly CancellationTokenSource _stopping = new();
+    private readonly ConcurrentDictionary<Task, byte> _loadsInFlight = new();
+
+    /// <summary>
+    /// Runs <paramref name="load"/> on the thread pool once a load slot is free. <see cref="StopAsync"/> cancels
+    /// waiting and running loads and waits for them before it disposes what they use. <paramref name="onCompleted"/>
+    /// runs once in every case, including when the load never got a slot.
+    /// </summary>
+    private void StartLoad(string what, Func<CancellationToken, Task> load, Action? onCompleted = null)
+    {
+        var token = _stopping.Token;
+        var task = Task.Run(async () =>
+        {
+            var acquired = false;
             try
             {
-                await _loadSem.WaitAsync();
-                await LoadTextureAndMips(path, target.Data, usage, label ?? Path.GetFileNameWithoutExtension(path),
-                    mipLevels, format, aspect);
+                await _loadSem.WaitAsync(token);
+                acquired = true;
+                await load(token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                Logger.LogDebug("Cancelled loading {What}", what);
             }
             catch (Exception e)
             {
-                Logger.LogCritical(e, "Failed to load texture {Path}", path);
+                Logger.LogCritical(e, "Failed to load {What}", what);
             }
             finally
             {
-                _loadSem.Release();
+                if (acquired) _loadSem.Release();
+                onCompleted?.Invoke();
             }
-        }, Logger);
+        }, CancellationToken.None);
+
+        // Registered after the add, so the removal can't run before it.
+        _loadsInFlight.TryAdd(task, 0);
+        task.ContinueWith(t => _loadsInFlight.TryRemove(t, out _), CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     public AjivaTexture AsyncTextureLoad(string path, TextureUsage usage = TextureUsage.TextureBinding,
@@ -286,11 +326,11 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     }
 
     private async Task LoadTextureAndMips(string path, TextureData target, TextureUsage usage, string label,
-        u32 requestedMipLevels, TextureFormat format, TextureAspect aspect)
+        u32 requestedMipLevels, TextureFormat format, TextureAspect aspect, CancellationToken cancellationToken)
     {
         await using var data = new FileStream(FindFile(path), FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
             FileOptions.Asynchronous | FileOptions.SequentialScan);
-        using var originalImage = Image.Load<Rgba32>(data);
+        using var originalImage = await Image.LoadAsync<Rgba32>(data, cancellationToken);
 
         var extent3D = new Extent3D((u32)originalImage.Width, (u32)originalImage.Height, 1);
 
@@ -307,6 +347,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         {
             for (u32 mipLevel = 0; mipLevel < effectiveMipLevels; ++mipLevel)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 Image<Rgba32> imageToUpload;
                 if (mipLevel != 0)
                 {
@@ -599,38 +640,28 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             return;
         }
 
-        _ = AsyncHelper.Run(async () =>
+        StartLoad($"mesh {path}", ct =>
         {
-            try
-            {
-                await _loadSem.WaitAsync();
-                // todo array pool?
-                var modelVertices = new PbrGBufferShader.Attributes[mdl.Vertices.Length];
+            // todo array pool?
+            var modelVertices = new PbrGBufferShader.Attributes[mdl.Vertices.Length];
 
-                for (var iVertex = 0u; iVertex < mdl.Vertices.Length; iVertex++)
-                {
-                    modelVertices[iVertex].PositionRef = mdl.Vertices[iVertex];
-                    modelVertices[iVertex].Tex0CoordRef = mdl.TexCoords0[iVertex];
-                    modelVertices[iVertex].Tex1CoordRef = mdl.TexCoords1[iVertex];
-                    modelVertices[iVertex].NormalRef = mdl.Normals[iVertex];
-                    modelVertices[iVertex].TangentRef = new Vector4(mdl.Tangents[iVertex], 1.0f);
-                }
+            for (var iVertex = 0u; iVertex < mdl.Vertices.Length; iVertex++)
+            {
+                modelVertices[iVertex].PositionRef = mdl.Vertices[iVertex];
+                modelVertices[iVertex].Tex0CoordRef = mdl.TexCoords0[iVertex];
+                modelVertices[iVertex].Tex1CoordRef = mdl.TexCoords1[iVertex];
+                modelVertices[iVertex].NormalRef = mdl.Normals[iVertex];
+                modelVertices[iVertex].TangentRef = new Vector4(mdl.Tangents[iVertex], 1.0f);
+            }
 
-                target.Assign(CreateMesh<PbrGBufferShader.Attributes>(
-                    $"{label ?? Path.GetFileNameWithoutExtension(path)}::{mdl.Name}",
-                    modelVertices, mdl.Indices));
-                Logger.LogDebug("Loaded mesh {Label} with {VertexCount} vertices and {IndexCount} indices",
-                    label ?? Path.GetFileNameWithoutExtension(path), mdl.Vertices.Length, mdl.Indices.Length);
-            }
-            catch (Exception e)
-            {
-                Logger.LogCritical(e, "Failed to load mesh {Path}", path);
-            }
-            finally
-            {
-                _loadSem.Release();
-            }
-        }, Logger);
+            ct.ThrowIfCancellationRequested();
+            target.Assign(CreateMesh<PbrGBufferShader.Attributes>(
+                $"{label ?? Path.GetFileNameWithoutExtension(path)}::{mdl.Name}",
+                modelVertices, mdl.Indices));
+            Logger.LogDebug("Loaded mesh {Label} with {VertexCount} vertices and {IndexCount} indices",
+                label ?? Path.GetFileNameWithoutExtension(path), mdl.Vertices.Length, mdl.Indices.Length);
+            return Task.CompletedTask;
+        });
     }
 
     public MeshData<T> CreateMesh<T>(string label, ReadOnlySpan<T> modelVertices, ReadOnlySpan<u32> indices)
@@ -648,8 +679,11 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     public Task StartingAsync(CancellationToken cancellationToken) => InitDefaultResources();
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
+        await _stopping.CancelAsync();
+        await Task.WhenAll(_loadsInFlight.Keys).WaitAsync(cancellationToken);
+
         IAjivaVersionedObject[] defensiveCopies =
         [
             DefaultTexture, DefaultNormal, DefaultRoughness, DefaultEmissive, DefaultMetallicRoughnessAo,
@@ -670,8 +704,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         // foreach (var key in _loadedTextures.Keys.ToArray()) if (_loadedMeshes.TryRemove(key, out var value)) value.Dispose();
         _loadedTextures.Clear();
         _loadedMeshes.Clear();
-
-        return Task.CompletedTask;
     }
 
     public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
