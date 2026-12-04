@@ -22,6 +22,17 @@ public readonly partial record struct AssetId(u128 Value)
         return new AssetId(BinaryPrimitives.ReadUInt128LittleEndian(bytes));
     }
 
+    /// <summary>
+    /// The id derived from a source key, such as <c>sponza/texture/Textures/Floor/Floor_Diffuse.tif#Color</c>, so
+    /// cooking the same source again gives the same ids and a new revision instead of new assets.
+    /// </summary>
+    public static AssetId FromKey(string key)
+    {
+        Span<u8> digest = stackalloc u8[SHA256.HashSizeInBytes];
+        SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("ajiva-asset:" + key), digest);
+        return new AssetId(BinaryPrimitives.ReadUInt128LittleEndian(digest));
+    }
+
     /// <summary>32 lowercase hex digits.</summary>
     public override string ToString() => Value.ToString("x32", CultureInfo.InvariantCulture);
 
