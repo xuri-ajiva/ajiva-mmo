@@ -6,6 +6,7 @@
     <AjivaNativeRoot>$([MSBuild]::NormalizeDirectory('$(AjivaNativeRoot)'))</AjivaNativeRoot>
   </PropertyGroup>
   <ItemGroup>
+    <PackageVersion Include="Ajiva.Native.BcEnc" Version="0.0.0-gb943862.r0bab3ff" />
     <PackageVersion Include="Ajiva.Native.Dawn" Version="155.0.0-g42d0e90.rc52117f" />
   </ItemGroup>
 </Project>

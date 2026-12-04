@@ -104,7 +104,7 @@ sealed record Recipe(
     string Git,
     string Rev,
     string? FetchDependenciesFlag,
-    string Target,
+    string? Target,
     string? Sidecar,
     IReadOnlyList<string> Flags,
     string PackageConfig,
@@ -168,13 +168,15 @@ sealed record Recipe(
         // release package version and build directory alone.
         var canonical = configs.Keys.ToDictionary(config => config, config => CanonicalFor(json, config));
         var sidecar = json["sidecar"]?.GetValue<string>();
+        if (json["target"] is null && sidecar is null)
+            throw new NativeBuildException($"Recipe {name} needs a \"target\", a \"sidecar\" or both.");
         var sidecarSources = sidecar is null ? "" : string.Concat(
             Directory.EnumerateFiles(Path.Combine(recipeDirectory, sidecar), "*", SearchOption.AllDirectories)
                 .Order(StringComparer.Ordinal)
                 .Select(file => Path.GetRelativePath(recipeDirectory, file).Replace('\\', '/') + "\n"
                     + File.ReadAllText(file).ReplaceLineEndings("\n") + "\n"));
         return new Recipe(name, Required("package"), Required("upstreamVersion"), Required("description"),
-            Required("git"), rev, json["fetchDependenciesFlag"]?.GetValue<string>(), Required("target"),
+            Required("git"), rev, json["fetchDependenciesFlag"]?.GetValue<string>(), json["target"]?.GetValue<string>(),
             sidecar,
             Strings(json["flags"]), packageConfig, configs, rids,
             canonical.ToDictionary(c => c.Key, c => ShortHash(c.Value)),
@@ -448,6 +450,7 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
 
     void Configure()
     {
+        if (recipe.Target is null) return;
         var stamp = $"{recipe.ConfigHashes[config]} {options.Rid}";
         var dependenciesFetched = recipe.FetchDependenciesFlag is null || File.Exists(DependenciesMarker);
         if (dependenciesFetched && File.Exists(Path.Combine(Build, "build.ninja"))
@@ -464,16 +467,21 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
         File.WriteAllText(ConfigureStamp, stamp);
     }
 
-    void Compile() =>
-        Tool.Run("cmake", ["--build", Build, "--target", recipe.Target, "--parallel", options.Jobs.ToString()],
+    void Compile()
+    {
+        if (recipe.Target is not { } target) return;
+        Tool.Run("cmake", ["--build", Build, "--target", target, "--parallel", options.Jobs.ToString()],
             null, toolchain);
+    }
 
     void CompileSidecar()
     {
         if (recipe.Sidecar is not { } sidecar) return;
+        // The sidecar gets the pinned checkout as <NAME>_SOURCE_DIR and writes its outputs to <NAME>_BUILD_DIR.
+        var prefix = recipe.Name.ToUpperInvariant().Replace('-', '_');
         var build = Path.Combine(Build, "ajiva-sidecar");
         Tool.Run("cmake", ["-S", Path.Combine(paths.RepoRoot, "native", sidecar), "-B", build, "-G", "Ninja",
-            $"-DDAWN_SOURCE_DIR={Source}", $"-DDAWN_BUILD_DIR={Build}",
+            $"-D{prefix}_SOURCE_DIR={Source}", $"-D{prefix}_BUILD_DIR={Build}",
             .. _flags.Where(flag => flag.StartsWith("CMAKE_", StringComparison.Ordinal)).Select(flag => $"-D{flag}")],
             null, toolchain);
         Tool.Run("cmake", ["--build", build, "--parallel", options.Jobs.ToString()], null, toolchain);
@@ -547,7 +555,8 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
             "pack", paths.PackProject, "--nologo", "--output", paths.Feed,
             $"-p:NativePackageId={recipe.Package}",
             $"-p:NativePackageVersion={recipe.PackageVersion}",
-            $"-p:NativeDescription={recipe.Description}",
+            // MSBuild splits -p values on ',' and ';'; %2C and %3B are its escapes for them.
+            $"-p:NativeDescription={recipe.Description.Replace(",", "%2C").Replace(";", "%3B")}",
             $"-p:NativeStageDir={Stage}{Path.DirectorySeparatorChar}",
             $"-p:BaseIntermediateOutputPath={Path.Combine(packRoot, "obj")}{Path.DirectorySeparatorChar}",
             $"-p:BaseOutputPath={Path.Combine(packRoot, "bin")}{Path.DirectorySeparatorChar}",
