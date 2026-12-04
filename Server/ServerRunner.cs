@@ -5,6 +5,7 @@ using Common.Rpc;
 using Server.Core;
 using Server.Management;
 using Server.Systems;
+using Server.Common.Assets;
 using Server.Common.Config;
 using Server.Common.Core;
 using Server.Common.Management;
@@ -20,6 +21,18 @@ public class ServerRunner
 
         services.AddSingleton(config);
 
+        if (config.Roles.HasFlag(ServerRoles.Assets))
+        {
+            var assets = builder.Configuration.GetSection(AssetServerConfiguration.Section).Get<AssetServerConfiguration>()
+                         ?? new AssetServerConfiguration();
+            services.AddAssetServer(assets);
+        }
+
+        if (config.Roles.HasFlag(ServerRoles.Worker)) AddWorker(services);
+    }
+
+    private static void AddWorker(IServiceCollection services)
+    {
         // Core services
         services.AddService<WorkerHost>();
         services.AddService<ClusterManagerClient>();

@@ -12,7 +12,8 @@ namespace Client.Editor.Assets;
 /// <summary>
 /// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; --store &lt;folder&gt; [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>:
 /// cooks a model into the blob store and publishes the result as the store's next catalog revision, without opening
-/// a window. It runs in the editor because the editor knows the shaders' vertex layouts.
+/// a window. It runs in the editor because the editor knows the shaders' vertex layouts. Don't run it against a
+/// store an asset server is serving: the server would not see the new revision.
 /// </summary>
 internal static class CookCommand
 {
@@ -33,8 +34,8 @@ internal static class CookCommand
 
         var stopwatch = Stopwatch.StartNew();
         var store = new DiskBlobStore(options.Store);
-        var headFile = Path.Combine(store.Root, "head");
-        var previous = CatalogHead.Load(store, headFile);
+        var catalogs = new CatalogStore(store, store.Root);
+        var previous = catalogs.Latest;
         var files = new SourceFiles(options.Source);
         var unity = new UnityMaterialLibrary(options.Source);
         logger.LogInformation("Source {Source}: {Materials} Unity materials; store {Store} at revision {Revision}",
@@ -46,7 +47,7 @@ internal static class CookCommand
                 new TextureCookOptions(options.Bc7UberLevel)));
 
         var catalog = session.BuildCatalog(previous);
-        var catalogHash = CatalogHead.Save(store, headFile, catalog);
+        var catalogHash = catalogs.Publish(catalog);
         logger.LogInformation(
             "Revision {Revision} ({Catalog}): level {Level} with {Assets} assets, {Written} bytes written, {Seconds:F1} s",
             catalog.Revision, catalogHash, level, session.Entries.Count, session.BytesWritten,
