@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
@@ -236,6 +236,8 @@ public class WgslShaderGenerator : IIncrementalGenerator
             {
                 members.Add(GenerateVertexBufferLayoutMethods(api, inAttributes));
                 interfaceMembers.Add(GenerateVertexBufferLayoutMethods(api, inAttributes, true));
+                if (compilation.GetTypeByMetadataName(VertexLayoutType) is not null)
+                    members.AddRange(inAttributes.Select(GenerateVertexLayoutProperty));
             }
 
             if (outAttribute is not null)
@@ -464,6 +466,24 @@ public class WgslShaderGenerator : IIncrementalGenerator
         }
 
         return methodDeclaration.WithBody(Block(ReturnStatement(ParseExpression($"[{string.Join(",\r\n", layouts)}]"))));
+    }
+
+    private const string VertexLayoutType = "Common.Assets.VertexLayout";
+
+    /// <summary>
+    /// <c>public static VertexLayout {Struct}Layout</c>: the struct's vertex buffer layout as data for the asset cooker.
+    /// Only emitted when the compilation references <c>Common</c>.
+    /// </summary>
+    private static MemberDeclarationSyntax GenerateVertexLayoutProperty(IReadOnlyList<VertexAttributeInfo> attributes)
+    {
+        var structName = attributes[0].StructName;
+        var layoutType = attributes[0].LayoutTypeName ?? structName;
+        var elements = attributes.Select(attr =>
+            $"new global::Common.Assets.VertexElement(\"{attr.Name}\", global::Common.Assets.VertexElementFormat.{attr.FormatName}, " +
+            $"(uint)Marshal.OffsetOf<{layoutType}>(nameof({layoutType}.{attr.Name})))");
+        return ParseMemberDeclaration(
+            $"public static global::{VertexLayoutType} {structName}Layout {{ get; }} = " +
+            $"new((uint)Marshal.SizeOf<{layoutType}>(), [{string.Join(", ", elements)}]);")!;
     }
 
     private MemberDeclarationSyntax GenerateOutLayoutMethod(
