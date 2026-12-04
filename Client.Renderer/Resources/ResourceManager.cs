@@ -32,6 +32,19 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     /// </summary>
     public void Retire(IDisposable resource) => retireQueue.Retire(resource);
 
+    /// <summary>
+    /// Runs <paramref name="action"/> on the render thread in the Retire stage, after the frame was submitted and in
+    /// order with what was retired before it. Nothing reads scene data there, so that is where draws may change. Any
+    /// thread; an exception is logged and doesn't stop the stage.
+    /// </summary>
+    public void AfterFrame(Action action) => retireQueue.Retire(new FrameAction(action));
+
+    private sealed class FrameAction(Action action) : IDisposable
+    {
+        public void Dispose() => action();
+        public override string ToString() => $"After-frame action {action.Method.Name}";
+    }
+
     /// <inheritdoc cref="GpuRetireQueue.Retire(WebGpuSharp.Buffer)"/>
     public void Retire(WebGpuSharp.Buffer buffer) => retireQueue.Retire(buffer);
 

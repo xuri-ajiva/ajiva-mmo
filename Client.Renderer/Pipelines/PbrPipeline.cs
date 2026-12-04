@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
@@ -209,11 +210,18 @@ public class PbrPipeline : IDisposable
             new ReadOnlySpan<PbrDeferredLightingShader.SceneUniforms>(ref sceneUniform));
     }
 
+    /// <summary>
+    /// Which view a slot binds. Versions alone start at 0 for every fresh texture, so they can't tell an empty slot
+    /// (bound to a default) from one a texture was just assigned to.
+    /// </summary>
+    private static i32 TextureKey(AjivaTexture? texture) =>
+        texture is null ? 0 : HashCode.Combine(RuntimeHelpers.GetHashCode(texture.View), texture.Version);
+
     public void RecreateMaterialBindGroup(PbrInstancedMeshBuffer materialData)
     {
-        var textureHash = HashCode.Combine(_gBufferTextureLayout, materialData.BaseColorTexture?.Version ?? 0,
-            materialData.NormalTexture?.Version ?? 0, materialData.MetallicRoughnessTexture?.Version ?? 0,
-            materialData.EmissiveTexture?.Version ?? 0, materialData.OcclusionTexture?.Version ?? 0);
+        var textureHash = HashCode.Combine(_gBufferTextureLayout, TextureKey(materialData.BaseColorTexture),
+            TextureKey(materialData.NormalTexture), TextureKey(materialData.MetallicRoughnessTexture),
+            TextureKey(materialData.EmissiveTexture), TextureKey(materialData.OcclusionTexture));
 
         if (materialData.TextureBindGroupHash != textureHash)
         {

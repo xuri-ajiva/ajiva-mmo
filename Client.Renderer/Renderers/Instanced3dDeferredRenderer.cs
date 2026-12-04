@@ -241,8 +241,10 @@ public class Instanced3dDeferredRenderer(
         {
             _pbrPipeline.ConfigureGBufferPass(pass);
 
+            var drawPending = _scene.DrawPendingMeshes;
             foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
             {
+                if (meshBuffer.MeshPending && !drawPending) continue;
                 _pbrPipeline.DrawMesh(pass, meshBuffer);
             }
 

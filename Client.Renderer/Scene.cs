@@ -6,13 +6,18 @@ using Client.Renderer.Resources;
 using Client.WebGpu;
 using Client.Wgsl;
 using GlmSharp;
+using Interception;
 using WebGpuSharp;
 
 using System.Diagnostics;
 
 namespace Client.Renderer;
 
-public enum LevelLoadPhase { Loading, Loaded, Failed }
+/// <summary>
+/// <see cref="Streaming"/>: the level is drawn and its meshes and textures swap in as they upload.
+/// <see cref="Failed"/> with draws: the level is drawn, but some assets failed and keep their fallback.
+/// </summary>
+public enum LevelLoadPhase { Loading, Streaming, Loaded, Failed }
 
 /// <summary>
 /// The latest asset level load, for tools. <see cref="StartedAt"/> is a <see cref="Stopwatch"/> timestamp;
@@ -24,15 +29,27 @@ public sealed record LevelLoadStatus(string Level, AssetId Root, LevelLoadPhase 
     public u64 Revision { get; init; }
     public i32 Assets { get; init; }
     public i32 Draws { get; init; }
+
+    /// <summary>The meshes and textures the level uploads.</summary>
+    public i32 Uploads { get; init; }
+
     public string? Error { get; init; }
 }
 
 /// <summary>
-/// The level being rendered. Levels load through the asset catalog in the background and replace the current one
-/// when complete; without an <see cref="IAssetSource"/> (no asset server configured) no level loads.
+/// The level being rendered. Levels load through the asset catalog in the background. A level is drawn as soon as its
+/// layout and materials are known: meshes still uploading are drawn as boxes of their bounds (or skipped, see
+/// <see cref="DrawPendingMeshes"/>) and textures still uploading leave their slot unsampled, so the material's
+/// factors show. Each swaps in between two frames once it has uploaded. Without an <see cref="IAssetSource"/> (no
+/// asset server configured) no level loads.
 /// </summary>
+[ExcludeFromInterception]
 public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource? assetSource = null)
 {
+    private const u32 TextureBits = PbrMaterials.BaseColorBit | PbrMaterials.NormalBit |
+                                    PbrMaterials.MetallicRoughnessBit | PbrMaterials.EmissiveBit |
+                                    PbrMaterials.OcclusionBit;
+
     private readonly ResourceManager _loader = loader;
     private readonly AssetResources? _assets =
         assetSource is null ? null : new AssetResources(loader, assetSource, uploads);
@@ -40,8 +57,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
     private RenderableInstanceCollection _instances = new();
     private u64 _version;
+    private i32 _pendingUploads;
 
-    /// <summary>What the renderer draws. Replaced as a whole, from any thread; never changed in place.</summary>
+    /// <summary>What the renderer draws. Replaced as a whole, from any thread; changed in place only between frames.</summary>
     public RenderableInstanceCollection RenderableInstances => Volatile.Read(ref _instances);
 
     public u64 Version => Volatile.Read(ref _version);
@@ -51,6 +69,12 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
     /// <summary>The latest asset level load; null before the first one.</summary>
     public LevelLoadStatus? AssetLevel { get; private set; }
+
+    /// <summary>Meshes and textures of the current level that have not swapped in yet.</summary>
+    public i32 PendingUploads => Volatile.Read(ref _pendingUploads);
+
+    /// <summary>Draws meshes that are still uploading as the built-in cube stretched to each instance's bounds.</summary>
+    public bool DrawPendingMeshes { get; set; } = true;
 
     public void LoadLevel(string levelName)
     {
@@ -70,6 +94,16 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     }
 
     /// <summary>
+    /// Unloads the level and loads it again from scratch. The load starts after the unload's trim, so the level's GPU
+    /// resources are released and uploaded again instead of reused from the cache.
+    /// </summary>
+    public void ReloadLevel(string levelName)
+    {
+        UnloadLevel();
+        _loader.AfterFrame(() => LoadLevel(levelName));
+    }
+
+    /// <summary>
     /// Makes <paramref name="next"/> the rendered collection. The renderer may be drawing the old one right now, so it
     /// is disposed in the Retire stage after the frame, followed by a trim that frees the asset resources only the old
     /// one used.
@@ -79,12 +113,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         var old = Interlocked.Exchange(ref _instances, next);
         Interlocked.Increment(ref _version);
         _loader.Retire(old);
-        if (_assets is not null) _loader.Retire(new TrimAssets(_assets));
-    }
-
-    private sealed class TrimAssets(AssetResources assets) : IDisposable
-    {
-        public void Dispose() => assets.Trim();
+        if (_assets is { } assets) _loader.AfterFrame(assets.Trim);
     }
 
     /// <summary>The level's asset key is <c>{name}/level</c>, as the cook command writes it.</summary>
@@ -104,32 +133,46 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         var root = LevelAssetId(levelName);
         var status = new LevelLoadStatus(levelName, root, LevelLoadPhase.Loading, Stopwatch.GetTimestamp());
         AssetLevel = status;
-        PbrInstancedMeshBuffer[] opaque = [];
         try
         {
             _loader.Logger.LogInformation("Loading level {Level} ({Root}) from the asset catalog", levelName, root);
             var closure = await assets.Source.LoadAsync(root, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token);
             var entries = closure.Assets.ToDictionary(entry => entry.Id);
-            opaque = await CreateStaticSceneAsync(assets, assets.Level(entries[root]), entries, token);
-            token.ThrowIfCancellationRequested();
+            var level = CreateStaticScene(assets, assets.Level(entries[root]), entries);
+            if (token.IsCancellationRequested)
+            {
+                foreach (var buffer in level.Buffers) buffer.Dispose();
+                token.ThrowIfCancellationRequested();
+            }
 
             var collection = new RenderableInstanceCollection();
-            collection.OpaqueMeshes.AddRange(opaque);
+            collection.OpaqueMeshes.AddRange(level.Buffers);
             collection.TransparentMeshes.AddRange(CreateTransparentCubes());
             collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
+            var uploadCount = level.MeshUsers.Count + level.TextureUsers.Count;
+            Volatile.Write(ref _pendingUploads, uploadCount);
             Replace(collection);
+            status = status with
+            {
+                Phase = LevelLoadPhase.Streaming, Revision = closure.Revision, Assets = closure.Assets.Count,
+                Draws = level.Buffers.Length, Uploads = uploadCount,
+            };
+            AssetLevel = status;
+
+            var failures = await StreamAssetsAsync(assets, level, entries, token);
             AssetLevel = status with
             {
-                Phase = LevelLoadPhase.Loaded, Duration = Stopwatch.GetElapsedTime(status.StartedAt),
-                Revision = closure.Revision, Assets = closure.Assets.Count, Draws = opaque.Length,
+                Phase = failures.Count == 0 ? LevelLoadPhase.Loaded : LevelLoadPhase.Failed,
+                Duration = Stopwatch.GetElapsedTime(status.StartedAt),
+                Error = failures.Count == 0 ? null : $"{failures.Count} assets failed, first: {failures[0].Message}",
             };
             _loader.Logger.LogInformation(
-                "Level {Level} revision {Revision}: {Assets} assets, {Draws} mesh draws, {Seconds:0.00} s",
-                levelName, closure.Revision, closure.Assets.Count, opaque.Length, AssetLevel?.Duration?.TotalSeconds);
+                "Level {Level} revision {Revision}: {Assets} assets, {Draws} mesh draws, {Uploads} uploads, {Seconds:0.00} s",
+                levelName, closure.Revision, closure.Assets.Count, level.Buffers.Length, uploadCount,
+                AssetLevel?.Duration?.TotalSeconds);
         }
         catch (Exception e)
         {
-            foreach (var buffer in opaque) buffer.Dispose();
             if (e is OperationCanceledException && token.IsCancellationRequested)
             {
                 if (ReferenceEquals(AssetLevel, status)) AssetLevel = null;
@@ -144,76 +187,74 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         }
     }
 
+    private enum TextureSlot { BaseColor, Normal, MetallicRoughness, Occlusion, Emissive }
+
+    /// <summary>A level's draws, and which of them each mesh and texture goes into once uploaded.</summary>
+    private sealed record StaticSceneDraws(
+        PbrInstancedMeshBuffer[] Buffers,
+        Dictionary<AssetId, List<(PbrInstancedMeshBuffer Buffer, Matrix4x4[] Transforms)>> MeshUsers,
+        Dictionary<AssetId, List<(PbrInstancedMeshBuffer Buffer, TextureSlot Slot)>> TextureUsers);
+
     /// <summary>
-    /// One instanced draw per (mesh, material) pair of the level. Every mesh and texture is requested before any is
-    /// awaited, so the upload queue sees the whole level and its pacing decides how the uploads spread over frames.
+    /// One instanced draw per (mesh, material) pair of the level, with a placeholder mesh and no textures yet. The
+    /// placeholder is the built-in cube stretched to the mesh's bounds, so its instances get box transforms until the
+    /// mesh swaps in. The material uniform keeps its texture bits cleared until the texture arrives, so the shader
+    /// uses the factors.
     /// </summary>
-    private async Task<PbrInstancedMeshBuffer[]> CreateStaticSceneAsync(AssetResources assets, StaticScene level,
-        Dictionary<AssetId, AssetEntry> entries, CancellationToken token)
+    private StaticSceneDraws CreateStaticScene(AssetResources assets, StaticScene level,
+        Dictionary<AssetId, AssetEntry> entries)
     {
         Dictionary<AssetId, MaterialData> materials = [];
-        foreach (var materialId in level.Instances.Select(instance => instance.Material).Distinct())
-            materials[materialId] = assets.Material(entries[materialId]);
-
-        var textureIds = materials.Values
-            .SelectMany(material => (TextureRef[])[material.BaseColorTexture, material.NormalTexture,
-                material.MetallicRoughnessTexture, material.OcclusionTexture, material.EmissiveTexture])
-            .Where(texture => !texture.IsEmpty).Select(texture => texture.Texture).Distinct();
-        var meshIds = level.Instances.Select(instance => instance.Mesh).Distinct();
-
-        var meshLoad = AcquireAllAsync(meshIds, id => assets.MeshAsync(entries[id], token));
-        var textureLoad = AcquireAllAsync(textureIds, id => assets.TextureAsync(entries[id], token));
-        try
-        {
-            await Task.WhenAll(meshLoad, textureLoad);
-        }
-        catch
-        {
-            if (meshLoad.IsCompletedSuccessfully) meshLoad.Result.Dispose();
-            if (textureLoad.IsCompletedSuccessfully) textureLoad.Result.Dispose();
-            throw;
-        }
-
-        using var meshes = meshLoad.Result;
-        using var textures = textureLoad.Result;
-        token.ThrowIfCancellationRequested();
-
+        Dictionary<AssetId, u32> materialIndex = [];
+        Dictionary<AssetId, List<(PbrInstancedMeshBuffer, Matrix4x4[])>> meshUsers = [];
+        var bounds = level.Meshes.ToDictionary(mesh => mesh.Mesh, mesh => PlaceholderBox(mesh.Min, mesh.Max));
+        Dictionary<AssetId, List<(PbrInstancedMeshBuffer, TextureSlot)>> textureUsers = [];
         List<PbrInstancedMeshBuffer> buffers = [];
         try
         {
-            var materialIndex = new Dictionary<AssetId, u32>();
             foreach (var group in level.Instances.GroupBy(instance => (instance.Mesh, instance.Material)))
             {
                 var (meshId, materialId) = group.Key;
-                var material = materials[materialId];
-                if (!materialIndex.TryGetValue(materialId, out var index))
-                    materialIndex[materialId] = index = (u32)materialIndex.Count + 1;
+                if (!materials.TryGetValue(materialId, out var material))
+                {
+                    materials[materialId] = material = assets.Material(entries[materialId]);
+                    materialIndex[materialId] = (u32)materialIndex.Count + 1;
+                }
 
                 var label = entries[meshId].Name;
-                var objectId = (u32)buffers.Count + 1;
-                var buffer = new PbrInstancedMeshBuffer(meshes.Handles[meshId].Reference(),
-                    PbrMaterials.ToUniform(material, index, objectId),
+                var uniform = PbrMaterials.ToUniform(material, materialIndex[materialId], (u32)buffers.Count + 1);
+                uniform.TextureFlags &= ~TextureBits;
+                var buffer = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Clone(label), uniform,
                     _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
                         label: $"{label}::ModelUniformBuffer"),
                     _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
                         $"{label}::InstanceBuffer"));
                 buffers.Add(buffer);
                 buffer.DoubleSided = material.DoubleSided;
-                buffer.BaseColorTexture = Texture(material.BaseColorTexture);
-                buffer.NormalTexture = Texture(material.NormalTexture);
-                buffer.MetallicRoughnessTexture = Texture(material.MetallicRoughnessTexture);
-                buffer.OcclusionTexture = Texture(material.OcclusionTexture);
-                buffer.EmissiveTexture = Texture(material.EmissiveTexture);
+                buffer.MeshPending = true;
+                Matrix4x4[] transforms = [.. group.Select(placement => placement.Transform)];
+                Users(meshUsers, meshId).Add((buffer, transforms));
+                AddTexture(material.BaseColorTexture, TextureSlot.BaseColor);
+                AddTexture(material.NormalTexture, TextureSlot.Normal);
+                AddTexture(material.MetallicRoughnessTexture, TextureSlot.MetallicRoughness);
+                AddTexture(material.OcclusionTexture, TextureSlot.Occlusion);
+                AddTexture(material.EmissiveTexture, TextureSlot.Emissive);
 
-                foreach (var placement in group)
+                var box = bounds[meshId];
+                foreach (var transform in transforms)
                 {
                     var instance = new PbrGBufferShader.Instance();
-                    instance.SetTransform(placement.Transform);
+                    instance.SetTransform(box * transform);
                     buffer._instanceInfos.Add(instance);
+                }
+
+                void AddTexture(TextureRef texture, TextureSlot slot)
+                {
+                    if (!texture.IsEmpty) Users(textureUsers, texture.Texture).Add((buffer, slot));
                 }
             }
 
-            return [.. buffers];
+            return new StaticSceneDraws([.. buffers], meshUsers, textureUsers);
         }
         catch
         {
@@ -221,39 +262,125 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
             throw;
         }
 
-        AjivaTexture? Texture(TextureRef texture) => texture.IsEmpty ? null : textures.Handles[texture.Texture].Reference();
+        static List<T> Users<T>(Dictionary<AssetId, List<T>> users, AssetId id) =>
+            users.TryGetValue(id, out var list) ? list : users[id] = [];
     }
 
-    /// <summary>Handles acquired together and released together; the draws take their own references.</summary>
-    internal sealed class HandleSet<T>(Dictionary<AssetId, T> handles) : IDisposable where T : IDisposable
-    {
-        public Dictionary<AssetId, T> Handles { get; } = handles;
+    /// <summary>
+    /// Maps the built-in cube (-1 to 1) onto a mesh's model-space bounds. Flat meshes keep a thin box, so a floor or a
+    /// curtain still shows.
+    /// </summary>
+    private static Matrix4x4 PlaceholderBox(Vector3 min, Vector3 max) =>
+        Matrix4x4.CreateScale(Vector3.Max((max - min) / 2, new Vector3(0.005f))) *
+        Matrix4x4.CreateTranslation((min + max) / 2);
 
-        public void Dispose()
-        {
-            foreach (var handle in Handles.Values) handle.Dispose();
-        }
-    }
-
-    private static async Task<HandleSet<T>> AcquireAllAsync<T>(IEnumerable<AssetId> ids, Func<AssetId, Task<T>> acquire)
-        where T : IDisposable
+    /// <summary>
+    /// Requests every mesh and texture before awaiting any, so the upload queue sees the whole level and its pacing
+    /// decides how the uploads spread over frames. Each one swaps into its draws between two frames. A failed asset
+    /// keeps its fallback and is returned; cancellation ends the stream.
+    /// </summary>
+    private async Task<List<Exception>> StreamAssetsAsync(AssetResources assets, StaticSceneDraws level,
+        Dictionary<AssetId, AssetEntry> entries, CancellationToken token)
     {
-        var loads = ids.ToDictionary(id => id, acquire);
+        List<Task> loads = [];
+        foreach (var (meshId, users) in level.MeshUsers)
+            loads.Add(SwapInAsync(assets.MeshAsync(entries[meshId], token), mesh =>
+            {
+                foreach (var (buffer, transforms) in users)
+                {
+                    var placeholder = buffer.Mesh;
+                    buffer.Mesh = mesh.Reference();
+                    buffer.MeshPending = false;
+                    placeholder.Dispose();
+                    for (var i = 0; i < transforms.Length; i++) buffer.InstanceInfos[i].SetTransform(transforms[i]);
+                    buffer.CreateAndWriteBuffers(_loader.Gpu.Queue, _loader);
+                }
+            }, token));
+
+        foreach (var (textureId, users) in level.TextureUsers)
+            loads.Add(SwapInAsync(assets.TextureAsync(entries[textureId], token), texture =>
+            {
+                foreach (var (buffer, slot) in users) SetTexture(buffer, slot, texture.Reference());
+                foreach (var buffer in users.Select(user => user.Buffer).Distinct()) buffer.WriteUniform(_loader.Gpu.Queue);
+            }, token));
+
         try
         {
-            await Task.WhenAll(loads.Values);
+            await Task.WhenAll(loads);
+            return [];
         }
-        catch
+        catch when (!token.IsCancellationRequested)
         {
-            foreach (var load in loads.Values)
-            {
-                if (load.IsCompletedSuccessfully) load.Result.Dispose();
-            }
+            return [.. loads.Where(load => load.IsFaulted).Select(load => load.Exception!.InnerException!)];
+        }
+    }
 
+    /// <summary>
+    /// Waits for <paramref name="load"/> and runs <paramref name="swapIn"/> between two frames, unless the level was
+    /// replaced (its load cancelled) by then. The handle is released after; the draws keep their own references.
+    /// </summary>
+    private async Task SwapInAsync<T>(Task<T> load, Action<T> swapIn, CancellationToken token) where T : IDisposable
+    {
+        T handle;
+        try
+        {
+            handle = await load;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Interlocked.Decrement(ref _pendingUploads);
             throw;
         }
 
-        return new HandleSet<T>(loads.ToDictionary(load => load.Key, load => load.Value.Result));
+        _loader.AfterFrame(() =>
+        {
+            try
+            {
+                if (token.IsCancellationRequested) return;
+                swapIn(handle);
+                Interlocked.Decrement(ref _pendingUploads);
+            }
+            finally
+            {
+                handle.Dispose();
+            }
+        });
+    }
+
+    private static void SetTexture(PbrInstancedMeshBuffer buffer, TextureSlot slot, AjivaTexture texture)
+    {
+        ref var flags = ref buffer.MaterialUniform.TextureFlags;
+        switch (slot)
+        {
+            case TextureSlot.BaseColor:
+                buffer.BaseColorTexture?.Dispose();
+                buffer.BaseColorTexture = texture;
+                flags |= PbrMaterials.BaseColorBit;
+                break;
+            case TextureSlot.Normal:
+                buffer.NormalTexture?.Dispose();
+                buffer.NormalTexture = texture;
+                flags |= PbrMaterials.NormalBit;
+                break;
+            case TextureSlot.MetallicRoughness:
+                buffer.MetallicRoughnessTexture?.Dispose();
+                buffer.MetallicRoughnessTexture = texture;
+                flags |= PbrMaterials.MetallicRoughnessBit;
+                break;
+            case TextureSlot.Occlusion:
+                buffer.OcclusionTexture?.Dispose();
+                buffer.OcclusionTexture = texture;
+                flags |= PbrMaterials.OcclusionBit;
+                break;
+            case TextureSlot.Emissive:
+                buffer.EmissiveTexture?.Dispose();
+                buffer.EmissiveTexture = texture;
+                flags |= PbrMaterials.EmissiveBit;
+                break;
+            default:
+                texture.Dispose();
+                throw new ArgumentOutOfRangeException(nameof(slot), slot, null);
+        }
     }
 
     public OitInstancedMeshBuffer[] CreateTransparentCubes()

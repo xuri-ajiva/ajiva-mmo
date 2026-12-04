@@ -23,6 +23,9 @@ public class PbrInstancedMeshBuffer(
     /// <summary>Drawn without back-face culling, with back faces lit from their own side.</summary>
     public bool DoubleSided;
 
+    /// <summary><see cref="AdvancedInstancedMeshBuffer{TAttributes,TInstance,TModelUniform}.Mesh"/> is a placeholder until its asset uploads.</summary>
+    public bool MeshPending;
+
     // values
     public AjivaTexture? BaseColorTexture;
     public AjivaTexture? NormalTexture;

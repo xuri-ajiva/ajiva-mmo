@@ -38,7 +38,12 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         StaticMeshInstance[] instances = [.. model.Instances.Select(instance => new StaticMeshInstance(
             meshes[instance.Mesh], materials[model.MeshMaterials[instance.Mesh]], instance.Transform))];
         var level = AssetId.FromKey($"{options.KeyPrefix}/level");
-        var scene = MemoryPackSerializer.Serialize(new StaticScene(instances));
+        StaticMeshBounds[] bounds = [.. model.Instances.Select(instance => instance.Mesh).Distinct().Select(index =>
+        {
+            var (min, max) = MeshCooker.Bounds(model.Meshes[index].Positions);
+            return new StaticMeshBounds(meshes[index], min, max);
+        })];
+        var scene = MemoryPackSerializer.Serialize(new StaticScene(instances, bounds));
         session.Add(new AssetEntry(level, AssetType.Level, options.KeyPrefix,
             [session.WriteBlob(AssetChannels.Render | AssetChannels.Collision | AssetChannels.Logic, 0, scene)],
             [

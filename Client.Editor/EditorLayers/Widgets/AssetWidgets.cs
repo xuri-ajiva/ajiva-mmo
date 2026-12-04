@@ -153,6 +153,12 @@ public class AssetWidgets(
                 ImGui.TextColored(Busy,
                     $"{level.Level}: loading for {Stopwatch.GetElapsedTime(level.StartedAt).TotalSeconds:0.0} s");
                 break;
+            case LevelLoadPhase.Streaming:
+                var pending = scene.PendingUploads;
+                ImGui.TextColored(Busy, $"{level.Level}: drawn, {level.Uploads - pending} of {level.Uploads} " +
+                                        $"meshes and textures in, {Stopwatch.GetElapsedTime(level.StartedAt).TotalSeconds:0.0} s");
+                ImGui.ProgressBar(level.Uploads == 0 ? 1 : 1 - (f32)pending / level.Uploads, new Vector2(240, 0));
+                break;
             case LevelLoadPhase.Loaded:
                 ImGui.TextColored(Good, $"{level.Level}: revision {level.Revision}, {level.Assets} assets, " +
                                         $"{level.Draws} draws, {level.Duration?.TotalSeconds:0.00} s");
@@ -164,10 +170,14 @@ public class AssetWidgets(
         }
 
         ImGui.BeginDisabled(level.Phase == LevelLoadPhase.Loading);
-        if (ImGui.Button("Reload level")) scene.LoadLevel(level.Level);
+        if (ImGui.Button("Reload level")) scene.ReloadLevel(level.Level);
+        ImGui.SetItemTooltip("Unloads the level, releases its GPU resources and loads it again, uploading everything.");
         ImGui.EndDisabled();
         ImGui.SameLine();
         if (ImGui.Button("Release unused GPU resources")) scene.Assets.Trim();
+
+        var drawPending = scene.DrawPendingMeshes;
+        if (ImGui.Checkbox("Draw meshes still uploading as boxes", ref drawPending)) scene.DrawPendingMeshes = drawPending;
     }
 
     private void RenderUploads()
@@ -204,7 +214,7 @@ public class AssetWidgets(
         {
             // Hold everything the reload queues, then let it into a single frame with Release.
             SetPacing(UploadPacing.FrameStage, maxUploads: 0, paused: true);
-            if (scene.AssetLevel is { Phase: not LevelLoadPhase.Loading } level) scene.LoadLevel(level.Level);
+            if (scene.AssetLevel is { Phase: not LevelLoadPhase.Loading } level) scene.ReloadLevel(level.Level);
         }
 
         ImGui.SameLine();

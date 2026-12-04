@@ -155,7 +155,7 @@ public static class MeshCooker
         }
     }
 
-    private static (Vector3 Min, Vector3 Max) Bounds(Vector3[] positions)
+    public static (Vector3 Min, Vector3 Max) Bounds(Vector3[] positions)
     {
         var (min, max) = (new Vector3(f32.MaxValue), new Vector3(f32.MinValue));
         foreach (var p in positions)
