@@ -23,7 +23,7 @@ public sealed class BlobHashTests
         Assert.Equal(BlobHash.Compute("abc"u8), hash);
         Assert.Equal(hash, BlobHash.Parse(AbcSha256.ToUpperInvariant()));
 
-        Assert.False(BlobHash.TryParse(AbcSha256[..^1], out _));
+        Assert.False(BlobHash.TryParse(AbcSha256.AsSpan(..^1), out _));
         Assert.False(BlobHash.TryParse(AbcSha256[..^1] + "g", out _));
         Assert.Throws<FormatException>(() => BlobHash.Parse("abc"));
     }
