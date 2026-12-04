@@ -12,6 +12,7 @@ builder.AddDockerComposeEnvironment("compose");
 
 var cluster = builder.Configuration.GetSection("Cluster").Get<ClusterOptions>() ?? new ClusterOptions();
 var clients = builder.Configuration.GetSection("Clients").Get<ClientOptions>() ?? new ClientOptions();
+var assets = builder.Configuration.GetSection("Assets").Get<AssetOptions>() ?? new AssetOptions();
 
 // One Link token key per run. Every process that gets it can mint its own access token, so only cluster processes
 // and tools get it; game clients connect without a token (role Public).
@@ -58,6 +59,13 @@ builder.Eventing.Subscribe<BeforeStartEvent>((@event, _) =>
 var health = builder.Services.AddHealthChecks()
     .AddTypeActivatedCheck<ClusterManagerHealthCheck>("cluster-manager-link");
 clusterManager.WithHealthCheck("cluster-manager-link");
+
+// The asset server is a role of the Server exe. It serves the store the editor's cook command writes to.
+builder.AddDotnetProject("assets", "../Server/Server.csproj")
+    .WithQuicEndpoint("assets", assets.Port)
+    .WithArgs("--ServerConfiguration:Roles", "Assets", "--AssetServer:Port", assets.Port.ToString(),
+        "--AssetServer:Store", Path.GetFullPath(assets.Store ?? "../../ajiva-assets", builder.AppHostDirectory))
+    .WithLinkTokenKey(linkTokenKey);
 
 // Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
 // `Workers` start with the app host; the rest wait to be started from the dashboard.
@@ -126,6 +134,15 @@ internal sealed record ClientOptions
 {
     public int Desktop { get; init; } = 1;
     public int Editor { get; init; } = 1;
+}
+
+/// <summary>The <c>Assets</c> section: where the asset server listens and which store it serves.</summary>
+internal sealed record AssetOptions
+{
+    public int Port { get; init; } = 7779;
+
+    /// <summary>The blob store folder, relative to the app host project. Defaults to a sibling of the repository.</summary>
+    public string? Store { get; init; }
 }
 
 internal static class AppHostExtensions
