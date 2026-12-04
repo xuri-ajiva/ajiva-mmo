@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using Client.WebGpu;
 using Client.Wgsl;
 using Common.Assets;
+using GlmSharp;
 using Interception;
 using MemoryPack;
 using WebGpuSharp;
@@ -19,18 +21,19 @@ public enum AssetResourceKind { Texture, Mesh }
 public readonly record struct AssetResourceInfo(AssetId Id, string Name, AssetResourceKind Kind, i32 Handles, u64 GpuBytes);
 
 /// <summary>
-/// GPU resources made from cooked blobs, one per <see cref="AssetId"/>. Getters return a new handle the caller
-/// disposes; the cache keeps its own handle until <see cref="Trim"/> finds it unused or <see cref="Dispose"/>.
-/// Uploads run on the calling thread, which must not be the render thread (native Dawn's device lock lets loaders
-/// write from their own threads). Thread-safe.
+/// GPU resources made from cooked blobs, one per <see cref="AssetId"/>. The async getters return a new handle the
+/// caller disposes; the cache keeps its own handle until <see cref="Trim"/> finds it unused or <see cref="Dispose"/>.
+/// Blobs are read and parsed on the thread pool; the GPU part goes through the <see cref="GpuUploadQueue"/>, which
+/// decides when it runs. Concurrent requests for one asset share its load. Thread-safe.
 /// </summary>
 [ExcludeFromInterception]
-public sealed class AssetResources(ResourceManager loader, IAssetSource source) : IDisposable
+public sealed class AssetResources(ResourceManager loader, IAssetSource source, GpuUploadQueue uploads) : IDisposable
 {
-    private readonly ConcurrentDictionary<AssetId, Cached<AjivaTexture>> _textures = new();
-    private readonly ConcurrentDictionary<AssetId, Cached<AjivaMesh<PbrGBufferShader.Attributes>>> _meshes = new();
+    private readonly Lock _lock = new();
+    private readonly Dictionary<AssetId, Task<Cached<AjivaTexture>>> _textures = [];
+    private readonly Dictionary<AssetId, Task<Cached<AjivaMesh<PbrGBufferShader.Attributes>>>> _meshes = [];
 
-    private sealed record Cached<T>(T Resource, u64 GpuBytes);
+    private sealed record Cached<T>(T Resource, u64 GpuBytes) where T : IGpuResourceHandle;
 
     public IAssetSource Source { get; } = source;
 
@@ -39,17 +42,13 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
         (blob.Channel & AssetChannels.Render) != 0 &&
         (blob.Variant == 0 || blob.Variant == PbrGBufferShader.AttributesLayout.Hash);
 
-    public AjivaTexture Texture(AssetEntry entry)
-    {
-        var cached = _textures.GetOrAdd(entry.Id, _ => UploadTexture(entry));
-        return cached.Resource.Reference();
-    }
+    public Task<AjivaTexture> TextureAsync(AssetEntry entry, CancellationToken token = default) =>
+        AcquireAsync(_textures, entry.Id, () => UploadTextureAsync(entry, token), cached => cached.Resource.Reference(),
+            token);
 
-    public AjivaMesh<PbrGBufferShader.Attributes> Mesh(AssetEntry entry)
-    {
-        var cached = _meshes.GetOrAdd(entry.Id, _ => UploadMesh(entry));
-        return new AjivaMesh<PbrGBufferShader.Attributes>(cached.Resource.Data);
-    }
+    public Task<AjivaMesh<PbrGBufferShader.Attributes>> MeshAsync(AssetEntry entry, CancellationToken token = default) =>
+        AcquireAsync(_meshes, entry.Id, () => UploadMeshAsync(entry, token),
+            cached => new AjivaMesh<PbrGBufferShader.Attributes>(cached.Resource.Data), token);
 
     public MaterialData Material(AssetEntry entry) =>
         MemoryPackSerializer.Deserialize<MaterialData>(ReadAll(RenderBlob(entry)))
@@ -59,53 +58,125 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
         MemoryPackSerializer.Deserialize<StaticScene>(ReadAll(RenderBlob(entry)))
         ?? throw new InvalidDataException($"Level {entry.Name} is empty.");
 
-    /// <summary>Everything cached right now, textures first.</summary>
+    /// <summary>The resources that finished loading, textures first.</summary>
     public List<AssetResourceInfo> Snapshot()
     {
-        List<AssetResourceInfo> result = new(_textures.Count + _meshes.Count);
-        foreach (var (id, cached) in _textures)
-            result.Add(new AssetResourceInfo(id, cached.Resource.Name, AssetResourceKind.Texture,
-                Volatile.Read(ref cached.Resource.Data.RefCount) - 1, cached.GpuBytes));
-        foreach (var (id, cached) in _meshes)
-            result.Add(new AssetResourceInfo(id, cached.Resource.Name, AssetResourceKind.Mesh,
-                Volatile.Read(ref cached.Resource.Data.RefCount) - 1, cached.GpuBytes));
-        return result;
+        lock (_lock)
+        {
+            List<AssetResourceInfo> result = new(_textures.Count + _meshes.Count);
+            Add(_textures, AssetResourceKind.Texture);
+            Add(_meshes, AssetResourceKind.Mesh);
+            return result;
+
+            void Add<T>(Dictionary<AssetId, Task<Cached<T>>> cache, AssetResourceKind kind) where T : IGpuResourceHandle
+            {
+                foreach (var (id, load) in cache)
+                {
+                    if (!load.IsCompletedSuccessfully) continue;
+                    var cached = load.Result;
+                    result.Add(new AssetResourceInfo(id, cached.Resource.Name, kind, cached.Resource.References - 1,
+                        cached.GpuBytes));
+                }
+            }
+        }
     }
 
     /// <summary>Releases cached resources that nothing but the cache references any more.</summary>
     public void Trim()
     {
-        foreach (var (id, texture) in _textures)
+        lock (_lock)
         {
-            if (Volatile.Read(ref texture.Resource.Data.RefCount) == 1 && _textures.TryRemove(id, out _))
-                texture.Resource.Dispose();
+            TrimCache(_textures);
+            TrimCache(_meshes);
         }
 
-        foreach (var (id, mesh) in _meshes)
+        static void TrimCache<T>(Dictionary<AssetId, Task<Cached<T>>> cache) where T : IGpuResourceHandle
         {
-            if (Volatile.Read(ref mesh.Resource.Data.RefCount) == 1 && _meshes.TryRemove(id, out _))
-                mesh.Resource.Dispose();
+            foreach (var (id, load) in cache)
+            {
+                if (!load.IsCompletedSuccessfully || load.Result.Resource.References != 1) continue;
+                cache.Remove(id);
+                load.Result.Resource.Dispose();
+            }
         }
     }
 
     public void Dispose()
     {
-        foreach (var texture in _textures.Values) texture.Resource.Dispose();
-        foreach (var mesh in _meshes.Values) mesh.Resource.Dispose();
-        _textures.Clear();
-        _meshes.Clear();
+        lock (_lock)
+        {
+            DisposeCache(_textures);
+            DisposeCache(_meshes);
+        }
+
+        // A load still running releases its resource once it completes.
+        static void DisposeCache<T>(Dictionary<AssetId, Task<Cached<T>>> cache) where T : IGpuResourceHandle
+        {
+            foreach (var load in cache.Values)
+                load.ContinueWith(static done => done.Result.Resource.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            cache.Clear();
+        }
     }
 
-    private Cached<AjivaTexture> UploadTexture(AssetEntry entry)
+    /// <summary>
+    /// Returns a new handle for <paramref name="id"/>, starting its load unless one is running or done. A failed or
+    /// cancelled load leaves the cache, so the next request tries again.
+    /// </summary>
+    private async Task<T> AcquireAsync<T, TCached>(Dictionary<AssetId, Task<Cached<TCached>>> cache, AssetId id,
+        Func<Task<Cached<TCached>>> upload, Func<Cached<TCached>, T> reference, CancellationToken token)
+        where TCached : IGpuResourceHandle
+    {
+        while (true)
+        {
+            Task<Cached<TCached>>? load;
+            lock (_lock)
+            {
+                if (!cache.TryGetValue(id, out load)) cache[id] = load = Task.Run(upload, CancellationToken.None);
+            }
+
+            Cached<TCached> cached;
+            try
+            {
+                cached = await load.WaitAsync(token);
+            }
+            catch (Exception e) when (load.IsFaulted || load.IsCanceled)
+            {
+                lock (_lock)
+                {
+                    if (cache.TryGetValue(id, out var current) && current == load) cache.Remove(id);
+                }
+
+                // Someone else's load was cancelled under us: ours still wants the asset.
+                if (e is OperationCanceledException && !token.IsCancellationRequested) continue;
+                throw;
+            }
+
+            lock (_lock)
+            {
+                // Trim may have released it between the await and the lock; then it loads again.
+                if (cache.TryGetValue(id, out var current) && current == load) return reference(cached);
+            }
+        }
+    }
+
+    private async Task<Cached<AjivaTexture>> UploadTextureAsync(AssetEntry entry, CancellationToken token)
     {
         var blob = RenderBlob(entry);
         using var bytes = PooledBlob.Read(Source.Blobs, blob);
         var header = TextureBlobHeader.Read(bytes.Span, blob.Size);
-        var (storage, view) = CookedTexture.Formats(header.Format);
+        var gpuBytes = header.MipOffset(header.MipCount) - header.MipOffset(0);
+        var texture = await uploads.Upload(entry.Name, gpuBytes, () => CreateTexture(entry.Name, header, bytes), token);
+        return new Cached<AjivaTexture>(texture, gpuBytes);
+    }
 
+    private AjivaTexture CreateTexture(string name, TextureBlobHeader header, PooledBlob bytes)
+    {
+        var (storage, view) = CookedTexture.Formats(header.Format);
         var texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
         {
-            Label = entry.Name,
+            Label = name,
             Usage = TextureUsage.TextureBinding | TextureUsage.CopyDst,
             Dimension = TextureDimension.D2,
             Size = new Extent3D(header.Width, header.Height, 1),
@@ -130,7 +201,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
 
             textureView = texture.CreateView(new TextureViewDescriptor
             {
-                Label = $"{entry.Name} - View",
+                Label = $"{name} - View",
                 Format = view,
                 Dimension = TextureViewDimension.D2,
                 Aspect = TextureAspect.All,
@@ -147,12 +218,12 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
             throw;
         }
 
-        return new Cached<AjivaTexture>(AjivaTexture.FromData(new TextureData(loader, entry.Name, texture, textureView,
-                new Extent3D(header.Width, header.Height, 1), TextureAspect.All, header.MipCount)),
-            header.MipOffset(header.MipCount) - header.MipOffset(0));
+        return AjivaTexture.FromData(new TextureData(loader, name, texture, textureView,
+            new Extent3D(header.Width, header.Height, 1), TextureAspect.All, header.MipCount));
     }
 
-    private Cached<AjivaMesh<PbrGBufferShader.Attributes>> UploadMesh(AssetEntry entry)
+    private async Task<Cached<AjivaMesh<PbrGBufferShader.Attributes>>> UploadMeshAsync(AssetEntry entry,
+        CancellationToken token)
     {
         var layout = PbrGBufferShader.AttributesLayout;
         var blob = entry.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Render) != 0 && blob.Variant == layout.Hash);
@@ -164,13 +235,19 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
         if (header.LayoutHash != layout.Hash || header.Stride != layout.Stride)
             throw new InvalidDataException($"Mesh {entry.Name} was cooked for another vertex layout.");
 
+        var gpuBytes = header.VertexBytes + header.IndexBytes;
+        var mesh = await uploads.Upload(entry.Name, gpuBytes, () => CreateMesh(entry.Name, header, bytes), token);
+        return new Cached<AjivaMesh<PbrGBufferShader.Attributes>>(mesh, gpuBytes);
+    }
+
+    private AjivaMesh<PbrGBufferShader.Attributes> CreateMesh(string name, MeshBlobHeader header, PooledBlob bytes)
+    {
         var vertices = MemoryMarshal.Cast<u8, PbrGBufferShader.Attributes>(
             bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
         var indexBytes = bytes.Span.Slice((i32)header.IndexOffset, (i32)header.IndexBytes);
-        var mesh = new AjivaMesh<PbrGBufferShader.Attributes>(header.IndexFormat == IndexFormat.Uint16
-            ? loader.CreateMesh(entry.Name, vertices, MemoryMarshal.Cast<u8, u16>(indexBytes))
-            : loader.CreateMesh(entry.Name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes)));
-        return new Cached<AjivaMesh<PbrGBufferShader.Attributes>>(mesh, header.VertexBytes + header.IndexBytes);
+        return new AjivaMesh<PbrGBufferShader.Attributes>(header.IndexFormat == IndexFormat.Uint16
+            ? loader.CreateMesh(name, vertices, MemoryMarshal.Cast<u8, u16>(indexBytes))
+            : loader.CreateMesh(name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes)));
     }
 
     private static AssetBlob RenderBlob(AssetEntry entry) =>
@@ -274,6 +351,15 @@ public static class PbrMaterials
         uniform.EmissiveFactorRef = material.EmissiveFactor * material.EmissiveStrength;
         return uniform;
     }
+
+    /// <summary>
+    /// The material of entities without assets: brown and rough, sampling the built-in default textures (the
+    /// missing-texture pattern, a flat normal), so it is plain to see that it stands in for something.
+    /// </summary>
+    public static PbrGBufferShader.PbrMaterialUniform Placeholder() => new(
+        baseColorFactor: new vec4(0.4f, 0.2f, 0.1f, 1.0f), metallicFactor: 0, roughnessFactor: 0.75f,
+        occlusionStrength: 1, objectId: 11, materialId: 2, emissiveFactor: new vec3(0), normalScale: 1,
+        textureFlags: BaseColorBit | NormalBit | MetallicRoughnessBit, alphaCutoff: 0.5f, alphaMode: 0);
 
     private static u32 Flag(TextureRef texture, u32 bit) =>
         texture.IsEmpty ? 0 : texture.TexCoord == 0 ? bit : bit | bit << SecondUvShift;

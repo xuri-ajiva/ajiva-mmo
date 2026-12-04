@@ -38,7 +38,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             if (enitites.Count > 0)
             {
                 var dynamicMesh = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh,
-                    ModelHelper.PbrMaterialExamples.WornLeather(),
+                    PbrMaterials.Placeholder(),
                     _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(
                         BufferUsage.Uniform | BufferUsage.CopyDst, 1,
                         label: $"{nameof(ChunkedRenderableInstanceCollectionBuilder)}::ModelUniformBuffer"),

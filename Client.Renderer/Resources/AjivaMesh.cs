@@ -66,6 +66,9 @@ public class AjivaMesh<TAttributes>(MeshData<TAttributes> data)
     public AjivaBuffer<TAttributes> VertexBuffer => Data.VertexBuffer;
     public MeshIndices Indices => Data.Indices;
 
+    /// <summary>Another handle to the same mesh; the caller disposes it.</summary>
+    public AjivaMesh<TAttributes> Reference() => new(Data);
+
     public AjivaMesh<TAttributes> Clone(string? label = null)
     {
         var clone = Data.Clone(label);

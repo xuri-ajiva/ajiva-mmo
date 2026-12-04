@@ -105,7 +105,7 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             if (index < target.OpaqueMeshes.Count) continue;
 
             var dynamicMesh = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh,
-                ModelHelper.PbrMaterialExamples.WornLeather(),
+                PbrMaterials.Placeholder(),
                 _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(
                     BufferUsage.Uniform | BufferUsage.CopyDst, 1,
                     label: $"{nameof(ChunkedRenderableInstanceCollectionBuilder)}::ModelUniformBuffer"),

@@ -1,17 +1,12 @@
 ﻿using System.Buffers;
-using System.Collections.Concurrent;
-using System.Diagnostics.CodeAnalysis;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Renderers;
 using Client.WebGpu;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 using Client.Wgsl;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Common.Helpers;
-using Hexa.NET.ImGui;
 using Silk.NET.Maths;
 using WebGpuSharp;
 
@@ -20,8 +15,9 @@ namespace Client.Renderer.Resources;
 using System;
 
 /// <summary>
-/// Creates and caches textures, meshes and buffers, and loads assets on background threads. It is a hosted service and
-/// therefore constructed before the GPU exists; <see cref="Gpu"/> is available from <c>StartingAsync</c> on.
+/// Creates textures, meshes and buffers, and owns the built-in defaults (placeholder textures and cube meshes). Assets
+/// come through <see cref="AssetResources"/>. It is a hosted service and therefore constructed before the GPU exists;
+/// <see cref="Gpu"/> is available from <c>StartingAsync</c> on.
 /// </summary>
 public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue, ILogger<ResourceManager> logger)
     : IHostedLifecycleService
@@ -53,6 +49,19 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     internal AjivaMesh<PbrGBufferShader.Attributes> DefaultPbrCubeMesh = null!;
     internal AjivaMesh<WboitAccumShader.Attributes> DefaultTransparentCubeMesh = null!;
     internal AjivaMesh<GizmoShader.Attributes> DefaultGizmoCubeMesh = null!;
+
+    /// <summary>The built-in textures, for tools. The handles stay owned by the manager.</summary>
+    public IReadOnlyList<AjivaTexture> BuiltInTextures =>
+        [DefaultTexture, DefaultNormal, DefaultRoughness, DefaultMetallicRoughnessAo, DefaultEmissive];
+
+    /// <summary>The built-in meshes' names and GPU sizes, for tools.</summary>
+    public IReadOnlyList<(string Name, u64 VertexBytes, u64 IndexBytes)> BuiltInMeshes =>
+    [
+        (nameof(DefaultPbrCubeMesh), DefaultPbrCubeMesh.VertexBuffer.Size, DefaultPbrCubeMesh.Indices.Size),
+        (nameof(DefaultTransparentCubeMesh), DefaultTransparentCubeMesh.VertexBuffer.Size,
+            DefaultTransparentCubeMesh.Indices.Size),
+        (nameof(DefaultGizmoCubeMesh), DefaultGizmoCubeMesh.VertexBuffer.Size, DefaultGizmoCubeMesh.Indices.Size),
+    ];
 
     private Task InitDefaultResources()
     {
@@ -153,257 +162,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         DefaultGizmoCubeMesh = defaultGizmoCubeMesh.Clone("defensive_copy");
 
         return Task.CompletedTask;
-    }
-
-    private readonly SemaphoreSlim _loadSem = new(1, 100);
-    private readonly ConcurrentDictionary<string, AjivaTexture> _loadedTextures = new();
-    private readonly ConcurrentDictionary<string, AjivaMesh<PbrGBufferShader.Attributes>> _loadedMeshes = new();
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_currentCount")]
-    static extern ref i32 SemaphoreSlim_currentCount(SemaphoreSlim semaphore);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_waitCount")]
-    static extern ref i32 SemaphoreSlim_waitCount(SemaphoreSlim semaphore);
-
-    public i32 GetLoadsInFlight()
-    {
-        ref var count = ref SemaphoreSlim_waitCount(_loadSem);
-        return count;
-    }
-
-    public void UpdateMaxConcurrentLoads(i32 maxConcurrentLoads)
-    {
-        if (maxConcurrentLoads > 100)
-        {
-            Logger.LogWarning(
-                "Max concurrent loads set to {MaxConcurrentLoads}, which is higher than the default of 100. This may lead to performance issues.",
-                maxConcurrentLoads);
-            maxConcurrentLoads = 100;
-        }
-
-        ref var max = ref SemaphoreSlim_currentCount(_loadSem);
-        var diff = maxConcurrentLoads - max;
-        if (diff > 0)
-        {
-            _loadSem.Release(diff);
-            Logger.LogInformation("Increased max concurrent loads to {MaxConcurrentLoads}", maxConcurrentLoads);
-        }
-        else if (diff < 0)
-        {
-            for (var i = 0; i < -diff; i++)
-            {
-                _loadSem.Wait();
-            }
-
-            Logger.LogInformation("Decreased max concurrent loads to {MaxConcurrentLoads}", maxConcurrentLoads);
-        }
-        else
-        {
-            Logger.LogInformation("Max concurrent loads already set to {MaxConcurrentLoads}", maxConcurrentLoads);
-        }
-    }
-
-    public List<AjivaTexture> GetAllTextures()
-    {
-        var res = new List<AjivaTexture>(_loadedTextures.Count);
-        foreach (var (key, texture) in _loadedTextures.ToArray())
-        {
-            if (!texture.IsDisposed)
-            {
-                res.Add(texture);
-            }
-            else
-            {
-                _loadedTextures.TryRemove(key, out _);
-            }
-        }
-
-        return res;
-    }
-
-    public AjivaMesh<PbrGBufferShader.Attributes>[] GetAllMeshes()
-    {
-        var res = new List<AjivaMesh<PbrGBufferShader.Attributes>>(_loadedMeshes.Count);
-        foreach (var (key, mesh) in _loadedMeshes.ToArray())
-        {
-            if (!mesh.IsDisposed)
-            {
-                res.Add(mesh);
-            }
-            else
-            {
-                _loadedMeshes.TryRemove(key, out _);
-            }
-        }
-
-        return res.ToArray();
-    }
-
-    public void AsyncTextureLoad(string path, AjivaTexture target,
-        TextureUsage usage = TextureUsage.TextureBinding, string? label = null, u32 mipLevels = 8,
-        TextureFormat format = TextureFormat.RGBA8Unorm, TextureAspect aspect = TextureAspect.All)
-    {
-        start:
-        if (!_loadedTextures.TryAdd(path, target))
-        {
-            var val = _loadedTextures[path];
-            if (val.IsDisposed)
-            {
-                _loadedTextures.TryRemove(path, out _);
-                goto start;
-            }
-
-            target.Assign(val);
-            return;
-        }
-
-        // The load holds its own reference: if every handle is released mid-load, dropping it after the swap retires
-        // the loaded texture instead of leaking it.
-        var data = target.Data;
-        data.AddRef();
-        StartLoad($"texture {path}", async ct =>
-        {
-            if (Volatile.Read(ref data.RefCount) <= 1)
-            {
-                Logger.LogDebug("Skipped loading texture {Path}: no handle references it anymore", path);
-                return;
-            }
-
-            await LoadTextureAndMips(path, data, usage, label ?? Path.GetFileNameWithoutExtension(path),
-                mipLevels, format, aspect, ct);
-        }, onCompleted: data.Dispose);
-    }
-
-    // Never disposed, so a load requested after StopAsync gets a cancelled token instead of an ObjectDisposedException.
-    private readonly CancellationTokenSource _stopping = new();
-    private readonly ConcurrentDictionary<Task, byte> _loadsInFlight = new();
-
-    /// <summary>
-    /// Runs <paramref name="load"/> on the thread pool once a load slot is free. <see cref="StopAsync"/> cancels
-    /// waiting and running loads and waits for them before it disposes what they use. <paramref name="onCompleted"/>
-    /// runs once in every case, including when the load never got a slot.
-    /// </summary>
-    private void StartLoad(string what, Func<CancellationToken, Task> load, Action? onCompleted = null)
-    {
-        var token = _stopping.Token;
-        var task = Task.Run(async () =>
-        {
-            var acquired = false;
-            try
-            {
-                await _loadSem.WaitAsync(token);
-                acquired = true;
-                await load(token);
-            }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
-            {
-                Logger.LogDebug("Cancelled loading {What}", what);
-            }
-            catch (Exception e)
-            {
-                Logger.LogCritical(e, "Failed to load {What}", what);
-            }
-            finally
-            {
-                if (acquired) _loadSem.Release();
-                onCompleted?.Invoke();
-            }
-        }, CancellationToken.None);
-
-        // Registered after the add, so the removal can't run before it.
-        _loadsInFlight.TryAdd(task, 0);
-        task.ContinueWith(t => _loadsInFlight.TryRemove(t, out _), CancellationToken.None,
-            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-    }
-
-    public AjivaTexture AsyncTextureLoad(string path, TextureUsage usage = TextureUsage.TextureBinding,
-        string? label = null, u32 mipLevels = 8, TextureFormat format = TextureFormat.RGBA8Unorm,
-        TextureAspect aspect = TextureAspect.All)
-    {
-        var result = DefaultTexture.Clone(label ?? Path.GetFileNameWithoutExtension(path));
-        AsyncTextureLoad(path, result, usage, label, mipLevels, format, aspect);
-        return result;
-    }
-
-    private async Task LoadTextureAndMips(string path, TextureData target, TextureUsage usage, string label,
-        u32 requestedMipLevels, TextureFormat format, TextureAspect aspect, CancellationToken cancellationToken)
-    {
-        await using var data = new FileStream(FindFile(path), FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
-        using var originalImage = await Image.LoadAsync<Rgba32>(data, cancellationToken);
-
-        var extent3D = new Extent3D((u32)originalImage.Width, (u32)originalImage.Height, 1);
-
-        var maxPossibleMipLevels = CalculateMaxMipLevels(extent3D);
-        var effectiveMipLevels = Math.Max(1u, Math.Min(requestedMipLevels, maxPossibleMipLevels));
-
-        var tmpTexture = CreateTexture(usage | TextureUsage.CopyDst, label, effectiveMipLevels, extent3D, format,
-            aspect);
-        target.Swap(tmpTexture);
-
-        var currentLevelImage = originalImage;
-
-        try
-        {
-            for (u32 mipLevel = 0; mipLevel < effectiveMipLevels; ++mipLevel)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                Image<Rgba32> imageToUpload;
-                if (mipLevel != 0)
-                {
-                    var image = currentLevelImage;
-                    var nextLevelImage = currentLevelImage.Clone(ctx => ctx.Resize(
-                        Math.Max(1, image.Width / 2),
-                        Math.Max(1, image.Height / 2),
-                        KnownResamplers.Triangle));
-
-                    if (mipLevel > 1)
-                    {
-                        currentLevelImage.Dispose();
-                    }
-
-                    currentLevelImage = nextLevelImage;
-                    imageToUpload = currentLevelImage;
-                }
-                else
-                {
-                    imageToUpload = originalImage;
-                }
-
-                var sizePixels = imageToUpload.Width * imageToUpload.Height; // Size in pixels
-
-                var rent = ArrayPool<Rgba32>.Shared.Rent(sizePixels);
-                try
-                {
-                    imageToUpload.CopyPixelDataTo(rent.AsSpan(0, sizePixels));
-                    target.WriteTexture<Rgba32>(rent.AsSpan(0, sizePixels),
-                        new Extent3D((u32)imageToUpload.Width, (u32)imageToUpload.Height, 1), mipLevel: mipLevel);
-                    Logger.LogTrace("Uploaded mip level {MipLevel} ({MipWidth}x{MipHeight}) for '{Label}'.", mipLevel,
-                        imageToUpload.Width, imageToUpload.Height, label ?? path);
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError(ex, "Error processing/uploading mip level {MipLevel} for '{Label}'.", mipLevel,
-                        label ?? path);
-                    break;
-                }
-                finally
-                {
-                    ArrayPool<Rgba32>.Shared.Return(rent);
-                }
-            }
-        }
-        finally
-        {
-            if (effectiveMipLevels > 1)
-            {
-                currentLevelImage.Dispose();
-            }
-        }
-
-        Logger.LogDebug("Successfully loaded texture '{Label}' with {EffectiveMipLevels} mip levels.", label ?? path,
-            effectiveMipLevels);
-        tmpTexture.Dispose();
     }
 
     public bool SimpleSyncTextureLoad(string path,
@@ -537,9 +295,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         throw new FileNotFoundException($"File '{filePath}' not found in any of the searched locations.");
     }
 
-    private static u32 CalculateMaxMipLevels(Extent3D extent3D) =>
-        (u32)MathF.Floor(MathF.Log2(Math.Max(extent3D.Width, extent3D.Height))) + 1;
-
     public TextureData CreateTexture(TextureUsage usage, string label, u32 mipLevels, Extent3D extent3D,
         TextureFormat format, TextureAspect aspect)
     {
@@ -614,56 +369,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
 
     #region Mesh
 
-    public AjivaMesh<PbrGBufferShader.Attributes> AsyncMeshLoad(string path, ModelHelper.MeshData mdl,
-        string? label = null)
-    {
-        var result = DefaultPbrCubeMesh.Clone(label ?? Path.GetFileNameWithoutExtension(path));
-        AsyncMeshLoad(path, mdl, result, label);
-        return result;
-    }
-
-    private void AsyncMeshLoad(string path, ModelHelper.MeshData mdl, AjivaMesh<PbrGBufferShader.Attributes> target,
-        string? label = null)
-    {
-        var key = $"{path}_{label}_{mdl.Name}";
-        start:
-        if (!_loadedMeshes.TryAdd(key, target))
-        {
-            var val = _loadedMeshes[key];
-            if (val.IsDisposed)
-            {
-                _loadedMeshes.TryRemove(key, out _);
-                goto start;
-            }
-
-            target.Assign(val);
-            return;
-        }
-
-        StartLoad($"mesh {path}", ct =>
-        {
-            // todo array pool?
-            var modelVertices = new PbrGBufferShader.Attributes[mdl.Vertices.Length];
-
-            for (var iVertex = 0u; iVertex < mdl.Vertices.Length; iVertex++)
-            {
-                modelVertices[iVertex].PositionRef = mdl.Vertices[iVertex];
-                modelVertices[iVertex].Tex0CoordRef = mdl.TexCoords0[iVertex];
-                modelVertices[iVertex].Tex1CoordRef = mdl.TexCoords1[iVertex];
-                modelVertices[iVertex].NormalRef = mdl.Normals[iVertex];
-                modelVertices[iVertex].TangentRef = new Vector4(mdl.Tangents[iVertex], 1.0f);
-            }
-
-            ct.ThrowIfCancellationRequested();
-            target.Assign(CreateMesh<PbrGBufferShader.Attributes>(
-                $"{label ?? Path.GetFileNameWithoutExtension(path)}::{mdl.Name}",
-                modelVertices, mdl.Indices));
-            Logger.LogDebug("Loaded mesh {Label} with {VertexCount} vertices and {IndexCount} indices",
-                label ?? Path.GetFileNameWithoutExtension(path), mdl.Vertices.Length, mdl.Indices.Length);
-            return Task.CompletedTask;
-        });
-    }
-
     public MeshData<T> CreateMesh<T>(string label, ReadOnlySpan<T> modelVertices, ReadOnlySpan<u32> indices)
         where T : unmanaged =>
         new(this, label, CreateBuffer(BufferUsage.Vertex | BufferUsage.CopyDst, modelVertices, $"{label}::VertexBuffer"),
@@ -679,11 +384,8 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     public Task StartingAsync(CancellationToken cancellationToken) => InitDefaultResources();
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    public async Task StopAsync(CancellationToken cancellationToken)
+    public Task StopAsync(CancellationToken cancellationToken)
     {
-        await _stopping.CancelAsync();
-        await Task.WhenAll(_loadsInFlight.Keys).WaitAsync(cancellationToken);
-
         IAjivaVersionedObject[] defensiveCopies =
         [
             DefaultTexture, DefaultNormal, DefaultRoughness, DefaultEmissive, DefaultMetallicRoughnessAo,
@@ -699,27 +401,10 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             texture.Dispose();
         }
 
-        _loadSem.Dispose();
-        // Do not dispose, as textures in cache, as the cache doesn't ref them
-        // foreach (var key in _loadedTextures.Keys.ToArray()) if (_loadedMeshes.TryRemove(key, out var value)) value.Dispose();
-        _loadedTextures.Clear();
-        _loadedMeshes.Clear();
+        return Task.CompletedTask;
     }
 
     public Task StartedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StoppingAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-
-    public bool IsKnownTextureId(ImTextureID textureId, [NotNullWhen(true)] out AjivaTexture? ajivaTexture)
-    {
-        foreach (var texture in _loadedTextures.Values)
-        {
-            if (!texture.View.ImGuiId.Equals(textureId)) continue;
-            ajivaTexture = texture;
-            return true;
-        }
-
-        ajivaTexture = null;
-        return false;
-    }
 }

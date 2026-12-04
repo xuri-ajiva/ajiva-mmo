@@ -2,21 +2,25 @@ using System.Diagnostics;
 using System.Numerics;
 using Client.Assets;
 using Client.Renderer;
+using Client.Renderer.Renderers;
 using Client.Renderer.Resources;
+using Client.WebGpu;
 using Common.Assets;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
-/// The asset client and the GPU resources made from assets: connection, downloads, the level load, and per asset the
-/// handles still alive. Snapshots refresh a few times a second, not every frame.
+/// The asset client and the GPU resources made from assets: connection, downloads, the level load, upload pacing, and
+/// per asset the handles still alive. Snapshots refresh a few times a second, not every frame.
 /// </summary>
 public class AssetWidgets(
     AssetClient client,
     AssetConnection connection,
     AssetClientConfiguration configuration,
     Scene scene,
+    GpuUploadQueue uploads,
+    ResourceManager resources,
     ILogger<AssetWidgets> logger) : IEditorWidget, IEditorWidgetStatusRight
 {
     private const i32 MaxDownloadsShown = 64;
@@ -60,8 +64,10 @@ public class AssetWidgets(
             Refresh();
             RenderConnection();
             RenderLevel();
+            RenderUploads();
             RenderDownloads();
             RenderResources();
+            RenderBuiltIns();
         }
 
         ImGui.End();
@@ -164,6 +170,60 @@ public class AssetWidgets(
         if (ImGui.Button("Release unused GPU resources")) scene.Assets.Trim();
     }
 
+    private void RenderUploads()
+    {
+        ImGui.SeparatorText("GPU uploads");
+        var immediate = uploads.Pacing == UploadPacing.Immediate;
+        if (ImGui.RadioButton("In the frame's Upload stage", !immediate)) uploads.Pacing = UploadPacing.FrameStage;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Immediately on the loader thread", immediate)) uploads.Pacing = UploadPacing.Immediate;
+
+        var maxUploads = uploads.MaxUploadsPerFrame;
+        ImGui.SetNextItemWidth(160);
+        if (ImGui.SliderInt("Uploads per frame (0 = all)", ref maxUploads, 0, 64))
+            uploads.MaxUploadsPerFrame = maxUploads;
+
+        var maxMegabytes = uploads.MaxBytesPerFrame / (1024f * 1024f);
+        ImGui.SetNextItemWidth(160);
+        if (ImGui.SliderFloat("MiB per frame (0 = any)", ref maxMegabytes, 0, 256, "%.1f"))
+            uploads.MaxBytesPerFrame = (u64)(maxMegabytes * 1024 * 1024);
+
+        var paused = uploads.Paused;
+        if (ImGui.Checkbox("Hold uploads", ref paused)) uploads.Paused = paused;
+        ImGui.SameLine();
+        ImGui.BeginDisabled(!paused);
+        if (ImGui.Button("Step one frame")) uploads.StepOnce = true;
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        ImGui.Text($"{uploads.PendingCount} queued, {FormatBytes(uploads.PendingBytes)}");
+
+        if (ImGui.Button("One per frame"))
+            SetPacing(UploadPacing.FrameStage, maxUploads: 1, paused: false);
+        ImGui.SameLine();
+        if (ImGui.Button("All at once"))
+        {
+            // Hold everything the reload queues, then let it into a single frame with Release.
+            SetPacing(UploadPacing.FrameStage, maxUploads: 0, paused: true);
+            if (scene.AssetLevel is { Phase: not LevelLoadPhase.Loading } level) scene.LoadLevel(level.Level);
+        }
+
+        ImGui.SameLine();
+        ImGui.BeginDisabled(!paused);
+        if (ImGui.Button("Release")) uploads.Paused = false;
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (ImGui.Button("No limits"))
+            SetPacing(UploadPacing.FrameStage, maxUploads: 0, paused: false);
+
+        void SetPacing(UploadPacing pacing, i32 maxUploads, bool paused)
+        {
+            uploads.Pacing = pacing;
+            uploads.MaxUploadsPerFrame = maxUploads;
+            uploads.MaxBytesPerFrame = 0;
+            uploads.Paused = paused;
+        }
+    }
+
     private void RenderDownloads()
     {
         if (!ImGui.CollapsingHeader($"Downloads ({_stats.QueuedBlobs})###downloads")) return;
@@ -238,6 +298,28 @@ public class AssetWidgets(
         }
 
         ImGui.EndTable();
+    }
+
+    private void RenderBuiltIns()
+    {
+        if (!ImGui.CollapsingHeader("Built-in resources")) return;
+
+        foreach (var (name, vertexBytes, indexBytes) in resources.BuiltInMeshes)
+            ImGui.Text($"{name}: {FormatBytes(vertexBytes)} vertices, {FormatBytes(indexBytes)} indices");
+
+        const f32 size = 96;
+        var perRow = Math.Max(1, (i32)(ImGui.GetContentRegionAvail().X / (size + ImGui.GetStyle().ItemSpacing.X)));
+        var textures = resources.BuiltInTextures;
+        for (var i = 0; i < textures.Count; i++)
+        {
+            if (i % perRow != 0) ImGui.SameLine();
+            unsafe
+            {
+                ImGui.Image(new ImTextureRef(texId: textures[i].View.ImGuiId), new Vector2(size));
+            }
+
+            ImGui.SetItemTooltip(textures[i].Name);
+        }
     }
 
     private static string FormatBytes(u64 bytes) => bytes switch

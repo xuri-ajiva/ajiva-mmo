@@ -32,7 +32,6 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton(clientConfiguration ?? new ClientConfiguration());
 
         // Platform and core systems
-        services.AddSingleton<ModelHelper>();
         services.AddSingleton<Scene>();
         services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
         services.AddSingleton<ICamera, FreeCamera>();
