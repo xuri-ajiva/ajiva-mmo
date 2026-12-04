@@ -20,6 +20,9 @@ public class PbrInstancedMeshBuffer(
     public BindGroup? MaterialBindGroup { get; set; }
     public i32 MaterialBindGroupHash { get; set; }
 
+    /// <summary>Drawn without back-face culling, with back faces lit from their own side.</summary>
+    public bool DoubleSided;
+
     // values
     public AjivaTexture? BaseColorTexture;
     public AjivaTexture? NormalTexture;
@@ -27,12 +30,12 @@ public class PbrInstancedMeshBuffer(
     public AjivaTexture? OcclusionTexture;
     public AjivaTexture? EmissiveTexture;
 
-    public void Deconstruct(out AjivaBuffer<PbrGBufferShader.Attributes> vertexBuffer, out AjivaBuffer<u32> indexBuffer,
+    public void Deconstruct(out AjivaBuffer<PbrGBufferShader.Attributes> vertexBuffer, out MeshIndices indexBuffer,
         out AjivaBuffer<PbrGBufferShader.Instance>? instanceBuffer, out BindGroup? textureBindGroup,
         out BindGroup? materialBindGroup, out List<PbrGBufferShader.Instance> instanceInfos)
     {
         vertexBuffer = Mesh.VertexBuffer;
-        indexBuffer = Mesh.IndexBuffer;
+        indexBuffer = Mesh.Indices;
         instanceBuffer = InstanceBuffer;
         textureBindGroup = TextureBindGroup;
         materialBindGroup = MaterialBindGroup;

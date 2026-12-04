@@ -1,4 +1,4 @@
-using System.Buffers;
+﻿using System.Buffers;
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using Client.Renderer.PbrRenderer;
@@ -564,7 +564,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
                 Dimension = TextureViewDimension.D2,
                 Aspect = aspect,
                 BaseMipLevel = 0,
-                MipLevelCount = 1,
+                MipLevelCount = mipLevels,
                 BaseArrayLayer = 0,
                 ArrayLayerCount = 1,
             });
@@ -665,14 +665,14 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     }
 
     public MeshData<T> CreateMesh<T>(string label, ReadOnlySpan<T> modelVertices, ReadOnlySpan<u32> indices)
-        where T : unmanaged
-    {
-        var vertexBuffer =
-            CreateBuffer(BufferUsage.Vertex | BufferUsage.CopyDst, modelVertices, $"{label}::VertexBuffer");
-        var indexBuffer = CreateBuffer(BufferUsage.Index | BufferUsage.CopyDst, indices, $"{label}::IndexBuffer");
+        where T : unmanaged =>
+        new(this, label, CreateBuffer(BufferUsage.Vertex | BufferUsage.CopyDst, modelVertices, $"{label}::VertexBuffer"),
+            new MeshIndices(CreateBuffer(BufferUsage.Index | BufferUsage.CopyDst, indices, $"{label}::IndexBuffer")));
 
-        return new MeshData<T>(this, label, vertexBuffer, indexBuffer);
-    }
+    public MeshData<T> CreateMesh<T>(string label, ReadOnlySpan<T> modelVertices, ReadOnlySpan<u16> indices)
+        where T : unmanaged =>
+        new(this, label, CreateBuffer(BufferUsage.Vertex | BufferUsage.CopyDst, modelVertices, $"{label}::VertexBuffer"),
+            new MeshIndices(CreateBuffer(BufferUsage.Index | BufferUsage.CopyDst, indices, $"{label}::IndexBuffer")));
 
     #endregion
 

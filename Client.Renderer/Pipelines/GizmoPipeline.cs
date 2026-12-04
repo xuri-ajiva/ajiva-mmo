@@ -141,10 +141,9 @@ public class GizmoPipeline
         pass.SetVertexBuffer(1, instances.InstanceBuffer!.Buffer,
             instances.InstanceBuffer.OffsetBytes, instances.InstanceBuffer.Size);
 
-        pass.SetIndexBuffer(instances.Mesh.IndexBuffer.Buffer, IndexFormat.Uint32,
-            instances.Mesh.IndexBuffer.OffsetBytes, instances.Mesh.IndexBuffer.Size);
+        instances.Mesh.Indices.Bind(pass);
 
-        pass.DrawIndexed((u32)(instances.Mesh.IndexBuffer.Size / sizeof(u32)),
+        pass.DrawIndexed(instances.Mesh.Indices.Count,
             (u32)instances.InstanceInfos.Length, 0, 0, 0);
     }
 

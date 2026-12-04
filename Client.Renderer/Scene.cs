@@ -120,6 +120,7 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper, IAssetSource
                     _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
                         $"{label}::InstanceBuffer"));
                 buffers.Add(buffer);
+                buffer.DoubleSided = material.DoubleSided;
                 buffer.BaseColorTexture = Texture(material.BaseColorTexture);
                 buffer.NormalTexture = Texture(material.NormalTexture);
                 buffer.MetallicRoughnessTexture = Texture(material.MetallicRoughnessTexture);

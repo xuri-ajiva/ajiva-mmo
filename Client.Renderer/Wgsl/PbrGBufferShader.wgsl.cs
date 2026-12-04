@@ -164,7 +164,7 @@ public partial class PbrGBufferShader
     }
 
     [FragmentShader]
-    public GBufferTargets fs_main(Varyings v)
+    public GBufferTargets fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
@@ -204,6 +204,12 @@ public partial class PbrGBufferShader
             var tbn = mat3x3f(normalize(v.WorldTangent), normalize(v.WorldBitangent), normalize(v.WorldNormal));
             // Transform tangent-space normal to world space
             finalWorldNormal = normalize(tbn * tangentNormal);
+        }
+
+        // Only double-sided materials draw back faces; those face the other way.
+        if (!frontFacing)
+        {
+            finalWorldNormal = -finalWorldNormal;
         }
 
         // Encode normal for G-Buffer storage (0 to 1 range)

@@ -341,15 +341,15 @@ public class EntityWidgets(
                 ImGui.Separator();
                 ImGui.Text("Default Meshes");
                 ImGui.Text(
-                    $"Cube: VB: {loader.DefaultPbrCubeMesh.VertexBuffer.Size} IB: {loader.DefaultPbrCubeMesh.IndexBuffer.Size} Refs: {loader.DefaultPbrCubeMesh.Data.RefCount}");
+                    $"Cube: VB: {loader.DefaultPbrCubeMesh.VertexBuffer.Size} IB: {loader.DefaultPbrCubeMesh.Indices.Size} Refs: {loader.DefaultPbrCubeMesh.Data.RefCount}");
                 ImGui.Text(
-                    $"TransparentCube: VB: {loader.DefaultTransparentCubeMesh.VertexBuffer.Size} IB: {loader.DefaultTransparentCubeMesh.IndexBuffer.Size}  Refs: {loader.DefaultPbrCubeMesh.Data.RefCount}");
+                    $"TransparentCube: VB: {loader.DefaultTransparentCubeMesh.VertexBuffer.Size} IB: {loader.DefaultTransparentCubeMesh.Indices.Size}  Refs: {loader.DefaultPbrCubeMesh.Data.RefCount}");
 
                 ImGui.Separator();
                 foreach (var mesh in loader.GetAllMeshes())
                 {
                     ImGui.Text($"{mesh.Name}");
-                    ImGui.Text($"VB: {mesh.VertexBuffer.Size} IB: {mesh.IndexBuffer.Size}  Refs: {mesh.Data.RefCount}");
+                    ImGui.Text($"VB: {mesh.VertexBuffer.Size} IB: {mesh.Indices.Size} ({mesh.Indices.Format})  Refs: {mesh.Data.RefCount}");
                 }
             }
         }

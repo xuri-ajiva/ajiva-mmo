@@ -141,23 +141,9 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
         var vertices = MemoryMarshal.Cast<u8, PbrGBufferShader.Attributes>(
             bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
         var indexBytes = bytes.Span.Slice((i32)header.IndexOffset, (i32)header.IndexBytes);
-        if (header.IndexFormat == IndexFormat.Uint32)
-            return new AjivaMesh<PbrGBufferShader.Attributes>(
-                loader.CreateMesh(entry.Name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes)));
-
-        // PROTOTYPE: every pipeline draws with Uint32 indices, so cooked Uint16 indices are widened here. A real
-        // version keeps the index format on the mesh and halves the index memory.
-        var wide = ArrayPool<u32>.Shared.Rent((i32)header.IndexCount);
-        try
-        {
-            CookedMesh.WidenIndices(MemoryMarshal.Cast<u8, u16>(indexBytes), wide);
-            return new AjivaMesh<PbrGBufferShader.Attributes>(
-                loader.CreateMesh(entry.Name, vertices, wide.AsSpan(0, (i32)header.IndexCount)));
-        }
-        finally
-        {
-            ArrayPool<u32>.Shared.Return(wide);
-        }
+        return new AjivaMesh<PbrGBufferShader.Attributes>(header.IndexFormat == IndexFormat.Uint16
+            ? loader.CreateMesh(entry.Name, vertices, MemoryMarshal.Cast<u8, u16>(indexBytes))
+            : loader.CreateMesh(entry.Name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes)));
     }
 
     private static AssetBlob RenderBlob(AssetEntry entry) =>
@@ -230,14 +216,6 @@ public static class CookedTexture
         return TextureBlobHeader.IsBlockCompressed(header.Format)
             ? new Extent3D((width + 3) & ~3u, (height + 3) & ~3u, 1)
             : new Extent3D(width, height, 1);
-    }
-}
-
-public static class CookedMesh
-{
-    public static void WidenIndices(ReadOnlySpan<u16> source, Span<u32> destination)
-    {
-        for (var i = 0; i < source.Length; i++) destination[i] = source[i];
     }
 }
 
