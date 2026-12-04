@@ -116,20 +116,33 @@ public sealed class CookSourceTests : IDisposable
     }
 
     [Fact]
-    public void The_catalog_head_round_trips()
+    public void The_catalog_store_keeps_every_revision_across_reopening()
     {
         var store = new MemoryBlobStore();
-        var head = Path.Combine(_folder, "head");
-        var catalog = new AssetCatalog(4, [new AssetEntry(AssetId.FromKey("x"), AssetType.Level, "x", [], [])]);
+        var catalogs = new CatalogStore(store, _folder);
+        var first = new AssetCatalog(1, [new AssetEntry(AssetId.FromKey("x"), AssetType.Level, "x", [], [])]);
+        var second = new AssetCatalog(2, []);
 
-        Assert.Null(CatalogHead.Load(store, head));
-        var hash = CatalogHead.Save(store, head, catalog);
+        Assert.Null(catalogs.Latest);
+        catalogs.Publish(first);
+        catalogs.Publish(second);
+        Assert.Throws<InvalidOperationException>(() => catalogs.Publish(new AssetCatalog(2, [])));
 
-        Assert.Equal($"4 {hash}\n", File.ReadAllText(head));
-        var loaded = CatalogHead.Load(store, head);
-        Assert.NotNull(loaded);
-        Assert.Equal(4u, loaded.Revision);
-        Assert.True(loaded.TryGet(AssetId.FromKey("x"), out _));
+        var reopened = new CatalogStore(store, _folder);
+        Assert.Equal(2u, reopened.LatestRevision);
+        Assert.Empty(reopened.Latest!.Entries);
+        Assert.True(reopened.Get(1)!.TryGet(AssetId.FromKey("x"), out _));
+        Assert.Null(reopened.Get(3));
+    }
+
+    [Fact]
+    public void A_torn_last_line_in_the_revision_log_is_ignored()
+    {
+        var store = new MemoryBlobStore();
+        new CatalogStore(store, _folder).Publish(new AssetCatalog(1, []));
+        File.AppendAllText(Path.Combine(_folder, "revisions"), "2 abc");
+
+        Assert.Equal(1u, new CatalogStore(store, _folder).LatestRevision);
     }
 
     [Fact]
