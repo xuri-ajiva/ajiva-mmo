@@ -179,4 +179,18 @@ public sealed class AssetClientTests : IAsyncDisposable
         Assert.Equal(2u, revision);
         Assert.Equal([entry.Id], changed);
     }
+
+    [Fact]
+    public void Downloads_report_their_progress_in_the_order_wanted()
+    {
+        u8[] first = Bytes(100, 3), second = Bytes(10, 4);
+        BlobHash firstHash = BlobHash.Compute(first), secondHash = BlobHash.Compute(second);
+        _ = _client.FetchAsync([firstHash, secondHash], Token);
+
+        ((IAssetTransferClient)_client).Piece(firstHash, 0, 100, first.AsSpan(0, 40));
+
+        Assert.Equal([new AssetDownloadInfo(firstHash, 40, 100), new AssetDownloadInfo(secondHash, 0, 0)],
+            _client.Downloads(10));
+        Assert.Single(_client.Downloads(1));
+    }
 }

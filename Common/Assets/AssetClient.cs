@@ -11,6 +11,9 @@ public sealed class AssetLoadException(string message) : Exception(message);
 public readonly record struct AssetClientStats(
     bool Connected, i32 PendingClosures, i32 QueuedBlobs, u64 BlobsReceived, u64 BytesReceived, i64 OutstandingCredit);
 
+/// <summary>A blob being downloaded; <see cref="Size"/> is 0 until its first piece arrives.</summary>
+public readonly record struct AssetDownloadInfo(BlobHash Blob, u64 Received, u64 Size);
+
 /// <summary>
 /// The consumer side of the asset server, shared by game clients and (later) workers: resolves closures, downloads the
 /// blobs the <see cref="AssetCache"/> lacks, and keeps the server's credit topped up. Independent of how the
@@ -58,6 +61,22 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         }
     }
 
+    /// <summary>The first <paramref name="max"/> downloads in the order they were wanted.</summary>
+    public AssetDownloadInfo[] Downloads(i32 max)
+    {
+        lock (_lock)
+        {
+            var result = new AssetDownloadInfo[Math.Min(max, _downloads.Count)];
+            for (var i = 0; i < result.Length; i++)
+            {
+                var (blob, download) = _downloads.GetAt(i);
+                result[i] = new AssetDownloadInfo(blob, download.Writer?.Length ?? 0, download.Size);
+            }
+
+            return result;
+        }
+    }
+
     private sealed class PendingClosure(AssetId root, u64 revision, AssetChannels channels)
     {
         public AssetId Root { get; } = root;
@@ -72,6 +91,8 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
 
         /// <summary>The blob being received on the current connection; null until its first piece.</summary>
         public BlobWriter? Writer { get; set; }
+
+        public u64 Size { get; set; }
     }
 
     #region Connection
@@ -274,6 +295,7 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
             }
 
             var writer = download.Writer ??= Cache.Blobs.OpenWrite(blob);
+            download.Size = totalSize;
             if (offset != writer.Length || offset + (u64)data.Length > totalSize)
                 throw new RpcProtocolException(
                     $"Piece of {blob} at {offset}+{data.Length} doesn't continue {writer.Length} of {totalSize} bytes.");

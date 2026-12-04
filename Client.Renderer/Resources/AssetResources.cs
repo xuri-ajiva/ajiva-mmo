@@ -10,6 +10,14 @@ using IndexFormat = Common.Assets.IndexFormat;
 
 namespace Client.Renderer.Resources;
 
+public enum AssetResourceKind { Texture, Mesh }
+
+/// <summary>
+/// A GPU resource held by <see cref="AssetResources"/>, for tools. <see cref="Handles"/> counts the handles given out
+/// that are still alive, without the cache's own.
+/// </summary>
+public readonly record struct AssetResourceInfo(AssetId Id, string Name, AssetResourceKind Kind, i32 Handles, u64 GpuBytes);
+
 /// <summary>
 /// GPU resources made from cooked blobs, one per <see cref="AssetId"/>. Getters return a new handle the caller
 /// disposes; the cache keeps its own handle until <see cref="Trim"/> finds it unused or <see cref="Dispose"/>.
@@ -19,8 +27,10 @@ namespace Client.Renderer.Resources;
 [ExcludeFromInterception]
 public sealed class AssetResources(ResourceManager loader, IAssetSource source) : IDisposable
 {
-    private readonly ConcurrentDictionary<AssetId, AjivaTexture> _textures = new();
-    private readonly ConcurrentDictionary<AssetId, AjivaMesh<PbrGBufferShader.Attributes>> _meshes = new();
+    private readonly ConcurrentDictionary<AssetId, Cached<AjivaTexture>> _textures = new();
+    private readonly ConcurrentDictionary<AssetId, Cached<AjivaMesh<PbrGBufferShader.Attributes>>> _meshes = new();
+
+    private sealed record Cached<T>(T Resource, u64 GpuBytes);
 
     public IAssetSource Source { get; } = source;
 
@@ -32,13 +42,13 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
     public AjivaTexture Texture(AssetEntry entry)
     {
         var cached = _textures.GetOrAdd(entry.Id, _ => UploadTexture(entry));
-        return cached.Reference();
+        return cached.Resource.Reference();
     }
 
     public AjivaMesh<PbrGBufferShader.Attributes> Mesh(AssetEntry entry)
     {
         var cached = _meshes.GetOrAdd(entry.Id, _ => UploadMesh(entry));
-        return new AjivaMesh<PbrGBufferShader.Attributes>(cached.Data);
+        return new AjivaMesh<PbrGBufferShader.Attributes>(cached.Resource.Data);
     }
 
     public MaterialData Material(AssetEntry entry) =>
@@ -49,29 +59,44 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
         MemoryPackSerializer.Deserialize<StaticScene>(ReadAll(RenderBlob(entry)))
         ?? throw new InvalidDataException($"Level {entry.Name} is empty.");
 
+    /// <summary>Everything cached right now, textures first.</summary>
+    public List<AssetResourceInfo> Snapshot()
+    {
+        List<AssetResourceInfo> result = new(_textures.Count + _meshes.Count);
+        foreach (var (id, cached) in _textures)
+            result.Add(new AssetResourceInfo(id, cached.Resource.Name, AssetResourceKind.Texture,
+                Volatile.Read(ref cached.Resource.Data.RefCount) - 1, cached.GpuBytes));
+        foreach (var (id, cached) in _meshes)
+            result.Add(new AssetResourceInfo(id, cached.Resource.Name, AssetResourceKind.Mesh,
+                Volatile.Read(ref cached.Resource.Data.RefCount) - 1, cached.GpuBytes));
+        return result;
+    }
+
     /// <summary>Releases cached resources that nothing but the cache references any more.</summary>
     public void Trim()
     {
         foreach (var (id, texture) in _textures)
         {
-            if (Volatile.Read(ref texture.Data.RefCount) == 1 && _textures.TryRemove(id, out _)) texture.Dispose();
+            if (Volatile.Read(ref texture.Resource.Data.RefCount) == 1 && _textures.TryRemove(id, out _))
+                texture.Resource.Dispose();
         }
 
         foreach (var (id, mesh) in _meshes)
         {
-            if (Volatile.Read(ref mesh.Data.RefCount) == 1 && _meshes.TryRemove(id, out _)) mesh.Dispose();
+            if (Volatile.Read(ref mesh.Resource.Data.RefCount) == 1 && _meshes.TryRemove(id, out _))
+                mesh.Resource.Dispose();
         }
     }
 
     public void Dispose()
     {
-        foreach (var texture in _textures.Values) texture.Dispose();
-        foreach (var mesh in _meshes.Values) mesh.Dispose();
+        foreach (var texture in _textures.Values) texture.Resource.Dispose();
+        foreach (var mesh in _meshes.Values) mesh.Resource.Dispose();
         _textures.Clear();
         _meshes.Clear();
     }
 
-    private AjivaTexture UploadTexture(AssetEntry entry)
+    private Cached<AjivaTexture> UploadTexture(AssetEntry entry)
     {
         var blob = RenderBlob(entry);
         using var bytes = PooledBlob.Read(Source.Blobs, blob);
@@ -122,11 +147,12 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
             throw;
         }
 
-        return AjivaTexture.FromData(new TextureData(loader, entry.Name, texture, textureView,
-            new Extent3D(header.Width, header.Height, 1), TextureAspect.All, header.MipCount));
+        return new Cached<AjivaTexture>(AjivaTexture.FromData(new TextureData(loader, entry.Name, texture, textureView,
+                new Extent3D(header.Width, header.Height, 1), TextureAspect.All, header.MipCount)),
+            header.MipOffset(header.MipCount) - header.MipOffset(0));
     }
 
-    private AjivaMesh<PbrGBufferShader.Attributes> UploadMesh(AssetEntry entry)
+    private Cached<AjivaMesh<PbrGBufferShader.Attributes>> UploadMesh(AssetEntry entry)
     {
         var layout = PbrGBufferShader.AttributesLayout;
         var blob = entry.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Render) != 0 && blob.Variant == layout.Hash);
@@ -141,9 +167,10 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source) 
         var vertices = MemoryMarshal.Cast<u8, PbrGBufferShader.Attributes>(
             bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
         var indexBytes = bytes.Span.Slice((i32)header.IndexOffset, (i32)header.IndexBytes);
-        return new AjivaMesh<PbrGBufferShader.Attributes>(header.IndexFormat == IndexFormat.Uint16
+        var mesh = new AjivaMesh<PbrGBufferShader.Attributes>(header.IndexFormat == IndexFormat.Uint16
             ? loader.CreateMesh(entry.Name, vertices, MemoryMarshal.Cast<u8, u16>(indexBytes))
             : loader.CreateMesh(entry.Name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes)));
+        return new Cached<AjivaMesh<PbrGBufferShader.Attributes>>(mesh, header.VertexBytes + header.IndexBytes);
     }
 
     private static AssetBlob RenderBlob(AssetEntry entry) =>

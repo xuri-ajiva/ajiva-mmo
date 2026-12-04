@@ -7,7 +7,24 @@ using Client.Wgsl;
 using GlmSharp;
 using WebGpuSharp;
 
+using System.Diagnostics;
+
 namespace Client.Renderer;
+
+public enum LevelLoadPhase { Loading, Loaded, Failed }
+
+/// <summary>
+/// The latest asset level load, for tools. <see cref="StartedAt"/> is a <see cref="Stopwatch"/> timestamp;
+/// <see cref="Duration"/> is set once the load ends.
+/// </summary>
+public sealed record LevelLoadStatus(string Level, AssetId Root, LevelLoadPhase Phase, i64 StartedAt)
+{
+    public TimeSpan? Duration { get; init; }
+    public u64 Revision { get; init; }
+    public i32 Assets { get; init; }
+    public i32 Draws { get; init; }
+    public string? Error { get; init; }
+}
 
 /// <summary>
 /// The level being rendered. With an <see cref="IAssetSource"/>, levels load through the asset catalog in the
@@ -20,8 +37,19 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper, IAssetSource
     private readonly AssetResources? _assets = assetSource is null ? null : new AssetResources(loader, assetSource);
     private CancellationTokenSource? _levelLoad;
 
-    public RenderableInstanceCollection RenderableInstances { get; set; } = new();
-    public u64 Version { get; private set; }
+    private RenderableInstanceCollection _instances = new();
+    private u64 _version;
+
+    /// <summary>What the renderer draws. Replaced as a whole, from any thread; never changed in place.</summary>
+    public RenderableInstanceCollection RenderableInstances => Volatile.Read(ref _instances);
+
+    public u64 Version => Volatile.Read(ref _version);
+
+    /// <summary>The GPU resources made from assets; null without an asset source.</summary>
+    public AssetResources? Assets => _assets;
+
+    /// <summary>The latest asset level load; null before the first one.</summary>
+    public LevelLoadStatus? AssetLevel { get; private set; }
 
     public void LoadLevel(string levelName)
     {
@@ -33,23 +61,36 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper, IAssetSource
 
         // For now, we'll just load the Sponza model regardless of the level name.
         // In the future, we can use a dictionary or other mechanism to map level names to model paths.
-        var oldCollection = RenderableInstances;
         var newCollection = new RenderableInstanceCollection();
         newCollection.OpaqueMeshes.AddRange(CreateModelBuffers("resources/Sponza/Meshes/Sponza_Modular.FBX",
             "Sponza_Modular"));
         newCollection.TransparentMeshes.AddRange(CreateTransparentCubes());
         newCollection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
-        RenderableInstances = newCollection;
-        oldCollection.Dispose();
-        Version++;
+        Replace(newCollection);
     }
 
     public void UnloadLevel()
     {
         _levelLoad?.Cancel();
-        RenderableInstances.Dispose();
-        Version++;
-        _assets?.Trim();
+        Replace(new RenderableInstanceCollection());
+    }
+
+    /// <summary>
+    /// Makes <paramref name="next"/> the rendered collection. The renderer may be drawing the old one right now, so it
+    /// is disposed in the Retire stage after the frame, followed by a trim that frees the asset resources only the old
+    /// one used.
+    /// </summary>
+    private void Replace(RenderableInstanceCollection next)
+    {
+        var old = Interlocked.Exchange(ref _instances, next);
+        Interlocked.Increment(ref _version);
+        _loader.Retire(old);
+        if (_assets is not null) _loader.Retire(new TrimAssets(_assets));
+    }
+
+    private sealed class TrimAssets(AssetResources assets) : IDisposable
+    {
+        public void Dispose() => assets.Trim();
     }
 
     /// <summary>The level's asset key is <c>{name}/level</c>, as the cook command writes it.</summary>
@@ -67,6 +108,8 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper, IAssetSource
     {
         var assets = _assets!;
         var root = LevelAssetId(levelName);
+        var status = new LevelLoadStatus(levelName, root, LevelLoadPhase.Loading, Stopwatch.GetTimestamp());
+        AssetLevel = status;
         PbrInstancedMeshBuffer[] opaque = [];
         try
         {
@@ -80,18 +123,28 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper, IAssetSource
             collection.OpaqueMeshes.AddRange(opaque);
             collection.TransparentMeshes.AddRange(CreateTransparentCubes());
             collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
-            var old = RenderableInstances;
-            RenderableInstances = collection;
-            old.Dispose();
-            Version++;
-            assets.Trim();
+            Replace(collection);
+            AssetLevel = status with
+            {
+                Phase = LevelLoadPhase.Loaded, Duration = Stopwatch.GetElapsedTime(status.StartedAt),
+                Revision = closure.Revision, Assets = closure.Assets.Count, Draws = opaque.Length,
+            };
             _loader.Logger.LogInformation("Level {Level} revision {Revision}: {Assets} assets, {Draws} mesh draws",
                 levelName, closure.Revision, closure.Assets.Count, opaque.Length);
         }
         catch (Exception e)
         {
             foreach (var buffer in opaque) buffer.Dispose();
-            if (e is OperationCanceledException && token.IsCancellationRequested) return;
+            if (e is OperationCanceledException && token.IsCancellationRequested)
+            {
+                if (ReferenceEquals(AssetLevel, status)) AssetLevel = null;
+                return;
+            }
+
+            AssetLevel = status with
+            {
+                Phase = LevelLoadPhase.Failed, Duration = Stopwatch.GetElapsedTime(status.StartedAt), Error = e.Message,
+            };
             _loader.Logger.LogError(e, "Loading level {Level} from the asset catalog failed", levelName);
         }
     }
