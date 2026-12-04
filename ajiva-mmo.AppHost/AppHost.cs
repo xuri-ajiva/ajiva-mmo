@@ -61,11 +61,12 @@ var health = builder.Services.AddHealthChecks()
 clusterManager.WithHealthCheck("cluster-manager-link");
 
 // The asset server is a role of the Server exe. It serves the store the editor's cook command writes to.
-builder.AddDotnetProject("assets", "../Server/Server.csproj")
+var assetServer = builder.AddDotnetProject("assets", "../Server/Server.csproj")
     .WithQuicEndpoint("assets", assets.Port)
     .WithArgs("--ServerConfiguration:Roles", "Assets", "--AssetServer:Port", assets.Port.ToString(),
         "--AssetServer:Store", Path.GetFullPath(assets.Store ?? "../../ajiva-assets", builder.AppHostDirectory))
     .WithLinkTokenKey(linkTokenKey);
+var assetEndpoint = assetServer.GetEndpoint("assets");
 
 // Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
 // `Workers` start with the app host; the rest wait to be started from the dashboard.
@@ -88,7 +89,8 @@ for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
 for (var i = 1; i <= clients.Desktop; i++)
 {
     builder.AddDotnetProject($"desktop-{i}", "../Client.Desktop/Client.Desktop.csproj")
-        .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway)
+        .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
+            "--Assets:Address", assetEndpoint)
         .WaitFor(clusterManager)
         .WithExplicitStart();
 }
@@ -97,7 +99,7 @@ for (var i = 1; i <= clients.Editor; i++)
 {
     builder.AddDotnetProject($"editor-{i}", "../Client.Editor/Client.Editor.csproj")
         .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
-            "--ClientConfiguration:ClusterManagerAddress", management)
+            "--ClientConfiguration:ClusterManagerAddress", management, "--Assets:Address", assetEndpoint)
         .WithLinkTokenKey(linkTokenKey)
         .WaitFor(clusterManager)
         .WithExplicitStart();

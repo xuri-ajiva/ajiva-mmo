@@ -38,6 +38,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
 
         // Asset management
         services.AddSingleton<EntityAssetRegistry>();
+        services.AddAssetClient(builder.Configuration.GetSection(AssetClientConfiguration.Section)
+                                    .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration());
 
         // Ecs Game Logic
         services.AddSingleton<ClientGameLogic>();
