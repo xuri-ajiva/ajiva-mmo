@@ -97,6 +97,8 @@ internal sealed record RpcSystemModel(
     string Signature,
     ulong SystemId,
     bool IsPublic,
+    int MaxPayloadBytes,
+    long SendBufferBytes,
     string HintName,
     EquatableArray<RpcMethodModel> Methods,
     EquatableArray<DiagnosticInfo> Diagnostics,

@@ -7,8 +7,14 @@ namespace Common.Networking.Rpc;
 
 public static class RpcLimits
 {
-    /// <summary>Largest payload a single call may carry. Bigger frames are a protocol error.</summary>
-    public const i32 MaxPayloadBytes = 64 * 1024 * 1024;
+    /// <summary>
+    /// Largest payload a single call may carry unless its system sets <see cref="RpcSystemAttribute.MaxPayloadBytes"/>.
+    /// Bigger frames are a protocol error.
+    /// </summary>
+    public const i32 DefaultMaxPayloadBytes = 64 * 1024 * 1024;
+
+    /// <summary>Highest <see cref="RpcSystemAttribute.MaxPayloadBytes"/> a system may set; payload buffers are arrays.</summary>
+    public const i32 MaxPayloadBytesCap = 1024 * 1024 * 1024;
 }
 
 /// <summary>Used by generated proxies.</summary>

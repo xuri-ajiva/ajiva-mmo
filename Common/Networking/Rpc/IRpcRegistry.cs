@@ -19,7 +19,10 @@ public interface IStreamHandler
     /// </summary>
     IRpcOutbound GetStreamFor<T>() where T : IRpcSystem;
 
-    /// <summary>Outbound bytes queued on this connection that the transport has not taken yet.</summary>
+    /// <summary>
+    /// Outbound bytes queued on this connection that the transport has not taken yet, in the shared budget only:
+    /// systems with their own <see cref="RpcSystemAttribute.SendBufferBytes"/> are not counted.
+    /// </summary>
     i64 SendBufferedBytes { get; }
 
     /// <summary>Dispatches all fully received calls on the calling thread.</summary>
@@ -60,6 +63,12 @@ public interface IRpcSystemDescriptor
 
     /// <summary>The <c>[RpcSystem]</c> interface.</summary>
     Type SystemType { get; }
+
+    /// <summary>Largest payload one call may carry; see <see cref="RpcSystemAttribute.MaxPayloadBytes"/>.</summary>
+    i32 MaxPayloadBytes { get; }
+
+    /// <summary>This system's own send budget per connection, or 0 to share the connection's.</summary>
+    i64 SendBufferBytes { get; }
 
     IRpcSystem CreateProxy(IRpcContext context);
 
