@@ -1,0 +1,101 @@
+using System.Diagnostics;
+using System.Globalization;
+using Client.Wgsl;
+using Common.Assets;
+using Serilog;
+using Serilog.Extensions.Logging;
+using Server.Common.Assets;
+using Server.Common.Assets.Cooking;
+
+namespace Client.Editor.Assets;
+
+/// <summary>
+/// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; --store &lt;folder&gt; [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>:
+/// cooks a model into the blob store and publishes the result as the store's next catalog revision, without opening
+/// a window. It runs in the editor because the editor knows the shaders' vertex layouts.
+/// </summary>
+internal static class CookCommand
+{
+    private const string Usage =
+        "usage: cook <model> --source <folder> --store <folder> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]";
+
+    public static i32 Run(string[] args)
+    {
+        using var serilog = new LoggerConfiguration().WriteTo.Console().CreateLogger();
+        using var loggers = new SerilogLoggerFactory(serilog);
+        var logger = loggers.CreateLogger("Cook");
+
+        if (!TryParse(args, out var options, out var error))
+        {
+            logger.LogError("{Error}\n{Usage}", error, Usage);
+            return 2;
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        var store = new DiskBlobStore(options.Store);
+        var headFile = Path.Combine(store.Root, "head");
+        var previous = CatalogHead.Load(store, headFile);
+        var files = new SourceFiles(options.Source);
+        var unity = new UnityMaterialLibrary(options.Source);
+        logger.LogInformation("Source {Source}: {Materials} Unity materials; store {Store} at revision {Revision}",
+            files.Root, unity.Count, store.Root, previous?.Revision ?? 0);
+
+        var session = new CookSession(store);
+        var level = new ModelCooker(session, files, unity.Count > 0 ? unity : null, logger).Cook(options.Model,
+            new ModelCookOptions(options.Key, PbrGBufferShader.AttributesLayout, options.Scale,
+                new TextureCookOptions(options.Bc7UberLevel)));
+
+        var catalog = session.BuildCatalog(previous);
+        var catalogHash = CatalogHead.Save(store, headFile, catalog);
+        logger.LogInformation(
+            "Revision {Revision} ({Catalog}): level {Level} with {Assets} assets, {Written} bytes written, {Seconds:F1} s",
+            catalog.Revision, catalogHash, level, session.Entries.Count, session.BytesWritten,
+            stopwatch.Elapsed.TotalSeconds);
+        return 0;
+    }
+
+    private sealed record Options(string Model, string Source, string Store, string Key, f32 Scale, i32 Bc7UberLevel);
+
+    private static bool TryParse(string[] args, out Options options, out string error)
+    {
+        options = null!;
+        string? model = null, source = null, store = null, key = null;
+        f32 scale = 1;
+        var bc7 = 1;
+        for (var i = 0; i < args.Length; i++)
+        {
+            var value = i + 1 < args.Length ? args[i + 1] : null;
+            switch (args[i])
+            {
+                case "--source": source = value; i++; break;
+                case "--store": store = value; i++; break;
+                case "--key": key = value; i++; break;
+                case "--scale" when f32.TryParse(value, CultureInfo.InvariantCulture, out scale): i++; break;
+                case "--bc7" when i32.TryParse(value, CultureInfo.InvariantCulture, out bc7) && bc7 is >= 0 and <= 4: i++; break;
+                case var flag when flag.StartsWith("--", StringComparison.Ordinal):
+                    error = $"Unknown or invalid option {flag}.";
+                    return false;
+                default:
+                    if (model is not null)
+                    {
+                        error = $"Unexpected argument {args[i]}.";
+                        return false;
+                    }
+
+                    model = args[i];
+                    break;
+            }
+        }
+
+        if (model is null || source is null || store is null)
+        {
+            error = "A model, --source and --store are required.";
+            return false;
+        }
+
+        options = new Options(model, source, store, key ?? Path.GetFileNameWithoutExtension(model).ToLowerInvariant(),
+            scale, bc7);
+        error = "";
+        return true;
+    }
+}

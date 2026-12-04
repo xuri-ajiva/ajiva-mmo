@@ -1,6 +1,7 @@
 ﻿using Client.Common;
 using Client.Config;
 using Client.Desktop;
+using Client.Editor.Assets;
 using Client.Editor.EditorLayers;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
@@ -12,6 +13,9 @@ using Serilog;
 using Server.Common.Rpc;
 using Serilog.Expressions;
 using Serilog.Settings.Configuration;
+
+if (args is ["cook", .. var cookArgs])
+    return CookCommand.Run(cookArgs);
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -60,3 +64,4 @@ var host = builder.Build();
 var stack = host.Services.GetRequiredService<LayerStack>();
 stack.PushLayer<EditorLayer>();
 await client.RunAsync(host);
+return 0;
