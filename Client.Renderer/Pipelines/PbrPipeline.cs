@@ -206,8 +206,8 @@ public class PbrPipeline : IDisposable
     public void RecreateMaterialBindGroup(PbrInstancedMeshBuffer materialData)
     {
         var textureHash = HashCode.Combine(_gBufferTextureLayout, materialData.BaseColorTexture?.Version ?? 0,
-            materialData.NormalTexture?.Version ?? 0, materialData.MetallicRoughnessAoTexture?.Version ?? 0,
-            materialData.EmissiveTexture?.Version ?? 0);
+            materialData.NormalTexture?.Version ?? 0, materialData.MetallicRoughnessTexture?.Version ?? 0,
+            materialData.EmissiveTexture?.Version ?? 0, materialData.OcclusionTexture?.Version ?? 0);
 
         if (materialData.TextureBindGroupHash != textureHash)
         {
@@ -219,9 +219,9 @@ public class PbrPipeline : IDisposable
                 _materialSampler,
                 materialData.BaseColorTexture?.View ?? _loader.DefaultTexture.View,
                 materialData.NormalTexture?.View ?? _loader.DefaultNormal.View,
-                materialData.MetallicRoughnessAoTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View,
-                materialData.EmissiveTexture?.View ?? _loader.DefaultEmissive.View
-                // Add occlusion texture view if separate
+                materialData.MetallicRoughnessTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View,
+                materialData.EmissiveTexture?.View ?? _loader.DefaultEmissive.View,
+                materialData.OcclusionTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View
             );
         }
 

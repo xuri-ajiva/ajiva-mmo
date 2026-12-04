@@ -26,16 +26,17 @@ public partial class PbrGBufferShader
         vec4 baseColorFactor,
         f32 metallicFactor,
         f32 roughnessFactor,
-        // For AO texture modulation
+        // How much the occlusion texture darkens: 0 = none, 1 = fully
         f32 occlusionStrength,
         // Example if using SSBOs for materials
         u32 materialId,
         vec3 emissiveFactor,
         f32 normalScale,
-        // Bitflags: 1=BaseColorTex, 2=NormalTex, 4=MRATex, 8=EmissiveTex, 16=OcclusionTex(if separate)
+        // Bits 0-4: which textures are bound (1 base color, 2 normal, 4 metallic-roughness, 8 emissive,
+        // 16 occlusion). The same bit shifted left by 8 samples that texture with the second UV set.
         u32 textureFlags,
         f32 alphaCutoff,
-        // 0=Opaque, 1=Mask
+        // 0=Opaque, 1=Mask, 2=Blend (drawn opaque until the transparent pass takes it)
         u32 alphaMode,
         u32 objectId
     );
@@ -108,12 +109,25 @@ public partial class PbrGBufferShader
 
     [Group(2)] private readonly texture_2d<f32> uBaseColorTexture = null!;
     [Group(2)] private readonly texture_2d<f32> uNormalTexture = null!;
-    [Group(2)] private readonly texture_2d<f32> uMetallicRoughnessAOTexture = null!; // MRA packed
+    // glTF packing: G roughness, B metallic.
+    [Group(2)] private readonly texture_2d<f32> uMetallicRoughnessTexture = null!;
     [Group(2)] private readonly texture_2d<f32> uEmissiveTexture = null!;
+    // glTF packing: R occlusion. Often the same texture as uMetallicRoughnessTexture (ORM).
+    [Group(2)] private readonly texture_2d<f32> uOcclusionTexture = null!;
 
     private static bool HasTexture(u32 flags, u32 textureBit)
     {
         return (flags & textureBit) != 0u;
+    }
+
+    private static vec2 UvFor(u32 flags, u32 textureBit, vec2 uv0, vec2 uv1)
+    {
+        if ((flags & (textureBit * 256u)) != 0u)
+        {
+            return uv1;
+        }
+
+        return uv0;
     }
 
     [VertexShader]
@@ -154,14 +168,17 @@ public partial class PbrGBufferShader
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
-        const u32 TEX_MRA = 4u; // MetallicRoughnessAO
+        const u32 TEX_METALLIC_ROUGHNESS = 4u;
         const u32 TEX_EMISSIVE = 8u;
+        const u32 TEX_OCCLUSION = 16u;
+        var flags = ubMaterial.TextureFlags;
 
         // --- Base Color & Alpha ---
         var baseColor = ubMaterial.BaseColorFactor;
-        if (HasTexture(ubMaterial.TextureFlags, TEX_BASECOLOR))
+        if (HasTexture(flags, TEX_BASECOLOR))
         {
-            baseColor = baseColor * textureSample(uBaseColorTexture, uSampler, v.TexCoord0);
+            baseColor = baseColor *
+                        textureSample(uBaseColorTexture, uSampler, UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
         }
 
         // --- Alpha Testing ---
@@ -175,13 +192,13 @@ public partial class PbrGBufferShader
 
         // --- Normal Mapping ---
         var finalWorldNormal = v.WorldNormal; // Start with interpolated geometric normal
-        if (HasTexture(ubMaterial.TextureFlags, TEX_NORMAL))
+        if (HasTexture(flags, TEX_NORMAL))
         {
-            // Sample tangent-space normal map
-            var tangentNormal = textureSample(uNormalTexture, uSampler, v.TexCoord0).xyz * 2.0f - 1.0f;
-            tangentNormal =
-                tangentNormal *
-                vec3(ubMaterial.NormalScale, ubMaterial.NormalScale, 1.0f); // Apply scale, Z is often untouched
+            // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
+            var xy = textureSample(uNormalTexture, uSampler, UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1)).xy *
+                     2.0f - 1.0f;
+            var z = sqrt(clamp(1.0f - dot(xy, xy), 0.0f, 1.0f));
+            var tangentNormal = vec3(xy * ubMaterial.NormalScale, z);
 
             // Construct TBN matrix (Tangent, Bitangent, Normal)
             var tbn = mat3x3f(normalize(v.WorldTangent), normalize(v.WorldBitangent), normalize(v.WorldNormal));
@@ -192,17 +209,24 @@ public partial class PbrGBufferShader
         // Encode normal for G-Buffer storage (0 to 1 range)
         var encodedNormal = finalWorldNormal * 0.5f + 0.5f;
 
-        // --- Metallic, Roughness, AO ---
+        // --- Metallic, Roughness, Occlusion ---
         var metallic = ubMaterial.MetallicFactor;
         var roughness = ubMaterial.RoughnessFactor;
-        var ao = ubMaterial.OcclusionStrength; // Default AO if no texture
+        var ao = 1.0f;
 
-        if (HasTexture(ubMaterial.TextureFlags, TEX_MRA))
+        if (HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {
-            var mraSample = textureSample(uMetallicRoughnessAOTexture, uSampler, v.TexCoord0);
-            metallic = metallic * mraSample.r; // Metallic from Red channel
-            roughness = roughness * mraSample.g; // Roughness from Green channel
-            ao = ao * mraSample.b; // AO from Blue channel
+            var mr = textureSample(uMetallicRoughnessTexture, uSampler,
+                UvFor(flags, TEX_METALLIC_ROUGHNESS, v.TexCoord0, v.TexCoord1));
+            roughness = roughness * mr.g;
+            metallic = metallic * mr.b;
+        }
+
+        if (HasTexture(flags, TEX_OCCLUSION))
+        {
+            var occlusion = textureSample(uOcclusionTexture, uSampler,
+                UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1)).r;
+            ao = 1.0f + ubMaterial.OcclusionStrength * (occlusion - 1.0f);
         }
 
         // Clamp values to valid ranges
@@ -212,9 +236,9 @@ public partial class PbrGBufferShader
 
         // --- Emissive ---
         var emissive = ubMaterial.EmissiveFactor;
-        if (HasTexture(ubMaterial.TextureFlags, TEX_EMISSIVE))
+        if (HasTexture(flags, TEX_EMISSIVE))
         {
-            emissive = emissive * textureSample(uEmissiveTexture, uSampler, v.TexCoord1).rgb;
+            emissive = emissive * textureSample(uEmissiveTexture, uSampler, UvFor(flags, TEX_EMISSIVE, v.TexCoord0, v.TexCoord1)).rgb;
         }
 
         // Add highlight color to emissive for debugging/selection visualization
@@ -224,7 +248,7 @@ public partial class PbrGBufferShader
         return new GBufferTargets(
             baseColor, // Base Color (RGB), Alpha (A)
             vec4(encodedNormal, 1.0f), // Encoded World Normal (XYZ)
-            vec4(metallic, roughness, ao, 1.0f), // MRA packed
+            vec4(metallic, roughness, ao, 1.0f), // G-buffer packing: metallic, roughness, AO
             vec4(emissive, 1.0f), // Emissive (RGB)
             vec2u(v.ObjectId, v.InstanceId) // IDs
         );

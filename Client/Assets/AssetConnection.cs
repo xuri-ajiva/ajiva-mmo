@@ -103,7 +103,10 @@ public sealed class AssetConnection(
 
 public static class AssetClientServices
 {
-    /// <summary>Adds the <see cref="AssetClient"/>, its cache and the connection that keeps it online.</summary>
+    /// <summary>
+    /// Adds the <see cref="AssetClient"/>, its cache and the connection that keeps it online. With an address it is
+    /// also the <see cref="IAssetSource"/> the renderer loads levels from.
+    /// </summary>
     public static IServiceCollection AddAssetClient(this IServiceCollection services, AssetClientConfiguration configuration)
     {
         services.AddSingleton(configuration);
@@ -115,6 +118,8 @@ public static class AssetClientServices
         services.AddAssetCatalogProxy();
         services.AddAssetTransferProxy();
         services.AddService<AssetConnection>();
+        if (configuration.Address is not null)
+            services.AddSingleton<IAssetSource>(provider => provider.GetRequiredService<AssetClient>());
         return services;
     }
 }

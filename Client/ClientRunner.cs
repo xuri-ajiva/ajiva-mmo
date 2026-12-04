@@ -18,6 +18,7 @@ using Common.Networking.Rpc;
 using Common.Rpc;
 using Common.Ecs;
 using Common.Systems;
+using WebGpuSharp;
 
 namespace Client;
 
@@ -52,7 +53,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<ClientConnectionLayer>();
 
 
-        services.AddWebGpu(builder.Configuration, DawnFeatures.ForMultiThreadedDevice);
+        // Cooked textures are BC-compressed; every desktop GPU supports BC.
+        services.AddWebGpu(builder.Configuration, [.. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC]);
         services.AddService<ResourceManager>();
 
         services.AddService<PeriodicUpdater>();

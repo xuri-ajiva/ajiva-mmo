@@ -1,4 +1,5 @@
-using System.Numerics;
+﻿using System.Numerics;
+using Common.Assets;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
@@ -8,16 +9,28 @@ using WebGpuSharp;
 
 namespace Client.Renderer;
 
-public class Scene(ResourceManager loader, ModelHelper modelHelper)
+/// <summary>
+/// The level being rendered. With an <see cref="IAssetSource"/>, levels load through the asset catalog in the
+/// background and replace the current one when complete; without one, Sponza loads from model files.
+/// </summary>
+public class Scene(ResourceManager loader, ModelHelper modelHelper, IAssetSource? assetSource = null)
 {
     private readonly ResourceManager _loader = loader;
     private readonly ModelHelper _modelHelper = modelHelper;
+    private readonly AssetResources? _assets = assetSource is null ? null : new AssetResources(loader, assetSource);
+    private CancellationTokenSource? _levelLoad;
 
     public RenderableInstanceCollection RenderableInstances { get; set; } = new();
     public u64 Version { get; private set; }
 
     public void LoadLevel(string levelName)
     {
+        if (_assets is not null)
+        {
+            StartAssetLevelLoad(levelName);
+            return;
+        }
+
         // For now, we'll just load the Sponza model regardless of the level name.
         // In the future, we can use a dictionary or other mechanism to map level names to model paths.
         var oldCollection = RenderableInstances;
@@ -33,8 +46,103 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper)
 
     public void UnloadLevel()
     {
+        _levelLoad?.Cancel();
         RenderableInstances.Dispose();
         Version++;
+        _assets?.Trim();
+    }
+
+    /// <summary>The level's asset key is <c>{name}/level</c>, as the cook command writes it.</summary>
+    public static AssetId LevelAssetId(string levelName) => AssetId.FromKey($"{levelName.ToLowerInvariant()}/level");
+
+    private void StartAssetLevelLoad(string levelName)
+    {
+        var load = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _levelLoad, load);
+        previous?.Cancel();
+        _ = Task.Run(() => LoadAssetLevelAsync(levelName, load.Token), CancellationToken.None);
+    }
+
+    private async Task LoadAssetLevelAsync(string levelName, CancellationToken token)
+    {
+        var assets = _assets!;
+        var root = LevelAssetId(levelName);
+        PbrInstancedMeshBuffer[] opaque = [];
+        try
+        {
+            _loader.Logger.LogInformation("Loading level {Level} ({Root}) from the asset catalog", levelName, root);
+            var closure = await assets.Source.LoadAsync(root, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token);
+            var entries = closure.Assets.ToDictionary(entry => entry.Id);
+            opaque = CreateStaticScene(assets, assets.Level(entries[root]), entries, token);
+            token.ThrowIfCancellationRequested();
+
+            var collection = new RenderableInstanceCollection();
+            collection.OpaqueMeshes.AddRange(opaque);
+            collection.TransparentMeshes.AddRange(CreateTransparentCubes());
+            collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
+            var old = RenderableInstances;
+            RenderableInstances = collection;
+            old.Dispose();
+            Version++;
+            assets.Trim();
+            _loader.Logger.LogInformation("Level {Level} revision {Revision}: {Assets} assets, {Draws} mesh draws",
+                levelName, closure.Revision, closure.Assets.Count, opaque.Length);
+        }
+        catch (Exception e)
+        {
+            foreach (var buffer in opaque) buffer.Dispose();
+            if (e is OperationCanceledException && token.IsCancellationRequested) return;
+            _loader.Logger.LogError(e, "Loading level {Level} from the asset catalog failed", levelName);
+        }
+    }
+
+    /// <summary>One instanced draw per (mesh, material) pair of the level.</summary>
+    private PbrInstancedMeshBuffer[] CreateStaticScene(AssetResources assets, StaticScene level,
+        Dictionary<AssetId, AssetEntry> entries, CancellationToken token)
+    {
+        Dictionary<AssetId, MaterialData> materials = [];
+        List<PbrInstancedMeshBuffer> buffers = [];
+        try
+        {
+            foreach (var group in level.Instances.GroupBy(instance => (instance.Mesh, instance.Material)))
+            {
+                token.ThrowIfCancellationRequested();
+                var (meshId, materialId) = group.Key;
+                if (!materials.TryGetValue(materialId, out var material))
+                    materials[materialId] = material = assets.Material(entries[materialId]);
+
+                var label = entries[meshId].Name;
+                var objectId = (u32)buffers.Count + 1;
+                var buffer = new PbrInstancedMeshBuffer(assets.Mesh(entries[meshId]),
+                    PbrMaterials.ToUniform(material, (u32)materials.Count, objectId),
+                    _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+                        label: $"{label}::ModelUniformBuffer"),
+                    _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
+                        $"{label}::InstanceBuffer"));
+                buffers.Add(buffer);
+                buffer.BaseColorTexture = Texture(material.BaseColorTexture);
+                buffer.NormalTexture = Texture(material.NormalTexture);
+                buffer.MetallicRoughnessTexture = Texture(material.MetallicRoughnessTexture);
+                buffer.OcclusionTexture = Texture(material.OcclusionTexture);
+                buffer.EmissiveTexture = Texture(material.EmissiveTexture);
+
+                foreach (var placement in group)
+                {
+                    var instance = new PbrGBufferShader.Instance();
+                    instance.SetTransform(placement.Transform);
+                    buffer._instanceInfos.Add(instance);
+                }
+            }
+
+            return [.. buffers];
+        }
+        catch
+        {
+            foreach (var buffer in buffers) buffer.Dispose();
+            throw;
+        }
+
+        AjivaTexture? Texture(TextureRef texture) => texture.IsEmpty ? null : assets.Texture(entries[texture.Texture]);
     }
 
     public PbrInstancedMeshBuffer[] CreateModelBuffers(string path, string? label = null)
@@ -54,8 +162,10 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper)
             var mat = materials.Count > mdl.MaterialIndex ? materials[mdl.MaterialIndex] : null;
 
             var mesh = _loader.AsyncMeshLoad(path, mdl, label);
-            var pbrInstancedMeshBuffer = new PbrInstancedMeshBuffer(mesh,
-                ModelHelper.MaterialConverter.ConvertToPbrUniform(mat, (u32)iModel + 1, (u32)mdl.MaterialIndex, false),
+            var uniform = ModelHelper.MaterialConverter.ConvertToPbrUniform(mat, (u32)iModel + 1, (u32)mdl.MaterialIndex, false);
+            // This path binds only base color, normal and emissive textures.
+            uniform.TextureFlags &= PbrMaterials.BaseColorBit | PbrMaterials.NormalBit | PbrMaterials.EmissiveBit;
+            var pbrInstancedMeshBuffer = new PbrInstancedMeshBuffer(mesh, uniform,
                 _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
                     label: $"{label}::ModelUniformBuffer"),
                 _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,

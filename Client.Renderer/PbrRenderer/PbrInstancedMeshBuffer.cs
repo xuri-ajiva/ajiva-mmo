@@ -23,7 +23,8 @@ public class PbrInstancedMeshBuffer(
     // values
     public AjivaTexture? BaseColorTexture;
     public AjivaTexture? NormalTexture;
-    public AjivaTexture? MetallicRoughnessAoTexture;
+    public AjivaTexture? MetallicRoughnessTexture;
+    public AjivaTexture? OcclusionTexture;
     public AjivaTexture? EmissiveTexture;
 
     public void Deconstruct(out AjivaBuffer<PbrGBufferShader.Attributes> vertexBuffer, out AjivaBuffer<u32> indexBuffer,
@@ -48,7 +49,8 @@ public class PbrInstancedMeshBuffer(
 
         BaseColorTexture?.Dispose();
         NormalTexture?.Dispose();
-        MetallicRoughnessAoTexture?.Dispose();
+        MetallicRoughnessTexture?.Dispose();
+        OcclusionTexture?.Dispose();
         EmissiveTexture?.Dispose();
     }
 }

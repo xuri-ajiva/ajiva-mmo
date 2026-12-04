@@ -20,7 +20,8 @@ public readonly record struct AssetClientStats(
 /// including writing pieces to the cache, so a piece write briefly blocks callers.
 /// </summary>
 [ExcludeFromInterception]
-public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger) : IAssetCatalogClient, IAssetTransferClient
+public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
+    : IAssetSource, IAssetCatalogClient, IAssetTransferClient
 {
     /// <summary>Credit is topped up to the maximum once less than half of it is left, so small blobs don't each cost a message.</summary>
     private const i64 CreditRefillBelow = AssetTransferLimits.MaxOutstandingCredit / 2;
@@ -41,6 +42,8 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger) :
     private u64 _bytesReceived;
 
     public AssetCache Cache { get; } = cache;
+
+    public IBlobStore Blobs => Cache.Blobs;
 
     /// <summary>A new revision was published; raised on a network thread while following (see <see cref="FollowRevisions"/>).</summary>
     public event Action<u64, AssetId[]>? RevisionPublished;
