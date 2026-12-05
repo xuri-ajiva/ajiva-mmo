@@ -16,16 +16,19 @@ namespace Server.Common.Assets.Cooking;
 /// { "entities": [
 ///     { "components": {
 ///         "Velocity": { "Angular": [0, 0, 1] },
-///         "Renderable": { "Mesh": "props/cube/mesh/0/Cube", "Material": "props/cube/material/Crate" } } },
+///         "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "props/cube/material/Crate" } } },
 ///     { "parent": 0, "components": { "Position": { "Value": [0, 1, 0] } } } ] }
 /// </code>
 /// Components are named by type name (the full name when the short one is ambiguous), fields as in the struct.
-/// <see cref="Vector3"/> is <c>[x, y, z]</c>, <see cref="Quaternion"/> <c>[x, y, z, w]</c>, an <see cref="AssetId"/>
-/// the key it was cooked from. Referenced assets must be in the catalog the prefab is cooked into.
+/// <see cref="Vector3"/> is <c>[x, y, z]</c>, <see cref="Quaternion"/> <c>[x, y, z, w]</c>. An <see cref="AssetId"/>
+/// is either a model file relative to the prefab and a part of it (<c>cube.obj#mesh/Cube</c>, see
+/// <see cref="ModelSources.Resolve"/>), which cooks that model into the same session, or the key an asset was cooked
+/// from, which must be in the catalog the prefab is cooked into.
 /// </summary>
 [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
-public sealed class PrefabCooker(CookSession session, AssetCatalog? catalog)
+/// <param name="models">Cooks the models the prefab names by file; without it, only keys can be used.</param>
+public sealed class PrefabCooker(CookSession session, AssetCatalog? catalog, ModelSources? models = null)
 {
     private static readonly JsonSerializerOptions SourceOptions = new()
     {
@@ -57,17 +60,22 @@ public sealed class PrefabCooker(CookSession session, AssetCatalog? catalog)
     public AssetId Cook(string path, string key)
     {
         using var stream = File.OpenRead(path);
-        return Cook(stream, key);
+        return Cook(stream, key, Path.GetDirectoryName(Path.GetFullPath(path)));
     }
 
     /// <inheritdoc cref="Cook(string, string)"/>
-    public AssetId Cook(Stream json, string key)
+    /// <param name="directory">Where model files the prefab names are looked up.</param>
+    public AssetId Cook(Stream json, string key, string? directory = null)
     {
         var references = new Dictionary<AssetId, string>();
         var componentOptions = new JsonSerializerOptions(SourceOptions)
         {
             IncludeFields = true,
-            Converters = { new Vector3Converter(), new QuaternionConverter(), new AssetIdConverter(references) },
+            Converters =
+            {
+                new Vector3Converter(), new QuaternionConverter(),
+                new AssetIdConverter(references, reference => Resolve(key, directory, reference)),
+            },
         };
 
         Source source;
@@ -120,6 +128,16 @@ public sealed class PrefabCooker(CookSession session, AssetCatalog? catalog)
         return id;
     }
 
+    private AssetId Resolve(string key, string? directory, string reference)
+    {
+        var hash = reference.IndexOf('#');
+        if (hash < 0 || !ModelSources.IsModel(reference[..hash])) return AssetId.FromKey(reference);
+        if (models is null || directory is null)
+            throw new InvalidDataException(
+                $"Prefab {key} names the model file in {reference}, but no source folder was given to cook it from.");
+        return models.Resolve(Path.Combine(directory, reference[..hash]), reference[(hash + 1)..]);
+    }
+
     /// <summary>Who needs a referenced asset, from its type: a worker needs a mesh's collision, a client the rest.</summary>
     private AssetChannels Channels(string key, KeyValuePair<AssetId, string> reference)
     {
@@ -135,14 +153,15 @@ public sealed class PrefabCooker(CookSession session, AssetCatalog? catalog)
         };
     }
 
-    private sealed class AssetIdConverter(Dictionary<AssetId, string> references) : JsonConverter<AssetId>
+    private sealed class AssetIdConverter(Dictionary<AssetId, string> references, Func<string, AssetId> resolve)
+        : JsonConverter<AssetId>
     {
         public override AssetId Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
-            var key = reader.GetString();
-            if (string.IsNullOrEmpty(key)) return default;
-            var id = AssetId.FromKey(key);
-            references[id] = key;
+            var reference = reader.GetString();
+            if (string.IsNullOrEmpty(reference)) return default;
+            var id = resolve(reference);
+            references[id] = reference;
             return id;
         }
 

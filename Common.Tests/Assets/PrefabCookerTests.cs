@@ -3,6 +3,7 @@ using System.Text;
 using Common.Assets;
 using Common.Ecs;
 using MemoryPack;
+using Microsoft.Extensions.Logging.Abstractions;
 using Server.Common.Assets.Cooking;
 using Xunit;
 
@@ -69,6 +70,85 @@ public sealed class PrefabCookerTests
         using var copy = new MemoryStream();
         stream.CopyTo(copy);
         return copy.ToArray();
+    }
+
+    private static readonly VertexLayout Layout = new(60,
+    [
+        new("Position", VertexElementFormat.Float32x3, 0),
+        new("Tex0Coord", VertexElementFormat.Float32x2, 12),
+        new("Tex1Coord", VertexElementFormat.Float32x2, 20),
+        new("Normal", VertexElementFormat.Float32x3, 28),
+        new("Tangent", VertexElementFormat.Float32x4, 44),
+    ]);
+
+    /// <summary>A source folder <c>Kit</c> holding <c>box.obj</c> (mesh Box, material Red), and a model outside it.</summary>
+    private sealed class Kit : IDisposable
+    {
+        private readonly string _parent = Path.Combine(Path.GetTempPath(), "ajiva-prefab-" + Guid.NewGuid().ToString("N"));
+        public readonly string Folder;
+
+        public Kit()
+        {
+            Folder = Path.Combine(_parent, "Kit");
+            Directory.CreateDirectory(Folder);
+            const string box = """
+                mtllib box.mtl
+                o Box
+                v 0 0 0
+                v 1 0 0
+                v 1 1 0
+                v 0 1 0
+                vn 0 0 1
+                usemtl Red
+                f 1//1 2//1 3//1 4//1
+                """;
+            File.WriteAllText(Path.Combine(Folder, "box.obj"), box);
+            File.WriteAllLines(Path.Combine(Folder, "box.mtl"), ["newmtl Red", "Kd 1 0 0"]);
+            File.WriteAllText(Path.Combine(_parent, "outside.obj"), box);
+        }
+
+        public AssetId Cook(CookSession session, string json, bool withModels = true)
+        {
+            var models = withModels
+                ? new ModelSources(session, new SourceFiles(Folder), null, new ModelCookOptions("", Layout),
+                    NullLogger.Instance)
+                : null;
+            return new PrefabCooker(session, Catalog, models)
+                .Cook(new MemoryStream(Encoding.UTF8.GetBytes(json)), "kit-prefab", Folder);
+        }
+
+        public void Dispose() => Directory.Delete(_parent, recursive: true);
+    }
+
+    [Fact]
+    public void Model_files_a_prefab_names_are_cooked_once_into_the_same_session()
+    {
+        using var kit = new Kit();
+        var session = new CookSession(new MemoryBlobStore());
+        const string box = """{ "Renderable": { "Mesh": "box.obj#mesh/Box", "Material": "box.obj#material/Red" } }""";
+        var id = kit.Cook(session, $$"""{ "entities": [ { "components": {{box}} }, { "parent": 0, "components": {{box}} } ] }""");
+
+        // Keyed below the folder name, as cooking box.obj on its own with --key kit/box would.
+        AssetId mesh = AssetId.FromKey("kit/box/mesh/0/Box"), material = AssetId.FromKey("kit/box/material/Red");
+        var prefab = session.Entries.Single(entry => entry.Id == id);
+        Assert.Equal(
+            [new AssetDependency(mesh, AssetChannels.Render | AssetChannels.Collision), new AssetDependency(material, AssetChannels.Render)],
+            prefab.Dependencies.OrderBy(d => d.Id == material));
+        Assert.Equal(AssetType.Mesh, session.Entries.Single(entry => entry.Id == mesh).Type);
+        Assert.Equal(AssetType.Material, session.Entries.Single(entry => entry.Id == material).Type);
+    }
+
+    [Theory]
+    [InlineData("box.obj#mesh/Nope", true, "no mesh/Nope")]
+    [InlineData("missing.obj#mesh/Box", true, "does not exist")]
+    [InlineData("../outside.obj#mesh/Box", true, "outside the source folder")]
+    [InlineData("box.obj#mesh/Box", false, "no source folder")]
+    public void Bad_model_references_are_rejected(string reference, bool withModels, string expected)
+    {
+        using var kit = new Kit();
+        var error = Assert.Throws<InvalidDataException>(() => kit.Cook(new CookSession(new MemoryBlobStore()),
+            $$"""{ "entities": [ { "components": { "Renderable": { "Mesh": "{{reference}}" } } } ] }""", withModels));
+        Assert.Contains(expected, error.Message);
     }
 
     [Theory]

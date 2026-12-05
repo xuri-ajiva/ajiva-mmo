@@ -11,16 +11,21 @@ namespace Client.Editor.Assets;
 
 /// <summary>
 /// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; --store &lt;folder&gt; [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>
-/// or <c>Client.Editor cook &lt;name&gt;.prefab.json --store &lt;folder&gt; [--key &lt;key&gt;]</c>:
-/// cooks a model or a prefab (<see cref="PrefabCooker"/>) into the blob store and publishes the result as the store's
-/// next catalog revision, without opening a window. It runs in the editor because the editor knows the shaders' vertex layouts. Don't run it against a
+/// or <c>Client.Editor cook &lt;name&gt;.prefab.json --store &lt;folder&gt; [--key &lt;key&gt;] [--source &lt;folder&gt;]</c>
+/// or <c>Client.Editor cook &lt;folder&gt; --store &lt;folder&gt; [--source &lt;folder&gt;]</c>:
+/// cooks a model, a prefab (<see cref="PrefabCooker"/>) or every prefab under a folder into the blob store and
+/// publishes the result as the store's next catalog revision, without opening a window. Prefabs bring the model files
+/// they name into the same revision (<see cref="ModelSources"/>, keyed below the source folder, which defaults to the
+/// prefab's folder or the given folder). A folder's prefabs are keyed by file name; if anything fails, nothing is
+/// published. It runs in the editor because the editor knows the shaders' vertex layouts. Don't run it against a
 /// store an asset server is serving: the server would not see the new revision.
 /// </summary>
 internal static class CookCommand
 {
     private const string Usage =
         "usage: cook <model> --source <folder> --store <folder> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]\n" +
-        "       cook <name>.prefab.json --store <folder> [--key <key>]";
+        "       cook <name>.prefab.json --store <folder> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>]\n" +
+        "       cook <folder> --store <folder> [--source <folder>] [--scale <factor>] [--bc7 <0-4>]   (every *.prefab.json under it)";
 
     private const string PrefabSuffix = ".prefab.json";
 
@@ -41,41 +46,78 @@ internal static class CookCommand
         var catalogs = new CatalogStore(store, store.Root);
         var previous = catalogs.Latest;
         var session = new CookSession(store);
-        AssetId root;
-        if (options.Source is null)
+        string cooked;
+        if (options.Prefabs)
         {
-            try
+            var folder = Directory.Exists(options.Input);
+            var root = options.Source ?? (folder ? options.Input : Path.GetDirectoryName(Path.GetFullPath(options.Input))!);
+            var models = new ModelSources(session, new SourceFiles(root), Unity(root, logger),
+                ModelOptions(options, ""), logger);
+            var prefabs = folder
+                ? Directory.EnumerateFiles(options.Input, "*" + PrefabSuffix, SearchOption.AllDirectories)
+                    .Order(StringComparer.Ordinal).Select(path => (Path: path, Key: PrefabKey(path))).ToList()
+                : [(options.Input, options.Key)];
+            if (prefabs.Count == 0)
             {
-                root = new PrefabCooker(session, previous).Cook(options.Input, options.Key);
-            }
-            catch (InvalidDataException e)
-            {
-                logger.LogError("{Error}", e.Message);
+                logger.LogError("No *{Suffix} files under {Folder}.", PrefabSuffix, options.Input);
                 return 1;
             }
+
+            if (prefabs.GroupBy(prefab => prefab.Key).FirstOrDefault(group => group.Count() > 1) is { } duplicate)
+            {
+                logger.LogError("Several prefabs would get the key {Key}: {Files}", duplicate.Key,
+                    string.Join(", ", duplicate.Select(prefab => prefab.Path)));
+                return 1;
+            }
+
+            var cooker = new PrefabCooker(session, previous, models);
+            foreach (var (path, key) in prefabs)
+            {
+                try
+                {
+                    logger.LogInformation("Prefab {Key}: {Id}", key, cooker.Cook(path, key));
+                }
+                catch (InvalidDataException e)
+                {
+                    logger.LogError("{File}: {Error}; nothing published", path, e.Message);
+                    return 1;
+                }
+            }
+
+            cooked = prefabs.Count == 1 ? prefabs[0].Key : $"{prefabs.Count} prefabs";
         }
         else
         {
-            var files = new SourceFiles(options.Source);
-            var unity = new UnityMaterialLibrary(options.Source);
-            logger.LogInformation("Source {Source}: {Materials} Unity materials; store {Store} at revision {Revision}",
-                files.Root, unity.Count, store.Root, previous?.Revision ?? 0);
-            root = new ModelCooker(session, files, unity.Count > 0 ? unity : null, logger).Cook(options.Input,
-                new ModelCookOptions(options.Key, PbrGBufferShader.AttributesLayout, options.Scale,
-                    new TextureCookOptions(options.Bc7UberLevel)));
+            var source = options.Source!;
+            var root = new ModelCooker(session, new SourceFiles(source), Unity(source, logger), logger)
+                .Cook(options.Input, ModelOptions(options, options.Key)).Level;
+            cooked = $"{root} ({options.Key})";
         }
 
         var catalog = session.BuildCatalog(previous);
         var catalogHash = catalogs.Publish(catalog);
         logger.LogInformation(
-            "Revision {Revision} ({Catalog}): {Root} ({Key}) with {Assets} assets, {Written} bytes written, {Seconds:F1} s",
-            catalog.Revision, catalogHash, root, options.Key, session.Entries.Count, session.BytesWritten,
+            "Revision {Revision} ({Catalog}): {Cooked} with {Assets} assets, {Written} bytes written, {Seconds:F1} s",
+            catalog.Revision, catalogHash, cooked, session.Entries.Count, session.BytesWritten,
             stopwatch.Elapsed.TotalSeconds);
         return 0;
     }
 
-    /// <param name="Source">Null for a prefab, which refers to cooked assets instead of source files.</param>
-    private sealed record Options(string Input, string? Source, string Store, string Key, f32 Scale, i32 Bc7UberLevel);
+    private static UnityMaterialLibrary? Unity(string source, Microsoft.Extensions.Logging.ILogger logger)
+    {
+        var unity = new UnityMaterialLibrary(source);
+        logger.LogInformation("Source {Source}: {Materials} Unity materials", Path.GetFullPath(source), unity.Count);
+        return unity.Count > 0 ? unity : null;
+    }
+
+    private static ModelCookOptions ModelOptions(Options options, string key) => new(key,
+        PbrGBufferShader.AttributesLayout, options.Scale, new TextureCookOptions(options.Bc7UberLevel));
+
+    /// <param name="Input">A model, a prefab, or a folder of prefabs.</param>
+    /// <param name="Prefabs">The input is a prefab or a folder of them.</param>
+    /// <param name="Source">For prefabs, where the model files they name are keyed from; null for the default.</param>
+    private sealed record Options(
+        string Input, bool Prefabs, string? Source, string Store, string Key, f32 Scale, i32 Bc7UberLevel);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
@@ -108,18 +150,22 @@ internal static class CookCommand
             }
         }
 
-        var prefab = model?.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase) == true;
-        if (model is null || store is null || (source is null) != prefab)
+        var folder = model is not null && Directory.Exists(model);
+        var prefab = folder || model?.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase) == true;
+        if (model is null || store is null || (!prefab && source is null) || (folder && key is not null))
         {
-            error = prefab
-                ? "A prefab takes --store and no --source."
+            error = folder ? "A folder of prefabs takes no --key; keys come from the file names."
+                : prefab ? "A prefab needs --store."
                 : "A model, --source and --store are required.";
             return false;
         }
 
-        var name = prefab ? Path.GetFileName(model)[..^PrefabSuffix.Length] : Path.GetFileNameWithoutExtension(model);
-        options = new Options(model, source, store, key ?? name.ToLowerInvariant(), scale, bc7);
+        options = new Options(model, prefab, source, store,
+            key ?? (prefab ? folder ? "" : PrefabKey(model) : Path.GetFileNameWithoutExtension(model).ToLowerInvariant()),
+            scale, bc7);
         error = "";
         return true;
     }
+
+    private static string PrefabKey(string path) => Path.GetFileName(path)[..^PrefabSuffix.Length].ToLowerInvariant();
 }

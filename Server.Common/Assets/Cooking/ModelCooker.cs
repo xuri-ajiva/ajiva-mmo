@@ -7,8 +7,20 @@ namespace Server.Common.Assets.Cooking;
 /// <param name="KeyPrefix">Starts every asset key, so two sources never share ids, for example <c>sponza</c>.</param>
 /// <param name="Layout">The vertex layout meshes are written in: the shader's generated <c>AttributesLayout</c>.</param>
 /// <param name="Scale">Applied to every instance, for example 0.01 for centimetres.</param>
+/// <param name="TextureKeyPrefix">
+/// Starts texture keys instead of <paramref name="KeyPrefix"/>, so models cooked in one session share the images they
+/// have in common.
+/// </param>
 public sealed record ModelCookOptions(string KeyPrefix, VertexLayout Layout, f32 Scale = 1f,
-    TextureCookOptions? Textures = null);
+    TextureCookOptions? Textures = null, string? TextureKeyPrefix = null);
+
+/// <summary>What <see cref="ModelCooker.Cook"/> made from a model.</summary>
+/// <param name="Meshes">In mesh index order; several meshes can share a name.</param>
+/// <param name="Materials">By material name.</param>
+public sealed record CookedModel(
+    AssetId Level,
+    IReadOnlyList<(string Name, AssetId Id)> Meshes,
+    IReadOnlyDictionary<string, AssetId> Materials);
 
 /// <summary>
 /// Cooks one model file into assets: a texture per used image, a material per used material, a mesh (render and
@@ -17,8 +29,7 @@ public sealed record ModelCookOptions(string KeyPrefix, VertexLayout Layout, f32
 /// </summary>
 public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMaterialLibrary? unity, ILogger logger)
 {
-    /// <returns>The level asset.</returns>
-    public AssetId Cook(string modelPath, ModelCookOptions options)
+    public CookedModel Cook(string modelPath, ModelCookOptions options)
     {
         var model = ModelImporter.Import(modelPath, options.Scale);
         logger.LogInformation("Imported {Model}: {Meshes} meshes, {Materials} materials, {Instances} instances",
@@ -50,7 +61,9 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
                 .. meshes.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render | AssetChannels.Collision)),
                 .. materials.Values.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render)),
             ]));
-        return level;
+        Dictionary<string, AssetId> materialsByName = [];
+        foreach (var (index, id) in materials) materialsByName[model.Materials[index].Name] = id;
+        return new CookedModel(level, [.. model.Meshes.Select((mesh, i) => (mesh.Name, meshes[i]))], materialsByName);
     }
 
     private AssetId CookMesh(MeshSource mesh, i32 index, ModelCookOptions options)
@@ -135,7 +148,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             return default;
         }
 
-        var key = $"{options.KeyPrefix}/texture/{files.Relative(file)}#{kind}";
+        var key = $"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(file)}#{kind}";
         return CookTexture(key, file, kind, options, _ => { });
     }
 
@@ -143,7 +156,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     {
         var (metal, smooth, ao) = (material.MetallicRemap, material.SmoothnessRemap, material.AORemap);
         var key = FormattableString.Invariant(
-            $"{options.KeyPrefix}/texture/{files.Relative(mask)}#Orm({metal.X},{metal.Y};{smooth.X},{smooth.Y};{ao.X},{ao.Y})");
+            $"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(mask)}#Orm({metal.X},{metal.Y};{smooth.X},{smooth.Y};{ao.X},{ao.Y})");
         return CookTexture(key, mask, TextureKind.Data, options, rgba => HdrpMaskMap.ToOrm(rgba, material));
     }
 
