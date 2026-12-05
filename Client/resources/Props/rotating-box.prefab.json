@@ -1,11 +1,11 @@
-// Cook props/cube first: cook Client/resources/Props/cube.obj --source Client/resources/Props --store <store> --key props/cube
+// A box turning around its z axis; it also falls and bounces, like everything with a Velocity.
 {
   "entities": [
     {
       "components": {
         "Scale": { "Value": [1, 1, 1] },
         "Velocity": { "Angular": [0, 0, 1] },
-        "Renderable": { "Mesh": "props/cube/mesh/0/Cube", "Material": "props/cube/material/Crate" }
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
       }
     }
   ]

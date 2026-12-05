@@ -1,0 +1,28 @@
+// A static stone pillar: base, shaft and capital; the base sits on the spawn point.
+{
+  "entities": [
+    {
+      "components": {
+        "Scale": { "Value": [1.4, 0.3, 1.4] },
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "shapes.obj#material/Stone" }
+      }
+    },
+    {
+      "parent": 0,
+      "components": {
+        "Position": { "Value": [0, 1.65, 0] },
+        "Scale": { "Value": [0.8, 3, 0.8] },
+        "Renderable": { "Mesh": "shapes.obj#mesh/Pillar", "Material": "shapes.obj#material/Stone" }
+      }
+    },
+    {
+      "parent": 0,
+      "components": {
+        "Position": { "Value": [0, 3.3, 0] },
+        "Rotation": { "Value": [0, 0.38268, 0, 0.92388] },
+        "Scale": { "Value": [1.2, 0.3, 1.2] },
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "shapes.obj#material/Stone" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+// A static lamp post: stone foot, a pillar mesh drawn with the brass material, and an orb on top.
+{
+  "entities": [
+    {
+      "components": {
+        "Scale": { "Value": [0.6, 0.2, 0.6] },
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "shapes.obj#material/Stone" }
+      }
+    },
+    {
+      "parent": 0,
+      "components": {
+        "Position": { "Value": [0, 1.35, 0] },
+        "Scale": { "Value": [0.12, 2.5, 0.12] },
+        "Renderable": { "Mesh": "shapes.obj#mesh/Pillar", "Material": "shapes.obj#material/Brass" }
+      }
+    },
+    {
+      "parent": 0,
+      "components": {
+        "Position": { "Value": [0, 2.85, 0] },
+        "Scale": { "Value": [0.5, 0.5, 0.5] },
+        "Renderable": { "Mesh": "shapes.obj#mesh/Orb", "Material": "shapes.obj#material/Pearl" }
+      }
+    }
+  ]
+}

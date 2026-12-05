@@ -1,0 +1,27 @@
+// Three static crates: two side by side, one on top, turned.
+{
+  "entities": [
+    {
+      "components": {
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
+      }
+    },
+    {
+      "parent": 0,
+      "components": {
+        "Position": { "Value": [1.05, 0, 0.1] },
+        "Rotation": { "Value": [0, 0.08716, 0, 0.99619] },
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
+      }
+    },
+    {
+      "parent": 0,
+      "components": {
+        "Position": { "Value": [0.5, 1, 0] },
+        "Rotation": { "Value": [0, 0.17365, 0, 0.98481] },
+        "Scale": { "Value": [0.8, 0.8, 0.8] },
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
+      }
+    }
+  ]
+}
