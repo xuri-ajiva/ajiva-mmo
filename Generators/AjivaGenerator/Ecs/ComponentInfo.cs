@@ -7,9 +7,14 @@ namespace AjivaGenerator.Ecs;
 /// <summary>
 /// Information about a component discovered during generation
 /// </summary>
+/// <param name="Serializable">
+/// Whether the component can be stored as data: unmanaged (stored as its memory) or <c>[MemoryPackable]</c>.
+/// </param>
 internal record ComponentInfo(
     string Name,
     string Namespace,
+    string FullName,
+    bool Serializable,
     ComponentScope Scope,
     ComponentSync Sync,
     ComponentFlags Flags,
