@@ -1,5 +1,6 @@
 ﻿using System.Numerics;
 using Ajiva.Ecs;
+using Common.Assets;
 using Common.SpacialPartitioning;
 using MemoryPack;
 
@@ -49,6 +50,15 @@ public partial struct PlayerInput : IComponent
 public partial struct EntityType : IComponent
 {
     public u32 TypeId;
+}
+
+// What an entity looks like: the client draws Mesh with Material.
+[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
+    ComponentFlags.Dense | ComponentFlags.ReliableSync | ComponentFlags.SyncOnce)]
+public partial struct Renderable : IComponent
+{
+    public AssetId Mesh;
+    public AssetId Material;
 }
 
 // Server-only spatial partitioning component

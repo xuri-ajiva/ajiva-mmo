@@ -1,0 +1,13 @@
+// Cook props/cube first: cook Client/resources/Props/cube.obj --source Client/resources/Props --store <store> --key props/cube
+{
+  "entities": [
+    {
+      "components": {
+        "Scale": { "Value": [1, 1, 1] },
+        "Velocity": { "Angular": [0, 0, 1] },
+        "EntityType": { "TypeId": 1 },
+        "Renderable": { "Mesh": "props/cube/mesh/0/Cube", "Material": "props/cube/material/Crate" }
+      }
+    }
+  ]
+}

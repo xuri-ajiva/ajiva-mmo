@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Globalization;
 using Client.Wgsl;
 using Common.Assets;
@@ -10,15 +10,19 @@ using Server.Common.Assets.Cooking;
 namespace Client.Editor.Assets;
 
 /// <summary>
-/// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; --store &lt;folder&gt; [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>:
-/// cooks a model into the blob store and publishes the result as the store's next catalog revision, without opening
-/// a window. It runs in the editor because the editor knows the shaders' vertex layouts. Don't run it against a
+/// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; --store &lt;folder&gt; [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>
+/// or <c>Client.Editor cook &lt;name&gt;.prefab.json --store &lt;folder&gt; [--key &lt;key&gt;]</c>:
+/// cooks a model or a prefab (<see cref="PrefabCooker"/>) into the blob store and publishes the result as the store's
+/// next catalog revision, without opening a window. It runs in the editor because the editor knows the shaders' vertex layouts. Don't run it against a
 /// store an asset server is serving: the server would not see the new revision.
 /// </summary>
 internal static class CookCommand
 {
     private const string Usage =
-        "usage: cook <model> --source <folder> --store <folder> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]";
+        "usage: cook <model> --source <folder> --store <folder> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]\n" +
+        "       cook <name>.prefab.json --store <folder> [--key <key>]";
+
+    private const string PrefabSuffix = ".prefab.json";
 
     public static i32 Run(string[] args)
     {
@@ -36,26 +40,42 @@ internal static class CookCommand
         var store = new DiskBlobStore(options.Store);
         var catalogs = new CatalogStore(store, store.Root);
         var previous = catalogs.Latest;
-        var files = new SourceFiles(options.Source);
-        var unity = new UnityMaterialLibrary(options.Source);
-        logger.LogInformation("Source {Source}: {Materials} Unity materials; store {Store} at revision {Revision}",
-            files.Root, unity.Count, store.Root, previous?.Revision ?? 0);
-
         var session = new CookSession(store);
-        var level = new ModelCooker(session, files, unity.Count > 0 ? unity : null, logger).Cook(options.Model,
-            new ModelCookOptions(options.Key, PbrGBufferShader.AttributesLayout, options.Scale,
-                new TextureCookOptions(options.Bc7UberLevel)));
+        AssetId root;
+        if (options.Source is null)
+        {
+            try
+            {
+                root = new PrefabCooker(session, previous).Cook(options.Input, options.Key);
+            }
+            catch (InvalidDataException e)
+            {
+                logger.LogError("{Error}", e.Message);
+                return 1;
+            }
+        }
+        else
+        {
+            var files = new SourceFiles(options.Source);
+            var unity = new UnityMaterialLibrary(options.Source);
+            logger.LogInformation("Source {Source}: {Materials} Unity materials; store {Store} at revision {Revision}",
+                files.Root, unity.Count, store.Root, previous?.Revision ?? 0);
+            root = new ModelCooker(session, files, unity.Count > 0 ? unity : null, logger).Cook(options.Input,
+                new ModelCookOptions(options.Key, PbrGBufferShader.AttributesLayout, options.Scale,
+                    new TextureCookOptions(options.Bc7UberLevel)));
+        }
 
         var catalog = session.BuildCatalog(previous);
         var catalogHash = catalogs.Publish(catalog);
         logger.LogInformation(
-            "Revision {Revision} ({Catalog}): level {Level} with {Assets} assets, {Written} bytes written, {Seconds:F1} s",
-            catalog.Revision, catalogHash, level, session.Entries.Count, session.BytesWritten,
+            "Revision {Revision} ({Catalog}): {Root} ({Key}) with {Assets} assets, {Written} bytes written, {Seconds:F1} s",
+            catalog.Revision, catalogHash, root, options.Key, session.Entries.Count, session.BytesWritten,
             stopwatch.Elapsed.TotalSeconds);
         return 0;
     }
 
-    private sealed record Options(string Model, string Source, string Store, string Key, f32 Scale, i32 Bc7UberLevel);
+    /// <param name="Source">Null for a prefab, which refers to cooked assets instead of source files.</param>
+    private sealed record Options(string Input, string? Source, string Store, string Key, f32 Scale, i32 Bc7UberLevel);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
@@ -88,14 +108,17 @@ internal static class CookCommand
             }
         }
 
-        if (model is null || source is null || store is null)
+        var prefab = model?.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase) == true;
+        if (model is null || store is null || (source is null) != prefab)
         {
-            error = "A model, --source and --store are required.";
+            error = prefab
+                ? "A prefab takes --store and no --source."
+                : "A model, --source and --store are required.";
             return false;
         }
 
-        options = new Options(model, source, store, key ?? Path.GetFileNameWithoutExtension(model).ToLowerInvariant(),
-            scale, bc7);
+        var name = prefab ? Path.GetFileName(model)[..^PrefabSuffix.Length] : Path.GetFileNameWithoutExtension(model);
+        options = new Options(model, source, store, key ?? name.ToLowerInvariant(), scale, bc7);
         error = "";
         return true;
     }
