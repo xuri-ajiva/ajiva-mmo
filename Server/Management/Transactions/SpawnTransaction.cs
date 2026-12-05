@@ -25,11 +25,9 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) 
 
         logger.LogInformation("Spawn transaction {TransactionId}", Id);
 
-        // TODO use a proper generator system
         var count = 0;
         ecs.DoLocked(() =>
         {
-            // Simple grid spawn logic
             // todo optimize with spatial partitioning and actual region we own
             // Region intersections use an exclusive maximum. Including it spawns
             // a duplicate border row in the neighboring server's chunks.
@@ -37,13 +35,12 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) 
             {
                 for (float z = MinBounds.Z; z < MaxBounds.Z; z += Spacing)
                 {
-                    // Check if point is in our region
-                    //if (AssignedRegion.Contains(new Vector2(x, z)))
+                    var spawnPoint = new Vector3(x, MinBounds.Y, z);
+                    foreach (var entity in PrefabSpawner.Spawn(worldWrapper, prefab.Data, spawnPoint,
+                                 Quaternion.Identity, EcsSide.Server))
                     {
-                        // Use Y from bounds or raycast? For now use MinBounds.Y
-                        var pos = new Vector3(x, MinBounds.Y, z);
-                        var entity = prefab.Generator(worldWrapper, pos, Quaternion.Identity);
-                        var chunkCoord = ecs.Grid.GetChunkCoord(pos, 0);
+                        var position = ecs.Position.Get(entity);
+                        var chunkCoord = ecs.Grid.GetChunkCoord(position.Value, position.Level);
                         var spatialChunk = ecs.Grid.GetChunkData(chunkCoord);
                         ecs.Spacial.Add(entity,
                             new SpacialData { CurrentChunk = chunkCoord, PreviousChunk = chunkCoord });
@@ -55,14 +52,15 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) 
             }
         });
 
-        logger.LogInformation("Spawned {EntityCount} instances of prefab {PrefabId}", count, Prefab);
+        logger.LogInformation("Spawned {EntityCount} entities of prefab {PrefabId}", count, Prefab);
         logger.LogInformation("Executed spawn transaction {TransactionId} at tick {Tick}", Id, currentTick);
     }
 
     public async Task PrepareAsync(CancellationToken cancellationToken)
     {
-        if (!AssetRegistry.Prefabs.ContainsKey(Prefab))
+        if (!AssetRegistry.Prefabs.TryGetValue(Prefab, out var prefab))
             throw new InvalidOperationException($"Prefab {Prefab} is not known to this worker.");
+        PrefabSpawner.Validate(prefab.Data);
 
         // TODO Load asset to ensure it's available
         // assetSystem.LoadPrefabsRecursively(root: prefabId);

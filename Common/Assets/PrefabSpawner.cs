@@ -1,0 +1,69 @@
+using System.Numerics;
+using Common.Ecs;
+
+namespace Common.Assets;
+
+/// <summary>Creates a prefab's entities through the generated component table (<see cref="ComponentTypes"/>).</summary>
+public static class PrefabSpawner
+{
+    /// <summary>
+    /// Throws <see cref="InvalidDataException"/> when <paramref name="prefab"/> can't be spawned: no entities, a parent
+    /// that doesn't come before its child, or a component type this build doesn't know or can't read.
+    /// </summary>
+    public static void Validate(PrefabData prefab)
+    {
+        if (prefab.Entities.Count == 0)
+            throw new InvalidDataException("The prefab has no entities.");
+        for (var i = 0; i < prefab.Entities.Count; i++)
+        {
+            var entity = prefab.Entities[i];
+            if (entity.Parent < -1 || entity.Parent >= i)
+                throw new InvalidDataException(
+                    $"Entity {i} has parent {entity.Parent}; a parent must come before its children, or be -1.");
+            foreach (var component in entity.Components)
+            {
+                if (ComponentTypes.Find(component.Type) is not { Apply: not null })
+                    throw new InvalidDataException(
+                        $"Entity {i} has component type {component.Type}, which this build doesn't know or can't read.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Creates the prefab's entities and returns them in prefab order. Roots are placed at <paramref name="position"/>
+    /// and <paramref name="rotation"/>; every entity gets a <see cref="Position"/> and <see cref="Rotation"/> in world
+    /// space. Components that don't exist on <paramref name="side"/> are skipped. The caller must have called
+    /// <see cref="Validate"/>: a prefab that fails it can leave some of its entities created.
+    /// </summary>
+    public static EntityId[] Spawn(IGameWorld world, PrefabData prefab, Vector3 position, Quaternion rotation,
+        EcsSide side)
+    {
+        var entities = new EntityId[prefab.Entities.Count];
+        var placements = new (Vector3 Position, Quaternion Rotation)[prefab.Entities.Count];
+        for (var i = 0; i < entities.Length; i++)
+        {
+            var source = prefab.Entities[i];
+            (Vector3 Position, Quaternion Rotation) parent =
+                source.Parent < 0 ? (position, rotation) : placements[source.Parent];
+            var local = new Position(Vector3.Zero);
+            var localRotation = Quaternion.Identity;
+            var entity = entities[i] = world.CreateEntity();
+            foreach (var component in source.Components)
+            {
+                if (component.Type == Position.ComponentTypeId)
+                    local = ComponentSerializer.Read<Position>(component.Data);
+                else if (component.Type == Rotation.ComponentTypeId)
+                    localRotation = ComponentSerializer.Read<Rotation>(component.Data).Value;
+                else if (ComponentTypes.Find(component.Type) is { Apply: { } apply } type && type.ExistsOn(side))
+                    apply(world, entity, component.Data);
+            }
+
+            placements[i] = (parent.Position + Vector3.Transform(local.Value, parent.Rotation),
+                parent.Rotation * localRotation);
+            world.SetComponent(entity, local with { Value = placements[i].Position });
+            world.SetComponent(entity, new Rotation(placements[i].Rotation));
+        }
+
+        return entities;
+    }
+}
