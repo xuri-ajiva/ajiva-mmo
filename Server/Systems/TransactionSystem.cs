@@ -219,7 +219,7 @@ public class TransactionSystem(
     //             world.Rotation[newId] = new Rotation { Value = entityData.Transform.Rotation };
     //             world.Scale[newId] = new Scale { Value = entityData.Transform.Scale };
     //             world.Velocity[newId] = entityData.Velocity;
-    //             world.EntityType[newId] = new EntityType { TypeId = entityData.EntityTypeId };
+    //             world.Renderable[newId] = entityData.Renderable;
     //             world.NetState[newId] = new NetState
     //                 { Id = new NetEntId(originalServer, entityData.EntityId), CreatedTick = _currentTick };
     //         }

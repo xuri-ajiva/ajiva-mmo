@@ -1,6 +1,5 @@
 ﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using Client.Assets;
 using Common.Assets;
 using Client.Common;
 using Client.Game;
@@ -38,7 +37,6 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<ICamera, FreeCamera>();
 
         // Asset management
-        services.AddSingleton<EntityAssetRegistry>();
         services.AddAssetClient(builder.Configuration.GetSection(AssetClientConfiguration.Section)
                                     .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration());
 

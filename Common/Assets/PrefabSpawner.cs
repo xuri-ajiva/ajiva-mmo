@@ -32,7 +32,8 @@ public static class PrefabSpawner
     /// <summary>
     /// Creates the prefab's entities and returns them in prefab order. Roots are placed at <paramref name="position"/>
     /// and <paramref name="rotation"/>; every entity gets a <see cref="Position"/> and <see cref="Rotation"/> in world
-    /// space. Components that don't exist on <paramref name="side"/> are skipped. The caller must have called
+    /// space, and a <see cref="Scale"/> of one unless it has its own (scale isn't inherited). Components that don't
+    /// exist on <paramref name="side"/> are skipped. The caller must have called
     /// <see cref="Validate"/>: a prefab that fails it can leave some of its entities created.
     /// </summary>
     public static EntityId[] Spawn(IGameWorld world, PrefabData prefab, Vector3 position, Quaternion rotation,
@@ -47,6 +48,7 @@ public static class PrefabSpawner
                 source.Parent < 0 ? (position, rotation) : placements[source.Parent];
             var local = new Position(Vector3.Zero);
             var localRotation = Quaternion.Identity;
+            var scaled = false;
             var entity = entities[i] = world.CreateEntity();
             foreach (var component in source.Components)
             {
@@ -55,8 +57,13 @@ public static class PrefabSpawner
                 else if (component.Type == Rotation.ComponentTypeId)
                     localRotation = ComponentSerializer.Read<Rotation>(component.Data).Value;
                 else if (ComponentTypes.Find(component.Type) is { Apply: { } apply } type && type.ExistsOn(side))
+                {
                     apply(world, entity, component.Data);
+                    scaled |= component.Type == Scale.ComponentTypeId;
+                }
             }
+
+            if (!scaled) world.SetComponent(entity, new Scale { Value = Vector3.One });
 
             placements[i] = (parent.Position + Vector3.Transform(local.Value, parent.Rotation),
                 parent.Rotation * localRotation);

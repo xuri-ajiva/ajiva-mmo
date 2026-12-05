@@ -58,7 +58,7 @@ public class NetworkWidgets(
             {
                 ImGui.TableSetupColumn("ECS", ImGuiTableColumnFlags.WidthFixed, 50);
                 ImGui.TableSetupColumn("Net", ImGuiTableColumnFlags.WidthFixed, 50);
-                ImGui.TableSetupColumn("Type", ImGuiTableColumnFlags.WidthFixed, 50);
+                ImGui.TableSetupColumn("Mesh", ImGuiTableColumnFlags.WidthFixed, 80);
                 ImGui.TableSetupColumn("Position");
                 ImGui.TableSetupColumn("Rotation");
                 ImGui.TableSetupColumn("Scale");
@@ -69,8 +69,8 @@ public class NetworkWidgets(
                     var networkId = gameLogic.GetNetworkId(entityId);
                     var transform = gameLogic.World.Transform.Get(entityId);
 
-                    var entityType = gameLogic.World.EntityType.TryGet(entityId, out var typeVal)
-                        ? $"{typeVal.TypeId}"
+                    var mesh = gameLogic.World.Renderable.TryGet(entityId, out var renderable)
+                        ? renderable.Mesh.IsEmpty ? "<cube>" : renderable.Mesh.ToString()[..8]
                         : "<none>";
 
                     ImGui.TableNextRow();
@@ -79,7 +79,7 @@ public class NetworkWidgets(
                     ImGui.TableSetColumnIndex(1);
                     ImGui.Text($"{networkId}");
                     ImGui.TableSetColumnIndex(2);
-                    ImGui.Text($"{entityType}");
+                    ImGui.Text(mesh);
                     ImGui.TableSetColumnIndex(3);
                     ImGui.Text($"{transform.Position.ToString()}");
                     ImGui.TableSetColumnIndex(4);

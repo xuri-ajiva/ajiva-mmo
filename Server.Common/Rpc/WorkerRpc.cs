@@ -65,5 +65,5 @@ public partial record struct CoreEntityData(
     EntityId EntityId,
     Transform Transform,
     Velocity Velocity,
-    u32 EntityTypeId
+    Renderable Renderable
 );

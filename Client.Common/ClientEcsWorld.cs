@@ -12,14 +12,12 @@ public class NClientEcsWorld
     public DenseStore<Scale> Scale;
     public DenseStore<Transform> Transform;
     public DenseStore<Velocity> Velocity;
-    public SparseSetStore<EntityType> EntityType;
-    public DenseStore<RenderAsset> RenderAsset;
-    public DenseStore<RenderMesh> RenderMesh;
+    public DenseStore<Renderable> Renderable;
     public SpacialGrid? Grid;
     public u64 RenderEntityVersion { get; set; }
 
     [MemberNotNull(nameof(NetState), nameof(Position), nameof(Rotation), nameof(Scale), nameof(Velocity),
-        nameof(EntityType), nameof(RenderAsset), nameof(RenderMesh), nameof(Transform))]
+        nameof(Renderable), nameof(Transform))]
     public void ClearAllEntities()
     {
         Transform = new();
@@ -28,9 +26,7 @@ public class NClientEcsWorld
         Rotation = new();
         Scale = new();
         Velocity = new();
-        EntityType = new();
-        RenderAsset = new();
-        RenderMesh = new();
+        Renderable = new();
         _entityIdFreeList = new(1);
         Grid = null;
     }
@@ -89,9 +85,7 @@ public class NClientEcsWorld
         Rotation.Remove(id);
         Scale.Remove(id);
         Velocity.Remove(id);
-        EntityType.Remove(id);
-        RenderAsset.Remove(id);
-        RenderMesh.Remove(id);
+        Renderable.Remove(id);
     }
 
     public void InitGrid(SpacialGridInfo gridInfo)

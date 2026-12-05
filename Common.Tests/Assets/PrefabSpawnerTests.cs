@@ -38,10 +38,10 @@ public sealed class PrefabSpawnerTests
     [Fact]
     public void Components_with_references_that_are_not_MemoryPackable_cannot_be_stored()
     {
-        var renderAsset = ComponentTypes.Find(RenderAsset.ComponentTypeId);
-        Assert.NotNull(renderAsset);
-        Assert.Null(renderAsset.Serialize);
-        Assert.Null(renderAsset.Apply);
+        var netState = ComponentTypes.Find(NetState.ComponentTypeId);
+        Assert.NotNull(netState);
+        Assert.Null(netState.Serialize);
+        Assert.Null(netState.Apply);
     }
 
     [Fact]
@@ -49,7 +49,10 @@ public sealed class PrefabSpawnerTests
     {
         var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2);
         var prefab = new PrefabData([
-            new PrefabEntity(-1, [PrefabComponent.Of(new Velocity { Angular = Vector3.UnitZ })]),
+            new PrefabEntity(-1, [
+                PrefabComponent.Of(new Velocity { Angular = Vector3.UnitZ }),
+                PrefabComponent.Of(new Scale { Value = new Vector3(2) }),
+            ]),
             new PrefabEntity(0, [
                 PrefabComponent.Of(new Position(new Vector3(1, 0, 0))),
                 PrefabComponent.Of(new Health { Current = 5, Max = 10 }),
@@ -70,6 +73,8 @@ public sealed class PrefabSpawnerTests
         var child = world.Get<Position>(entities[1]).Value;
         Assert.True(Vector3.Distance(new Vector3(10, 2, -1), child) < 1e-5f, $"child at {child}");
         Assert.Equal(turn, world.Get<Rotation>(entities[1]).Value);
+        Assert.Equal(new Vector3(2), world.Get<Scale>(entities[0]).Value);
+        Assert.Equal(Vector3.One, world.Get<Scale>(entities[1]).Value);
     }
 
     [Fact]
@@ -91,7 +96,7 @@ public sealed class PrefabSpawnerTests
         new PrefabData([new PrefabEntity(0, [])]),
         new PrefabData([new PrefabEntity(-1, []), new PrefabEntity(2, []), new PrefabEntity(-1, [])]),
         new PrefabData([new PrefabEntity(-1, [new PrefabComponent(new ComponentTypeId(1), [])])]),
-        new PrefabData([new PrefabEntity(-1, [new PrefabComponent(RenderAsset.ComponentTypeId, [])])]),
+        new PrefabData([new PrefabEntity(-1, [new PrefabComponent(NetState.ComponentTypeId, [])])]),
     ];
 
     [Theory]

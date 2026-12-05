@@ -45,14 +45,7 @@ public partial struct PlayerInput : IComponent
     public bool JumpPressed;
 }
 
-// Entity metadata
-[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient, ComponentFlags.Dense | ComponentFlags.ReliableSync)]
-public partial struct EntityType : IComponent
-{
-    public u32 TypeId;
-}
-
-// What an entity looks like: the client draws Mesh with Material.
+// What an entity looks like: the client draws Mesh with Material, or the built-in placeholder cube without both.
 [EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
     ComponentFlags.Dense | ComponentFlags.ReliableSync | ComponentFlags.SyncOnce)]
 public partial struct Renderable : IComponent
@@ -86,23 +79,6 @@ public partial struct AuthorityTransfer : IComponent
     public ServerId TargetServerId; // Server we're transferring to
     public i64 InitiatedAt; // When the transfer started
     public bool IsTransferring; // Transfer in progress
-}
-
-// Client-only rendering components
-[EcsComponent(ComponentScope.Client, ComponentSync.None, ComponentFlags.Dense)]
-public partial struct RenderMesh : IComponent
-{
-    public u32 MeshId;
-    public u32 EntityId;
-}
-
-// Client-only render asset component - maps entity type to renderable asset
-[EcsComponent(ComponentScope.Client, ComponentSync.None, ComponentFlags.Dense)]
-public partial struct RenderAsset : IComponent
-{
-    public string AssetPath; // e.g., "meshes/crate.obj", "meshes/player.obj"
-    public string MaterialPath; // e.g., "materials/wood.mat", "materials/metal.mat"
-    public bool IsLoaded;
 }
 
 // Client-side prediction component

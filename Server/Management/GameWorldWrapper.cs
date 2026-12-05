@@ -17,7 +17,6 @@ public class GameWorldWrapper(NServerEcs ecs) : IGameWorld
             case Rotation r: ecs.Rotation.Add(id, r); break;
             case Scale s: ecs.Scale.Add(id, s); break;
             case Velocity v: ecs.Velocity.Add(id, v); break;
-            case EntityType et: ecs.EntityType.Add(id, et); break;
             case Renderable renderable: ecs.Renderable.Add(id, renderable); break;
             case NetState ns: ecs.NetState.Add(id, ns); break;
             case SpacialData sd: ecs.Spacial.Add(id, sd); break;

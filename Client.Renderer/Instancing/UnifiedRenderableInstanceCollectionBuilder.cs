@@ -3,51 +3,44 @@ using System.Runtime.CompilerServices;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Wgsl;
+using Common.Assets;
 using Common.Ecs;
 using Common.Systems;
 using Interception;
-using WebGpuSharp;
 
 namespace Client.Renderer.Instancing;
 
-public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, ResourceManager loader)
-    : IRenderableInstanceCollectionBuilder
+/// <summary>One instanced draw per (mesh, material) pair of the entities' <see cref="Renderable"/>.</summary>
+public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, ResourceManager loader, Scene scene)
+    : IRenderableInstanceCollectionBuilder, IDisposable
 {
     private readonly NClientEcsWorld _world = world;
-    private readonly ResourceManager _loader = loader;
+    private readonly EntityAppearances _appearances = new(loader, scene);
 
     private u64 _renderableMeshVersion;
-    private readonly Dictionary<u32, List<EntityId>> _entitiesByMesh = [];
+    private u64 _appearanceVersion;
+    private readonly Dictionary<(AssetId Mesh, AssetId Material), List<EntityId>> _entitiesByLook = [];
+
+    /// <summary>The entities of each draw, in draw order; a draw's object id is its index plus one.</summary>
+    private readonly List<List<EntityId>> _groups = [];
 
     [TraceInterception]
     public void PrepareDrawEntities(RenderableInstanceCollection target)
     {
-        if (_renderableMeshVersion == _world.RenderEntityVersion) return;
+        if (_renderableMeshVersion == _world.RenderEntityVersion && _appearanceVersion == _appearances.Version) return;
         _renderableMeshVersion = _world.RenderEntityVersion;
+        _appearanceVersion = _appearances.Version;
 
-        // Group entities by mesh
-        _entitiesByMesh.Clear();
+        _entitiesByLook.Clear();
+        _groups.Clear();
         ForwardScan(_world);
 
-        // Clear the old dynamic meshes
         foreach (var mesh in target.OpaqueMeshes) mesh.Dispose();
         target.OpaqueMeshes.Clear();
-        // Create a mesh buffer for each mesh
-        foreach (var (_, enitites) in _entitiesByMesh)
+        foreach (var (look, entities) in _entitiesByLook)
         {
-            if (enitites.Count > 0)
-            {
-                var dynamicMesh = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh,
-                    PbrMaterials.Placeholder(),
-                    _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(
-                        BufferUsage.Uniform | BufferUsage.CopyDst, 1,
-                        label: $"{nameof(ChunkedRenderableInstanceCollectionBuilder)}::ModelUniformBuffer"),
-                    _loader.CreateBuffer<PbrGBufferShader.Instance>(
-                        BufferUsage.Vertex | BufferUsage.CopyDst, 1,
-                        $"{nameof(ChunkedRenderableInstanceCollectionBuilder)}::InstanceBuffer")
-                );
-                target.OpaqueMeshes.Add(dynamicMesh);
-            }
+            _groups.Add(entities);
+            target.OpaqueMeshes.Add(_appearances.CreateDraw(look));
         }
     }
 
@@ -56,13 +49,11 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     [ExcludeFromInterception]
     private void _ForwardScan(NClientEcsWorld ecs)
     {
-        foreach (var kv in ecs.RenderMesh)
+        foreach (var kv in ecs.Renderable)
         {
-            if (!_entitiesByMesh.TryGetValue(kv.Value.MeshId, out var list))
-            {
-                list = [];
-                _entitiesByMesh[kv.Value.MeshId] = list;
-            }
+            var look = (kv.Value.Mesh, kv.Value.Material);
+            if (!_entitiesByLook.TryGetValue(look, out var list))
+                _entitiesByLook[look] = list = [];
 
             list.Add(kv.Key);
         }
@@ -74,7 +65,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         //UpdateScene(queue, _sceneRenderCollection.StaticMeshes);
         f32 sFrame = 1f - MathF.Pow(0.01f, info.DeltaTime * _smoothingFrames);
         var index = 0;
-        foreach (var (_, entities) in _entitiesByMesh)
+        foreach (var entities in _groups)
         {
             var dynamicMesh = target.OpaqueMeshes[index++];
             dynamicMesh.MaterialUniform.ObjectId = (u32)index;
@@ -182,14 +173,15 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
     public string Stats()
     {
-        return
-            $"Groups: {_entitiesByMesh.Count}, Meshes: {string.Join(", ", _entitiesByMesh.Select(kv => kv.Value.Count))}";
+        return $"Groups: {_groups.Count}, Meshes: {string.Join(", ", _groups.Select(group => group.Count))}";
     }
 
     public EntityId GetEntityId(u32 selectedObjectId, u32 selectedInstanceId)
     {
-        return _entitiesByMesh.TryGetValue(selectedObjectId, out var entityIds) && selectedInstanceId < entityIds.Count
-            ? entityIds[(i32)selectedInstanceId]
+        return selectedObjectId - 1 < (u32)_groups.Count && selectedInstanceId < _groups[(i32)selectedObjectId - 1].Count
+            ? _groups[(i32)selectedObjectId - 1][(i32)selectedInstanceId]
             : EntityId.Invalid;
     }
+
+    public void Dispose() => _appearances.Dispose();
 }
