@@ -20,7 +20,8 @@ public sealed class AssetServerConfiguration
 
 /// <summary>
 /// Serves an <see cref="AssetServer"/> over Link. Everyone may read the catalog and download blobs; publishing is
-/// served to Management only, so for other peers it isn't negotiated at all.
+/// served to Management only, so for other peers it isn't negotiated at all. Holds the store's
+/// <see cref="StoreLock"/> while it runs, so cooks publish through it instead of writing the folder.
 /// </summary>
 public sealed class AssetServerHost(
     AssetServerConfiguration configuration,
@@ -31,6 +32,7 @@ public sealed class AssetServerHost(
 
     private readonly ILogger _logger = loggers.CreateLogger<AssetServerHost>();
     private LinkServer? _link;
+    private StoreLock? _storeLock;
 
     public AssetServer? Server { get; private set; }
 
@@ -38,6 +40,7 @@ public sealed class AssetServerHost(
     {
         var folder = configuration.Store
                      ?? throw new InvalidOperationException($"{AssetServerConfiguration.Section}:Store is not set.");
+        _storeLock = StoreLock.Acquire(folder, "the asset server");
         var blobs = new DiskBlobStore(folder);
         var catalogs = new CatalogStore(blobs, blobs.Root);
         var server = new AssetServer(blobs, catalogs, loggers.CreateLogger<AssetServer>());
@@ -53,6 +56,7 @@ public sealed class AssetServerHost(
     public async Task StopAsync(CancellationToken cancellationToken)
     {
         if (_link is not null) await _link.DisposeAsync();
+        _storeLock?.Dispose();
     }
 
     /// <summary>The systems an asset server offers, with one <see cref="AssetServerSession"/> per connection.</summary>

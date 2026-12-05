@@ -14,15 +14,16 @@ public sealed class PrefabCookerTests
     private static readonly AssetId Mesh = AssetId.FromKey("props/cube/mesh/0/Cube");
     private static readonly AssetId Material = AssetId.FromKey("props/cube/material/Crate");
 
-    private static readonly AssetCatalog Catalog = new(1, [
-        new AssetEntry(Mesh, AssetType.Mesh, "Cube", [], []),
-        new AssetEntry(Material, AssetType.Material, "Crate", [], []),
-    ]);
+    private static readonly Dictionary<AssetId, AssetType> Known = new()
+    {
+        [Mesh] = AssetType.Mesh,
+        [Material] = AssetType.Material,
+    };
 
     private static (CookSession Session, AssetId Id) Cook(string json)
     {
         var session = new CookSession(new MemoryBlobStore());
-        var id = new PrefabCooker(session, Catalog).Cook(new MemoryStream(Encoding.UTF8.GetBytes(json)), "box");
+        var id = new PrefabCooker(session, Known).Cook(new MemoryStream(Encoding.UTF8.GetBytes(json)), "box");
         return (session, id);
     }
 
@@ -113,7 +114,7 @@ public sealed class PrefabCookerTests
                 ? new ModelSources(session, new SourceFiles(Folder), null, new ModelCookOptions("", Layout),
                     NullLogger.Instance)
                 : null;
-            return new PrefabCooker(session, Catalog, models)
+            return new PrefabCooker(session, Known, models)
                 .Cook(new MemoryStream(Encoding.UTF8.GetBytes(json)), "kit-prefab", Folder);
         }
 

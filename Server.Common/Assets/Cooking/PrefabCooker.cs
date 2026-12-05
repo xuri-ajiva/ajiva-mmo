@@ -23,12 +23,14 @@ namespace Server.Common.Assets.Cooking;
 /// <see cref="Vector3"/> is <c>[x, y, z]</c>, <see cref="Quaternion"/> <c>[x, y, z, w]</c>. An <see cref="AssetId"/>
 /// is either a model file relative to the prefab and a part of it (<c>cube.obj#mesh/Cube</c>, see
 /// <see cref="ModelSources.Resolve"/>), which cooks that model into the same session, or the key an asset was cooked
-/// from, which must be in the catalog the prefab is cooked into.
+/// from, which must be among the <paramref name="known"/> assets or cooked in the same session.
 /// </summary>
 [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
+/// <param name="known">The types of the assets already published, which prefabs may refer to by key.</param>
 /// <param name="models">Cooks the models the prefab names by file; without it, only keys can be used.</param>
-public sealed class PrefabCooker(CookSession session, AssetCatalog? catalog, ModelSources? models = null)
+public sealed class PrefabCooker(
+    CookSession session, IReadOnlyDictionary<AssetId, AssetType> known, ModelSources? models = null)
 {
     private static readonly JsonSerializerOptions SourceOptions = new()
     {
@@ -141,9 +143,9 @@ public sealed class PrefabCooker(CookSession session, AssetCatalog? catalog, Mod
     /// <summary>Who needs a referenced asset, from its type: a worker needs a mesh's collision, a client the rest.</summary>
     private AssetChannels Channels(string key, KeyValuePair<AssetId, string> reference)
     {
-        var entry = session.Entries.FirstOrDefault(entry => entry.Id == reference.Key);
-        if (entry is null && catalog?.TryGet(reference.Key, out var cataloged) == true) entry = cataloged;
-        return entry?.Type switch
+        var type = session.Entries.FirstOrDefault(entry => entry.Id == reference.Key)?.Type;
+        if (type is null && known.TryGetValue(reference.Key, out var published)) type = published;
+        return type switch
         {
             null => throw new InvalidDataException(
                 $"Prefab {key} refers to {reference.Value} ({reference.Key}), which is not in the catalog."),

@@ -130,6 +130,20 @@ public sealed class AssetServerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task An_empty_store_lists_as_revision_0_so_the_first_publish_can_build_on_it()
+    {
+        await ConnectAsync();
+
+        Proxy<IAssetCatalog>().ListAssets(1, 0, AssetType.None);
+        Proxy<IAssetCatalog>().ListAssets(2, 1, AssetType.None);
+
+        var empty = Assert.IsType<FakeClient.AssetsReceived>(await _client.NextCatalogEvent(Token));
+        Assert.Equal((1u, 0ul), (empty.RequestId, empty.Revision));
+        Assert.Empty(empty.Assets);
+        Assert.Equal(2u, Assert.IsType<FakeClient.FailedReceived>(await _client.NextCatalogEvent(Token)).RequestId);
+    }
+
+    [Fact]
     public async Task Blobs_arrive_in_pieces_no_larger_than_the_credit_or_the_piece_size()
     {
         var small = Bytes(25, 1);

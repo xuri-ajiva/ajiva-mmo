@@ -64,10 +64,16 @@ public sealed class AssetServerSession : IAssetCatalog, IAssetTransfer, IAssetPu
     {
         var catalogs = _server.Catalogs;
         var catalog = revision == 0 ? catalogs.Latest : catalogs.Get(revision);
+        if (catalog is null && revision == 0)
+        {
+            // An empty store is revision 0 without assets, which is also what the first publish is based on.
+            _catalogClient.Assets(requestId, 0, []);
+            return;
+        }
+
         if (catalog is null)
         {
-            _catalogClient.Failed(requestId,
-                revision == 0 ? "Nothing has been published yet." : $"Revision {revision} does not exist.");
+            _catalogClient.Failed(requestId, $"Revision {revision} does not exist.");
             return;
         }
 
