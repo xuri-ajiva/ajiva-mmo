@@ -60,12 +60,13 @@ var health = builder.Services.AddHealthChecks()
     .AddTypeActivatedCheck<ClusterManagerHealthCheck>("cluster-manager-link");
 clusterManager.WithHealthCheck("cluster-manager-link");
 
-// The asset server is a role of the Server exe. It serves the store the editor's cook command writes to.
+// The asset server is a role of the Server exe. It holds its store's lock while it runs, so cooks publish through it.
 var assetServer = builder.AddDotnetProject("assets", "../Server/Server.csproj")
     .WithQuicEndpoint("assets", assets.Port)
     .WithArgs("--ServerConfiguration:Roles", "Assets", "--AssetServer:Port", assets.Port.ToString(),
         "--AssetServer:Store", Path.GetFullPath(assets.Store ?? "../../ajiva-assets", builder.AppHostDirectory))
-    .WithLinkTokenKey(linkTokenKey);
+    .WithLinkTokenKey(linkTokenKey)
+    .WithCookCommand(linkTokenKey, $"quic://localhost:{assets.Port}");
 var assetEndpoint = assetServer.GetEndpoint("assets");
 
 // Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
