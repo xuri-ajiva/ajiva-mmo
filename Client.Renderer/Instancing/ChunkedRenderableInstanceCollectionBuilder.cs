@@ -205,13 +205,16 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 instance.SetTransform(default);
             }
 
-            instance.HighlightColorRef = chunkColor;
+            instance.HighlightColorRef = _chunkColors ? chunkColor : default;
             i++;
         }
     }
 
     private f32 _smoothingFrames = 10f;
     public ref f32 SmoothingFrames => ref _smoothingFrames;
+
+    private bool _chunkColors;
+    public ref bool ChunkColors => ref _chunkColors;
     private i32 _renderingCount = 0;
 
     [ExcludeFromInterception]

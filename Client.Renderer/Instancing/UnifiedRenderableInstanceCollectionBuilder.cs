@@ -103,7 +103,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             {
                 var cc = _world.Grid!.GetChunkCoord(pos.Value, 0);
                 const f32 max = 10.0f;
-                instance.HighlightColorRef = new Vector4(cc.X / max, cc.Y / max, cc.Z / max, 1f);
+                instance.HighlightColorRef = _chunkColors ? new Vector4(cc.X / max, cc.Y / max, cc.Z / max, 1f) : default;
                 var currentTransform = instance.GetTransform();
                 var blended = SmoothStep(currentTransform, scale.Value, rot.Value, pos.Value, sFrame);
                 instance.SetTransform(blended);
@@ -128,7 +128,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             {
                 var cc = _world.Grid!.GetChunkCoord(transform.Position, 0);
                 const f32 max = 10.0f;
-                instance.HighlightColorRef = new Vector4(cc.X / max, cc.Y / max, cc.Z / max, 1f);
+                instance.HighlightColorRef = _chunkColors ? new Vector4(cc.X / max, cc.Y / max, cc.Z / max, 1f) : default;
                 var currentTransform = instance.GetTransform();
                 var blended = SmoothStep(currentTransform, transform.Scale, transform.Rotation,
                     transform.Position, sFrame);
@@ -143,6 +143,9 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
     private f32 _smoothingFrames = 10f;
     public ref f32 SmoothingFrames => ref _smoothingFrames;
+
+    private bool _chunkColors;
+    public ref bool ChunkColors => ref _chunkColors;
 
     [ExcludeFromInterception]
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]

@@ -100,6 +100,7 @@ public class EntityWidgets(
         if (_controlsEnabled && ImGui.Begin("Controls", ref _controlsEnabled))
         {
             ImGui.InputFloat("SmoothingFrames", ref renderBuilder.SmoothingFrames, 0.1f, 1f);
+            ImGui.Checkbox("Chunk colors", ref renderBuilder.ChunkColors);
             //ImGui.Text($"SFrame: {1f - MathF.Pow(0.01f, info.DeltaTime * renderBuilder.SmoothingFrames)}");
             var dynamicInstances = renderer.DynamicInstances;
             ImGui.Text("Rendering Stats:");
