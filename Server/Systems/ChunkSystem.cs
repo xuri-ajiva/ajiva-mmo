@@ -39,6 +39,7 @@ public class ChunkSystem(
 
     // Reused every tick; only touched under the world lock.
     private readonly List<ConnectionContext> _visiblePlayers = [];
+    private readonly List<(ConnectionContext Context, ChunkCoord Chunk)> _playerChunks = [];
     private readonly List<NetEntId> _entityIds = [];
     private readonly List<Renderable> _renderables = [];
     private readonly ChunkUpdateBuffer _delta = new();
@@ -107,6 +108,33 @@ public class ChunkSystem(
     {
         foreach (var context in _networkSystem._connectionContexts.Values)
             UnloadPlayerChunks(context);
+        MarkChunksToLoad();
+    }
+
+    /// <summary>
+    /// Chunks only go out while dirty, so a chunk where nothing moves would never load for a player who comes into
+    /// range. Marking it dirty lets <see cref="SendChunkUpdates"/> load it for that player.
+    /// </summary>
+    // PROTOTYPE: checks every chunk against every player each tick. A real version checks only the chunks that came
+    // into a player's range since the last tick.
+    private void MarkChunksToLoad()
+    {
+        _playerChunks.Clear();
+        foreach (var context in _networkSystem._connectionContexts.Values)
+            _playerChunks.Add((context, world.Grid.GetChunkCoord(context.Position.Value, context.Position.Level)));
+        if (_playerChunks.Count == 0) return;
+
+        foreach (var (coord, chunk) in world.Grid.Chunks)
+        {
+            if (chunk.IsDirty || chunk.Entities.Count == 0) continue;
+            foreach (var (context, playerChunk) in _playerChunks)
+            {
+                if (playerChunk.PosDistanceTo(coord) > _currentSendRangeChunks || context.LoadedChunks.Contains(coord))
+                    continue;
+                chunk.MarkDirty();
+                break;
+            }
+        }
     }
 
     [TraceInterception]
