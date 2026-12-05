@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Client.Assets;
+using Common.Assets;
 using Client.Common;
 using Client.Game;
 using Client.LayerSystem;

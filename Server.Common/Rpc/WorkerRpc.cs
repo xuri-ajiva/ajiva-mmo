@@ -1,4 +1,4 @@
-using System.Numerics;
+﻿using System.Numerics;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
 using Common.Ecs;
@@ -14,14 +14,16 @@ namespace Server.Common.Rpc;
 /// Served by workers to <c>Management</c> peers: spawn a prefab on several workers at the same tick. The worker
 /// answers on <see cref="ISpawnCoordinator"/> on the same connection.
 /// </summary>
-[RpcSystem("worker.spawn", 1)]
+[RpcSystem("worker.spawn", 2)]
 public interface IWorkerSpawn : IRpcSystem
 {
     /// <summary>
-    /// The worker loads what the spawn needs and answers <see cref="ISpawnCoordinator.Prepared"/> or
-    /// <see cref="ISpawnCoordinator.Failed"/>. Nothing is spawned until <see cref="Execute"/>.
+    /// The worker loads <paramref name="prefab"/> from the catalog at <paramref name="revision"/> (0 = the latest it
+    /// sees; pass one revision to every worker so they spawn the same thing) and answers
+    /// <see cref="ISpawnCoordinator.Prepared"/> or <see cref="ISpawnCoordinator.Failed"/>. Nothing is spawned until
+    /// <see cref="Execute"/>.
     /// </summary>
-    void Prepare(TransactionId transaction, PrefabId prefab, Vector3 min, Vector3 max, f32 spacing);
+    void Prepare(TransactionId transaction, AssetId prefab, u64 revision, Vector3 min, Vector3 max, f32 spacing);
 
     /// <summary>Spawn at <paramref name="tick"/>; a worker already past it spawns on its next tick.</summary>
     void Execute(TransactionId transaction, u64 tick);

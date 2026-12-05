@@ -1,29 +1,33 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Numerics;
 using Common.Assets;
 using Common.Ecs;
+using MemoryPack;
 using Server.Common.Rpc;
 using Server.Common.Management.Transactions;
 
 namespace Server.Management.Transactions;
 
-public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) : IServerTransaction
+/// <summary>Spawns a prefab from the catalog on a grid over the worker's part of an area.</summary>
+/// <param name="assets">Where prefabs come from; null when the worker has no asset server configured.</param>
+public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs, IAssetSource? assets)
+    : IServerTransaction
 {
+    private PrefabData? _prefab;
+
     public TransactionId Id { get; init; }
+
+    public required AssetId Prefab;
+    public required u64 Revision;
+    public required Vector3 MinBounds;
+    public required Vector3 MaxBounds;
+    public required f32 Spacing;
 
     public void Execute(u64 currentTick)
     {
-        if (!AssetRegistry.Prefabs.TryGetValue(Prefab, out var prefab))
-        {
-            logger.LogWarning("Prefab {PrefabId} not found for transaction {TransactionId}", Prefab, Id);
-            // how did we arrive here?
-            throw new UnreachableException(
-                "Prefab not found for spawn transaction, it should be present once we said ready");
-        }
-
+        var prefab = _prefab ?? throw new UnreachableException(
+            $"Spawn transaction {Id} executes without a prefab; it is only executed after it was prepared.");
         var worldWrapper = new GameWorldWrapper(ecs);
-
-        logger.LogInformation("Spawn transaction {TransactionId}", Id);
 
         var count = 0;
         ecs.DoLocked(() =>
@@ -36,7 +40,7 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) 
                 for (float z = MinBounds.Z; z < MaxBounds.Z; z += Spacing)
                 {
                     var spawnPoint = new Vector3(x, MinBounds.Y, z);
-                    foreach (var entity in PrefabSpawner.Spawn(worldWrapper, prefab.Data, spawnPoint,
+                    foreach (var entity in PrefabSpawner.Spawn(worldWrapper, prefab, spawnPoint,
                                  Quaternion.Identity, EcsSide.Server))
                     {
                         var position = ecs.Position.Get(entity);
@@ -52,24 +56,39 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs) 
             }
         });
 
-        logger.LogInformation("Spawned {EntityCount} entities of prefab {PrefabId}", count, Prefab);
-        logger.LogInformation("Executed spawn transaction {TransactionId} at tick {Tick}", Id, currentTick);
+        logger.LogInformation("Spawned {EntityCount} entities of prefab {Prefab} for transaction {TransactionId} at tick {Tick}",
+            count, Prefab, Id, currentTick);
     }
 
+    /// <exception cref="AssetLoadException">The prefab or one of its blobs can't be loaded.</exception>
+    /// <exception cref="InvalidDataException">The asset isn't a prefab this build can spawn.</exception>
     public async Task PrepareAsync(CancellationToken cancellationToken)
     {
-        if (!AssetRegistry.Prefabs.TryGetValue(Prefab, out var prefab))
-            throw new InvalidOperationException($"Prefab {Prefab} is not known to this worker.");
-        PrefabSpawner.Validate(prefab.Data);
+        if (assets is null)
+            throw new InvalidOperationException("This worker has no asset server configured (Assets:Address).");
 
-        // TODO Load asset to ensure it's available
-        // assetSystem.LoadPrefabsRecursively(root: prefabId);
-        await Task.Delay(Random.Shared.Next(200, 1000), cancellationToken); // Simulate some loading time
-        logger.LogInformation("Prepared spawn transaction {TransactionId} for prefab {PrefabId}", Id, Prefab);
+        var closure = await assets.LoadAsync(Prefab, Revision, AssetChannels.Logic | AssetChannels.Collision,
+            token: cancellationToken);
+        var entry = closure.Assets.First(asset => asset.Id == Prefab);
+        if (entry.Type != AssetType.Prefab)
+            throw new InvalidDataException($"Asset {entry.Name} ({Prefab}) is a {entry.Type}, not a prefab.");
+        var blob = entry.Blobs.SingleOrDefault(blob => blob.Channel == AssetChannels.Logic);
+        if (blob.Hash == default)
+            throw new InvalidDataException($"Prefab {entry.Name} has no logic blob.");
+
+        u8[] bytes;
+        await using (var stream = assets.Blobs.OpenRead(blob.Hash)
+                                  ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache."))
+        {
+            bytes = new u8[blob.Size];
+            await stream.ReadExactlyAsync(bytes, cancellationToken);
+        }
+
+        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(bytes)
+                     ?? throw new InvalidDataException($"Prefab {entry.Name} is empty.");
+        PrefabSpawner.Validate(prefab);
+        _prefab = prefab;
+        logger.LogInformation("Prepared spawn transaction {TransactionId}: prefab {Name} at revision {Revision}",
+            Id, entry.Name, closure.Revision);
     }
-
-    public required PrefabId Prefab;
-    public required Vector3 MinBounds;
-    public required Vector3 MaxBounds;
-    public required f32 Spacing;
 }

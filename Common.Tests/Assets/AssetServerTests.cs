@@ -1,4 +1,4 @@
-using System.Threading.Channels;
+﻿using System.Threading.Channels;
 using Common.Assets;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
@@ -105,8 +105,28 @@ public sealed class AssetServerTests : IAsyncDisposable
         var closure = Assert.IsType<FakeClient.ClosureReceived>(await _client.NextCatalogEvent(Token));
         Assert.Equal(7u, closure.RequestId);
         Assert.Equal([texture.Id, level.Id], closure.Closure.Assets.Select(asset => asset.Id));
-        Assert.Equal(8u, Assert.IsType<FakeClient.ClosureFailed>(await _client.NextCatalogEvent(Token)).RequestId);
-        Assert.Equal(9u, Assert.IsType<FakeClient.ClosureFailed>(await _client.NextCatalogEvent(Token)).RequestId);
+        Assert.Equal(8u, Assert.IsType<FakeClient.FailedReceived>(await _client.NextCatalogEvent(Token)).RequestId);
+        Assert.Equal(9u, Assert.IsType<FakeClient.FailedReceived>(await _client.NextCatalogEvent(Token)).RequestId);
+    }
+
+    [Fact]
+    public async Task Listings_filter_by_type_and_name_the_revision_they_came_from()
+    {
+        var texture = Entry("texture", Store([1, 2, 3]));
+        var level = new AssetEntry(AssetId.FromKey("level"), AssetType.Level, "level", [], []);
+        _catalogs.Publish(new AssetCatalog(1, [texture, level]));
+        await ConnectAsync();
+
+        Proxy<IAssetCatalog>().ListAssets(1, 0, AssetType.Level);
+        Proxy<IAssetCatalog>().ListAssets(2, 1, AssetType.None);
+        Proxy<IAssetCatalog>().ListAssets(3, 5, AssetType.None);
+
+        var levels = Assert.IsType<FakeClient.AssetsReceived>(await _client.NextCatalogEvent(Token));
+        Assert.Equal((1u, 1ul), (levels.RequestId, levels.Revision));
+        Assert.Equal([new AssetSummary(level.Id, AssetType.Level, "level")], levels.Assets);
+        var all = Assert.IsType<FakeClient.AssetsReceived>(await _client.NextCatalogEvent(Token));
+        Assert.Equal(2, all.Assets.Length);
+        Assert.Equal(3u, Assert.IsType<FakeClient.FailedReceived>(await _client.NextCatalogEvent(Token)).RequestId);
     }
 
     [Fact]
@@ -210,7 +230,8 @@ public sealed class AssetServerTests : IAsyncDisposable
     private sealed class FakeClient : IAssetCatalogClient, IAssetTransferClient, IAssetPublishClient
     {
         public sealed record ClosureReceived(u32 RequestId, AssetClosure Closure);
-        public sealed record ClosureFailed(u32 RequestId, string Reason);
+        public sealed record FailedReceived(u32 RequestId, string Reason);
+        public sealed record AssetsReceived(u32 RequestId, u64 Revision, AssetSummary[] Assets);
         public sealed record RevisionReceived(u64 Revision, AssetId[] Changed);
         public sealed record OfferReceived(BlobHash[] Blobs);
         public sealed record PieceReceived(BlobHash Blob, u64 Offset, u64 TotalSize, u8[] Data);
@@ -230,7 +251,8 @@ public sealed class AssetServerTests : IAsyncDisposable
         public ValueTask<object> NextPublishEvent(CancellationToken token) => _publish.Reader.ReadAsync(token);
 
         public void Closure(u32 requestId, AssetClosure closure) => _catalog.Writer.TryWrite(new ClosureReceived(requestId, closure));
-        void IAssetCatalogClient.ClosureFailed(u32 requestId, string reason) => _catalog.Writer.TryWrite(new ClosureFailed(requestId, reason));
+        void IAssetCatalogClient.Failed(u32 requestId, string reason) => _catalog.Writer.TryWrite(new FailedReceived(requestId, reason));
+        public void Assets(u32 requestId, u64 revision, AssetSummary[] assets) => _catalog.Writer.TryWrite(new AssetsReceived(requestId, revision, assets));
         public void RevisionPublished(u64 revision, ReadOnlySpan<AssetId> changed) => _catalog.Writer.TryWrite(new RevisionReceived(revision, changed.ToArray()));
         public void Offer(ReadOnlySpan<BlobHash> blobs) => _catalog.Writer.TryWrite(new OfferReceived(blobs.ToArray()));
 

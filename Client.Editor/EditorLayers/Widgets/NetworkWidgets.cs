@@ -4,6 +4,7 @@ using Client.Game;
 using Client.Networking;
 using Client.Renderer;
 using Client.Wgsl;
+using Common.Assets;
 using Common.Ecs;
 using Hexa.NET.ImGui;
 using Serilog;
@@ -19,6 +20,7 @@ public class NetworkWidgets(
     Scene scene) : IEditorWidget
 {
     private bool _networkInfoEnabled = true, _managementInfoEnabled = true;
+    private string _prefabKey = "rotating-box";
 
     private const string CaptureFile = "network_capture.ajrp";
 
@@ -134,10 +136,14 @@ public class NetworkWidgets(
                     RunInBackground(() => clientNetwork.BeginReplayAsync(CaptureFile), "Failed to start network replay");
             }
 
+            ImGui.SetNextItemWidth(160);
+            ImGui.InputText("##prefab", ref _prefabKey, 128);
+            ImGui.SetItemTooltip("The key the prefab was cooked with (cook --key); spawns asset <key>/prefab.");
+            ImGui.SameLine();
+            ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_prefabKey));
             if (ImGui.Button("Spawn Test Entities"))
-            {
-                managementClient.SpawnTestEntities();
-            }
+                managementClient.SpawnTestEntities(AssetId.FromKey($"{_prefabKey.Trim()}/prefab"), revision: 0);
+            ImGui.EndDisabled();
 
             ImGui.SameLine();
             if (ImGui.Button("Trace Cluster Tick"))

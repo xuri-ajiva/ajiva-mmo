@@ -1,4 +1,5 @@
-using Common.Networking.Rpc;
+﻿using Common.Networking.Rpc;
+using MemoryPack;
 
 namespace Common.Assets;
 
@@ -22,23 +23,33 @@ public static class AssetTransferLimits
 /// Catalog queries, served by the asset server to clients, workers and tools. Replies arrive on
 /// <see cref="IAssetCatalogClient"/>, matched by request id because a closure may resolve out of order.
 /// </summary>
-[RpcSystem("assets.catalog", 1)]
+[RpcSystem("assets.catalog", 2)]
 public interface IAssetCatalog : IRpcSystem
 {
     /// <summary>The dependency closure of <paramref name="root"/> at <paramref name="revision"/> (0 = latest).</summary>
     void ResolveClosure(u32 requestId, AssetId root, u64 revision, AssetChannels channels);
 
+    /// <summary>
+    /// The assets of <paramref name="type"/> (<see cref="AssetType.None"/> for all) at <paramref name="revision"/>
+    /// (0 = latest), answered with <see cref="IAssetCatalogClient.Assets"/>. For tools: the editor's level and prefab
+    /// lists.
+    /// </summary>
+    void ListAssets(u32 requestId, u64 revision, AssetType type);
+
     /// <summary>Whether to receive <see cref="IAssetCatalogClient.RevisionPublished"/> for every new revision.</summary>
     void FollowRevisions(bool follow);
 }
 
-[RpcSystem("assets.catalog.client", 1)]
+[RpcSystem("assets.catalog.client", 2)]
 public interface IAssetCatalogClient : IRpcSystem
 {
     void Closure(u32 requestId, AssetClosure closure);
 
-    /// <summary>The root or the revision is unknown.</summary>
-    void ClosureFailed(u32 requestId, string reason);
+    /// <param name="revision">The revision listed; the one asked for, or the latest for 0.</param>
+    void Assets(u32 requestId, u64 revision, AssetSummary[] assets);
+
+    /// <summary>A closure or listing failed: the root or the revision is unknown.</summary>
+    void Failed(u32 requestId, string reason);
 
     void RevisionPublished(u64 revision, ReadOnlySpan<AssetId> changed);
 
@@ -97,3 +108,8 @@ public interface IAssetPublishClient : IRpcSystem
     void Published(u32 requestId, u64 revision);
     void Rejected(u32 requestId, string reason);
 }
+
+/// <summary>One entry of <see cref="IAssetCatalog.ListAssets"/>.</summary>
+/// <param name="Name">The entry's readable name; for levels and prefabs the key they were cooked with.</param>
+[MemoryPackable]
+public readonly partial record struct AssetSummary(AssetId Id, AssetType Type, string Name);

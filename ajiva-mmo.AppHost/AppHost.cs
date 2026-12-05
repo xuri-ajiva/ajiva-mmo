@@ -1,4 +1,4 @@
-using System.Net.Sockets;
+﻿using System.Net.Sockets;
 using Aspire.Hosting.ApplicationModel;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
@@ -69,13 +69,15 @@ var assetServer = builder.AddDotnetProject("assets", "../Server/Server.csproj")
 var assetEndpoint = assetServer.GetEndpoint("assets");
 
 // Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
-// `Workers` start with the app host; the rest wait to be started from the dashboard.
+// `Workers` start with the app host; the rest wait to be started from the dashboard. They load prefabs from the asset
+// server into an in-memory cache: several processes sharing one cache folder would race on its closure pointers.
 for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
 {
     var name = $"worker-{i}";
     health.AddTypeActivatedCheck<WorkerHealthCheck>($"{name}-ready", name);
     var worker = builder.AddDotnetProject(name, "../Server/Server.csproj")
-        .WithArgs("--ServerConfiguration:ClusterManagerAddress", management, "--ServerConfiguration:Name", name)
+        .WithArgs("--ServerConfiguration:ClusterManagerAddress", management, "--ServerConfiguration:Name", name,
+            "--Assets:Address", assetEndpoint)
         .WithLinkTokenKey(linkTokenKey)
         .WithHealthCheck($"{name}-ready")
         .WithParentRelationship(clusterManager)

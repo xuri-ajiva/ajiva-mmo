@@ -126,6 +126,22 @@ public sealed class AssetClientTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_listing_asked_for_while_offline_is_answered_after_connecting()
+    {
+        var (level, _, _) = PublishLevel();
+        await AttachAsync();
+
+        var listing = _client.ListAsync(AssetType.Level, token: Token);
+        Assert.False(listing.IsCompleted);
+        _client.OnConnected();
+
+        var result = await listing;
+        Assert.Equal(1u, result.Revision);
+        Assert.Equal([new AssetSummary(level.Id, AssetType.Level, "level")], result.Assets);
+        await Assert.ThrowsAsync<AssetLoadException>(() => _client.ListAsync(AssetType.None, 9, Token));
+    }
+
+    [Fact]
     public async Task Unknown_roots_and_missing_blobs_fail_the_load()
     {
         var absent = BlobHash.Compute([7, 7, 7]);

@@ -1,9 +1,11 @@
 using Common;
-using Common.Assets;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 
-namespace Client.Assets;
+namespace Common.Assets;
 
 /// <summary>Configuration section <c>Assets</c>.</summary>
 public sealed class AssetClientConfiguration

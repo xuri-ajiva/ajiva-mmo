@@ -49,7 +49,7 @@ public class TransactionSystem(
         public ActivityContext Trace { get; set; }
     }
 
-    public void Prepare(TransactionId transaction, PrefabId prefab, Vector3 min, Vector3 max, f32 spacing)
+    public void Prepare(TransactionId transaction, AssetId prefab, u64 revision, Vector3 min, Vector3 max, f32 spacing)
     {
         var coordinator = this.GetProxy<ISpawnCoordinator>(); // back to the tool that asked
         if (_pending.ContainsKey(transaction))
@@ -58,11 +58,14 @@ public class TransactionSystem(
             return;
         }
 
-        logger.LogDebug("Preparing spawn transaction {TransactionId} for prefab {PrefabId}", transaction, prefab);
-        var spawn = new SpawnTransaction(provider.GetRequiredService<ILogger<SpawnTransaction>>(), world)
+        logger.LogDebug("Preparing spawn transaction {TransactionId} for prefab {Prefab} at revision {Revision}",
+            transaction, prefab, revision);
+        var spawn = new SpawnTransaction(provider.GetRequiredService<ILogger<SpawnTransaction>>(), world,
+            provider.GetService<IAssetSource>())
         {
             Id = transaction,
             Prefab = prefab,
+            Revision = revision,
             MinBounds = min,
             MaxBounds = max,
             Spacing = spacing,

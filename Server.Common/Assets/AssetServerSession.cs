@@ -1,4 +1,4 @@
-using System.Buffers;
+﻿using System.Buffers;
 using Common.Assets;
 using Common.Networking.Rpc;
 
@@ -46,18 +46,36 @@ public sealed class AssetServerSession : IAssetCatalog, IAssetTransfer, IAssetPu
         var catalog = revision == 0 ? catalogs.Latest : catalogs.Get(revision);
         if (catalog is null)
         {
-            _catalogClient.ClosureFailed(requestId,
+            _catalogClient.Failed(requestId,
                 revision == 0 ? "Nothing has been published yet." : $"Revision {revision} does not exist.");
             return;
         }
 
         if (!catalog.TryGet(root, out _))
         {
-            _catalogClient.ClosureFailed(requestId, $"Asset {root} is not in revision {catalog.Revision}.");
+            _catalogClient.Failed(requestId, $"Asset {root} is not in revision {catalog.Revision}.");
             return;
         }
 
         _catalogClient.Closure(requestId, catalog.ResolveClosure(root, channels));
+    }
+
+    public void ListAssets(u32 requestId, u64 revision, AssetType type)
+    {
+        var catalogs = _server.Catalogs;
+        var catalog = revision == 0 ? catalogs.Latest : catalogs.Get(revision);
+        if (catalog is null)
+        {
+            _catalogClient.Failed(requestId,
+                revision == 0 ? "Nothing has been published yet." : $"Revision {revision} does not exist.");
+            return;
+        }
+
+        _catalogClient.Assets(requestId, catalog.Revision, [
+            .. catalog.Entries
+                .Where(entry => type == AssetType.None || entry.Type == type)
+                .Select(entry => new AssetSummary(entry.Id, entry.Type, entry.Name)),
+        ]);
     }
 
     public void FollowRevisions(bool follow) => _server.Follow(this, follow);

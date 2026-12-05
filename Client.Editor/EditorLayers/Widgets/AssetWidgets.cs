@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Numerics;
-using Client.Assets;
 using Client.Renderer;
 using Client.Renderer.Renderers;
 using Client.Renderer.Resources;

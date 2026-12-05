@@ -1,4 +1,5 @@
 ﻿using Common;
+using Common.Assets;
 using Common.Config;
 using Common.Networking.Rpc;
 using Common.Rpc;
@@ -28,11 +29,19 @@ public class ServerRunner
             services.AddAssetServer(assets);
         }
 
-        if (config.Roles.HasFlag(ServerRoles.Worker)) AddWorker(services);
+        if (config.Roles.HasFlag(ServerRoles.Worker))
+            AddWorker(services, builder.Configuration.GetSection(AssetClientConfiguration.Section)
+                .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration());
     }
 
-    private static void AddWorker(IServiceCollection services)
+    /// <param name="assets">
+    /// Where the worker loads prefabs from (<c>Assets:Address</c>), with <c>Logic | Collision</c>. Without an address
+    /// spawns fail at prepare.
+    /// </param>
+    private static void AddWorker(IServiceCollection services, AssetClientConfiguration assets)
     {
+        services.AddAssetClient(assets);
+
         // Core services
         services.AddService<WorkerHost>();
         services.AddService<ClusterManagerClient>();

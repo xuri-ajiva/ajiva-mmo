@@ -1,4 +1,4 @@
-using Common.Networking.Rpc;
+﻿using Common.Networking.Rpc;
 using Interception;
 using Microsoft.Extensions.Logging;
 
@@ -6,6 +6,9 @@ namespace Common.Assets;
 
 /// <summary>An asset or blob could not be loaded: unknown to the server, missing from its store, or corrupt.</summary>
 public sealed class AssetLoadException(string message) : Exception(message);
+
+/// <summary>The answer to <see cref="AssetClient.ListAsync"/>.</summary>
+public sealed record AssetListing(u64 Revision, IReadOnlyList<AssetSummary> Assets);
 
 /// <summary>A snapshot of an <see cref="AssetClient"/> for tools.</summary>
 public readonly record struct AssetClientStats(
@@ -36,6 +39,7 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
     private bool _following;
 
     private readonly Dictionary<u32, PendingClosure> _closures = [];
+    private readonly Dictionary<u32, PendingList> _lists = [];
     private u32 _nextRequest;
 
     // Blobs wanted, in the order they were asked for; that order is re-sent after a reconnect.
@@ -85,6 +89,13 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         public TaskCompletionSource<AssetClosure> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
+    private sealed class PendingList(u64 revision, AssetType type)
+    {
+        public u64 Revision { get; } = revision;
+        public AssetType Type { get; } = type;
+        public TaskCompletionSource<AssetListing> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     private sealed class Download
     {
         public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -119,6 +130,8 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
             _outstandingCredit = 0;
             foreach (var (id, pending) in _closures)
                 Send(() => _catalog.ResolveClosure(id, pending.Root, pending.Revision, pending.Channels));
+            foreach (var (id, pending) in _lists)
+                Send(() => _catalog.ListAssets(id, pending.Revision, pending.Type));
             if (_following) Send(() => _catalog.FollowRevisions(true));
             if (_downloads.Count > 0)
             {
@@ -178,6 +191,23 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
             var pending = new PendingClosure(root, revision, channels);
             _closures[id] = pending;
             Send(() => _catalog!.ResolveClosure(id, root, revision, channels));
+            return pending.Result.Task.WaitAsync(token);
+        }
+    }
+
+    /// <summary>
+    /// The catalog's assets of <paramref name="type"/> (<see cref="AssetType.None"/> for all) at
+    /// <paramref name="revision"/> (0 = latest). Not cached: while disconnected the request waits for a connection.
+    /// </summary>
+    /// <exception cref="AssetLoadException">The server doesn't know the revision.</exception>
+    public Task<AssetListing> ListAsync(AssetType type, u64 revision = 0, CancellationToken token = default)
+    {
+        lock (_lock)
+        {
+            var id = ++_nextRequest;
+            var pending = new PendingList(revision, type);
+            _lists[id] = pending;
+            Send(() => _catalog!.ListAssets(id, revision, type));
             return pending.Result.Task.WaitAsync(token);
         }
     }
@@ -264,15 +294,29 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         pending.Result.TrySetResult(closure);
     }
 
-    void IAssetCatalogClient.ClosureFailed(u32 requestId, string reason)
+    void IAssetCatalogClient.Assets(u32 requestId, u64 revision, AssetSummary[] assets)
     {
-        PendingClosure? pending;
+        PendingList? pending;
         lock (_lock)
         {
-            if (!_closures.Remove(requestId, out pending)) return;
+            if (!_lists.Remove(requestId, out pending)) return;
         }
 
-        pending.Result.TrySetException(new AssetLoadException(reason));
+        pending.Result.TrySetResult(new AssetListing(revision, assets));
+    }
+
+    void IAssetCatalogClient.Failed(u32 requestId, string reason)
+    {
+        PendingClosure? closure;
+        PendingList? list;
+        lock (_lock)
+        {
+            _closures.Remove(requestId, out closure);
+            _lists.Remove(requestId, out list);
+        }
+
+        closure?.Result.TrySetException(new AssetLoadException(reason));
+        list?.Result.TrySetException(new AssetLoadException(reason));
     }
 
     void IAssetCatalogClient.RevisionPublished(u64 revision, ReadOnlySpan<AssetId> changed) =>
