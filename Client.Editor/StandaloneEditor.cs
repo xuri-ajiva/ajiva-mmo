@@ -15,7 +15,7 @@ using Serilog.Expressions;
 using Serilog.Settings.Configuration;
 
 if (args is ["cook", .. var cookArgs])
-    return CookCommand.Run(cookArgs);
+    return await CookCommand.RunAsync(cookArgs);
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {

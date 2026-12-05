@@ -10,26 +10,28 @@ using Server.Common.Assets.Cooking;
 namespace Client.Editor.Assets;
 
 /// <summary>
-/// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; --store &lt;folder&gt; [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>
-/// or <c>Client.Editor cook &lt;name&gt;.prefab.json --store &lt;folder&gt; [--key &lt;key&gt;] [--source &lt;folder&gt;]</c>
-/// or <c>Client.Editor cook &lt;folder&gt; --store &lt;folder&gt; [--source &lt;folder&gt;]</c>:
-/// cooks a model, a prefab (<see cref="PrefabCooker"/>) or every prefab under a folder into the blob store and
-/// publishes the result as the store's next catalog revision, without opening a window. Prefabs bring the model files
-/// they name into the same revision (<see cref="ModelSources"/>, keyed below the source folder, which defaults to the
-/// prefab's folder or the given folder). A folder's prefabs are keyed by file name; if anything fails, nothing is
-/// published. It runs in the editor because the editor knows the shaders' vertex layouts. Don't run it against a
-/// store an asset server is serving: the server would not see the new revision.
+/// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; (--store &lt;folder&gt; | --server &lt;address&gt;) [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>
+/// or <c>Client.Editor cook &lt;name&gt;.prefab.json (--store … | --server …) [--key &lt;key&gt;] [--source &lt;folder&gt;]</c>
+/// or <c>Client.Editor cook &lt;folder&gt; (--store … | --server …) [--source &lt;folder&gt;]</c>:
+/// cooks a model, a prefab (<see cref="PrefabCooker"/>) or every prefab under a folder and publishes the result as the
+/// next catalog revision, without opening a window: into a store folder it locks (<see cref="StoreCookTarget"/>), or
+/// to the asset server serving it (<see cref="ServerCookTarget"/>). Prefabs bring the model files they name into the
+/// same revision (<see cref="ModelSources"/>, keyed below the source folder, which defaults to the prefab's folder or
+/// the given folder). A folder's prefabs are keyed by file name; if anything fails, nothing is published. It runs in
+/// the editor because the editor knows the shaders' vertex layouts.
 /// </summary>
 internal static class CookCommand
 {
     private const string Usage =
-        "usage: cook <model> --source <folder> --store <folder> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]\n" +
-        "       cook <name>.prefab.json --store <folder> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>]\n" +
-        "       cook <folder> --store <folder> [--source <folder>] [--scale <factor>] [--bc7 <0-4>]   (every *.prefab.json under it)";
+        "usage: cook <model> --source <folder> <target> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]\n" +
+        "       cook <name>.prefab.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>]\n" +
+        "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>]   (every *.prefab.json under it)\n" +
+        "target: --store <folder>     write the store folder directly (fails while an asset server serves it)\n" +
+        "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (needs Link__TokenKey)";
 
     private const string PrefabSuffix = ".prefab.json";
 
-    public static i32 Run(string[] args)
+    public static async Task<i32> RunAsync(string[] args)
     {
         using var serilog = new LoggerConfiguration().WriteTo.Console().CreateLogger();
         using var loggers = new SerilogLoggerFactory(serilog);
@@ -42,10 +44,21 @@ internal static class CookCommand
         }
 
         var stopwatch = Stopwatch.StartNew();
-        var store = new DiskBlobStore(options.Store);
-        var catalogs = new CatalogStore(store, store.Root);
-        var previous = catalogs.Latest;
-        var session = new CookSession(store);
+        CookTarget target;
+        try
+        {
+            target = options.Server is { } server
+                ? await ServerCookTarget.ConnectAsync(server, loggers, CancellationToken.None)
+                : new StoreCookTarget(options.Store!);
+        }
+        catch (CookTargetException e)
+        {
+            logger.LogError("{Error}", e.Message);
+            return 1;
+        }
+
+        await using var _ = target;
+        var session = new CookSession(target.Blobs);
         string cooked;
         if (options.Prefabs)
         {
@@ -70,7 +83,7 @@ internal static class CookCommand
                 return 1;
             }
 
-            var cooker = new PrefabCooker(session, previous, models);
+            var cooker = new PrefabCooker(session, target.Known, models);
             foreach (var (path, key) in prefabs)
             {
                 try
@@ -79,7 +92,7 @@ internal static class CookCommand
                 }
                 catch (InvalidDataException e)
                 {
-                    logger.LogError("{File}: {Error}; nothing published", path, e.Message);
+                    logger.LogError("{File}: {Error} Nothing was published.", path, e.Message);
                     return 1;
                 }
             }
@@ -94,13 +107,19 @@ internal static class CookCommand
             cooked = $"{root} ({options.Key})";
         }
 
-        var catalog = session.BuildCatalog(previous);
-        var catalogHash = catalogs.Publish(catalog);
-        logger.LogInformation(
-            "Revision {Revision} ({Catalog}): {Cooked} with {Assets} assets, {Written} bytes written, {Seconds:F1} s",
-            catalog.Revision, catalogHash, cooked, session.Entries.Count, session.BytesWritten,
-            stopwatch.Elapsed.TotalSeconds);
-        return 0;
+        try
+        {
+            var (revision, where) = await target.PublishAsync(session, CancellationToken.None);
+            logger.LogInformation(
+                "Revision {Revision} ({Where}): {Cooked} with {Assets} assets, {Written} bytes cooked, {Seconds:F1} s",
+                revision, where, cooked, session.Entries.Count, session.BytesWritten, stopwatch.Elapsed.TotalSeconds);
+            return 0;
+        }
+        catch (CookTargetException e)
+        {
+            logger.LogError("{Error} Nothing was published.", e.Message);
+            return 1;
+        }
     }
 
     private static UnityMaterialLibrary? Unity(string source, Microsoft.Extensions.Logging.ILogger logger)
@@ -116,13 +135,14 @@ internal static class CookCommand
     /// <param name="Input">A model, a prefab, or a folder of prefabs.</param>
     /// <param name="Prefabs">The input is a prefab or a folder of them.</param>
     /// <param name="Source">For prefabs, where the model files they name are keyed from; null for the default.</param>
-    private sealed record Options(
-        string Input, bool Prefabs, string? Source, string Store, string Key, f32 Scale, i32 Bc7UberLevel);
+    /// <param name="Store">The store folder to write, or null to publish to <paramref name="Server"/>.</param>
+    private sealed record Options(string Input, bool Prefabs, string? Source, string? Store, string? Server, string Key,
+        f32 Scale, i32 Bc7UberLevel);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
         options = null!;
-        string? model = null, source = null, store = null, key = null;
+        string? model = null, source = null, store = null, server = null, key = null;
         f32 scale = 1;
         var bc7 = 1;
         for (var i = 0; i < args.Length; i++)
@@ -132,6 +152,7 @@ internal static class CookCommand
             {
                 case "--source": source = value; i++; break;
                 case "--store": store = value; i++; break;
+                case "--server": server = value; i++; break;
                 case "--key": key = value; i++; break;
                 case "--scale" when f32.TryParse(value, CultureInfo.InvariantCulture, out scale): i++; break;
                 case "--bc7" when i32.TryParse(value, CultureInfo.InvariantCulture, out bc7) && bc7 is >= 0 and <= 4: i++; break;
@@ -152,15 +173,19 @@ internal static class CookCommand
 
         var folder = model is not null && Directory.Exists(model);
         var prefab = folder || model?.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase) == true;
-        if (model is null || store is null || (!prefab && source is null) || (folder && key is not null))
+        if ((store is null) == (server is null))
         {
-            error = folder ? "A folder of prefabs takes no --key; keys come from the file names."
-                : prefab ? "A prefab needs --store."
-                : "A model, --source and --store are required.";
+            error = "Give either --store or --server.";
             return false;
         }
 
-        options = new Options(model, prefab, source, store,
+        error = model is null ? "Name a model, a prefab or a folder of prefabs."
+            : folder && key is not null ? "A folder of prefabs takes no --key; keys come from the file names."
+            : !prefab && source is null ? "A model needs --source."
+            : "";
+        if (model is null || error.Length > 0) return false;
+
+        options = new Options(model, prefab, source, store, server,
             key ?? (prefab ? folder ? "" : PrefabKey(model) : Path.GetFileNameWithoutExtension(model).ToLowerInvariant()),
             scale, bc7);
         error = "";
