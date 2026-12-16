@@ -6,10 +6,13 @@ using Client.Editor.EditorLayers;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
 using Client.LayerSystem;
+using Client.Wgsl;
 using Common;
+using Common.Assets;
 using Common.Config;
 using Common.Networking.Rpc;
 using Serilog;
+using Server.Common.Assets.Cooking;
 using Server.Common.Rpc;
 using Serilog.Expressions;
 using Serilog.Settings.Configuration;
@@ -55,9 +58,13 @@ var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfigur
 builder.Services.AddScoped<EditorLayer>();
 builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();
 builder.Services.AddScoped<IEditorWidget, EntityWidgets>();
-builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
+if (clientConfiguration.ShadersFromSource)
+    builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
 builder.Services.AddScoped<IEditorWidget, AssetWidgets>();
 builder.Services.AddScoped<IEditorWidget, AssetBrowserWidgets>();
+builder.Services.AddAssetPublishing();
+builder.Services.AddSingleton<ShaderPublisher>();
+builder.Services.AddService<ShaderReloadPublisher, IShaderReloadListener>();
 builder.Services.AddService<ManagementClient>();
 builder.Services.AddAsRpcSystem<IClusterMapListener, ManagementClient>();
 builder.Services.AddAsRpcSystem<ISpawnCoordinator, ManagementClient>();

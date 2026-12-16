@@ -142,6 +142,7 @@ internal sealed class ServerCookTarget : CookTarget
             timeout.CancelAfter(ConnectTimeout);
             await link.ConnectAsync(instrumentation, address, timeout.Token);
             assets.OnConnected();
+            target._publisher.OnConnected();
             var listing = await assets.ListAsync(AssetType.None, token: timeout.Token);
             target._revision = listing.Revision;
             target._known = listing.Assets.ToDictionary(asset => asset.Id, asset => asset.Type);

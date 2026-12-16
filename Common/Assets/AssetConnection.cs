@@ -1,5 +1,6 @@
 using Common;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -24,16 +25,26 @@ public sealed class AssetClientConfiguration
 /// client when the connection comes and goes. Calls are dispatched on network threads, not in the frame loop, so
 /// downloads don't wait for frames.
 /// </summary>
+/// <param name="publisher">
+/// Set by <see cref="AssetClientServices.AddAssetPublishing"/>. With it and a token key the connection asks for the
+/// Management role and the publisher can publish over it; everyone else connects without a token.
+/// </param>
 public sealed class AssetConnection(
     AssetClient assets,
     AssetClientConfiguration configuration,
     LinkEndpointFactory factory,
     Instrumentation instrumentation,
-    ILogger<AssetConnection> logger) : IHostedService
+    ILogger<AssetConnection> logger,
+    AssetPublisher? publisher = null,
+    ILinkTokenIssuer? tokenIssuer = null) : IHostedService
 {
+    /// <summary>Only checked in the handshake; every connection attempt mints a new one.</summary>
+    private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
+
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
 
     private readonly CancellationTokenSource _stopping = new();
+    private readonly AssetPublisher? _publisher = tokenIssuer is null ? null : publisher;
     private LinkClient? _link;
     private Task? _run;
 
@@ -49,9 +60,14 @@ public sealed class AssetConnection(
             return Task.CompletedTask;
         }
 
+        if (publisher is not null && _publisher is null)
+            logger.LogWarning("No {Key} configured, so publishing assets is off. Start through the Aspire app host or " +
+                              "set the cluster's token key.", LinkTokenSigner.ConfigurationKey);
+
         _link = factory.CreateClient();
         _link.HandlePacketsAsync();
         assets.Attach(_link);
+        _publisher?.Attach(_link);
         _run = RunAsync(_link, address, _stopping.Token);
         return Task.CompletedTask;
     }
@@ -75,6 +91,8 @@ public sealed class AssetConnection(
             {
                 try
                 {
+                    if (_publisher is not null)
+                        link.AccessToken = tokenIssuer!.Issue(new LinkTokenClaims(LinkRole.Management, []), TokenLifetime);
                     await link.ConnectAsync(instrumentation, address, token);
                 }
                 catch (Exception e) when (e is not OperationCanceledException)
@@ -87,8 +105,10 @@ public sealed class AssetConnection(
 
                 logger.LogInformation("Connected to asset server {Address}", address);
                 assets.OnConnected();
+                _publisher?.OnConnected();
                 var info = await disconnected.Task.WaitAsync(token);
                 assets.OnDisconnected();
+                _publisher?.OnDisconnected();
                 logger.LogWarning("Asset server connection lost: {Reason}", info);
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -124,4 +144,12 @@ public static class AssetClientServices
             services.AddSingleton<IAssetSource>(provider => provider.GetRequiredService<AssetClient>());
         return services;
     }
+
+    /// <summary>
+    /// Adds the <see cref="AssetPublisher"/> and connects with the Management role, for tools that hold the cluster's
+    /// token key. Goes with <see cref="AddAssetClient"/>.
+    /// </summary>
+    public static IServiceCollection AddAssetPublishing(this IServiceCollection services) => services
+        .AddAsRpcSystem<IAssetPublishClient, AssetPublisher>()
+        .AddAssetPublishProxy();
 }

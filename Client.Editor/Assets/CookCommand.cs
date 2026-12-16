@@ -64,8 +64,7 @@ internal static class CookCommand
         if (options.Shaders)
         {
             var shaders = new CompiledShaderManager().Shaders;
-            ShaderCooker.Cook(session,
-                shaders.Select(shader => new ShaderData(shader.GetType().Name, shader.InterfaceHash, shader.ShaderSource)));
+            ShaderCooker.Cook(session, shaders.Select(shader => shader.ToData()));
             cooked = $"{shaders.Count} shaders";
         }
         else if (options.Prefabs)

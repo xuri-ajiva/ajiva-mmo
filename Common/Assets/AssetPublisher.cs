@@ -19,6 +19,7 @@ public sealed class AssetPublisher : IAssetPublishClient
     private IAssetPublish? _server;
     private Pending? _pending;
     private u32 _nextRequest;
+    private volatile bool _connected;
 
     private sealed class Pending(u32 requestId, IBlobStore blobs)
     {
@@ -39,17 +40,23 @@ public sealed class AssetPublisher : IAssetPublishClient
         }
     }
 
+    /// <summary>Whether a publish can be sent now.</summary>
+    public bool CanPublish => _connected;
+
+    /// <summary>Sets the connection publishes go over. Before <see cref="OnConnected"/>.</summary>
     public void Attach(IRpcContext connection)
     {
         lock (_lock) _server = connection.GetProxy<IAssetPublish>();
     }
+
+    public void OnConnected() => _connected = true;
 
     /// <summary>
     /// Publishes <paramref name="upserts"/> and <paramref name="removals"/> on top of <paramref name="baseRevision"/>,
     /// uploading from <paramref name="blobs"/> whatever the server doesn't have yet.
     /// </summary>
     /// <returns>The new revision.</returns>
-    /// <exception cref="AssetPublishException">The server rejected it, a blob is missing, or the connection dropped.</exception>
+    /// <exception cref="AssetPublishException">The server rejected it, a blob is missing, or there is no connection.</exception>
     public async Task<u64> PublishAsync(u64 baseRevision, AssetEntry[] upserts, AssetId[] removals, IBlobStore blobs,
         CancellationToken token = default)
     {
@@ -58,6 +65,7 @@ public sealed class AssetPublisher : IAssetPublishClient
         lock (_lock)
         {
             server = _server ?? throw new InvalidOperationException("Attach the publisher to a connection first.");
+            if (!_connected) throw new AssetPublishException("There is no connection to the asset server to publish over.");
             if (_pending is not null) throw new InvalidOperationException("A publish is already in progress.");
             _pending = pending = new Pending(++_nextRequest, blobs);
         }
@@ -78,7 +86,11 @@ public sealed class AssetPublisher : IAssetPublishClient
     }
 
     /// <summary>Fails the publish in progress: the server forgets it with the connection.</summary>
-    public void OnDisconnected() => Fail(null, "The connection to the asset server was lost.");
+    public void OnDisconnected()
+    {
+        _connected = false;
+        Fail(null, "The connection to the asset server was lost.");
+    }
 
     void IAssetPublishClient.NeedBlobs(u32 requestId, ReadOnlySpan<BlobHash> blobs)
     {

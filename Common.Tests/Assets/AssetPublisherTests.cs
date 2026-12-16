@@ -63,6 +63,7 @@ public sealed class AssetPublisherTests : IAsyncDisposable
         _serverPeer.Link.PollContinuously(_serverPeer);
         _clientPeer.Link.PollContinuously(_clientPeer);
         _publisher.Attach(_clientPeer);
+        _publisher.OnConnected();
     }
 
     private AssetBlob Local(i32 length, i32 seed)

@@ -19,13 +19,15 @@ public interface IShaderManager
 public class ShaderReloadManager : IHostedService, IShaderManager
 {
     private readonly ILogger<ShaderReloadManager> _logger;
+    private readonly IShaderReloadListener? _listener;
 
     // Read by render threads, replaced by the reload thread.
     private readonly ConcurrentDictionary<string, IWgslShader> _shaders = [];
+    private readonly CompiledShaderManager _compiled = new();
     private readonly GpuContextHost _gpuHost;
     private readonly FileSystemWatcher _watcher;
     private readonly IConfigurationSection _config;
-    private readonly Channel<string> _shaderChannel;
+    private readonly Channel<(string FullPath, i64 ChangedAt)> _shaderChannel;
     private readonly CancellationTokenSource _cancellationTokenSource;
     private readonly MemoryStream _assemblyStream;
 
@@ -46,6 +48,10 @@ public class ShaderReloadManager : IHostedService, IShaderManager
     private ShaderCompiler _compiler = null!;
     private u32 _counter = 0;
     private readonly string _watcherPath;
+
+    /// <summary>Every shader of this build, each in the version this process uses now.</summary>
+    public IReadOnlyList<IWgslShader> CurrentShaders =>
+        [.. _compiled.Shaders.Select(shader => _shaders.GetValueOrDefault(shader.GetType().Name, shader))];
 
     public T GetCurrentShader<T>() where T : IWgslShader
     {
@@ -80,8 +86,9 @@ public class ShaderReloadManager : IHostedService, IShaderManager
     }
 
     public ShaderReloadManager(IHostEnvironment environment, IConfiguration config, GpuContextHost gpuHost,
-        ILogger<ShaderReloadManager> logger)
+        ILogger<ShaderReloadManager> logger, IShaderReloadListener? listener = null)
     {
+        _listener = listener;
         _gpuHost = gpuHost;
         _config = config.GetSection(nameof(ShaderReloadManager));
         _logger = logger;
@@ -91,7 +98,7 @@ public class ShaderReloadManager : IHostedService, IShaderManager
             NotifyFilter = NotifyFilters.LastWrite,
             Filter = "*.wgsl.cs",
         };
-        _shaderChannel = Channel.CreateUnbounded<string>();
+        _shaderChannel = Channel.CreateUnbounded<(string, i64)>();
         _cancellationTokenSource = new CancellationTokenSource();
         _assemblyStream = new MemoryStream();
         _assemblyLoadContext = new AssemblyLoadContext(nameof(ShaderReloadManager), true);
@@ -101,7 +108,7 @@ public class ShaderReloadManager : IHostedService, IShaderManager
     private void OnFileChanged(object sender, FileSystemEventArgs e)
     {
         _logger.LogInformation("Shader file changed: {FullPath}", e.FullPath);
-        _shaderChannel.Writer.TryWrite(e.FullPath);
+        _shaderChannel.Writer.TryWrite((e.FullPath, Stopwatch.GetTimestamp()));
     }
 
 
@@ -146,21 +153,29 @@ public class ShaderReloadManager : IHostedService, IShaderManager
     private async Task ShaderThread()
     {
         var cancellationToken = _cancellationTokenSource.Token;
+
+        // One save raises several change events; the source last handled tells the repeats apart.
+        Dictionary<string, string> handled = new(StringComparer.OrdinalIgnoreCase);
         while (!_cancellationTokenSource.IsCancellationRequested)
         {
             if (!await _shaderChannel.Reader.WaitToReadAsync(cancellationToken)) continue;
 
-            while (_shaderChannel.Reader.TryRead(out var fullPath))
+            while (_shaderChannel.Reader.TryRead(out var change))
             {
+                var (fullPath, changedAt) = change;
                 try
                 {
                     var source = await File.ReadAllTextAsync(fullPath, cancellationToken);
+                    if (handled.GetValueOrDefault(fullPath) == source) continue;
+                    handled[fullPath] = source;
+
                     var (shader, result) =
                         await CheckFileAsync(fullPath, source, _assemblyLoadContext, cancellationToken);
                     if (shader is not null && result.IsValid)
                     {
                         _shaders[shader.GetType().Name] = shader;
                         _logger.LogInformation("Swapped in shader {Name}", result.ShaderName);
+                        _listener?.OnShaderReloaded(CurrentShaders, changedAt);
                         continue;
                     }
 
