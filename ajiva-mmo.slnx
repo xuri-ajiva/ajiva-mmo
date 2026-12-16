@@ -41,4 +41,5 @@
     <Project Path="Common/Common.csproj" />
     <Project Path="Server.Common/Server.Common.csproj" />
     <Project Path="Server/Server.csproj" />
+    <Project Path="WebProxy/WebProxy.csproj" />
 </Solution>

@@ -97,11 +97,15 @@ for (var i = 1; i <= clients.Editor; i++)
 
 builder.AddNativeLibraries();
 
-// TODO readd if the web client is developed:
-// builder.AddDotnetProject("web-1", "../Client.Web/Client.Web.csproj")
-//     .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway)
-//     .WaitFor(clusterManager)
-//     .WithExplicitStart();
+var webProxy = builder.AddDotnetProject("web-proxy", "../WebProxy/WebProxy.csproj")
+    .WithHttpEndpoint(port: 5280, name: "http", isProxied: false)
+    .WithArgs("--WebProxy:GatewayAddress", gateway, "--WebProxy:ClusterManagerAddress", management)
+    .WithLinkTokenKey(linkTokenKey)
+    .WaitFor(clusterManager);
+
+builder.AddDotnetProject("browser-1", "../Client.Browser/Client.Browser.csproj")
+    .WaitFor(webProxy)
+    .WithExplicitStart();
 
 builder.Build().Run();
 
