@@ -32,8 +32,8 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
     /// <summary>A resolved closure with what the panel derives from it, computed once instead of every frame.</summary>
     private sealed record Resolved(AssetClosure Closure, Dictionary<AssetId, AssetEntry> Entries, i64 Bytes);
 
-    /// <summary>What the detail pane shows: labelled lines, built off the frame loop.</summary>
-    private sealed record Detail(IReadOnlyList<(string Label, string Value)> Lines);
+    /// <summary>What the detail pane shows, built off the frame loop: labelled lines, and source text if it has any.</summary>
+    private sealed record Detail(IReadOnlyList<(string Label, string Value)> Lines, string? Source);
 
     public void RenderMenu()
     {
@@ -240,12 +240,25 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
         }
 
         ImGui.EndTable();
+        if (_detail.Result.Source is { } source) RenderSource(source);
+    }
+
+    private static void RenderSource(string source)
+    {
+        if (ImGui.Button("Copy source")) ImGui.SetClipboardText(source);
+        // Fills what is left of the pane, but stays usable when the table leaves almost nothing.
+        var height = Math.Max(ImGui.GetContentRegionAvail().Y, 200);
+        if (ImGui.BeginChild("source", new Vector2(0, height), ImGuiChildFlags.Borders,
+                ImGuiWindowFlags.HorizontalScrollbar))
+            ImGui.TextUnformatted(source);
+        ImGui.EndChild();
     }
 
     private async Task<Detail> LoadDetailAsync(AssetEntry entry, Dictionary<AssetId, AssetEntry> names)
     {
         await client.FetchAsync(entry.Blobs.Select(blob => blob.Hash));
         List<(string, string)> lines = [];
+        string? source = null;
         string Name(AssetId id) => id.IsEmpty ? "-" : names.TryGetValue(id, out var named) ? $"{named.Name} ({named.Type})" : id.ToString();
 
         foreach (var blob in entry.Blobs)
@@ -279,13 +292,19 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
                 case AssetType.Texture:
                     AddFields(TextureBlobHeader.Read(bytes, blob.Size), "", lines, Name);
                     break;
+                case AssetType.Shader:
+                    var shader = MemoryPackSerializer.Deserialize<ShaderData>(bytes)!;
+                    lines.Add(("Class", shader.Name));
+                    lines.Add(("Interface hash", shader.InterfaceHash.ToString("x16", CultureInfo.InvariantCulture)));
+                    source = shader.Wgsl;
+                    break;
                 default:
                     lines.Add(($"{blob.Channel} blob", "no decoder for this asset type"));
                     break;
             }
         }
 
-        return new Detail(lines);
+        return new Detail(lines, source);
     }
 
     private u8[] ReadAll(AssetBlob blob)

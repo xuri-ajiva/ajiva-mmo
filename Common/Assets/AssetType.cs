@@ -1,6 +1,12 @@
 namespace Common.Assets;
 
 /// <summary>What an asset is, which decides how its blobs are read.</summary>
+/// <remarks>
+/// When adding a type, decide whether the editor should be able to inspect it. The asset browser
+/// (<c>AssetBrowserWidgets</c> in <c>Client.Editor</c>) lists every type and shows its dependencies, but decodes blobs
+/// (<c>LoadDetailAsync</c>) and offers actions (<c>RenderActions</c>) per type. A type without a case there shows
+/// "no decoder for this asset type", and the compiler doesn't point it out.
+/// </remarks>
 public enum AssetType : u16
 {
     None = 0,
@@ -11,7 +17,7 @@ public enum AssetType : u16
     Level = 5,
     Shader = 6,
 
-    /// <summary>Not rendered yet. Further asset types (audio, scripts, ...) are added here.</summary>
+    /// <summary>Not rendered yet.</summary>
     SkeletalAnimation = 7,
 
     /// <summary>No blobs; depends on every published shader, so a client loads them all with one closure.</summary>
