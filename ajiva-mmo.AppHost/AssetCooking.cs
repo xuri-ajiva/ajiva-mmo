@@ -5,9 +5,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 /// <summary>
-/// A <c>cook</c> command on the asset server resource: runs the editor's cook command against it, publishing over
-/// Link. From the dashboard it asks for its arguments; from a terminal it is
-/// <c>aspire resource assets cook --path Client/resources/Props</c>. Its output goes to the asset server's console log.
+/// <c>cook</c> and <c>cook-shaders</c> commands on the asset server resource: run the editor's cook command against
+/// it, publishing over Link. From the dashboard <c>cook</c> asks for its arguments; from a terminal it is
+/// <c>aspire resource assets cook --path Client/resources/Props</c>. Output goes to the asset server's console log.
 /// </summary>
 internal static class AssetCooking
 {
@@ -18,6 +18,18 @@ internal static class AssetCooking
         IResourceBuilder<ParameterResource> linkTokenKey, string address) where T : IResource
     {
         var repoRoot = Path.GetFullPath(Path.Combine(assets.ApplicationBuilder.AppHostDirectory, ".."));
+        var running = (UpdateCommandStateContext context) => context.ResourceSnapshot.State?.Text == KnownResourceStates.Running
+            ? ResourceCommandState.Enabled
+            : ResourceCommandState.Disabled;
+        assets.WithCommand("cook-shaders", "Cook shaders",
+            context => RunCookAsync(context, repoRoot, linkTokenKey.Resource, ["--shaders", "--server", address]),
+            new CommandOptions
+            {
+                Description = "Publish the shaders the editor was built with to this asset server; game clients " +
+                              "following it swap them in. Runs the editor as last built.",
+                IconName = "PaintBrush",
+                UpdateState = running,
+            });
         return assets.WithCommand("cook", "Cook", context => CookAsync(context, repoRoot, linkTokenKey.Resource, address),
             new CommandOptions
             {
@@ -46,17 +58,29 @@ internal static class AssetCooking
                         Name = "bc7", Label = "BC7 level (0-4)", InputType = InputType.Number, Value = "1",
                     },
                 ],
-                UpdateState = context => context.ResourceSnapshot.State?.Text == KnownResourceStates.Running
-                    ? ResourceCommandState.Enabled
-                    : ResourceCommandState.Disabled,
+                UpdateState = running,
             });
     }
 
-    private static async Task<ExecuteCommandResult> CookAsync(ExecuteCommandContext context, string repoRoot,
+    private static Task<ExecuteCommandResult> CookAsync(ExecuteCommandContext context, string repoRoot,
         ParameterResource linkTokenKey, string address)
     {
+        List<string> arguments = [Path.GetFullPath(context.Arguments.GetString("path") ?? "", repoRoot), "--server", address];
+        if (context.Arguments.GetString("source") is { Length: > 0 } source)
+            arguments.AddRange("--source", Path.GetFullPath(source, repoRoot));
+        foreach (var option in (string[])["scale", "bc7"])
+        {
+            if (context.Arguments.GetString(option) is { Length: > 0 } value) arguments.AddRange($"--{option}", value);
+        }
+
+        return RunCookAsync(context, repoRoot, linkTokenKey, arguments);
+    }
+
+    /// <summary>Runs <c>Client.Editor cook</c> with <paramref name="cookArguments"/> and the cluster's token key.</summary>
+    private static async Task<ExecuteCommandResult> RunCookAsync(ExecuteCommandContext context, string repoRoot,
+        ParameterResource linkTokenKey, IEnumerable<string> cookArguments)
+    {
         var logger = context.Services.GetRequiredService<ResourceLoggerService>().GetLogger(context.ResourceName);
-        var path = Path.GetFullPath(context.Arguments.GetString("path") ?? "", repoRoot);
         var start = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = repoRoot,
@@ -65,16 +89,9 @@ internal static class AssetCooking
             UseShellExecute = false,
         };
         start.Environment["Link__TokenKey"] = await linkTokenKey.GetValueAsync(context.CancellationToken);
-        List<string> arguments =
-            ["run", "--project", EditorProject, "--no-build", "--no-launch-profile", "--", "cook", path, "--server", address];
-        if (context.Arguments.GetString("source") is { Length: > 0 } source)
-            arguments.AddRange("--source", Path.GetFullPath(source, repoRoot));
-        foreach (var option in (string[])["scale", "bc7"])
-        {
-            if (context.Arguments.GetString(option) is { Length: > 0 } value) arguments.AddRange($"--{option}", value);
-        }
-
-        foreach (var argument in arguments) start.ArgumentList.Add(argument);
+        foreach (var argument in (string[])["run", "--project", EditorProject, "--no-build", "--no-launch-profile", "--", "cook"])
+            start.ArgumentList.Add(argument);
+        foreach (var argument in cookArguments) start.ArgumentList.Add(argument);
 
         logger.LogInformation("Cook: dotnet {Arguments}", string.Join(' ', start.ArgumentList));
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start dotnet.");
