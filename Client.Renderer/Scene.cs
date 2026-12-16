@@ -22,8 +22,11 @@ public class Scene(ResourceManager loader, ModelHelper modelHelper)
         // In the future, we can use a dictionary or other mechanism to map level names to model paths.
         var oldCollection = RenderableInstances;
         var newCollection = new RenderableInstanceCollection();
-        newCollection.OpaqueMeshes.AddRange(CreateModelBuffers("resources/Sponza/Meshes/Sponza_Modular.FBX",
-            "Sponza_Modular"));
+        var modelBuffers = CreateModelBuffers("resources/Sponza/Meshes/Sponza_Modular.FBX", "Sponza_Modular");
+        // Until the asset server supplies browser-loadable meshes, keep the procedural fallback visible in WebAssembly.
+        if (modelBuffers.Length == 0 && OperatingSystem.IsBrowser())
+            modelBuffers = CreateProceduralCubes();
+        newCollection.OpaqueMeshes.AddRange(modelBuffers);
         newCollection.TransparentMeshes.AddRange(CreateTransparentCubes());
         newCollection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         RenderableInstances = newCollection;

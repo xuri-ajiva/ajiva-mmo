@@ -26,6 +26,15 @@ public sealed class ClientConnectionContext(LinkClient client, string endpoint)
 }
 
 /// <summary>
+/// Maps raw game-server addresses received from <see cref="IGatewayClient.ServerList"/> into Link addresses this client
+/// can dial (for example rewriting <c>127.0.0.1:54321</c> into a WebSocket proxy URL on browsers).
+/// </summary>
+public interface IGameServerEndpointResolver
+{
+    string Resolve(string serverEndpoint);
+}
+
+/// <summary>
 /// Clean network manager that handles all client-server communication
 /// Separates networking concerns from UI and game logic
 /// </summary>
@@ -34,8 +43,9 @@ public partial class ClientNetworkManager(
     LinkEndpointFactory factory,
     ClientGameLogic gameLogic,
     Instrumentation instrumentation,
-    PeriodicUpdater updater,
-    ClientConfiguration clientConfiguration)
+    ClientConfiguration clientConfiguration,
+    PeriodicUpdater? updater = null,
+    IGameServerEndpointResolver? endpointResolver = null)
     : IHostedLifecycleService
 {
     private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(1);
@@ -44,11 +54,13 @@ public partial class ClientNetworkManager(
     public Guid ClientId { get; } = Guid.NewGuid();
 
     private ClientConnectionContext? _primaryContext;
-    private readonly ConcurrentBag<ClientConnectionContext> _clients = [];
+    private readonly ConcurrentDictionary<string, ClientConnectionContext> _clients = new(StringComparer.OrdinalIgnoreCase);
     private i64 _lastPing;
     public string[] GameServerEndpoints { get; private set; } = [];
+    public event Action<string[]>? ServerListChanged;
 
     public bool IsConnected => _primaryContext?.Client.IsConnected ?? false;
+    public i32 ConnectedGameServerCount => _clients.Values.Count(c => c.Client.IsConnected);
     public string RemoteEndPoint { get; private set; } = "Not connected";
 
     public TimeSpan LastRtt = TimeSpan.Zero;
@@ -65,40 +77,58 @@ public partial class ClientNetworkManager(
 
     public Task StartedAsync(CancellationToken cancellationToken)
     {
-        updater.RegisterUpdate(UpdateCycle.Update, cycle =>
+        if (updater is not null)
         {
-            if (cycle.Ticks % 1000 == 0)
+            updater.RegisterUpdate(UpdateCycle.Update, cycle =>
             {
-                //Instrumentation.Instance = instrumentation;
-            }
+                if (cycle.Ticks % 1000 == 0)
+                {
+                    //Instrumentation.Instance = instrumentation;
+                }
 
-            using var activity = Instrumentation.NamedTrace("Client Packet Handling", ActivityKind.Client);
-            if (_replay is { } replay)
-            {
-                replay.Poll();
-            }
-            else
-            {
-                foreach (var client in _clients)
-                    client.Client.HandlePackets();
-                PingPrimary();
-            }
+                PollGameConnections();
 
-            if (cycle.Ticks % 1000 == 0)
-            {
-                Instrumentation.Instance = null;
-            }
-        });
-        updater.RegisterUpdate(UpdateCycle.Update, _ =>
-        {
-            if (_replay is null) Gateway.Client.HandlePackets();
-        });
+                if (cycle.Ticks % 1000 == 0)
+                {
+                    Instrumentation.Instance = null;
+                }
+            });
+            updater.RegisterUpdate(UpdateCycle.Update, _ => PollGateway());
+        }
+
         return RunAutoConnect(cancellationToken);
+    }
+
+    /// <summary>Dispatches pending packets for both the gateway and all game server connections on the calling thread.</summary>
+    public void Poll()
+    {
+        PollGateway();
+        PollGameConnections();
+    }
+
+    private void PollGateway()
+    {
+        if (_replay is null) Gateway.Client.HandlePackets();
+    }
+
+    private void PollGameConnections()
+    {
+        using var activity = Instrumentation.NamedTrace("Client Packet Handling", ActivityKind.Client);
+        if (_replay is { } replay)
+        {
+            replay.Poll();
+        }
+        else
+        {
+            foreach (var client in _clients.Values)
+                client.Client.HandlePackets();
+            PingPrimary();
+        }
     }
 
     public async Task StoppingAsync(CancellationToken cancellationToken)
     {
-        foreach (var client in _clients.Select(context => context.Client).Where(client => client.IsConnected))
+        foreach (var client in _clients.Values.Select(context => context.Client).Where(client => client.IsConnected))
         {
             await Task.Run(client.DisconnectAsync, cancellationToken);
         }
@@ -109,59 +139,84 @@ public partial class ClientNetworkManager(
         }
     }
 
-    public async Task ConnectGame(string address)
+    public async Task ConnectGame(string address, CancellationToken cancellationToken = default)
     {
-        var existingConnection = _clients.FirstOrDefault(context => context.Endpoint == address);
+        var dialAddress = endpointResolver?.Resolve(address) ?? address;
 
-        if (existingConnection is { Client.IsConnected: true })
+        if (_clients.TryGetValue(address, out var existingConnection) && existingConnection.Client.IsConnected)
         {
             logger.LogInformation(
                 "Game Client is already connected to a server at {RemoteEndPoint}, Setting as primary",
                 existingConnection.Client.RemoteEndPoint);
-            //await existingConnection.Client.DisconnectAsync();
             _primaryContext = existingConnection;
-            RemoteEndPoint = existingConnection.Client.RemoteEndPoint?.ToString() ?? "Unknown";
+            RemoteEndPoint = existingConnection.Client.RemoteEndPoint?.ToString() ?? dialAddress;
             return;
         }
 
-        existingConnection = new ClientConnectionContext(factory.CreateClient(), address);
-        if (_recorder is { } recorder)
-            existingConnection.Client.Record(recorder, address);
-
-        RemoteEndPoint = address;
-        await Policy.Handle<Exception>()
-            .WaitAndRetryAsync(10, _ => TimeSpan.FromSeconds(5))
-            .ExecuteAsync(async ct => await existingConnection.Client.ConnectAsync(instrumentation, address, ct),
-                CancellationToken.None);
-        if (existingConnection.Client.IsConnected)
+        var context = new ClientConnectionContext(factory.CreateClient(), address);
+        if (!_clients.TryAdd(address, context))
         {
-            _clients.Add(existingConnection);
-            _primaryContext = existingConnection;
-            RemoteEndPoint = existingConnection.Client.RemoteEndPoint?.ToString() ?? "Unknown";
+            if (_clients.TryGetValue(address, out var current) && current.Client.IsConnected)
+                return;
+            _clients[address] = context;
+        }
+
+        if (_recorder is { } recorder)
+            context.Client.Record(recorder, address);
+
+        RemoteEndPoint = dialAddress;
+        try
+        {
+            await Policy.Handle<Exception>()
+                .WaitAndRetryAsync(10, _ => TimeSpan.FromSeconds(5))
+                .ExecuteAsync(async ct => await context.Client.ConnectAsync(instrumentation, dialAddress, ct),
+                    cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            _clients.TryRemove(address, out _);
+            await context.Client.DisposeAsync();
+            return;
+        }
+        catch (Exception e)
+        {
+            _clients.TryRemove(address, out _);
+            await context.Client.DisposeAsync();
+            logger.LogError(e, "Failed to connect to game server at {ServerAddress} (via {DialAddress})", address, dialAddress);
+            return;
+        }
+
+        if (context.Client.IsConnected)
+        {
+            _primaryContext = context;
+            RemoteEndPoint = context.Client.RemoteEndPoint?.ToString() ?? dialAddress;
         }
         else
         {
+            _clients.TryRemove(address, out _);
+            await context.Client.DisposeAsync();
             logger.LogError("Failed to connect to game server at {ServerAddress}", address);
         }
     }
 
     public async Task DisconnectGame()
     {
-        foreach (var client in _clients.Select(context => context.Client).Where(client => client.IsConnected))
+        foreach (var client in _clients.Values.Select(context => context.Client).Where(client => client.IsConnected))
         {
             await client.DisconnectAsync();
         }
 
         _clients.Clear();
+        _primaryContext = null;
         RemoteEndPoint = "Not connected";
     }
 
-    public async Task ConnectToAllGameServers()
+    public async Task ConnectToAllGameServers(CancellationToken cancellationToken = default)
     {
         foreach (var serverEndpoint in GameServerEndpoints)
         {
-            await ConnectGame(serverEndpoint);
-            await Task.Delay(100);
+            await ConnectGame(serverEndpoint, cancellationToken);
+            await Task.Delay(100, cancellationToken);
         }
     }
 
@@ -169,8 +224,9 @@ public partial class ClientNetworkManager(
     {
         if (!IsConnected) return;
 
-        foreach (var context in _clients)
+        foreach (var context in _clients.Values)
         {
+            if (!context.Client.IsConnected) continue;
             try
             {
                 context.Input.Move(new Position(position), new Rotation(rotation));
@@ -262,7 +318,7 @@ public partial class ClientNetworkManager(
         var recorder = LinkRecorder.Create(path);
         _recorder = recorder;
         Gateway.Client.Record(recorder, "gateway");
-        foreach (var context in _clients)
+        foreach (var context in _clients.Values)
             context.Client.Record(recorder, context.Endpoint);
         logger.LogInformation("Capturing network calls to {Path}", path);
     }
@@ -272,7 +328,7 @@ public partial class ClientNetworkManager(
         if (_recorder is not { } recorder) return;
         _recorder = null;
         Gateway.Client.Record(null, "gateway");
-        foreach (var context in _clients)
+        foreach (var context in _clients.Values)
             context.Client.Record(null, context.Endpoint);
         await recorder.DisposeAsync();
         logger.LogInformation("Captured {Calls} network calls", recorder.CallCount);

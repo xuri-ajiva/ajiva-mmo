@@ -19,6 +19,7 @@ public partial class ClientNetworkManager : IGatewayClient
     {
         GameServerEndpoints = endpoints;
         logger.LogInformation("Received server list with {ServerCount} servers", endpoints.Length);
+        ServerListChanged?.Invoke(endpoints);
     }
 
     /// <summary>
@@ -33,7 +34,11 @@ public partial class ClientNetworkManager : IGatewayClient
     {
         protected internal readonly LinkClient Client = client;
 
-        public async Task ConnectGateway(string address)
+        public ConnectionState State => Client.State;
+        public bool IsConnected => Client.IsConnected;
+        public LinkDisconnectInfo? LastDisconnect => Client.LastDisconnect;
+
+        public async Task ConnectGateway(string address, CancellationToken cancellationToken = default)
         {
             if (Client.IsConnected)
             {
@@ -46,9 +51,20 @@ public partial class ClientNetworkManager : IGatewayClient
             await Policy.Handle<Exception>()
                 .WaitAndRetryAsync(10, _ => TimeSpan.FromSeconds(5))
                 .ExecuteAsync(async ct => await Client.ConnectAsync(instrumentation, address, ct),
-                    CancellationToken.None);
+                    cancellationToken);
 
             Join();
+        }
+
+        /// <summary>Connects once (without Polly retry loop) and sends <see cref="Join"/>.</summary>
+        public async Task ConnectOnceAsync(string address, CancellationToken cancellationToken = default)
+        {
+            if (Client.IsConnected)
+                await Client.DisconnectAsync();
+
+            await Client.ConnectAsync(instrumentation, address, cancellationToken);
+            if (Client.IsConnected)
+                Join();
         }
 
         /// <summary>Asks the gateway for the level and the game servers; see <see cref="IGateway.Join"/>.</summary>

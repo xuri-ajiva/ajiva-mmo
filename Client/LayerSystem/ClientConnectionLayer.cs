@@ -66,7 +66,7 @@ public class ClientConnectionLayer(ClientNetworkManager networkManager) : IUiRen
                 ImGui.Text(networkManager.GameServerEndpoints.Length.ToString());
                 if (ImGui.Button("Connect To All"))
                 {
-                    _ = Task.Run(networkManager.ConnectToAllGameServers);
+                    _ = Task.Run(() => networkManager.ConnectToAllGameServers());
                 }
 
                 foreach (var serverEndpoint in networkManager.GameServerEndpoints)

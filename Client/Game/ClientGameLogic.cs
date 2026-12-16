@@ -25,21 +25,21 @@ public partial class ClientGameLogic : IDisposable
 
     /*public NetEntId? LocalPlayerNetworkId { get; private set; }
     public EntityId? LocalPlayerEntityId { get; private set; }*/
-    private readonly PeriodicUpdater.UpdateHandle _updateHandle;
+    private readonly PeriodicUpdater.UpdateHandle? _updateHandle;
 
     private readonly ILogger<ClientGameLogic> _logger;
 
     public ClientGameLogic(NClientEcsWorld world, Scene scene, EntityAssetRegistry assetRegistry,
-        ILogger<ClientGameLogic> logger, PeriodicUpdater updater)
+        ILogger<ClientGameLogic> logger, PeriodicUpdater? updater = null)
     {
         _logger = logger;
         _scene = scene;
         _assetRegistry = assetRegistry;
         World = world;
-        _updateHandle = updater.RegisterUpdate(UpdateCycle.Update, Update);
+        _updateHandle = updater?.RegisterUpdate(UpdateCycle.Update, Update);
     }
 
-    private void Update(UpdateInfo updateInfo)
+    public void Update(UpdateInfo updateInfo)
     {
         _lastTick = updateInfo.Ticks;
         if (Grid is null) return;
@@ -285,6 +285,6 @@ public partial class ClientGameLogic : IDisposable
 
     public void Dispose()
     {
-        _updateHandle.Dispose();
+        _updateHandle?.Dispose();
     }
 }
