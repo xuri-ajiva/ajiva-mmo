@@ -6,7 +6,6 @@ using Client.UI.Desktop.wgpu;
 using Client.Wgsl;
 using Common;
 using GlmSharp;
-using Hexa.NET.SDL3;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using RmlUiNet;
@@ -233,31 +232,31 @@ public class RmlUiRenderer(ILoggerFactory logger, IServiceProvider services, u32
         }
     }
 
-    private KeyIdentifier ToRmlKeyEvent(SDLScancode dataKeyCode)
+    private KeyIdentifier ToRmlKeyEvent(AjivaKey dataKeyCode)
     {
         return dataKeyCode switch
         {
-            SDLScancode.Unknown => KeyIdentifier.KI_UNKNOWN,
-            >= SDLScancode.A and <= SDLScancode.Z => KeyIdentifier.KI_A + (u8)(dataKeyCode - SDLScancode.A),
-            >= SDLScancode.Scancode1 and <= SDLScancode.Scancode9 => KeyIdentifier.KI_1 + (u8)(dataKeyCode - SDLScancode.Scancode1),
-            SDLScancode.Scancode0 => KeyIdentifier.KI_0,
-            SDLScancode.Space => KeyIdentifier.KI_SPACE,
-            SDLScancode.Minus => KeyIdentifier.KI_OEM_MINUS,
-            SDLScancode.Equals => KeyIdentifier.KI_OEM_PLUS,
-            SDLScancode.Comma => KeyIdentifier.KI_OEM_COMMA,
-            SDLScancode.Period => KeyIdentifier.KI_OEM_PERIOD,
-            SDLScancode.Slash => KeyIdentifier.KI_OEM_2,
-            SDLScancode.Backslash => KeyIdentifier.KI_OEM_5,
-            SDLScancode.Semicolon => KeyIdentifier.KI_OEM_1,
-            SDLScancode.Grave => KeyIdentifier.KI_OEM_3,
-            SDLScancode.Leftbracket => KeyIdentifier.KI_OEM_4,
-            SDLScancode.Rightbracket => KeyIdentifier.KI_OEM_6,
-            SDLScancode.Apostrophe => KeyIdentifier.KI_OEM_7,
-            SDLScancode.Capslock => KeyIdentifier.KI_OEM_8,
-            SDLScancode.Numlockclear => KeyIdentifier.KI_OEM_102,
-            >= SDLScancode.Kp1 and <= SDLScancode.Kp9 => KeyIdentifier.KI_NUMPAD1 + (u8)(dataKeyCode - SDLScancode.Kp1),
-            SDLScancode.Kp0 => KeyIdentifier.KI_NUMPAD0,
-                _ => KeyIdentifier.KI_UNKNOWN  
+            AjivaKey.Unknown => KeyIdentifier.KI_UNKNOWN,
+            >= AjivaKey.A and <= AjivaKey.Z => KeyIdentifier.KI_A + (u8)(dataKeyCode - AjivaKey.A),
+            >= AjivaKey.D1 and <= AjivaKey.D9 => KeyIdentifier.KI_1 + (u8)(dataKeyCode - AjivaKey.D1),
+            AjivaKey.D0 => KeyIdentifier.KI_0,
+            AjivaKey.Space => KeyIdentifier.KI_SPACE,
+            AjivaKey.Minus => KeyIdentifier.KI_OEM_MINUS,
+            AjivaKey.Equal => KeyIdentifier.KI_OEM_PLUS,
+            AjivaKey.Comma => KeyIdentifier.KI_OEM_COMMA,
+            AjivaKey.Period => KeyIdentifier.KI_OEM_PERIOD,
+            AjivaKey.Slash => KeyIdentifier.KI_OEM_2,
+            AjivaKey.Backslash => KeyIdentifier.KI_OEM_5,
+            AjivaKey.Semicolon => KeyIdentifier.KI_OEM_1,
+            AjivaKey.Grave => KeyIdentifier.KI_OEM_3,
+            AjivaKey.LeftBracket => KeyIdentifier.KI_OEM_4,
+            AjivaKey.RightBracket => KeyIdentifier.KI_OEM_6,
+            AjivaKey.Apostrophe => KeyIdentifier.KI_OEM_7,
+            AjivaKey.CapsLock => KeyIdentifier.KI_OEM_8,
+            AjivaKey.NumLock => KeyIdentifier.KI_OEM_102,
+            >= AjivaKey.Keypad1 and <= AjivaKey.Keypad9 => KeyIdentifier.KI_NUMPAD1 + (u8)(dataKeyCode - AjivaKey.Keypad1),
+            AjivaKey.Keypad0 => KeyIdentifier.KI_NUMPAD0,
+            _ => KeyIdentifier.KI_UNKNOWN
         };
     }
 

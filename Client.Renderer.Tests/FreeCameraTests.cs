@@ -1,0 +1,41 @@
+using System.Numerics;
+using Client.Common;
+using Client.Renderer.PbrRenderer;
+using Common.Systems;
+using Xunit;
+
+namespace Client.Renderer.Tests;
+
+public sealed class FreeCameraTests
+{
+    [Fact]
+    public void Keyboard_W_moves_camera_forward_and_right_drag_rotates_view()
+    {
+        var camera = new FreeCamera();
+        camera.SetPosition(new Vector3(16, 10, 16));
+        camera.SetLookDirection(-135, -30);
+        camera.Attach();
+
+        var initialPos = camera.Position;
+        var initialView = camera.ViewMatrix;
+
+        var keyDown = new AjivaKeyboardEvent(AjivaKey.W, AjivaKeyModifiers.None, AjivaKeyboardEventType.KeyDown);
+        var keyEv = new AjivaEvent<AjivaKeyboardEvent>(ref keyDown, false);
+        camera.OnEvent(ref keyEv);
+        camera.Update(new UpdateInfo(1, 0.5f, 0.5f));
+
+        Assert.NotEqual(initialPos, camera.Position);
+
+        var movedView = camera.ViewMatrix;
+        var down = new AjivaMouseEvent(AjivaMouseEventType.ButtonDown, AjivaMouseButton.Right, 500, 500, 0, 0);
+        var downEv = new AjivaEvent<AjivaMouseEvent>(ref down, false);
+        camera.OnEvent(ref downEv);
+
+        var move = new AjivaMouseEvent(AjivaMouseEventType.Move, AjivaMouseButton.Left, 600, 480, 100, -20);
+        var moveEv = new AjivaEvent<AjivaMouseEvent>(ref move, false);
+        camera.OnEvent(ref moveEv);
+        camera.Update(new UpdateInfo(2, 0.016f, 0.516f));
+
+        Assert.NotEqual(movedView, camera.ViewMatrix);
+    }
+}

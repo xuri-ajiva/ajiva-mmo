@@ -1,20 +1,21 @@
 using System.Numerics;
 using System.Runtime.InteropServices.JavaScript;
+using Client.Common;
 using Client.Game;
 using Client.Networking;
 using Client.Renderer;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Renderers;
 using Client.WebGpu;
-using Common;
 using Common.Systems;
 using WebGpuSharp;
 
 namespace Client.Browser;
 
 /// <summary>
-/// Drives the deferred renderer, Link packet polling, and <see cref="ClientGameLogic"/> from
-/// <c>requestAnimationFrame</c>. The browser runs .NET on its main thread, so this loop never blocks.
+/// Drives the deferred renderer, DOM event draining, <see cref="LayerStack"/>, Link packet polling, and
+/// <see cref="ClientGameLogic"/> from <c>requestAnimationFrame</c>. The browser runs .NET on its main thread, so this
+/// loop never blocks.
 /// </summary>
 internal sealed class BrowserRenderLoop(
     GpuContextHost gpuHost,
@@ -22,6 +23,9 @@ internal sealed class BrowserRenderLoop(
     GpuRetireQueue retireQueue,
     Scene scene,
     ICamera camera,
+    LayerStack layerStack,
+    PlayerInputSystem playerInput,
+    BrowserInputBridge inputBridge,
     Instanced3dDeferredRenderer renderer,
     ClientGameLogic gameLogic,
     ClientNetworkManager networkManager,
@@ -31,10 +35,6 @@ internal sealed class BrowserRenderLoop(
 {
     private CancellationTokenSource? _connectCts;
     private string _statusDetail = "Not connected";
-    private Vector3 _lastSentPosition;
-    private Quaternion _lastSentRotation;
-    private bool _sentInitialMove;
-    private i32 _lastConnectedServers;
 
     /// <summary>Renders until the GPU device is lost. Returns with the renderer torn down.</summary>
     public async Task RunAsync(string canvasSelector)
@@ -44,6 +44,14 @@ internal sealed class BrowserRenderLoop(
         using var surface = new GpuSurface(context, new SurfaceSource.HtmlCanvas(canvasSelector), options,
             surfaceLogger, "Canvas", TextureUsage.RenderAttachment | TextureUsage.CopyDst);
 
+        if (camera is FreeCamera freeCamera)
+        {
+            freeCamera.SetPosition(new Vector3(16, 10, 16));
+            freeCamera.SetLookDirection(-135, -30);
+        }
+
+        layerStack.PushLayer(playerInput);
+        layerStack.Attach();
         scene.LoadProceduralLevel();
         renderer.Initiallize();
         networkManager.ServerListChanged += OnServerListChanged;
@@ -62,10 +70,11 @@ internal sealed class BrowserRenderLoop(
                 lastMs = nowMs;
 
                 HandleHudCommands();
+                inputBridge.Drain(layerStack);
                 networkManager.Poll();
                 gameLogic.Update(info);
+                layerStack.Update(info);
                 RenderFrame(info, context, surface, canvas);
-                SyncPlayerMovement();
                 if (frames % 10 == 0)
                     PushHud();
 
@@ -78,6 +87,7 @@ internal sealed class BrowserRenderLoop(
         {
             networkManager.ServerListChanged -= OnServerListChanged;
             CancelConnect();
+            layerStack.Detach();
             renderer.Teardown();
             scene.UnloadLevel();
             retireQueue.Flush();
@@ -138,7 +148,6 @@ internal sealed class BrowserRenderLoop(
 
     private void OnServerListChanged(string[] endpoints)
     {
-        _sentInitialMove = false;
         _statusDetail = endpoints.Length == 0
             ? "Connected to gateway (no ready game servers yet)"
             : $"Connecting to {endpoints.Length} game server(s)...";
@@ -172,7 +181,6 @@ internal sealed class BrowserRenderLoop(
         PushHud();
         await networkManager.DisconnectGame();
         await networkManager.Gateway.DisconnectGateway();
-        _sentInitialMove = false;
         _statusDetail = "Disconnected";
         PushHud();
     }
@@ -185,45 +193,21 @@ internal sealed class BrowserRenderLoop(
         _connectCts = null;
     }
 
-    private void SyncPlayerMovement()
-    {
-        var connectedCount = networkManager.ConnectedGameServerCount;
-        if (connectedCount == 0)
-        {
-            _lastConnectedServers = 0;
-            return;
-        }
-
-        var cameraPosition = camera.Position;
-        var cameraRotation = Quaternion.CreateFromRotationMatrix(camera.ViewMatrix);
-        var serverAdded = connectedCount != _lastConnectedServers;
-        _lastConnectedServers = connectedCount;
-
-        if (!_sentInitialMove || serverAdded
-            || Vector3.Distance(_lastSentPosition, cameraPosition) > 0.05f
-            || Quaternion.Dot(_lastSentRotation, cameraRotation) < 0.9995f)
-        {
-            networkManager.SendPlayerUpdate(cameraPosition, cameraRotation);
-            _lastSentPosition = cameraPosition;
-            _lastSentRotation = cameraRotation;
-            _sentInitialMove = true;
-        }
-    }
-
     private void PushHud()
     {
+        var pos = camera.Position;
+        var detail = $"{_statusDetail} | Pos ({pos.X:F1}, {pos.Y:F1}, {pos.Z:F1})";
         PageInterop.SetConnectionHud(
             networkManager.Gateway.State.ToString(),
             networkManager.ConnectedGameServerCount,
             networkManager.GameServerEndpoints.Length,
             gameLogic.EntityCount,
             networkManager.LastRtt.TotalMilliseconds,
-            _statusDetail);
+            detail);
     }
 
     private void RenderFrame(UpdateInfo info, GpuContext context, GpuSurface surface, JSObject canvas)
     {
-        camera.Update(info);
         renderer.Update(info);
 
         var width = (u32)PageInterop.PixelWidth(canvas);
@@ -231,7 +215,7 @@ internal sealed class BrowserRenderLoop(
         if (!surface.TryAcquireFrame(width, height, out var frame)) return;
         using (frame)
         {
-            if (renderer.Render(info, new RenderTarget(context.Queue), frame.Width, frame.Height, false) is not
+            if (renderer.Render(info, new RenderTarget(context.Queue), frame.Width, frame.Height, true) is not
                 { } color)
                 return;
 

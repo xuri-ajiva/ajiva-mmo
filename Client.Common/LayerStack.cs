@@ -7,21 +7,21 @@ namespace Client.Common;
 
 public class LayerStack : IDisposable, IHostedLifecycleService
 {
-    private readonly PeriodicUpdater _periodicUpdater;
+    private readonly PeriodicUpdater? _periodicUpdater;
     internal readonly List<IAjivaLayer> _layers = [];
     public bool Attached { get; private set; }
 
     private readonly IServiceScope _scope;
-    private readonly PeriodicUpdater.UpdateHandle _updateHandle;
+    private readonly PeriodicUpdater.UpdateHandle? _updateHandle;
 
     public ReadOnlySpan<IAjivaLayer> LayersSpan => CollectionsMarshal.AsSpan(_layers);
     public IReadOnlyList<IAjivaLayer> Layers => _layers;
 
-    public LayerStack(PeriodicUpdater periodicUpdater, IServiceProvider serviceProvider)
+    public LayerStack(IServiceProvider serviceProvider, PeriodicUpdater? periodicUpdater = null)
     {
         _periodicUpdater = periodicUpdater;
         _scope = serviceProvider.CreateScope();
-        _updateHandle = periodicUpdater.RegisterUpdate(UpdateCycle.Update, Update);
+        _updateHandle = periodicUpdater?.RegisterUpdate(UpdateCycle.Update, Update);
     }
 
     public void Attach()
@@ -125,7 +125,7 @@ public class LayerStack : IDisposable, IHostedLifecycleService
     public void Dispose()
     {
         _scope.Dispose();
-        _updateHandle.Dispose();
+        _updateHandle?.Dispose();
     }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -133,7 +133,10 @@ public class LayerStack : IDisposable, IHostedLifecycleService
 
     public Task StartedAsync(CancellationToken cancellationToken)
     {
-        _periodicUpdater.DispatchNowOn(UpdateCycle.Render, Attach);
+        if (_periodicUpdater is not null)
+            _periodicUpdater.DispatchNowOn(UpdateCycle.Render, Attach);
+        else
+            Attach();
         return Task.CompletedTask;
     }
 
@@ -143,7 +146,10 @@ public class LayerStack : IDisposable, IHostedLifecycleService
 
     public Task StoppingAsync(CancellationToken cancellationToken)
     {
-        _periodicUpdater.DispatchNowOn(UpdateCycle.Render, Detach);
+        if (_periodicUpdater is not null)
+            _periodicUpdater.DispatchNowOn(UpdateCycle.Render, Detach);
+        else
+            Detach();
         return Task.CompletedTask;
     }
 }

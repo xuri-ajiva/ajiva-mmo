@@ -100,14 +100,16 @@ public class WindowingLayer(
                 break;
             case SDLEventType.KeyDown:
                 if (sdlEvent.Key.Repeat == 0)
-                    captured = layerStack.DispatchEvent(new AjivaKeyboardEvent(sdlEvent.Key.Scancode,
-                        (SDLKeymod)sdlEvent.Key.Mod,
+                    captured = layerStack.DispatchEvent(new AjivaKeyboardEvent(
+                        SdlInputMapper.ToAjivaKey(sdlEvent.Key.Scancode),
+                        SdlInputMapper.ToAjivaModifiers((SDLKeymod)sdlEvent.Key.Mod),
                         AjivaKeyboardEventType.KeyDown));
                 break;
             case SDLEventType.KeyUp:
                 if (sdlEvent.Key.Repeat == 0)
-                    captured = layerStack.DispatchEvent(new AjivaKeyboardEvent(sdlEvent.Key.Scancode,
-                        (SDLKeymod)sdlEvent.Key.Mod,
+                    captured = layerStack.DispatchEvent(new AjivaKeyboardEvent(
+                        SdlInputMapper.ToAjivaKey(sdlEvent.Key.Scancode),
+                        SdlInputMapper.ToAjivaModifiers((SDLKeymod)sdlEvent.Key.Mod),
                         AjivaKeyboardEventType.KeyUp));
                 break;
 

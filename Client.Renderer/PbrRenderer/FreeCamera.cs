@@ -2,7 +2,6 @@
 using Client.Common;
 using Common.Helpers;
 using Common.Systems;
-using Hexa.NET.SDL3;
 
 namespace Client.Renderer.PbrRenderer;
 
@@ -205,26 +204,26 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
 
         switch (inputEvent.EventData.KeyCode)
         {
-            case SDLScancode.W:
+            case AjivaKey.W:
                 _moveForward = keyDown;
                 break;
-            case SDLScancode.S:
+            case AjivaKey.S:
                 _moveBackward = keyDown;
                 break;
-            case SDLScancode.A:
+            case AjivaKey.A:
                 _moveLeft = keyDown;
                 break;
-            case SDLScancode.D:
+            case AjivaKey.D:
                 _moveRight = keyDown;
                 break;
-            case SDLScancode.E:
+            case AjivaKey.E:
                 _moveUp = keyDown;
                 break;
-            case SDLScancode.Q:
+            case AjivaKey.Q:
                 _moveDown = keyDown;
                 break;
-            case SDLScancode.Lshift:
-            case SDLScancode.Rshift:
+            case AjivaKey.LeftShift:
+            case AjivaKey.RightShift:
                 _sprint = keyDown;
                 break;
         }
@@ -295,17 +294,26 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
                     return;
                 }
 
-                var current = new Vector2(data.X, data.Y);
-
-                if (!_hasMouseAnchor)
+                Vector2 delta;
+                if (data.DeltaX != 0 || data.DeltaY != 0)
                 {
-                    _lastMousePosition = current;
+                    delta = new Vector2(data.DeltaX, data.DeltaY);
+                    _lastMousePosition = new Vector2(data.X, data.Y);
                     _hasMouseAnchor = true;
-                    return;
                 }
+                else
+                {
+                    var current = new Vector2(data.X, data.Y);
+                    if (!_hasMouseAnchor)
+                    {
+                        _lastMousePosition = current;
+                        _hasMouseAnchor = true;
+                        return;
+                    }
 
-                var delta = current - _lastMousePosition;
-                _lastMousePosition = current;
+                    delta = current - _lastMousePosition;
+                    _lastMousePosition = current;
+                }
 
                 if (delta.X == 0 && delta.Y == 0)
                 {

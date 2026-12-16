@@ -2,6 +2,7 @@ using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
 using Client.Assets;
 using Client.Browser;
+using Client.Common;
 using Client.Game;
 using Client.Networking;
 using Client.Renderer;
@@ -26,7 +27,7 @@ using WebGpuSharp;
 
 const string canvasSelector = "#canvas";
 
-// The renderer, ECS game logic, and WebSocket Link networking, without SDL, ImGui, RmlUi or shader hot reload.
+// Renderer, ECS game logic, platform-independent LayerStack + FreeCamera + PlayerInputSystem, and WebSocket Link.
 var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
 builder.Logging
     .SetMinimumLevel(LogLevel.Debug)
@@ -56,7 +57,10 @@ builder.Services.AddPlayerInputProxy();
 builder.Services.AddLatencyProxy();
 
 builder.Services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
-builder.Services.AddSingleton<ICamera, OrbitCamera>();
+builder.Services.AddSingleton<ICamera, FreeCamera>();
+builder.Services.AddService<LayerStack>();
+builder.Services.AddSingleton<PlayerInputSystem>();
+builder.Services.AddSingleton<BrowserInputBridge>();
 builder.Services.AddSingleton<Instanced3dDeferredRenderer>();
 builder.Services.AddSingleton<BrowserRenderLoop>();
 
@@ -94,26 +98,13 @@ namespace Client.Browser
         [return: JSMarshalAs<JSType.Promise<JSType.Number>>]
         public static partial Task<double> NextAnimationFrame();
 
-        /// <summary>Pointer drag distance in CSS pixels since the last call.</summary>
-        [JSImport("takePointerDeltaX", ModuleName)]
-        public static partial double TakePointerDeltaX();
+        /// <summary>Drains queued mouse events packed as 6 doubles each: [type, button, x, y, deltaX, deltaY].</summary>
+        [JSImport("drainMouseEvents", ModuleName)]
+        public static partial double[] DrainMouseEvents();
 
-        [JSImport("takePointerDeltaY", ModuleName)]
-        public static partial double TakePointerDeltaY();
-
-        /// <summary>Wheel distance in pixels since the last call; positive scrolls away.</summary>
-        [JSImport("takeWheelDelta", ModuleName)]
-        public static partial double TakeWheelDelta();
-
-        /// <summary>Keyboard movement axes in [-1, 1] (W/S, D/A, E/Q).</summary>
-        [JSImport("getMoveForward", ModuleName)]
-        public static partial double GetMoveForward();
-
-        [JSImport("getMoveRight", ModuleName)]
-        public static partial double GetMoveRight();
-
-        [JSImport("getMoveUp", ModuleName)]
-        public static partial double GetMoveUp();
+        /// <summary>Drains queued keyboard events packed as 3 ints each: [ajivaKey, modifiers, eventType].</summary>
+        [JSImport("drainKeyEvents", ModuleName)]
+        public static partial int[] DrainKeyEvents();
 
         /// <summary>Initial WebSocket gateway URL (from <c>?gateway=...</c> or the default local proxy).</summary>
         [JSImport("getInitialGatewayUrl", ModuleName)]
