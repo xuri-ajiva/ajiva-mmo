@@ -48,7 +48,9 @@ builder.AddServiceDefaults();
 builder.Services.AddSingleton(logWidget);
 builder.Services.AddSingleton(builder.Configuration.GetSection("Window").Get<WindowConfig>() ?? new WindowConfig());
 
-var clientConfiguration = builder.Configuration.GetSection(nameof(ClientConfiguration)).Get<ClientConfiguration>();
+// The editor works on shader sources and publishes them; configuration can still turn that off.
+var clientConfiguration = new ClientConfiguration { ShadersFromSource = true };
+builder.Configuration.GetSection(nameof(ClientConfiguration)).Bind(clientConfiguration);
 var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfiguration);
 builder.Services.AddScoped<EditorLayer>();
 builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();

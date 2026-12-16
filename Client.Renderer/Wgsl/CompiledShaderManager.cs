@@ -21,6 +21,9 @@ public sealed class CompiledShaderManager : IShaderManager
         new WboitAccumShader(),
     ];
 
+    /// <summary>Every shader of this build, one instance each.</summary>
+    public IReadOnlyList<IWgslShader> Shaders => _shaders;
+
     /// <exception cref="InvalidOperationException">No compiled shader implements <typeparamref name="T"/>.</exception>
     public T GetCurrentShader<T>() where T : IWgslShader
     {

@@ -42,7 +42,7 @@ public class RmlUiRenderer(ILoggerFactory logger, IServiceProvider services, u32
         _renderInterface = new RmlWebGpuRenderer(
             logger,
             services.GetRequiredService<ResourceManager>(),
-            services.GetRequiredService<ShaderReloadManager>()
+            services.GetRequiredService<IShaderManager>()
         );
         _renderInterface.Initialize();
         Rml.SetFileInterface(_fileInterface);

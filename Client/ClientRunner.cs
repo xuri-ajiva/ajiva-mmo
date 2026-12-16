@@ -29,7 +29,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
     protected ClientRunner(IHostApplicationBuilder builder, ClientConfiguration? clientConfiguration)
     {
         var services = builder.Services;
-        services.AddSingleton(clientConfiguration ?? new ClientConfiguration());
+        clientConfiguration ??= new ClientConfiguration();
+        services.AddSingleton(clientConfiguration);
 
         // Platform and core systems
         services.AddSingleton<Scene>();
@@ -37,8 +38,9 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<ICamera, FreeCamera>();
 
         // Asset management
-        services.AddAssetClient(builder.Configuration.GetSection(AssetClientConfiguration.Section)
-                                    .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration());
+        var assetConfiguration = builder.Configuration.GetSection(AssetClientConfiguration.Section)
+                                     .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration();
+        services.AddAssetClient(assetConfiguration);
 
         // Ecs Game Logic
         services.AddSingleton<ClientGameLogic>();
@@ -56,7 +58,15 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddService<ResourceManager>();
 
         services.AddService<PeriodicUpdater>();
-        services.AddService<ShaderReloadManager, IShaderManager>();
+        if (clientConfiguration.ShadersFromSource || assetConfiguration.Address is null)
+        {
+            services.AddService<ShaderReloadManager, IShaderManager>();
+        }
+        else
+        {
+            services.AddSingleton<CompiledShaderManager>();
+            services.AddService<AssetShaderManager, IShaderManager>();
+        }
 
         // Background services
         services.AddHostedService<TApplication>();

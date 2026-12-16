@@ -13,6 +13,9 @@ public enum AssetType : u16
 
     /// <summary>Not rendered yet. Further asset types (audio, scripts, ...) are added here.</summary>
     SkeletalAnimation = 7,
+
+    /// <summary>No blobs; depends on every published shader, so a client loads them all with one closure.</summary>
+    ShaderSet = 8,
 }
 
 /// <summary>

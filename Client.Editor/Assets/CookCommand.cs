@@ -26,6 +26,7 @@ internal static class CookCommand
         "usage: cook <model> --source <folder> <target> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]\n" +
         "       cook <name>.prefab.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>]\n" +
         "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>]   (every *.prefab.json under it)\n" +
+        "       cook --shaders <target>   (the shaders this editor was built with)\n" +
         "target: --store <folder>     write the store folder directly (fails while an asset server serves it)\n" +
         "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (needs Link__TokenKey)";
 
@@ -60,7 +61,14 @@ internal static class CookCommand
         await using var _ = target;
         var session = new CookSession(target.Blobs);
         string cooked;
-        if (options.Prefabs)
+        if (options.Shaders)
+        {
+            var shaders = new CompiledShaderManager().Shaders;
+            ShaderCooker.Cook(session,
+                shaders.Select(shader => new ShaderData(shader.GetType().Name, shader.InterfaceHash, shader.ShaderSource)));
+            cooked = $"{shaders.Count} shaders";
+        }
+        else if (options.Prefabs)
         {
             var folder = Directory.Exists(options.Input);
             var root = options.Source ?? (folder ? options.Input : Path.GetDirectoryName(Path.GetFullPath(options.Input))!);
@@ -132,12 +140,13 @@ internal static class CookCommand
     private static ModelCookOptions ModelOptions(Options options, string key) => new(key,
         PbrGBufferShader.AttributesLayout, options.Scale, new TextureCookOptions(options.Bc7UberLevel));
 
-    /// <param name="Input">A model, a prefab, or a folder of prefabs.</param>
+    /// <param name="Input">A model, a prefab, or a folder of prefabs; empty for <paramref name="Shaders"/>.</param>
     /// <param name="Prefabs">The input is a prefab or a folder of them.</param>
+    /// <param name="Shaders">Cook the compiled shaders instead of an input.</param>
     /// <param name="Source">For prefabs, where the model files they name are keyed from; null for the default.</param>
     /// <param name="Store">The store folder to write, or null to publish to <paramref name="Server"/>.</param>
-    private sealed record Options(string Input, bool Prefabs, string? Source, string? Store, string? Server, string Key,
-        f32 Scale, i32 Bc7UberLevel);
+    private sealed record Options(string Input, bool Prefabs, bool Shaders, string? Source, string? Store,
+        string? Server, string Key, f32 Scale, i32 Bc7UberLevel);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
@@ -145,6 +154,7 @@ internal static class CookCommand
         string? model = null, source = null, store = null, server = null, key = null;
         f32 scale = 1;
         var bc7 = 1;
+        var shaders = false;
         for (var i = 0; i < args.Length; i++)
         {
             var value = i + 1 < args.Length ? args[i + 1] : null;
@@ -154,6 +164,7 @@ internal static class CookCommand
                 case "--store": store = value; i++; break;
                 case "--server": server = value; i++; break;
                 case "--key": key = value; i++; break;
+                case "--shaders": shaders = true; break;
                 case "--scale" when f32.TryParse(value, CultureInfo.InvariantCulture, out scale): i++; break;
                 case "--bc7" when i32.TryParse(value, CultureInfo.InvariantCulture, out bc7) && bc7 is >= 0 and <= 4: i++; break;
                 case var flag when flag.StartsWith("--", StringComparison.Ordinal):
@@ -179,13 +190,22 @@ internal static class CookCommand
             return false;
         }
 
+        if (shaders)
+        {
+            error = model is not null || key is not null || source is not null
+                ? "--shaders takes no input, --key or --source."
+                : "";
+            options = new Options("", false, true, null, store, server, "", scale, bc7);
+            return error.Length == 0;
+        }
+
         error = model is null ? "Name a model, a prefab or a folder of prefabs."
             : folder && key is not null ? "A folder of prefabs takes no --key; keys come from the file names."
             : !prefab && source is null ? "A model needs --source."
             : "";
         if (model is null || error.Length > 0) return false;
 
-        options = new Options(model, prefab, source, store, server,
+        options = new Options(model, prefab, false, source, store, server,
             key ?? (prefab ? folder ? "" : PrefabKey(model) : Path.GetFileNameWithoutExtension(model).ToLowerInvariant()),
             scale, bc7);
         error = "";
