@@ -77,6 +77,37 @@ public sealed class AssetCatalogTests
     }
 
     [Fact]
+    public void A_closure_is_affected_by_its_own_assets_and_by_unknown_changes()
+    {
+        var sample = new Sample();
+        var closure = sample.Catalog.ResolveClosure(sample.Material.Id, AssetChannels.Render);
+
+        Assert.True(closure.IsAffectedBy(new HashSet<AssetId> { AssetId.New(), sample.Texture.Id }));
+        Assert.False(closure.IsAffectedBy(new HashSet<AssetId> { sample.Mesh.Id }));
+        Assert.True(closure.IsAffectedBy(null));
+    }
+
+    [Fact]
+    public void Closures_have_the_same_content_until_a_blob_or_dependency_they_contain_changes()
+    {
+        var sample = new Sample();
+        var closure = sample.Catalog.ResolveClosure(sample.Level.Id, AssetChannels.Render);
+
+        Assert.True(closure.HasSameContent(Next(sample.Mesh)));
+        // Only workers get the collision blob, so a render closure stays the same.
+        Assert.True(closure.HasSameContent(Next(sample.Mesh with
+        {
+            Blobs = [sample.Mesh.Blobs[0], Blob(AssetChannels.Collision, 9)],
+        })));
+        Assert.False(closure.HasSameContent(Next(sample.Mesh with { Blobs = [Blob(AssetChannels.Render, 9)] })));
+        Assert.False(closure.HasSameContent(Next(sample.Material with { Dependencies = [] })));
+
+        AssetClosure Next(AssetEntry changed) =>
+            new AssetCatalog(8, [.. sample.Catalog.Entries.Where(entry => entry.Id != changed.Id), changed])
+                .ResolveClosure(sample.Level.Id, AssetChannels.Render);
+    }
+
+    [Fact]
     public void An_unknown_root_is_reported()
     {
         var sample = new Sample();

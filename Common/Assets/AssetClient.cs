@@ -36,7 +36,10 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
     private IAssetCatalog? _catalog;
     private IAssetTransfer? _transfer;
     private bool _connected;
-    private bool _following;
+    private u64 _latestRevision;
+
+    // Replaced as a whole under the lock, so a notification can walk it without holding the lock.
+    private IAssetRevisionListener[] _followers = [];
 
     private readonly Dictionary<u32, PendingClosure> _closures = [];
     private readonly Dictionary<u32, PendingList> _lists = [];
@@ -52,8 +55,14 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
 
     public IBlobStore Blobs => Cache.Blobs;
 
-    /// <summary>A new revision was published; raised on a network thread while following (see <see cref="FollowRevisions"/>).</summary>
-    public event Action<u64, AssetId[]>? RevisionPublished;
+    /// <summary>The newest revision heard of, 0 before the first. It is only current while someone follows.</summary>
+    public u64 LatestRevision
+    {
+        get
+        {
+            lock (_lock) return _latestRevision;
+        }
+    }
 
     public AssetClientStats Stats
     {
@@ -118,9 +127,13 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         }
     }
 
-    /// <summary>Re-sends everything still pending: closure requests, the revision subscription, wants and credit.</summary>
+    /// <summary>
+    /// Re-sends everything still pending: closure requests, the revision subscription, wants and credit. Followers are
+    /// told that anything may have changed, since revisions published while disconnected were missed.
+    /// </summary>
     public void OnConnected()
     {
+        IAssetRevisionListener[] followers;
         lock (_lock)
         {
             if (_catalog is null || _transfer is null)
@@ -132,14 +145,18 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
                 Send(() => _catalog.ResolveClosure(id, pending.Root, pending.Revision, pending.Channels));
             foreach (var (id, pending) in _lists)
                 Send(() => _catalog.ListAssets(id, pending.Revision, pending.Type));
-            if (_following) Send(() => _catalog.FollowRevisions(true));
+            if (_followers.Length > 0) Send(() => _catalog.FollowRevisions(true));
             if (_downloads.Count > 0)
             {
                 BlobHash[] wanted = [.. _downloads.Keys];
                 Send(() => _transfer.Want(wanted));
                 TopUpCredit();
             }
+
+            followers = _followers;
         }
+
+        foreach (var follower in followers) follower.OnRevision(0, null);
     }
 
     /// <summary>Drops partially received blobs; they are asked for again from the start on the next connection.</summary>
@@ -259,13 +276,22 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         return closure;
     }
 
-    public void FollowRevisions(bool follow)
+    public void Follow(IAssetRevisionListener listener)
     {
         lock (_lock)
         {
-            if (_following == follow) return;
-            _following = follow;
-            Send(() => _catalog!.FollowRevisions(follow));
+            _followers = [.. _followers, listener];
+            if (_followers.Length == 1) Send(() => _catalog!.FollowRevisions(true));
+        }
+    }
+
+    public void Unfollow(IAssetRevisionListener listener)
+    {
+        lock (_lock)
+        {
+            if (!_followers.Contains(listener)) return;
+            _followers = [.. _followers.Where(follower => follower != listener)];
+            if (_followers.Length == 0) Send(() => _catalog!.FollowRevisions(false));
         }
     }
 
@@ -288,6 +314,7 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         lock (_lock)
         {
             if (!_closures.Remove(requestId, out pending)) return;
+            _latestRevision = Math.Max(_latestRevision, closure.Revision);
         }
 
         Cache.Remember(closure);
@@ -300,6 +327,7 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         lock (_lock)
         {
             if (!_lists.Remove(requestId, out pending)) return;
+            _latestRevision = Math.Max(_latestRevision, revision);
         }
 
         pending.Result.TrySetResult(new AssetListing(revision, assets));
@@ -319,8 +347,18 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         list?.Result.TrySetException(new AssetLoadException(reason));
     }
 
-    void IAssetCatalogClient.RevisionPublished(u64 revision, ReadOnlySpan<AssetId> changed) =>
-        RevisionPublished?.Invoke(revision, changed.ToArray());
+    void IAssetCatalogClient.RevisionPublished(u64 revision, ReadOnlySpan<AssetId> changed)
+    {
+        IAssetRevisionListener[] followers;
+        lock (_lock)
+        {
+            _latestRevision = Math.Max(_latestRevision, revision);
+            followers = _followers;
+        }
+
+        HashSet<AssetId> ids = [.. changed];
+        foreach (var follower in followers) follower.OnRevision(revision, ids);
+    }
 
     /// <summary>Fetches what the server suggests and the cache lacks; nobody waits on these.</summary>
     void IAssetCatalogClient.Offer(ReadOnlySpan<BlobHash> blobs) => _ = FetchAsync(blobs.ToArray());

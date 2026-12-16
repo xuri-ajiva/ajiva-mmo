@@ -1,0 +1,238 @@
+using System.Diagnostics;
+using Client.Renderer.Instancing;
+using Client.Renderer.Resources;
+using Client.WebGpu;
+using Client.Wgsl;
+using Common.Assets;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Server.Common.Assets.Cooking;
+using WebGpuSharp;
+using Xunit;
+
+namespace Client.Renderer.Tests;
+
+/// <summary>
+/// A level and entity looks following new catalog revisions, on a real device with the frame stages run by hand. The
+/// assets are cooked from a model with two materials.
+/// </summary>
+public sealed class LiveUpdateTests : IAsyncLifetime
+{
+    private const string Model = """
+                                 mtllib model.mtl
+                                 v 0 0 0
+                                 v 1 0 0
+                                 v 0 1 0
+                                 v 0 0 1
+                                 vt 0 0
+                                 vn 0 0 1
+                                 o Front
+                                 usemtl Red
+                                 f 1/1/1 2/1/1 3/1/1
+                                 o Side
+                                 usemtl Blue
+                                 f 1/1/1 3/1/1 4/1/1
+                                 """;
+
+    private static readonly AssetId Red = AssetId.FromKey("test/material/Red"), Blue = AssetId.FromKey("test/material/Blue");
+
+    private readonly string _folder = Directory.CreateTempSubdirectory("ajiva-live-").FullName;
+    private readonly Source _source = new();
+    private ServiceProvider _services = null!;
+    private Scene _scene = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        _services = new ServiceCollection()
+            .AddLogging()
+            .AddMetrics()
+            .AddWebGpu(new ConfigurationBuilder().AddInMemoryCollection([new("Gpu:BreakOnGpuError", "false")]).Build(),
+                [.. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC])
+            .AddSingleton<ResourceManager>()
+            .AddSingleton<IAssetSource>(_source)
+            .AddSingleton<Scene>()
+            .BuildServiceProvider();
+        try
+        {
+            await _services.GetRequiredService<GpuContextHost>().StartingAsync(Token);
+        }
+        catch (GpuUnavailableException e)
+        {
+            Assert.Skip($"No Dawn adapter: {e.Message}");
+        }
+
+        var loader = _services.GetRequiredService<ResourceManager>();
+        await loader.StartingAsync(Token);
+        await loader.StartAsync(Token);
+        _scene = _services.GetRequiredService<Scene>();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _services.GetRequiredService<GpuContextHost>().StoppedAsync(CancellationToken.None);
+        await _services.DisposeAsync();
+        Directory.Delete(_folder, recursive: true);
+    }
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    /// <summary>Cooks the model with Red's red channel at <paramref name="red"/> and publishes it.</summary>
+    private void Publish(string red)
+    {
+        File.WriteAllText(Path.Combine(_folder, "model.obj"), Model);
+        File.WriteAllText(Path.Combine(_folder, "model.mtl"), $"newmtl Red\nKd {red} 0 0\nnewmtl Blue\nKd 0 0 1\n");
+        var session = new CookSession(_source.Blobs);
+        new ModelCooker(session, new SourceFiles(_folder), null, NullLogger.Instance).Cook(
+            Path.Combine(_folder, "model.obj"),
+            new ModelCookOptions("test", PbrGBufferShader.AttributesLayout, 1, new TextureCookOptions(0)));
+        _source.Publish(session);
+    }
+
+    /// <summary>Runs frames until <paramref name="done"/>.</summary>
+    private async Task FramesUntilAsync(Func<bool> done)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (!done())
+        {
+            Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20), "Nothing arrived in 20 s.");
+            Frame();
+            await Task.Delay(1, Token);
+        }
+    }
+
+    private void Frame()
+    {
+        _services.GetRequiredService<GpuUploadQueue>().RunFrame();
+        _services.GetRequiredService<GpuRetireQueue>().Flush();
+    }
+
+    private float[] DrawnRed() => [.. _scene.RenderableInstances.OpaqueMeshes
+        .Select(draw => draw.MaterialUniform.BaseColorFactorRef.X).Order()];
+
+    private bool LevelIsAt(ulong revision) =>
+        _scene.AssetLevel is { Phase: LevelLoadPhase.Loaded } level && level.Revision == revision && _scene.PendingUploads == 0;
+
+    [Fact]
+    public async Task A_level_swaps_to_a_revision_that_changes_it_and_reuses_what_stayed_the_same()
+    {
+        Publish("1");
+        _scene.LoadLevel("test");
+        await FramesUntilAsync(() => LevelIsAt(1));
+        var before = _scene.RenderableInstances;
+        var meshes = before.OpaqueMeshes.Select(draw => draw.Mesh.Data).ToHashSet();
+        Assert.Equal([0f, 1f], DrawnRed());
+
+        Publish("0.5");
+        await FramesUntilAsync(() => LevelIsAt(2));
+
+        Assert.NotSame(before, _scene.RenderableInstances);
+        Assert.Equal([0f, 0.5f], DrawnRed());
+        Assert.Equal(meshes, _scene.RenderableInstances.OpaqueMeshes.Select(draw => draw.Mesh.Data).ToHashSet());
+        Assert.All(_scene.RenderableInstances.OpaqueMeshes, draw => Assert.False(draw.MeshPending));
+    }
+
+    [Fact]
+    public async Task A_level_is_not_rebuilt_for_a_revision_with_the_same_content()
+    {
+        Publish("1");
+        _scene.LoadLevel("test");
+        await FramesUntilAsync(() => LevelIsAt(1));
+        var before = _scene.RenderableInstances;
+
+        Publish("1");
+        await FramesUntilAsync(() => LevelIsAt(2));
+
+        Assert.Same(before, _scene.RenderableInstances);
+    }
+
+    [Fact]
+    public async Task A_level_missing_from_the_catalog_loads_once_it_is_published()
+    {
+        _scene.LoadLevel("test");
+        await FramesUntilAsync(() => _scene.AssetLevel is { Phase: LevelLoadPhase.Failed });
+
+        Publish("1");
+        await FramesUntilAsync(() => LevelIsAt(1));
+    }
+
+    [Fact]
+    public async Task Entity_looks_swap_only_when_their_assets_changed()
+    {
+        Publish("1");
+        var closure = await _source.LoadAsync(AssetId.FromKey("test/level"), 0, AssetChannels.Render, token: Token);
+        var mesh = closure.Assets.First(asset => asset.Type == AssetType.Mesh).Id;
+        using var looks = new EntityAppearances(_services.GetRequiredService<ResourceManager>(), _scene);
+        looks.CreateDraw((mesh, Red)).Dispose();
+        looks.CreateDraw((mesh, Blue)).Dispose();
+        await FramesUntilAsync(() => looks.Version == 2);
+        Assert.Equal(1f, RedOf(Red));
+
+        Publish("0.5");
+        await FramesUntilAsync(() => looks.Version == 3);
+        for (var i = 0; i < 50; i++)
+        {
+            Frame();
+            await Task.Delay(1, Token);
+        }
+
+        Assert.Equal(3u, looks.Version);
+        Assert.Equal(0.5f, RedOf(Red));
+        Assert.Equal(0f, RedOf(Blue));
+        // Both looks and both revisions share the one mesh: a handle per look is left.
+        Assert.Equal(2, Assert.Single(_scene.Assets!.Snapshot()).Handles);
+
+        float RedOf(AssetId material)
+        {
+            using var draw = looks.CreateDraw((mesh, material));
+            return draw.MaterialUniform.BaseColorFactorRef.X;
+        }
+    }
+
+    /// <summary>An in-memory catalog that tells followers about every publish at once.</summary>
+    private sealed class Source : IAssetSource
+    {
+        private readonly Lock _lock = new();
+        private readonly List<IAssetRevisionListener> _followers = [];
+        private AssetCatalog? _catalog;
+
+        public IBlobStore Blobs { get; } = new MemoryBlobStore();
+
+        public void Publish(CookSession session)
+        {
+            IAssetRevisionListener[] followers;
+            AssetCatalog catalog;
+            lock (_lock)
+            {
+                _catalog = catalog = session.BuildCatalog(_catalog);
+                followers = [.. _followers];
+            }
+
+            foreach (var follower in followers)
+                follower.OnRevision(catalog.Revision, session.Entries.Select(entry => entry.Id).ToHashSet());
+        }
+
+        public Task<AssetClosure> LoadAsync(AssetId root, ulong revision, AssetChannels channels,
+            Func<AssetBlob, bool>? select = null, CancellationToken token = default)
+        {
+            lock (_lock)
+            {
+                return _catalog is { } catalog && catalog.TryGet(root, out _)
+                    ? Task.FromResult(catalog.ResolveClosure(root, channels))
+                    : Task.FromException<AssetClosure>(new AssetLoadException($"{root} is not published."));
+            }
+        }
+
+        public void Follow(IAssetRevisionListener listener)
+        {
+            lock (_lock) _followers.Add(listener);
+        }
+
+        public void Unfollow(IAssetRevisionListener listener)
+        {
+            lock (_lock) _followers.Remove(listener);
+        }
+    }
+}

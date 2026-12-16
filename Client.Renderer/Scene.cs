@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using System.Threading.Channels;
 using Common.Assets;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
@@ -40,7 +41,8 @@ public sealed record LevelLoadStatus(string Level, AssetId Root, LevelLoadPhase 
 /// The level being rendered. Levels load through the asset catalog in the background. A level is drawn as soon as its
 /// layout and materials are known: meshes still uploading are drawn as boxes of their bounds (or skipped, see
 /// <see cref="DrawPendingMeshes"/>) and textures still uploading leave their slot unsampled, so the material's
-/// factors show. Each swaps in between two frames once it has uploaded. Without an <see cref="IAssetSource"/> (no
+/// factors show. Each swaps in between two frames once it has uploaded. The level then follows the catalog: a revision
+/// that changes it is loaded next to the one being drawn and replaces it when complete. Without an <see cref="IAssetSource"/> (no
 /// asset server configured) no level loads.
 /// </summary>
 [ExcludeFromInterception]
@@ -53,7 +55,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     private readonly ResourceManager _loader = loader;
     private readonly AssetResources? _assets =
         assetSource is null ? null : new AssetResources(loader, assetSource, uploads);
-    private CancellationTokenSource? _levelLoad;
+    private LevelSession? _level;
 
     private RenderableInstanceCollection _instances = new();
     private u64 _version;
@@ -89,7 +91,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
     public void UnloadLevel()
     {
-        _levelLoad?.Cancel();
+        _level?.Cancel();
         Replace(new RenderableInstanceCollection());
     }
 
@@ -119,20 +121,73 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     /// <summary>The level's asset key is <c>{name}/level</c>, as the cook command writes it.</summary>
     public static AssetId LevelAssetId(string levelName) => AssetId.FromKey($"{levelName.ToLowerInvariant()}/level");
 
-    private void StartAssetLevelLoad(string levelName)
+    /// <summary>One level from its load until another replaces it, with the revisions it has yet to look at.</summary>
+    private sealed class LevelSession : IAssetRevisionListener
     {
-        var load = new CancellationTokenSource();
-        var previous = Interlocked.Exchange(ref _levelLoad, load);
-        previous?.Cancel();
-        _ = Task.Run(() => LoadAssetLevelAsync(levelName, load.Token), CancellationToken.None);
+        private readonly CancellationTokenSource _ended = new();
+
+        private readonly Channel<(IReadOnlySet<AssetId>? Changed, i64 HeardAt)> _revisions =
+            Channel.CreateUnbounded<(IReadOnlySet<AssetId>?, i64)>(new UnboundedChannelOptions { SingleReader = true });
+
+        public CancellationToken Ended => _ended.Token;
+        public ChannelReader<(IReadOnlySet<AssetId>? Changed, i64 HeardAt)> Revisions => _revisions.Reader;
+
+        public void Cancel() => _ended.Cancel();
+
+        public void OnRevision(u64 revision, IReadOnlySet<AssetId>? changed) =>
+            _revisions.Writer.TryWrite((changed, Stopwatch.GetTimestamp()));
     }
 
-    private async Task LoadAssetLevelAsync(string levelName, CancellationToken token)
+    /// <param name="Complete">False if some meshes or textures failed and the level is drawn with fallbacks.</param>
+    private readonly record struct LoadedLevel(AssetClosure Closure, bool Complete);
+
+    private void StartAssetLevelLoad(string levelName)
+    {
+        var session = new LevelSession();
+        var previous = Interlocked.Exchange(ref _level, session);
+        previous?.Cancel();
+        _ = Task.Run(() => RunAssetLevelAsync(levelName, session), CancellationToken.None);
+    }
+
+    /// <summary>Loads the level, then keeps it at the latest revision until the session ends.</summary>
+    private async Task RunAssetLevelAsync(string levelName, LevelSession session)
+    {
+        var source = _assets!.Source;
+        var root = LevelAssetId(levelName);
+        source.Follow(session);
+        try
+        {
+            var loaded = await LoadAssetLevelAsync(levelName, session.Ended);
+            await foreach (var (changed, heardAt) in session.Revisions.ReadAllAsync(session.Ended))
+            {
+                if (loaded is { } level)
+                {
+                    if (level.Closure.IsAffectedBy(changed))
+                        loaded = await UpdateAssetLevelAsync(levelName, level, heardAt, session.Ended);
+                }
+                else if (changed is null || changed.Contains(root))
+                {
+                    loaded = await LoadAssetLevelAsync(levelName, session.Ended);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (session.Ended.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            source.Unfollow(session);
+        }
+    }
+
+    /// <returns>What is drawn now, or null if the level could not be loaded.</returns>
+    private async Task<LoadedLevel?> LoadAssetLevelAsync(string levelName, CancellationToken token)
     {
         var assets = _assets!;
         var root = LevelAssetId(levelName);
         var status = new LevelLoadStatus(levelName, root, LevelLoadPhase.Loading, Stopwatch.GetTimestamp());
         AssetLevel = status;
+        LoadedLevel? loaded = null;
         try
         {
             _loader.Logger.LogInformation("Loading level {Level} ({Root}) from the asset catalog", levelName, root);
@@ -141,17 +196,14 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
             var level = CreateStaticScene(assets, assets.Level(entries[root]), entries);
             if (token.IsCancellationRequested)
             {
-                foreach (var buffer in level.Buffers) buffer.Dispose();
+                level.Dispose();
                 token.ThrowIfCancellationRequested();
             }
 
-            var collection = new RenderableInstanceCollection();
-            collection.OpaqueMeshes.AddRange(level.Buffers);
-            collection.TransparentMeshes.AddRange(CreateTransparentCubes());
-            collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
             var uploadCount = level.MeshUsers.Count + level.TextureUsers.Count;
             Volatile.Write(ref _pendingUploads, uploadCount);
-            Replace(collection);
+            Replace(CreateCollection(level));
+            loaded = new LoadedLevel(closure, false);
             status = status with
             {
                 Phase = LevelLoadPhase.Streaming, Revision = closure.Revision, Assets = closure.Assets.Count,
@@ -170,13 +222,14 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 "Level {Level} revision {Revision}: {Assets} assets, {Draws} mesh draws, {Uploads} uploads, {Seconds:0.00} s",
                 levelName, closure.Revision, closure.Assets.Count, level.Buffers.Length, uploadCount,
                 AssetLevel?.Duration?.TotalSeconds);
+            return new LoadedLevel(closure, failures.Count == 0);
         }
         catch (Exception e)
         {
             if (e is OperationCanceledException && token.IsCancellationRequested)
             {
                 if (ReferenceEquals(AssetLevel, status)) AssetLevel = null;
-                return;
+                throw;
             }
 
             AssetLevel = status with
@@ -184,7 +237,94 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 Phase = LevelLoadPhase.Failed, Duration = Stopwatch.GetElapsedTime(status.StartedAt), Error = e.Message,
             };
             _loader.Logger.LogError(e, "Loading level {Level} from the asset catalog failed", levelName);
+            return loaded;
         }
+    }
+
+    /// <summary>
+    /// Builds the level at the latest revision next to <paramref name="current"/>, sharing every mesh and texture that
+    /// stayed the same, and draws it once everything has uploaded. If that fails, the current one stays.
+    /// </summary>
+    /// <returns>What is drawn from the next frame on.</returns>
+    private async Task<LoadedLevel> UpdateAssetLevelAsync(string levelName, LoadedLevel current, i64 heardAt,
+        CancellationToken token)
+    {
+        var assets = _assets!;
+        StaticSceneDraws? level = null;
+        try
+        {
+            var closure = await assets.Source.LoadAsync(current.Closure.Root, 0, AssetChannels.Render,
+                AssetResources.IsRenderBlob, token);
+            if (current.Complete && closure.HasSameContent(current.Closure))
+            {
+                if (AssetLevel is { } unchanged) AssetLevel = unchanged with { Revision = closure.Revision };
+                return current with { Closure = closure };
+            }
+
+            var entries = closure.Assets.ToDictionary(entry => entry.Id);
+            level = CreateStaticScene(assets, assets.Level(entries[closure.Root]), entries);
+            var next = level;
+            await Task.WhenAll(
+            [
+                .. next.MeshUsers.Select(async users =>
+                {
+                    using var mesh = await assets.MeshAsync(entries[users.Key], token);
+                    SetMesh(users.Value, mesh);
+                }),
+                .. next.TextureUsers.Select(async users =>
+                {
+                    using var texture = await assets.TextureAsync(entries[users.Key], token);
+                    lock (next) SetTexture(users.Value, texture);
+                }),
+            ]);
+
+            var changes = closure.Assets.Except(current.Closure.Assets, SameContent.Instance).Count();
+            level = null;
+            _loader.AfterFrame(() =>
+            {
+                if (token.IsCancellationRequested)
+                {
+                    next.Dispose();
+                    return;
+                }
+
+                Replace(CreateCollection(next));
+                var duration = Stopwatch.GetElapsedTime(heardAt);
+                AssetLevel = new LevelLoadStatus(levelName, closure.Root, LevelLoadPhase.Loaded, heardAt)
+                {
+                    Revision = closure.Revision, Assets = closure.Assets.Count, Draws = next.Buffers.Length,
+                    Uploads = next.MeshUsers.Count + next.TextureUsers.Count, Duration = duration,
+                };
+                _loader.Logger.LogInformation(
+                    "Level {Level} swapped to revision {Revision}: {Changes} changed assets, {Elapsed:F0} ms after it was heard of",
+                    levelName, closure.Revision, changes, duration.TotalMilliseconds);
+            });
+            return new LoadedLevel(closure, true);
+        }
+        catch (Exception e)
+        {
+            level?.Dispose();
+            if (e is OperationCanceledException && token.IsCancellationRequested) throw;
+            _loader.Logger.LogError(e, "Updating level {Level} failed; keeping revision {Revision}", levelName,
+                current.Closure.Revision);
+            return current;
+        }
+    }
+
+    private sealed class SameContent : IEqualityComparer<AssetEntry>
+    {
+        public static readonly SameContent Instance = new();
+        public bool Equals(AssetEntry? x, AssetEntry? y) => x is null ? y is null : y is not null && x.HasSameContent(y);
+        public i32 GetHashCode(AssetEntry entry) => entry.Id.GetHashCode();
+    }
+
+    private RenderableInstanceCollection CreateCollection(StaticSceneDraws level)
+    {
+        var collection = new RenderableInstanceCollection();
+        collection.OpaqueMeshes.AddRange(level.Buffers);
+        collection.TransparentMeshes.AddRange(CreateTransparentCubes());
+        collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
+        return collection;
     }
 
     private enum TextureSlot { BaseColor, Normal, MetallicRoughness, Occlusion, Emissive }
@@ -193,7 +333,13 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     private sealed record StaticSceneDraws(
         PbrInstancedMeshBuffer[] Buffers,
         Dictionary<AssetId, List<(PbrInstancedMeshBuffer Buffer, Matrix4x4[] Transforms)>> MeshUsers,
-        Dictionary<AssetId, List<(PbrInstancedMeshBuffer Buffer, TextureSlot Slot)>> TextureUsers);
+        Dictionary<AssetId, List<(PbrInstancedMeshBuffer Buffer, TextureSlot Slot)>> TextureUsers) : IDisposable
+    {
+        public void Dispose()
+        {
+            foreach (var buffer in Buffers) buffer.Dispose();
+        }
+    }
 
     /// <summary>
     /// One instanced draw per (mesh, material) pair of the level, with a placeholder mesh and no textures yet. The
@@ -286,21 +432,14 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         foreach (var (meshId, users) in level.MeshUsers)
             loads.Add(SwapInAsync(assets.MeshAsync(entries[meshId], token), mesh =>
             {
-                foreach (var (buffer, transforms) in users)
-                {
-                    var placeholder = buffer.Mesh;
-                    buffer.Mesh = mesh.Reference();
-                    buffer.MeshPending = false;
-                    placeholder.Dispose();
-                    for (var i = 0; i < transforms.Length; i++) buffer.InstanceInfos[i].SetTransform(transforms[i]);
-                    buffer.CreateAndWriteBuffers(_loader.Gpu.Queue, _loader);
-                }
+                SetMesh(users, mesh);
+                foreach (var (buffer, _) in users) buffer.CreateAndWriteBuffers(_loader.Gpu.Queue, _loader);
             }, token));
 
         foreach (var (textureId, users) in level.TextureUsers)
             loads.Add(SwapInAsync(assets.TextureAsync(entries[textureId], token), texture =>
             {
-                foreach (var (buffer, slot) in users) SetTexture(buffer, slot, texture.Reference());
+                SetTexture(users, texture);
                 foreach (var buffer in users.Select(user => user.Buffer).Distinct()) buffer.WriteUniform(_loader.Gpu.Queue);
             }, token));
 
@@ -345,6 +484,26 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 handle.Dispose();
             }
         });
+    }
+
+    /// <summary>Puts the uploaded mesh in place of the placeholder; the caller writes the buffers.</summary>
+    private static void SetMesh(List<(PbrInstancedMeshBuffer Buffer, Matrix4x4[] Transforms)> users,
+        AjivaMesh<PbrGBufferShader.Attributes> mesh)
+    {
+        foreach (var (buffer, transforms) in users)
+        {
+            var placeholder = buffer.Mesh;
+            buffer.Mesh = mesh.Reference();
+            buffer.MeshPending = false;
+            placeholder.Dispose();
+            for (var i = 0; i < transforms.Length; i++) buffer.InstanceInfos[i].SetTransform(transforms[i]);
+        }
+    }
+
+    /// <summary>Sets the uploaded texture and its bit in the uniforms; the caller writes those.</summary>
+    private static void SetTexture(List<(PbrInstancedMeshBuffer Buffer, TextureSlot Slot)> users, AjivaTexture texture)
+    {
+        foreach (var (buffer, slot) in users) SetTexture(buffer, slot, texture.Reference());
     }
 
     private static void SetTexture(PbrInstancedMeshBuffer buffer, TextureSlot slot, AjivaTexture texture)

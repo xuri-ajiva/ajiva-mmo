@@ -10,10 +10,10 @@ namespace Server.Common.Assets.Cooking;
 public sealed record ShaderPublishResult(u64 Revision, TimeSpan Elapsed, string? Error);
 
 /// <summary>
-/// Cooks shaders and publishes them to the connected asset server, one publish at a time. Shaders given while one is
+/// Cooks shaders and publishes them (<see cref="SessionPublisher"/>), one publish at a time. Shaders given while one is
 /// running wait for it, and only the newest set is sent then. Thread-safe.
 /// </summary>
-public sealed class ShaderPublisher(AssetClient assets, AssetPublisher publisher, ILogger<ShaderPublisher> logger)
+public sealed class ShaderPublisher(SessionPublisher publisher, ILogger<ShaderPublisher> logger)
 {
     private readonly Lock _lock = new();
     private (IReadOnlyList<ShaderData> Shaders, i64 Since)? _waiting;
@@ -81,15 +81,10 @@ public sealed class ShaderPublisher(AssetClient assets, AssetPublisher publisher
         }
     }
 
-    private async Task<u64> PublishAsync(IReadOnlyList<ShaderData> shaders)
+    private Task<u64> PublishAsync(IReadOnlyList<ShaderData> shaders)
     {
-        // Listing would wait for a connection; a publish that arrives minutes later is not what was asked for.
-        if (!publisher.CanPublish)
-            throw new AssetPublishException("There is no connection to the asset server to publish over.");
-
         var session = new CookSession(new MemoryBlobStore());
         ShaderCooker.Cook(session, shaders);
-        var listing = await assets.ListAsync(AssetType.ShaderSet);
-        return await publisher.PublishAsync(listing.Revision, [.. session.Entries], [], session.Store);
+        return publisher.PublishAsync(session);
     }
 }

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Wgsl;
@@ -11,15 +12,25 @@ namespace Client.Renderer.Instancing;
 /// <summary>
 /// What networked entities look like: per (mesh, material) pair of their <see cref="Renderable"/>, the mesh, material
 /// and textures from the asset catalog. A look starts loading the first time a draw is created for it, and draws are
-/// the built-in cube with the placeholder material until all of it has arrived. <see cref="Version"/> changes when a
-/// look arrives, so the caller knows to create its draws again. Loads run on the thread pool and are published
-/// between frames. Use from the render thread only.
+/// the built-in cube with the placeholder material until all of it has arrived. Looks follow the catalog: one whose
+/// assets changed loads again and replaces the old one when it is complete. <see cref="Version"/> changes when a look
+/// arrives, so the caller knows to create its draws again. Loads run on the thread pool and are published between
+/// frames. Use from the render thread only.
 /// </summary>
 [ExcludeFromInterception]
-public sealed class EntityAppearances(ResourceManager loader, Scene scene) : IDisposable
+public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
 {
+    private readonly ResourceManager _loader;
+    private readonly AssetResources? _assets;
     private readonly Dictionary<(AssetId Mesh, AssetId Material), Appearance> _appearances = [];
     private readonly CancellationTokenSource _disposed = new();
+
+    public EntityAppearances(ResourceManager loader, Scene scene)
+    {
+        _loader = loader;
+        _assets = scene.Assets;
+        _assets?.Source.Follow(this);
+    }
 
     /// <summary>Changes whenever a look arrives.</summary>
     public u64 Version { get; private set; }
@@ -29,11 +40,11 @@ public sealed class EntityAppearances(ResourceManager loader, Scene scene) : IDi
     {
         var look = Get(key).Look;
         var label = look?.Name ?? "EntityPlaceholder";
-        var draw = new PbrInstancedMeshBuffer(look?.Mesh.Reference() ?? loader.DefaultPbrCubeMesh.Reference(),
+        var draw = new PbrInstancedMeshBuffer(look?.Mesh.Reference() ?? _loader.DefaultPbrCubeMesh.Reference(),
             look is null ? PbrMaterials.Placeholder() : PbrMaterials.ToUniform(look.Material, 0, 0),
-            loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+            _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
                 label: $"{label}::ModelUniformBuffer"),
-            loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
+            _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
                 $"{label}::InstanceBuffer"));
         if (look is null) return draw;
 
@@ -46,24 +57,53 @@ public sealed class EntityAppearances(ResourceManager loader, Scene scene) : IDi
         return draw;
     }
 
-    // PROTOTYPE: looks stay loaded while the client runs, and a failed one is not tried again. A real version
-    // releases looks no entity uses any more and reloads when the catalog publishes a new revision (A7).
+    // PROTOTYPE: looks stay loaded while the client runs. A real version releases the ones no entity has used for a
+    // while.
     private Appearance Get((AssetId Mesh, AssetId Material) key)
     {
         if (_appearances.TryGetValue(key, out var appearance)) return appearance;
         _appearances[key] = appearance = new Appearance();
-        if (scene.Assets is { } assets && !key.Mesh.IsEmpty && !key.Material.IsEmpty)
-            _ = Task.Run(() => LoadAsync(assets, key, appearance, _disposed.Token), CancellationToken.None);
+        if (!key.Mesh.IsEmpty && !key.Material.IsEmpty) StartLoad(key, appearance, Stopwatch.GetTimestamp());
         return appearance;
     }
 
-    private async Task LoadAsync(AssetResources assets, (AssetId Mesh, AssetId Material) key, Appearance appearance,
-        CancellationToken token)
+    public void OnRevision(u64 revision, IReadOnlySet<AssetId>? changed)
     {
-        Look look;
+        var heardAt = Stopwatch.GetTimestamp();
+        _loader.AfterFrame(() => Update(changed, heardAt));
+    }
+
+    /// <summary>Loads the looks again that a new revision may have changed, and those that failed before.</summary>
+    private void Update(IReadOnlySet<AssetId>? changed, i64 heardAt)
+    {
+        if (_disposed.IsCancellationRequested) return;
+        foreach (var (key, appearance) in _appearances)
+        {
+            if (key.Mesh.IsEmpty || key.Material.IsEmpty) continue;
+            var affected = appearance.Look?.IsAffectedBy(changed)
+                           ?? (changed is null || changed.Contains(key.Mesh) || changed.Contains(key.Material));
+            if (appearance.Loading) appearance.ReloadSince ??= heardAt;
+            else if (affected) StartLoad(key, appearance, heardAt);
+        }
+    }
+
+    private void StartLoad((AssetId Mesh, AssetId Material) key, Appearance appearance, i64 since)
+    {
+        if (_assets is not { } assets) return;
+        appearance.Loading = true;
+        var current = appearance.Look;
+        _ = Task.Run(() => LoadAsync(assets, key, appearance, current, since, _disposed.Token), CancellationToken.None);
+    }
+
+    /// <param name="current">What is drawn now; kept when the load fails or finds the same content.</param>
+    /// <param name="since">When the look was first needed, or its change heard of.</param>
+    private async Task LoadAsync(AssetResources assets, (AssetId Mesh, AssetId Material) key, Appearance appearance,
+        Look? current, i64 since, CancellationToken token)
+    {
+        Look? look = null;
         try
         {
-            look = await LoadLookAsync(assets, key, token);
+            look = await LoadLookAsync(assets, key, current, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -71,30 +111,49 @@ public sealed class EntityAppearances(ResourceManager loader, Scene scene) : IDi
         }
         catch (Exception e)
         {
-            loader.Logger.LogError(e, "Loading the look of mesh {Mesh} with material {Material} failed; drawing the placeholder",
-                key.Mesh, key.Material);
-            return;
+            _loader.Logger.LogError(e, "Loading the look of mesh {Mesh} with material {Material} failed; {Fallback}",
+                key.Mesh, key.Material, current is null ? "drawing the placeholder" : "keeping the one it has");
         }
 
-        loader.AfterFrame(() =>
+        _loader.AfterFrame(() =>
         {
             if (token.IsCancellationRequested)
             {
-                look.Dispose();
+                look?.Dispose();
                 return;
             }
 
-            appearance.Look = look;
-            Version++;
+            appearance.Loading = false;
+            if (look is not null)
+            {
+                appearance.Look = look;
+                Version++;
+                if (current is not null)
+                {
+                    current.Dispose();
+                    // The draws of the old look are replaced in the next frame; what only they used is free after it.
+                    _loader.AfterFrame(assets.Trim);
+                    _loader.Logger.LogInformation(
+                        "Entities looking like {Look} swapped to revision {Revision}, {Elapsed:F0} ms after it was heard of",
+                        look.Name, look.Revision, Stopwatch.GetElapsedTime(since).TotalMilliseconds);
+                }
+            }
+
+            if (appearance.ReloadSince is not { } reloadSince) return;
+            appearance.ReloadSince = null;
+            StartLoad(key, appearance, reloadSince);
         });
     }
 
-    private static async Task<Look> LoadLookAsync(AssetResources assets, (AssetId Mesh, AssetId Material) key,
-        CancellationToken token)
+    /// <returns>The look at the latest revision, or null if it is the same as <paramref name="current"/>.</returns>
+    private static async Task<Look?> LoadLookAsync(AssetResources assets, (AssetId Mesh, AssetId Material) key,
+        Look? current, CancellationToken token)
     {
         var closures = await Task.WhenAll(
             assets.Source.LoadAsync(key.Mesh, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token),
             assets.Source.LoadAsync(key.Material, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token));
+        if (current is not null && current.HasSameContent(closures)) return null;
+
         Dictionary<AssetId, AssetEntry> entries = [];
         foreach (var entry in closures.SelectMany(closure => closure.Assets)) entries[entry.Id] = entry;
         AssetEntry meshEntry = entries[key.Mesh], materialEntry = entries[key.Material];
@@ -122,7 +181,7 @@ public sealed class EntityAppearances(ResourceManager loader, Scene scene) : IDi
             throw;
         }
 
-        return new Look(meshEntry.Name, mesh.Result, material, [.. textures.Select(texture => texture.Result)]);
+        return new Look(meshEntry.Name, closures, mesh.Result, material, [.. textures.Select(texture => texture.Result)]);
 
         async Task<AjivaTexture?> TextureAsync(TextureRef texture) =>
             texture.IsEmpty ? null : await assets.TextureAsync(entries[texture.Texture], token);
@@ -130,6 +189,7 @@ public sealed class EntityAppearances(ResourceManager loader, Scene scene) : IDi
 
     public void Dispose()
     {
+        _assets?.Source.Unfollow(this);
         _disposed.Cancel();
         foreach (var appearance in _appearances.Values) appearance.Look?.Dispose();
         _appearances.Clear();
@@ -139,15 +199,29 @@ public sealed class EntityAppearances(ResourceManager loader, Scene scene) : IDi
     {
         /// <summary>Null until everything has arrived.</summary>
         public Look? Look;
+
+        public bool Loading;
+
+        /// <summary>Set when a revision arrived during a load, which may have missed it: load again after.</summary>
+        public i64? ReloadSince;
     }
 
+    /// <param name="Closures">Of the mesh and the material, as loaded.</param>
     /// <param name="Textures">Base color, normal, metallic-roughness, occlusion, emissive; null where unused.</param>
     private sealed record Look(
         string Name,
+        AssetClosure[] Closures,
         AjivaMesh<PbrGBufferShader.Attributes> Mesh,
         MaterialData Material,
         AjivaTexture?[] Textures) : IDisposable
     {
+        public u64 Revision => Closures.Max(closure => closure.Revision);
+
+        public bool IsAffectedBy(IReadOnlySet<AssetId>? changed) => Closures.Any(closure => closure.IsAffectedBy(changed));
+
+        public bool HasSameContent(AssetClosure[] closures) =>
+            Closures.Zip(closures).All(pair => pair.First.HasSameContent(pair.Second));
+
         public void Dispose()
         {
             Mesh.Dispose();

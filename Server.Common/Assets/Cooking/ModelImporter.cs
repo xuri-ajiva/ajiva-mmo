@@ -81,18 +81,6 @@ public static unsafe class ModelImporter
         var positions = new ReadOnlySpan<Vector3>(mesh->MVertices, count).ToArray();
         var normals = mesh->MNormals == null ? null : new ReadOnlySpan<Vector3>(mesh->MNormals, count).ToArray();
 
-        Vector4[]? tangents = null;
-        if (mesh->MTangents != null && mesh->MBitangents != null && normals is not null)
-        {
-            tangents = new Vector4[count];
-            for (var v = 0; v < count; v++)
-            {
-                var t = mesh->MTangents[v];
-                var handedness = Vector3.Dot(Vector3.Cross(normals[v], t), mesh->MBitangents[v]) < 0 ? -1f : 1f;
-                tangents[v] = new Vector4(t, handedness);
-            }
-        }
-
         var indices = new u32[mesh->MNumFaces * 3];
         for (var f = 0; f < mesh->MNumFaces; f++)
         {
@@ -100,17 +88,45 @@ public static unsafe class ModelImporter
             for (var k = 0; k < 3; k++) indices[f * 3 + k] = face.MIndices[k];
         }
 
+        var texCoords = TexCoords(mesh, 0, count);
+        var tangents = mesh->MTangents == null || normals is null || texCoords is null
+            ? null
+            : Tangents(new ReadOnlySpan<Vector3>(mesh->MTangents, count), positions, normals, texCoords, indices);
+
         return new MeshSource
         {
             Name = mesh->MName.AsString,
             Positions = positions,
             Normals = normals,
             Tangents = tangents,
-            TexCoords0 = TexCoords(mesh, 0, count),
+            TexCoords0 = texCoords,
             TexCoords1 = TexCoords(mesh, 1, count),
             Colors = mesh->MColors.Element0 == null ? null : new ReadOnlySpan<Vector4>(mesh->MColors.Element0, count).ToArray(),
             Indices = indices,
         };
+    }
+
+    /// <summary>
+    /// Adds the handedness that makes bitangents point up in the image, as normal maps with green up expect. It comes
+    /// from the triangles because Assimp's bitangents don't agree: calculated ones point down, imported ones up.
+    /// </summary>
+    private static Vector4[] Tangents(ReadOnlySpan<Vector3> tangents, Vector3[] positions, Vector3[] normals,
+        Vector2[] texCoords, u32[] indices)
+    {
+        // Per vertex, positive where its triangles show the image mirrored.
+        var mirrored = new f32[positions.Length];
+        for (var i = 0; i < indices.Length; i += 3)
+        {
+            var (a, b, c) = (indices[i], indices[i + 1], indices[i + 2]);
+            var (uvB, uvC) = (texCoords[b] - texCoords[a], texCoords[c] - texCoords[a]);
+            var uvWinding = MathF.Sign(uvB.X * uvC.Y - uvB.Y * uvC.X);
+            var normal = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]) * uvWinding;
+            foreach (var v in (ReadOnlySpan<u32>)[a, b, c]) mirrored[v] += Vector3.Dot(normal, normals[v]);
+        }
+
+        var result = new Vector4[positions.Length];
+        for (var v = 0; v < result.Length; v++) result[v] = new Vector4(tangents[v], mirrored[v] > 0 ? -1 : 1);
+        return result;
     }
 
     private static Vector2[]? TexCoords(Mesh* mesh, i32 channel, i32 count)
@@ -118,7 +134,8 @@ public static unsafe class ModelImporter
         var source = mesh->MTextureCoords[channel];
         if (source == null) return null;
         var result = new Vector2[count];
-        for (var v = 0; v < count; v++) result[v] = new Vector2(source[v].X, source[v].Y);
+        // Assimp has V pointing up in every format; textures are stored top row first.
+        for (var v = 0; v < count; v++) result[v] = new Vector2(source[v].X, 1 - source[v].Y);
         return result;
     }
 

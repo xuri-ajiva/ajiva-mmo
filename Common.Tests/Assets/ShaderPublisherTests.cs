@@ -31,7 +31,7 @@ public sealed class ShaderPublisherTests : IAsyncDisposable
     {
         _catalogs = new CatalogStore(_serverBlobs, _folder);
         _server = new AssetServer(_serverBlobs, _catalogs, NullLogger<AssetServer>.Instance);
-        _publisher = new ShaderPublisher(_client, _assetPublisher, NullLogger<ShaderPublisher>.Instance);
+        _publisher = new ShaderPublisher(new SessionPublisher(_client, _assetPublisher), NullLogger<ShaderPublisher>.Instance);
     }
 
     public async ValueTask DisposeAsync()
@@ -117,6 +117,25 @@ public sealed class ShaderPublisherTests : IAsyncDisposable
 
         Assert.InRange(_catalogs.LatestRevision, 1u, 2u);
         Assert.Equal("edit 9", PublishedText("Gizmo"));
+    }
+
+    [Fact]
+    public async Task Sessions_published_at_the_same_time_all_get_a_revision()
+    {
+        await ConnectAsync();
+        StartServer();
+        var publisher = new SessionPublisher(_client, _assetPublisher);
+
+        var revisions = await Task.WhenAll(Enumerable.Range(0, 5).Select(i =>
+        {
+            var session = new CookSession(new MemoryBlobStore());
+            session.Add(new AssetEntry(AssetId.FromKey($"asset {i}"), AssetType.Texture, $"asset {i}",
+                [session.WriteBlob(AssetChannels.Render, 0, [(u8)i])], []));
+            return publisher.PublishAsync(session, Token);
+        }));
+
+        Assert.Equal(new HashSet<u64> { 1, 2, 3, 4, 5 }, revisions.ToHashSet());
+        Assert.Equal(5, _catalogs.Latest!.Entries.Count);
     }
 
     [Fact]

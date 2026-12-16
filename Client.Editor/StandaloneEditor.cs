@@ -62,8 +62,11 @@ if (clientConfiguration.ShadersFromSource)
     builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
 builder.Services.AddScoped<IEditorWidget, AssetWidgets>();
 builder.Services.AddScoped<IEditorWidget, AssetBrowserWidgets>();
+builder.Services.AddScoped<IEditorWidget, PublishWidgets>();
 builder.Services.AddAssetPublishing();
+builder.Services.AddSingleton<SessionPublisher>();
 builder.Services.AddSingleton<ShaderPublisher>();
+builder.Services.AddService<SourcePublisher>();
 builder.Services.AddService<ShaderReloadPublisher, IShaderReloadListener>();
 builder.Services.AddService<ManagementClient>();
 builder.Services.AddAsRpcSystem<IClusterMapListener, ManagementClient>();

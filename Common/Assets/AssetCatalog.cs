@@ -122,4 +122,20 @@ public sealed partial record AssetClosure(u64 Revision, AssetId Root, AssetChann
 {
     /// <summary>Every blob of the closure, each hash once.</summary>
     public IEnumerable<AssetBlob> Blobs => Assets.SelectMany(asset => asset.Blobs).DistinctBy(blob => blob.Hash);
+
+    /// <summary>
+    /// Whether a revision that changed <paramref name="changed"/> (null = unknown, see
+    /// <see cref="IAssetRevisionListener"/>) may resolve to a different closure. A dependency can only come or go
+    /// through an asset that is in the closure already.
+    /// </summary>
+    public bool IsAffectedBy(IReadOnlySet<AssetId>? changed) =>
+        changed is null || Assets.Any(asset => changed.Contains(asset.Id));
+
+    /// <summary>Whether both hold the same assets with the same blobs, whatever their revisions.</summary>
+    public bool HasSameContent(AssetClosure other)
+    {
+        if (Root != other.Root || Assets.Count != other.Assets.Count) return false;
+        var others = other.Assets.ToDictionary(asset => asset.Id);
+        return Assets.All(asset => others.TryGetValue(asset.Id, out var match) && asset.HasSameContent(match));
+    }
 }

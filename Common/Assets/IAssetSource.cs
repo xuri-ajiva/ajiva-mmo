@@ -16,4 +16,12 @@ public interface IAssetSource
     /// <exception cref="AssetLoadException">The root or one of the blobs can't be loaded.</exception>
     Task<AssetClosure> LoadAsync(AssetId root, u64 revision, AssetChannels channels,
         Func<AssetBlob, bool>? select = null, CancellationToken token = default);
+
+    /// <summary>
+    /// Tells <paramref name="listener"/> about every new revision from now on, until <see cref="Unfollow"/>. A call
+    /// already running can still arrive after that.
+    /// </summary>
+    void Follow(IAssetRevisionListener listener);
+
+    void Unfollow(IAssetRevisionListener listener);
 }

@@ -23,6 +23,9 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
     private AssetType _type = AssetType.None;
     private string _filter = "";
     private Task<AssetListing>? _listing;
+
+    /// <summary>The listing that replaces <see cref="_listing"/> once it arrived; the old one is shown until then.</summary>
+    private Task<AssetListing>? _refresh;
     private AssetSummary _root;
     private Task<AssetClosure>? _closure;
     private Resolved? _resolved;
@@ -49,6 +52,7 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
         if (!_windowOpen)
             return;
 
+        FollowCatalog();
         if (ImGui.Begin("Asset Browser", ref _windowOpen))
         {
             RenderToolbar();
@@ -65,7 +69,30 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
         ImGui.End();
     }
 
-    private void Refresh() => _listing = client.ListAsync(AssetType.None);
+    private void Refresh() => _refresh = client.ListAsync(AssetType.None);
+
+    /// <summary>Lists again when a newer revision was published, and shows the selected asset as it is there.</summary>
+    private void FollowCatalog()
+    {
+        if (_refresh is null && _listing is { IsCompletedSuccessfully: true } shown &&
+            client.LatestRevision > shown.Result.Revision)
+            Refresh();
+        if (_refresh is null) return;
+        if (!_refresh.IsCompleted)
+        {
+            _listing ??= _refresh;
+            return;
+        }
+
+        _listing = _refresh;
+        _refresh = null;
+        if (_root.Id.IsEmpty || !_listing.IsCompletedSuccessfully) return;
+        var selected = _selected;
+        _root = _listing.Result.Assets.FirstOrDefault(asset => asset.Id == _root.Id);
+        if (_root.Id.IsEmpty) return;
+        Pick(_root);
+        Select(selected);
+    }
 
     private void RenderToolbar()
     {

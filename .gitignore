@@ -17,3 +17,13 @@ bench/
 *.aqrep
 ultra_*.json.gz
 *~
+
+
+docs/
+Client/favicon.ico
+.vscode
+.claude
+.mcp.json
+AGENTS.md
+CLAUDE.md
+ajiva-mmo.AppHost/aspire.config.json

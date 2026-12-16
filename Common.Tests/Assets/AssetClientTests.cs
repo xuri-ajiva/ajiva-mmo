@@ -1,3 +1,4 @@
+using System.Threading.Channels;
 using Common.Assets;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
@@ -182,18 +183,43 @@ public sealed class AssetClientTests : IAsyncDisposable
     {
         _catalogs.Publish(new AssetCatalog(1, []));
         await ConnectAsync();
-        var published = new TaskCompletionSource<(u64, AssetId[])>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _client.RevisionPublished += (revision, changed) => published.TrySetResult((revision, changed));
-        _client.FollowRevisions(true);
+        var follower = new Follower();
+        var left = new Follower();
+        _client.Follow(follower);
+        _client.Follow(left);
+        _client.Unfollow(left);
 
         // The follow request must reach the server before the publish; a closure round trip on the same system orders it.
         await Assert.ThrowsAsync<AssetLoadException>(() => _client.ResolveAsync(AssetId.FromKey("x"), 0, AssetChannels.Render, Token));
         var entry = new AssetEntry(AssetId.FromKey("new"), AssetType.Texture, "new", [Store([1, 2])], []);
         _server.Publish(1, [entry], []);
 
-        var (revision, changed) = await published.Task.WaitAsync(Token);
+        var (revision, changed) = await follower.Heard.Reader.ReadAsync(Token);
         Assert.Equal(2u, revision);
         Assert.Equal([entry.Id], changed);
+        Assert.Equal(2u, _client.LatestRevision);
+        Assert.False(left.Heard.Reader.TryRead(out _));
+    }
+
+    [Fact]
+    public async Task Followers_are_told_to_look_again_after_connecting()
+    {
+        await AttachAsync();
+        var follower = new Follower();
+        _client.Follow(follower);
+
+        _client.OnConnected();
+
+        Assert.True(follower.Heard.Reader.TryRead(out var heard));
+        Assert.Equal((0u, null), heard);
+    }
+
+    private sealed class Follower : IAssetRevisionListener
+    {
+        public Channel<(u64 Revision, IReadOnlySet<AssetId>? Changed)> Heard { get; } =
+            Channel.CreateUnbounded<(u64, IReadOnlySet<AssetId>?)>();
+
+        public void OnRevision(u64 revision, IReadOnlySet<AssetId>? changed) => Heard.Writer.TryWrite((revision, changed));
     }
 
     [Fact]

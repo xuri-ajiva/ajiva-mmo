@@ -18,7 +18,7 @@ public sealed class AssetShaderManager(
     CompiledShaderManager compiled,
     AssetClient assets,
     GpuContextHost gpu,
-    ILogger<AssetShaderManager> logger) : IShaderManager, IHostedService
+    ILogger<AssetShaderManager> logger) : IShaderManager, IHostedService, IAssetRevisionListener
 {
     /// <summary>What to do with one published shader; see <see cref="Decide"/>.</summary>
     internal enum Decision
@@ -54,8 +54,7 @@ public sealed class AssetShaderManager(
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        assets.RevisionPublished += OnRevisionPublished;
-        assets.FollowRevisions(true);
+        assets.Follow(this);
         _revisions.Writer.TryWrite((0, Stopwatch.GetTimestamp()));
         _run = RunAsync(_stopping.Token);
         return Task.CompletedTask;
@@ -63,7 +62,7 @@ public sealed class AssetShaderManager(
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
-        assets.RevisionPublished -= OnRevisionPublished;
+        assets.Unfollow(this);
         await _stopping.CancelAsync();
         try
         {
@@ -76,9 +75,9 @@ public sealed class AssetShaderManager(
         _stopping.Dispose();
     }
 
-    private void OnRevisionPublished(u64 revision, AssetId[] changed)
+    public void OnRevision(u64 revision, IReadOnlySet<AssetId>? changed)
     {
-        if (changed.Contains(ShaderAssets.Set)) _revisions.Writer.TryWrite((revision, Stopwatch.GetTimestamp()));
+        if (changed is null || changed.Contains(ShaderAssets.Set)) _revisions.Writer.TryWrite((revision, Stopwatch.GetTimestamp()));
     }
 
     private async Task RunAsync(CancellationToken token)

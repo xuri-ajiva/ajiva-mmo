@@ -27,6 +27,11 @@ public sealed partial record AssetEntry(
     IReadOnlyList<AssetBlob> Blobs,
     IReadOnlyList<AssetDependency> Dependencies)
 {
+    /// <summary>Whether a consumer gets the same from both entries. The name doesn't count: it is only for readers.</summary>
+    public bool HasSameContent(AssetEntry other) =>
+        Id == other.Id && Type == other.Type && Blobs.SequenceEqual(other.Blobs) &&
+        Dependencies.SequenceEqual(other.Dependencies);
+
     /// <summary>This entry with only the blobs and dependencies that <paramref name="channels"/> need.</summary>
     public AssetEntry Filter(AssetChannels channels) => this with
     {
