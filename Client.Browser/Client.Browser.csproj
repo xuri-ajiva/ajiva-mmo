@@ -8,6 +8,7 @@
         <Using Include="Microsoft.Extensions.Logging" />
     </ItemGroup>
     <ItemGroup>
+        <ProjectReference Include="../Client/Client.csproj" />
         <ProjectReference Include="../Client.Renderer/Client.Renderer.csproj" />
     </ItemGroup>
 

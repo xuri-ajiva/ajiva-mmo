@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
+using Client.Assets;
 using Client.Browser;
+using Client.Game;
+using Client.Networking;
 using Client.Renderer;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
@@ -9,7 +12,12 @@ using Client.Renderer.Resources;
 using Client.WebGpu;
 using Client.Wgsl;
 using Common;
+using Common.Config;
 using Common.Ecs;
+using Common.Networking.Link;
+using Common.Networking.Rpc;
+using Common.Networking.Transport.WebSocket;
+using Common.Rpc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using WebGpuSharp;
@@ -18,12 +26,16 @@ using WebGpuSharp;
 
 const string canvasSelector = "#canvas";
 
-// The renderer and its resources, without SDL, ImGui, RmlUi, networking or shader hot reload.
+// The renderer, ECS game logic, and WebSocket Link networking, without SDL, ImGui, RmlUi or shader hot reload.
 var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
 builder.Logging
     .SetMinimumLevel(LogLevel.Debug)
     .AddProvider(new BrowserConsoleLoggerProvider(LogLevel.Debug));
 builder.Services.AddMetrics();
+builder.Services.AddSingleton(new Instrumentation("Client.Browser", "1.0.0"));
+builder.Services.AddSingleton(new ClientConfiguration { AutoConnect = false });
+builder.Services.AddLink(link => link.AddWebSocket());
+
 builder.Services.AddSingleton(new GpuOptions { SurfaceColorDepth = SurfaceColorDepth.EightBit });
 builder.Services.AddWebGpu(builder.Configuration, DawnFeatures.ForMultiThreadedDevice);
 builder.Services.AddService<ResourceManager>();
@@ -31,6 +43,18 @@ builder.Services.AddSingleton<IShaderManager, CompiledShaderManager>();
 builder.Services.AddSingleton<ModelHelper>();
 builder.Services.AddSingleton<Scene>();
 builder.Services.AddSingleton<NClientEcsWorld>();
+builder.Services.AddSingleton<EntityAssetRegistry>();
+builder.Services.AddSingleton<ClientGameLogic>();
+builder.Services.AddSingleton<BrowserProxyEndpointResolver>();
+builder.Services.AddSingleton<IGameServerEndpointResolver>(sp => sp.GetRequiredService<BrowserProxyEndpointResolver>());
+builder.Services.AddService<ClientNetworkManager>();
+builder.Services.AddAsRpcSystem<IGatewayClient, ClientNetworkManager>();
+builder.Services.AddAsRpcSystem<IWorldStream, ClientNetworkManager>();
+builder.Services.AddAsRpcSystem<ILatencyClient, ClientNetworkManager>();
+builder.Services.AddGatewayProxy();
+builder.Services.AddPlayerInputProxy();
+builder.Services.AddLatencyProxy();
+
 builder.Services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
 builder.Services.AddSingleton<ICamera, OrbitCamera>();
 builder.Services.AddSingleton<Instanced3dDeferredRenderer>();
@@ -80,5 +104,32 @@ namespace Client.Browser
         /// <summary>Wheel distance in pixels since the last call; positive scrolls away.</summary>
         [JSImport("takeWheelDelta", ModuleName)]
         public static partial double TakeWheelDelta();
+
+        /// <summary>Keyboard movement axes in [-1, 1] (W/S, D/A, E/Q).</summary>
+        [JSImport("getMoveForward", ModuleName)]
+        public static partial double GetMoveForward();
+
+        [JSImport("getMoveRight", ModuleName)]
+        public static partial double GetMoveRight();
+
+        [JSImport("getMoveUp", ModuleName)]
+        public static partial double GetMoveUp();
+
+        /// <summary>Initial WebSocket gateway URL (from <c>?gateway=...</c> or the default local proxy).</summary>
+        [JSImport("getInitialGatewayUrl", ModuleName)]
+        public static partial string GetInitialGatewayUrl();
+
+        /// <summary>Returns the gateway URL requested by the Connect button since the last frame, or <c>null</c>.</summary>
+        [JSImport("takeConnectRequest", ModuleName)]
+        public static partial string? TakeConnectRequest();
+
+        /// <summary>True if the Disconnect button was clicked since the last frame.</summary>
+        [JSImport("takeDisconnectRequest", ModuleName)]
+        public static partial bool TakeDisconnectRequest();
+
+        /// <summary>Updates the browser HUD with live connection and ECS metrics.</summary>
+        [JSImport("setConnectionHud", ModuleName)]
+        public static partial void SetConnectionHud(string gatewayState, int connectedServers, int totalServers,
+            int entityCount, double rttMs, string detail);
     }
 }
