@@ -11,6 +11,7 @@
     <ItemGroup>
         <InternalsVisibleTo Include="Client"/>
         <InternalsVisibleTo Include="Client.Editor"/>
+        <InternalsVisibleTo Include="Client.Renderer.Tests"/>
         <Compile Include="../Common/GlobalUsings.cs"/>
     </ItemGroup>
 
