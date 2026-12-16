@@ -24,6 +24,7 @@ public class WgslShaderGenerator : IIncrementalGenerator
     private const string Namespace = "Generators";
     private const string AttributeName = "GenerateShaderAttribute";
     private const string ShaderSource = "ShaderSource";
+    private const string ReplacementSource = "_replacementSource";
     internal const string VertexInputFormatEnum = "VertexInputFormat";
 
     private static readonly string AttributeSourceCode =
@@ -215,6 +216,9 @@ public class WgslShaderGenerator : IIncrementalGenerator
             // Generate bind layout properties and methods
             var members = new List<MemberDeclarationSyntax>();
 
+            // Only generated where the compilation knows Common's VertexLayout, so left out of the interface hash.
+            var layoutProperties = new List<MemberDeclarationSyntax>();
+
             // Generate shader entry points method
             members.AddRange(GenerateGetShaderEntryPointPorps(entryPoints));
             interfaceMembers.AddRange(GenerateGetShaderEntryPointPorps(entryPoints, true));
@@ -237,7 +241,7 @@ public class WgslShaderGenerator : IIncrementalGenerator
                 members.Add(GenerateVertexBufferLayoutMethods(api, inAttributes));
                 interfaceMembers.Add(GenerateVertexBufferLayoutMethods(api, inAttributes, true));
                 if (compilation.GetTypeByMetadataName(VertexLayoutType) is not null)
-                    members.AddRange(inAttributes.Select(GenerateVertexLayoutProperty));
+                    layoutProperties.AddRange(inAttributes.Select(GenerateVertexLayoutProperty));
             }
 
             if (outAttribute is not null)
@@ -266,25 +270,33 @@ public class WgslShaderGenerator : IIncrementalGenerator
                 .AddUsings(api.Usings.Select(u => UsingDirective(ParseName(u))).ToArray())
                 .AddMembers(FileScopedNamespaceDeclaration(ParseName(namespaceName)));
 
-            var partialClass = baseClass.AddMembers(ClassDeclaration(className)
-                .AddModifiers(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.PartialKeyword))
-                .WithBaseList(BaseList([SimpleBaseType(ParseName($"I{className}"))]))
-                .AddMembers(CreatePropWithValue(ShaderSource,
-                    LiteralExpression(SyntaxKind.StringLiteralExpression, Literal(shaderSource, shaderSource))))
-                .AddMembers(ParseMemberDeclaration(
-                    $"public ReadOnlySpan<int> ShaderSourceMap => [{string.Join(", ", wgslVisitor.GetSourceMap())}];")!)
-                .AddMembers(CreatePropWithValue("ShaderSourceFile",
-                    LiteralExpression(SyntaxKind.StringLiteralExpression,
-                        Literal(classDeclarationSyntax.SyntaxTree.FilePath))))
-                .AddMembers(members.ToArray())
-                .AddMembers(generatedStructs.ToArray()));
-
             var interfaceClass = baseClass.AddMembers(
                 InterfaceDeclaration($"I{className}")
                     .WithBaseList(BaseList([SimpleBaseType(ParseName("IWgslShader"))]))
                     .AddModifiers(Token(SyntaxKind.PublicKeyword))
                     .AddMembers(interfaceMembers.ToArray())
             );
+            var interfaceHash = InterfaceHash([interfaceClass, .. members, .. generatedStructs]);
+
+            var filePath = Literal(classDeclarationSyntax.SyntaxTree.FilePath).Text;
+            var partialClass = baseClass.AddMembers(ClassDeclaration(className)
+                .AddModifiers(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.PartialKeyword))
+                .WithBaseList(BaseList([SimpleBaseType(ParseName($"I{className}"))]))
+                .AddMembers(
+                    ParseMemberDeclaration($"private string? {ReplacementSource};")!,
+                    ParseMemberDeclaration($"public string {ShaderSource} => {ReplacementSource} ?? {shaderSource};")!,
+                    ParseMemberDeclaration(
+                        $"public ReadOnlySpan<int> ShaderSourceMap => {ReplacementSource} is null ? CompiledSourceMap : default;")!,
+                    ParseMemberDeclaration(
+                        $"private static ReadOnlySpan<int> CompiledSourceMap => [{string.Join(", ", wgslVisitor.GetSourceMap())}];")!,
+                    ParseMemberDeclaration(
+                        $"public string ShaderSourceFile => {ReplacementSource} is null ? {filePath} : \"\";")!,
+                    ParseMemberDeclaration($"public ulong InterfaceHash => 0x{interfaceHash:x16}UL;")!,
+                    ParseMemberDeclaration(
+                        $"public IWgslShader WithSource(string wgsl) => new {className} {{ {ReplacementSource} = wgsl }};")!)
+                .AddMembers(members.ToArray())
+                .AddMembers(layoutProperties.ToArray())
+                .AddMembers(generatedStructs.ToArray()));
 
             context.AddSource($"I{className}.g.cs",
                 SourceText.From(interfaceClass.NormalizeWhitespace().ToFullString(), Encoding.UTF8));
@@ -292,6 +304,25 @@ public class WgslShaderGenerator : IIncrementalGenerator
             context.AddSource($"{className}.g.cs",
                 SourceText.From(partialClass.NormalizeWhitespace().ToFullString(), Encoding.UTF8));
         }
+    }
+
+    /// <summary>
+    /// FNV-1a over the normalized text of the generated layout code. Equal hashes mean the generated C# fits either
+    /// WGSL text, which is what lets a client take shader text it wasn't built with.
+    /// </summary>
+    private static ulong InterfaceHash(IEnumerable<SyntaxNode> nodes)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var node in nodes)
+        {
+            foreach (var c in node.NormalizeWhitespace().ToFullString())
+            {
+                hash ^= c;
+                hash *= 1099511628211UL;
+            }
+        }
+
+        return hash;
     }
 
     private MemberDeclarationSyntax GenerateBindGroupLayoutMethod(GpuApi api, uint groupId, BindGroupInfo bindGroup,
