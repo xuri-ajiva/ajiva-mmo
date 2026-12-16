@@ -29,6 +29,8 @@ public sealed record CookedModel(
 /// </summary>
 public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMaterialLibrary? unity, ILogger logger)
 {
+    private readonly HashSet<AssetId> _cutoutTextures = [];
+
     public CookedModel Cook(string modelPath, ModelCookOptions options)
     {
         var model = ModelImporter.Import(modelPath, options.Scale);
@@ -93,11 +95,17 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     private MaterialData FromModel(ImportedMaterial material, string modelDirectory, ModelCookOptions options)
     {
         logger.LogInformation("Material {Material}: no Unity material, using the model's", material.Name);
+        var baseColor = Texture(material.BaseColorTexture, modelDirectory, TextureKind.Color, options);
+        // Formats like OBJ carry no alpha mode or sidedness; a base colour with cut-outs is foliage or a fence card,
+        // seen from both sides.
+        var cutout = _cutoutTextures.Contains(baseColor);
         // Not glTF's defaults (fully metallic and rough): a model without PBR data is most likely a plain dielectric.
         return MaterialData.Default with
         {
             BaseColorFactor = material.BaseColor,
-            BaseColorTexture = Texture(material.BaseColorTexture, modelDirectory, TextureKind.Color, options),
+            BaseColorTexture = baseColor,
+            AlphaMode = cutout ? AlphaMode.Mask : AlphaMode.Opaque,
+            DoubleSided = cutout,
             MetallicFactor = 0,
             RoughnessFactor = 0.5f,
             NormalTexture = Texture(material.NormalTexture, modelDirectory, TextureKind.Normal, options),
@@ -168,6 +176,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
 
         var (rgba, width, height) = TextureCooker.Decode(file);
         transform(rgba);
+        if (kind == TextureKind.Color && TextureCooker.HasCutout(rgba)) _cutoutTextures.Add(id);
         var blob = TextureCooker.Cook(rgba, width, height, kind, options.Textures);
         session.Add(new AssetEntry(id, AssetType.Texture, files.Relative(file),
             [session.WriteBlob(AssetChannels.Render, 0, blob)], []));

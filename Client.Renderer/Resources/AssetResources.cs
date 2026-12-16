@@ -18,7 +18,8 @@ public enum AssetResourceKind { Texture, Mesh }
 /// A GPU resource held by <see cref="AssetResources"/>, for tools. <see cref="Handles"/> counts the handles given out
 /// that are still alive, without the cache's own.
 /// </summary>
-public readonly record struct AssetResourceInfo(AssetId Id, string Name, AssetResourceKind Kind, i32 Handles, u64 GpuBytes);
+public readonly record struct AssetResourceInfo(AssetId Id, BlobHash Blob, string Name, AssetResourceKind Kind, i32 Handles,
+    u64 GpuBytes);
 
 /// <summary>
 /// GPU resources made from cooked blobs, one per blob: assets with the same content share one, and a new revision of an
@@ -79,12 +80,12 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 
             void Add<T>(Dictionary<BlobHash, Task<Cached<T>>> cache, AssetResourceKind kind) where T : IGpuResourceHandle
             {
-                foreach (var load in cache.Values)
+                foreach (var (blob, load) in cache)
                 {
                     if (!load.IsCompletedSuccessfully) continue;
                     var cached = load.Result;
-                    result.Add(new AssetResourceInfo(cached.Asset, cached.Resource.Name, kind, cached.Resource.References - 1,
-                        cached.GpuBytes));
+                    result.Add(new AssetResourceInfo(cached.Asset, blob, cached.Resource.Name, kind,
+                        cached.Resource.References - 1, cached.GpuBytes));
                 }
             }
         }

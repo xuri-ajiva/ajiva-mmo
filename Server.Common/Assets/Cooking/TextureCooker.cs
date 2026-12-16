@@ -63,6 +63,19 @@ public static class TextureCooker
         return (rgba, image.Width, image.Height);
     }
 
+    /// <summary>
+    /// Whether the alpha channel cuts shapes out (foliage, fences), so a material without its own alpha mode should
+    /// be <see cref="AlphaMode.Mask"/>: more than 1 in 1000 texels below half alpha. A few soft edge texels don't count.
+    /// </summary>
+    public static bool HasCutout(ReadOnlySpan<u8> rgba)
+    {
+        var texels = rgba.Length / 4;
+        var cut = 0;
+        for (var i = 3; i < rgba.Length; i += 4)
+            if (rgba[i] < 128) cut++;
+        return cut * 1000L > texels;
+    }
+
     public static u8[] CookFile(string path, TextureKind kind, TextureCookOptions? options = null)
     {
         var (rgba, width, height) = Decode(path);

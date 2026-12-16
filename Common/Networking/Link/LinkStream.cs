@@ -46,6 +46,12 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     private const i32 SegmentSize = 16 * 1024;
 
     /// <summary>
+    /// Most queued bytes handed to the transport before they leave the pipe and <see cref="LinkSendBuffer"/>. A whole
+    /// backlog at once would stay counted until its last byte is written, while the peer already answers its start.
+    /// </summary>
+    private const i32 MaxWriteBatch = 256 * 1024;
+
+    /// <summary>
     /// Smallest free space a transport read is given. Deliberately much smaller than <see cref="SegmentSize"/>: a
     /// <c>GetMemory</c> hint larger than the space left starts a new segment, so a big hint would rent a fresh
     /// segment for every small read. ReadAsync returns as soon as any data is there, so this never delays a message.
@@ -250,7 +256,8 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             while (true)
             {
                 var result = await reader.ReadAsync(_token);
-                var buffer = result.Buffer;
+                var all = result.Buffer.Length <= MaxWriteBatch;
+                var buffer = all ? result.Buffer : result.Buffer.Slice(0, MaxWriteBatch);
                 // Read before AdvanceTo: afterwards the segments go back to the pipe's pool and Length is garbage.
                 var length = buffer.Length;
                 try
@@ -265,7 +272,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
                     _sendBuffer.Add(-length);
                 }
 
-                if (result.IsCompleted || result.IsCanceled) break;
+                if (result.IsCanceled || (result.IsCompleted && all)) break;
             }
 
             _transport.CompleteWrites();

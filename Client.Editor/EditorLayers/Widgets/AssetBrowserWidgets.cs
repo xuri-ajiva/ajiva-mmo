@@ -1,23 +1,45 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using Client.Editor.Management;
 using Client.Renderer;
+using Client.Renderer.Resources;
 using Common.Assets;
 using Common.Ecs;
 using Hexa.NET.ImGui;
 using MemoryPack;
+using Server.Common.Assets;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
 /// Browses the catalog: assets listed by type, the dependency tree of the one picked (from its closure, metadata
 /// only), and the decoded blob of the node selected in the tree. Only the selected asset's own blobs are fetched.
-/// Prefabs can be spawned and levels loaded from here.
+/// Shows for every asset whether it is on the GPU, cached or only on the server (<see cref="AssetInventory"/>).
+/// Prefabs can be spawned, levels loaded, and textures previewed and exported from here.
 /// </summary>
-public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClient management) : IEditorWidget
+public sealed class AssetBrowserWidgets(
+    AssetClient client,
+    Scene scene,
+    ManagementClient management,
+    ResourceManager loader,
+    ILogger<AssetBrowserWidgets> logger) : IEditorWidget, IDisposable
 {
+    /// <summary>Below the editor's working directory.</summary>
+    private const string ExportFolder = "exports";
+
     private static readonly AssetType[] Types = Enum.GetValues<AssetType>();
+    private static readonly AssetAvailability[] Availabilities = Enum.GetValues<AssetAvailability>();
+
+    private readonly AssetInventory _inventory = new(client, logger);
+    private readonly TexturePreview _preview = new(scene, loader);
+
+    /// <summary>The listed assets that pass the filters; kept to reuse its memory.</summary>
+    private readonly List<AssetSummary> _shown = [];
+
+    /// <summary>Only assets in this state are listed; null for all.</summary>
+    private AssetAvailability? _availability;
 
     private bool _windowOpen;
     private AssetType _type = AssetType.None;
@@ -32,11 +54,14 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
     private AssetId _selected;
     private Task<Detail>? _detail;
 
+    /// <summary>The selected texture's export; results in the written file's path.</summary>
+    private Task<string>? _export;
+
     /// <summary>A resolved closure with what the panel derives from it, computed once instead of every frame.</summary>
     private sealed record Resolved(AssetClosure Closure, Dictionary<AssetId, AssetEntry> Entries, i64 Bytes);
 
-    /// <summary>What the detail pane shows, built off the frame loop: labelled lines, and source text if it has any.</summary>
-    private sealed record Detail(IReadOnlyList<(string Label, string Value)> Lines, string? Source);
+    /// <summary>What the detail pane shows, built off the frame loop: labelled lines, and source text or a texture if it has any.</summary>
+    private sealed record Detail(IReadOnlyList<(string Label, string Value)> Lines, string? Source, TextureBlobHeader? Texture);
 
     public void RenderMenu()
     {
@@ -50,9 +75,13 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
     public void Render()
     {
         if (!_windowOpen)
+        {
+            _preview.Clear();
             return;
+        }
 
         FollowCatalog();
+        _inventory.Refresh(scene.Assets);
         if (ImGui.Begin("Asset Browser", ref _windowOpen))
         {
             RenderToolbar();
@@ -86,7 +115,9 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
 
         _listing = _refresh;
         _refresh = null;
-        if (_root.Id.IsEmpty || !_listing.IsCompletedSuccessfully) return;
+        if (!_listing.IsCompletedSuccessfully) return;
+        _inventory.Show(_listing.Result);
+        if (_root.Id.IsEmpty) return;
         var selected = _selected;
         _root = _listing.Result.Assets.FirstOrDefault(asset => asset.Id == _root.Id);
         if (_root.Id.IsEmpty) return;
@@ -103,6 +134,20 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
             {
                 if (ImGui.Selectable(type == AssetType.None ? "All types" : type.ToString(), type == _type))
                     _type = type;
+            }
+
+            ImGui.EndCombo();
+        }
+
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(120);
+        if (ImGui.BeginCombo("##availability", _availability?.ToString() ?? "Any state"))
+        {
+            if (ImGui.Selectable("Any state", _availability is null)) _availability = null;
+            foreach (var availability in Availabilities)
+            {
+                if (ImGui.Selectable(availability.ToString(), availability == _availability)) _availability = availability;
+                ImGui.SetItemTooltip(Explain(availability));
             }
 
             ImGui.EndCombo();
@@ -126,15 +171,69 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
     private void RenderList()
     {
         if (_listing is not { IsCompletedSuccessfully: true }) return;
+        _shown.Clear();
+        var bytes = 0ul;
         foreach (var asset in _listing.Result.Assets)
         {
             if (_type != AssetType.None && asset.Type != _type) continue;
             if (_filter.Length > 0 && !asset.Name.Contains(_filter, StringComparison.OrdinalIgnoreCase)) continue;
-            if (ImGui.Selectable($"{asset.Name}##{asset.Id}", asset.Id == _root.Id))
-                Pick(asset);
-            ImGui.SetItemTooltip($"{asset.Type} {asset.Id}");
+            var status = _inventory[asset.Id];
+            if (_availability is { } wanted && status.Availability != wanted) continue;
+            _shown.Add(asset);
+            bytes += status.Bytes;
         }
+
+        ImGui.TextDisabled($"{_shown.Count} assets, {FormatBytes(bytes)}");
+        if (!ImGui.BeginTable("assets", 3,
+                ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV))
+            return;
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("Name");
+        ImGui.TableSetupColumn("State", ImGuiTableColumnFlags.WidthFixed, 90f);
+        ImGui.TableSetupColumn("Size", ImGuiTableColumnFlags.WidthFixed, 80f);
+        ImGui.TableHeadersRow();
+
+        var clipper = new ImGuiListClipper();
+        clipper.Begin(_shown.Count);
+        while (clipper.Step())
+        {
+            for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++) RenderRow(_shown[i]);
+        }
+
+        clipper.End();
+        ImGui.EndTable();
     }
+
+    private void RenderRow(AssetSummary asset)
+    {
+        var status = _inventory[asset.Id];
+        ImGui.TableNextRow();
+        ImGui.TableSetColumnIndex(0);
+        if (ImGui.Selectable($"{asset.Name}##{asset.Id}", asset.Id == _root.Id, ImGuiSelectableFlags.SpanAllColumns))
+            Pick(asset);
+        ImGui.SetItemTooltip($"{asset.Type} {asset.Id}\n{Explain(status.Availability)}");
+        ImGui.TableSetColumnIndex(1);
+        RenderAvailability(status.Availability);
+        ImGui.TableSetColumnIndex(2);
+        if (status.Availability != AssetAvailability.Unknown) ImGui.TextUnformatted(FormatBytes(status.Bytes));
+    }
+
+    private static void RenderAvailability(AssetAvailability availability) => ImGui.TextColored(availability switch
+    {
+        AssetAvailability.Loaded => new Vector4(.5f, .9f, .5f, 1),
+        AssetAvailability.Cached => new Vector4(.5f, .75f, 1, 1),
+        AssetAvailability.Downloading => new Vector4(.9f, .8f, .4f, 1),
+        _ => new Vector4(.6f, .6f, .6f, 1),
+    }, availability.ToString());
+
+    private static string Explain(AssetAvailability availability) => availability switch
+    {
+        AssetAvailability.Loaded => "On the GPU (textures and meshes).",
+        AssetAvailability.Cached => "In this client's blob cache.",
+        AssetAvailability.Downloading => "On its way from the asset server.",
+        AssetAvailability.Remote => "Only on the asset server.",
+        _ => "No level, prefab or shader set uses it. Pick it to see its state.",
+    };
 
     private void Pick(AssetSummary asset)
     {
@@ -148,6 +247,8 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
     {
         _selected = id;
         _detail = null;
+        _export = null;
+        _preview.Clear();
     }
 
     private void RenderSelection()
@@ -174,14 +275,22 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
         }
 
         var closure = _closure.Result;
-        _resolved ??= new Resolved(closure, closure.Assets.ToDictionary(asset => asset.Id),
-            closure.Blobs.Sum(blob => (i64)blob.Size));
+        if (_resolved is null)
+        {
+            _resolved = new Resolved(closure, closure.Assets.ToDictionary(asset => asset.Id),
+                closure.Blobs.Sum(blob => (i64)blob.Size));
+            _inventory.Add(closure);
+        }
+
         var entries = _resolved.Entries;
         ImGui.TextDisabled($"{closure.Assets.Count} assets, {_resolved.Bytes / 1024} KiB");
-        if (ImGui.BeginChild("tree", new Vector2(0, ImGui.GetContentRegionAvail().Y * 0.45f),
-                ImGuiChildFlags.Borders | ImGuiChildFlags.ResizeY))
-            RenderNode(entries, _root.Id, AssetChannels.All, []);
-        ImGui.EndChild();
+        if (closure.Assets.Count > 1)
+        {
+            if (ImGui.BeginChild("tree", new Vector2(0, ImGui.GetContentRegionAvail().Y * 0.45f),
+                    ImGuiChildFlags.Borders | ImGuiChildFlags.ResizeY))
+                RenderNode(entries, _root.Id, AssetChannels.All, []);
+            ImGui.EndChild();
+        }
 
         if (!entries.TryGetValue(_selected, out var selected)) return;
         _detail ??= Task.Run(() => LoadDetailAsync(selected, entries));
@@ -223,6 +332,8 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
             : $"{entry.Type} {entry.Name}  [{channels}]##{id}{path.Count}";
         var open = ImGui.TreeNodeEx(label, flags);
         if (ImGui.IsItemClicked() && !ImGui.IsItemToggledOpen()) Select(id);
+        ImGui.SameLine();
+        RenderAvailability(_inventory[id].Availability);
         if (!open) return;
 
         if (!leaf)
@@ -239,6 +350,8 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
     private void RenderDetail(AssetEntry entry)
     {
         ImGui.Text($"{entry.Type} {entry.Name}");
+        ImGui.SameLine();
+        RenderAvailability(_inventory[entry.Id].Availability);
         ImGui.TextDisabled(entry.Id.ToString());
         foreach (var blob in entry.Blobs)
             ImGui.TextDisabled($"{blob.Channel} blob, variant {blob.Variant:x}, {blob.Size} bytes, {blob.Hash}");
@@ -254,8 +367,14 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
                 return;
         }
 
+        if (_detail.Result.Texture is { } texture)
+        {
+            RenderExport(entry);
+            _preview.Render(entry, texture);
+        }
+
         if (!ImGui.BeginTable("detail", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.Resizable)) return;
-        ImGui.TableSetupColumn("Field", ImGuiTableColumnFlags.WidthFixed, 180);
+        ImGui.TableSetupColumn("Field", ImGuiTableColumnFlags.WidthFixed, 180f);
         ImGui.TableSetupColumn("Value");
         foreach (var (label, value) in _detail.Result.Lines)
         {
@@ -268,6 +387,45 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
 
         ImGui.EndTable();
         if (_detail.Result.Source is { } source) RenderSource(source);
+    }
+
+    private void RenderExport(AssetEntry texture)
+    {
+        ImGui.BeginDisabled(_export is { IsCompleted: false });
+        if (ImGui.Button("Export DDS")) _export = Task.Run(() => ExportTexture(texture));
+        ImGui.EndDisabled();
+        ImGui.SetItemTooltip("Writes the compressed texture with all its mips, unchanged, for image tools that read BC7.");
+
+        switch (_export)
+        {
+            case { IsFaulted: true }:
+                ImGui.TextColored(new Vector4(.9f, .4f, .4f, 1), _export.Exception.GetBaseException().Message);
+                break;
+            case { IsCompletedSuccessfully: true }:
+                ImGui.SameLine();
+                if (ImGui.Button("Open folder"))
+                    Process.Start(new ProcessStartInfo(Path.GetDirectoryName(_export.Result)!) { UseShellExecute = true })?.Dispose();
+                ImGui.TextWrapped(_export.Result);
+                break;
+            case not null:
+                ImGui.SameLine();
+                ImGui.TextDisabled("Exporting...");
+                break;
+        }
+    }
+
+    /// <summary>Writes a texture whose blob is already in the cache to <see cref="ExportFolder"/>.</summary>
+    private string ExportTexture(AssetEntry texture)
+    {
+        var blob = texture.Blobs.Single(blob => blob.Channel.HasFlag(AssetChannels.Render));
+        using var source = OpenRead(blob);
+        Directory.CreateDirectory(ExportFolder);
+        // One image can be several textures, such as masks packed with different ranges; the id tells them apart.
+        var name = $"{Path.GetFileNameWithoutExtension(texture.Name)}-{texture.Id.ToString()[..8]}.dds";
+        var path = Path.GetFullPath(Path.Combine(ExportFolder, name));
+        using var file = File.Create(path);
+        DdsFile.Write(source, blob.Size, file);
+        return path;
     }
 
     private static void RenderSource(string source)
@@ -286,6 +444,7 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
         await client.FetchAsync(entry.Blobs.Select(blob => blob.Hash));
         List<(string, string)> lines = [];
         string? source = null;
+        TextureBlobHeader? texture = null;
         string Name(AssetId id) => id.IsEmpty ? "-" : names.TryGetValue(id, out var named) ? $"{named.Name} ({named.Type})" : id.ToString();
 
         foreach (var blob in entry.Blobs)
@@ -317,7 +476,8 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
                     AddFields(CollisionBlobHeader.Read(bytes, blob.Size), "Collision ", lines, Name);
                     break;
                 case AssetType.Texture:
-                    AddFields(TextureBlobHeader.Read(bytes, blob.Size), "", lines, Name);
+                    texture = TextureBlobHeader.Read(bytes, blob.Size);
+                    AddFields(texture, "", lines, Name);
                     break;
                 case AssetType.Shader:
                     var shader = MemoryPackSerializer.Deserialize<ShaderData>(bytes)!;
@@ -331,17 +491,28 @@ public class AssetBrowserWidgets(AssetClient client, Scene scene, ManagementClie
             }
         }
 
-        return new Detail(lines, source);
+        return new Detail(lines, source, texture);
     }
 
     private u8[] ReadAll(AssetBlob blob)
     {
-        using var stream = client.Blobs.OpenRead(blob.Hash)
-                           ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
+        using var stream = OpenRead(blob);
         var bytes = new u8[blob.Size];
         stream.ReadExactly(bytes);
         return bytes;
     }
+
+    private static string FormatBytes(u64 bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024 * 1024 => $"{bytes / 1024.0:0.0} KiB",
+        _ => $"{bytes / (1024.0 * 1024):0.0} MiB",
+    };
+
+    public void Dispose() => _preview.Dispose();
+
+    private Stream OpenRead(AssetBlob blob) => client.Blobs.OpenRead(blob.Hash)
+        ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
 
     private static void DescribePrefab(PrefabData prefab, List<(string, string)> lines, Func<AssetId, string> name)
     {

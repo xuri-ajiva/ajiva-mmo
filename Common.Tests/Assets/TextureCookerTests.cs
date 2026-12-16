@@ -169,4 +169,17 @@ public sealed class TextureCookerTests
         blob[0] ^= 0xFF;
         Assert.Throws<InvalidDataException>(() => TextureBlobHeader.Read(blob, (u64)blob.Length));
     }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, false)]
+    [InlineData(64, true)]
+    public void Alpha_counts_as_a_cutout_only_beyond_a_few_texels(i32 cutTexels, bool expected)
+    {
+        var rgba = new u8[64 * 64 * 4];
+        rgba.AsSpan().Fill(255);
+        for (var i = 0; i < cutTexels; i++) rgba[i * 4 + 3] = 0;
+
+        Assert.Equal(expected, TextureCooker.HasCutout(rgba));
+    }
 }

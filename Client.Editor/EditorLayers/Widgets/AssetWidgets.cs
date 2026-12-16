@@ -287,10 +287,10 @@ public class AssetWidgets(
             return;
 
         ImGui.TableSetupScrollFreeze(0, 1);
-        ImGui.TableSetupColumn("Kind", ImGuiTableColumnFlags.WidthFixed, 60);
+        ImGui.TableSetupColumn("Kind", ImGuiTableColumnFlags.WidthFixed, 60f);
         ImGui.TableSetupColumn("Name");
-        ImGui.TableSetupColumn("Handles", ImGuiTableColumnFlags.WidthFixed, 60);
-        ImGui.TableSetupColumn("GPU size", ImGuiTableColumnFlags.WidthFixed, 80);
+        ImGui.TableSetupColumn("Handles", ImGuiTableColumnFlags.WidthFixed, 60f);
+        ImGui.TableSetupColumn("GPU size", ImGuiTableColumnFlags.WidthFixed, 80f);
         ImGui.TableHeadersRow();
         foreach (var resource in _resources)
         {
