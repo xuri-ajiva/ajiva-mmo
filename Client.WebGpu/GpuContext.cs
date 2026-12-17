@@ -66,7 +66,20 @@ public sealed class GpuContext : IDisposable
         GpuContext? context = null;
         try
         {
-            adapter = await instance.RequestAdapterAsync(new RequestAdapterOptions
+            // On Windows Dawn defaults to D3D12, but RequestAdapter(Undefined) still initializes the Vulkan loader and
+            // scans all Vulkan layers before discarding them. Request D3D12 directly first and fall back to Undefined.
+            if (options.Backend == BackendType.Undefined && OperatingSystem.IsWindows())
+            {
+                adapter = await instance.RequestAdapterAsync(new RequestAdapterOptions
+                    {
+                        BackendType = BackendType.D3D12,
+                        PowerPreference = options.PowerPreference,
+                        CompatibleSurface = null!,
+                    })
+                    .WaitAsync(options.StartupTimeout, cancellationToken);
+            }
+
+            adapter ??= await instance.RequestAdapterAsync(new RequestAdapterOptions
                 {
                     BackendType = options.Backend,
                     PowerPreference = options.PowerPreference,

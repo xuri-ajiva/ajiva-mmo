@@ -45,7 +45,7 @@ public class ShaderReloadManager : IHostedService, IShaderManager
     private volatile ShaderValidationResult[] _fileResultsSnapshot = [];
 
     private Task _shaderTask = Task.CompletedTask;
-    private ShaderCompiler _compiler = null!;
+    private ShaderCompiler? _compiler;
     private u32 _counter = 0;
     private readonly string _watcherPath;
 
@@ -117,7 +117,6 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         _logger.LogError(e.GetException(), "Error in file watcher");
     }
 
-    [RequiresAssemblyFiles]
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _watcher.Changed += OnFileChanged;
@@ -125,16 +124,22 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         _watcher.EnableRaisingEvents = true;
         _logger.LogInformation("Watching Path {Path}", _watcherPath);
 
+        _shaderTask = ShaderThread();
+        return _shaderTask.IsCompleted ? _shaderTask : Task.CompletedTask;
+    }
+
+    [RequiresAssemblyFiles]
+    private ShaderCompiler GetOrCreateCompiler()
+    {
+        if (_compiler is { } existing) return existing;
+
         var configurationSection = _config.GetRequiredSection("RequiredFiles");
         var supportTrees = configurationSection.GetChildren()
-            .Select(file =>
-                CSharpSyntaxTree.ParseText(File.ReadAllText(file.Value!), cancellationToken: cancellationToken))
+            .Select(file => CSharpSyntaxTree.ParseText(File.ReadAllText(file.Value!)))
             .ToArray();
         _compiler = new ShaderCompiler(supportTrees);
         _logger.LogInformation("Loaded {Count} syntax trees", supportTrees.Length);
-
-        _shaderTask = ShaderThread();
-        return _shaderTask.IsCompleted ? _shaderTask : Task.CompletedTask;
+        return _compiler;
     }
 
     public Task StopAsync(CancellationToken cancellationToken)
@@ -260,12 +265,13 @@ public class ShaderReloadManager : IHostedService, IShaderManager
     ];
 
     /// <returns>A new instance of the compiled shader, or null and the errors when compiling failed.</returns>
+    [RequiresAssemblyFiles]
     private (IWgslShader? Shader, IReadOnlyList<ShaderMessage> Errors) CompileShader(string fullPath, string source,
         AssemblyLoadContext context)
     {
         var start = Stopwatch.GetTimestamp();
         _assemblyStream.SetLength(0);
-        var result = _compiler.Compile(nameof(ShaderReloadManager) + _counter++, fullPath, source, _assemblyStream);
+        var result = GetOrCreateCompiler().Compile(nameof(ShaderReloadManager) + _counter++, fullPath, source, _assemblyStream);
         _logger.LogDebug("Generated shader code in {ElapsedTime:F1}ms", result.GeneratorTime.TotalMilliseconds);
 
         // Generator errors fail the build too, so they fail a reload even when the C# compiled.
