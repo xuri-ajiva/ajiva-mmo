@@ -18,6 +18,12 @@ public sealed class AssetClientConfiguration
 
     /// <summary>The cache folder. Without it the cache lives in memory and everything is downloaded each run.</summary>
     public string? CacheFolder { get; set; }
+
+    /// <summary>
+    /// Optional read-only blob store folder (such as a local asset server's store). Blobs found there are read directly
+    /// without downloading over the network or writing to the folder; missing blobs fall back to the local cache.
+    /// </summary>
+    public string? ReadOnlyBlobFolder { get; set; }
 }
 
 /// <summary>
@@ -136,9 +142,16 @@ public static class AssetClientServices
     public static IServiceCollection AddAssetClient(this IServiceCollection services, AssetClientConfiguration configuration)
     {
         services.AddSingleton(configuration);
-        services.AddSingleton(_ => configuration.CacheFolder is { } folder
-            ? new AssetCache(new DiskBlobStore(folder), folder)
-            : AssetCache.InMemory());
+        services.AddSingleton(_ =>
+        {
+            IBlobStore local = configuration.CacheFolder is { } folder
+                ? new DiskBlobStore(folder)
+                : new MemoryBlobStore();
+            var blobs = configuration.ReadOnlyBlobFolder is { Length: > 0 } readOnlyFolder
+                ? new LayeredBlobStore(new ReadOnlyDiskBlobStore(readOnlyFolder), local)
+                : local;
+            return new AssetCache(blobs, configuration.CacheFolder);
+        });
         services.AddAsRpcSystem<IAssetCatalogClient, AssetClient>();
         services.AddAsRpcSystem<IAssetTransferClient, AssetClient>();
         services.AddAssetCatalogProxy();

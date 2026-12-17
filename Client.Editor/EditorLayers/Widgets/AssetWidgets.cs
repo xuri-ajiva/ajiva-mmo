@@ -98,6 +98,8 @@ public class AssetWidgets(
                    $"Credit: {FormatBytes((u64)Math.Max(0, _stats.OutstandingCredit))}");
 
         ImGui.Text($"Cache: {configuration.CacheFolder ?? "in memory"}");
+        if (configuration.ReadOnlyBlobFolder is { Length: > 0 } readOnlyStore)
+            ImGui.Text($"Read-only store: {readOnlyStore}");
         ImGui.SameLine();
         switch (_cacheCount)
         {

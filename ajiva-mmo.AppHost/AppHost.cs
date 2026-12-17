@@ -61,10 +61,12 @@ var health = builder.Services.AddHealthChecks()
 clusterManager.WithHealthCheck("cluster-manager-link");
 
 // The asset server is a role of the Server exe. It holds its store's lock while it runs, so cooks publish through it.
+// Local processes also read content-addressed blobs directly from this folder in read-only mode to skip loopback copies.
+var assetStorePath = Path.GetFullPath(assets.Store ?? "../../ajiva-assets", builder.AppHostDirectory);
 var assetServer = builder.AddDotnetProject("assets", "../Server/Server.csproj")
     .WithQuicEndpoint("assets", assets.Port)
     .WithArgs("--ServerConfiguration:Roles", "Assets", "--AssetServer:Port", assets.Port.ToString(),
-        "--AssetServer:Store", Path.GetFullPath(assets.Store ?? "../../ajiva-assets", builder.AppHostDirectory))
+        "--AssetServer:Store", assetStorePath)
     .WithLinkTokenKey(linkTokenKey)
     .WithCookCommand(linkTokenKey, $"quic://localhost:{assets.Port}");
 var assetEndpoint = assetServer.GetEndpoint("assets");
@@ -78,7 +80,7 @@ for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
     health.AddTypeActivatedCheck<WorkerHealthCheck>($"{name}-ready", name);
     var worker = builder.AddDotnetProject(name, "../Server/Server.csproj")
         .WithArgs("--ServerConfiguration:ClusterManagerAddress", management, "--ServerConfiguration:Name", name,
-            "--Assets:Address", assetEndpoint)
+            "--Assets:Address", assetEndpoint, "--Assets:ReadOnlyBlobFolder", assetStorePath)
         .WithLinkTokenKey(linkTokenKey)
         .WithHealthCheck($"{name}-ready")
         .WithParentRelationship(clusterManager)
@@ -93,7 +95,7 @@ for (var i = 1; i <= clients.Desktop; i++)
 {
     builder.AddDotnetProject($"desktop-{i}", "../Client.Desktop/Client.Desktop.csproj")
         .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
-            "--Assets:Address", assetEndpoint)
+            "--Assets:Address", assetEndpoint, "--Assets:ReadOnlyBlobFolder", assetStorePath)
         .WithExplicitStart();
 }
 
@@ -101,7 +103,8 @@ for (var i = 1; i <= clients.Editor; i++)
 {
     var editor = builder.AddDotnetProject($"editor-{i}", "../Client.Editor/Client.Editor.csproj")
         .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
-            "--ClientConfiguration:ClusterManagerAddress", management, "--Assets:Address", assetEndpoint)
+            "--ClientConfiguration:ClusterManagerAddress", management, "--Assets:Address", assetEndpoint,
+            "--Assets:ReadOnlyBlobFolder", assetStorePath)
         .WithLinkTokenKey(linkTokenKey);
     if (!clients.AutoStartEditor || i > 1)
         editor.WithExplicitStart();

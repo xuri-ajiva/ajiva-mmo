@@ -14,11 +14,23 @@ public interface IBlobStore
     Stream? OpenRead(BlobHash hash);
 
     /// <summary>
+    /// Returns the blob's bytes directly without copying when the store already holds them in memory.
+    /// </summary>
+    bool TryGetBytes(BlobHash hash, out ReadOnlyMemory<u8> bytes)
+    {
+        bytes = default;
+        return false;
+    }
+
+    /// <summary>
     /// Starts writing a blob. With <paramref name="expected"/>, <see cref="BlobWriter.Commit"/> rejects bytes that
     /// hash differently (a download); without it, the hash is whatever the bytes hash to (cooking). If the store
     /// already has <paramref name="expected"/>, the bytes are still checked but not stored again.
     /// </summary>
     BlobWriter OpenWrite(BlobHash? expected = null);
+
+    /// <summary>Starts writing a blob whose total size is known up front, so in-memory stores can size their buffer once.</summary>
+    BlobWriter OpenWrite(BlobHash? expected, u64 expectedSize) => OpenWrite(expected);
 
     /// <summary>
     /// Removes a blob. Readers that already opened it keep reading. Only one owner of a shared store (the asset

@@ -121,3 +121,78 @@ public sealed class DiskBlobStore : IBlobStore
         protected override void AbortCore() { }
     }
 }
+
+/// <summary>
+/// A read-only view of an existing <see cref="DiskBlobStore"/> folder (for example, a local asset server's store).
+/// Never creates directories, writes, deletes, or locks; reads open blobs with <see cref="FileShare.Delete"/> so the
+/// owning server stays free to write or prune concurrently.
+/// </summary>
+public sealed class ReadOnlyDiskBlobStore(string root) : IBlobStore
+{
+    private readonly string _root = Path.GetFullPath(root);
+
+    public string Root => _root;
+
+    public bool Contains(BlobHash hash) => File.Exists(PathOf(hash));
+
+    public Stream? OpenRead(BlobHash hash)
+    {
+        try
+        {
+            return new FileStream(PathOf(hash), FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+                bufferSize: 0, FileOptions.SequentialScan);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    public BlobWriter OpenWrite(BlobHash? expected = null) =>
+        throw new NotSupportedException($"Blob store '{_root}' is read-only.");
+
+    public bool Delete(BlobHash hash) =>
+        throw new NotSupportedException($"Blob store '{_root}' is read-only.");
+
+    public IEnumerable<BlobHash> Enumerate()
+    {
+        if (!Directory.Exists(_root)) yield break;
+        foreach (var folder in Directory.EnumerateDirectories(_root))
+        {
+            if (Path.GetFileName(folder) is not { Length: 2 }) continue;
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                if (BlobHash.TryParse(Path.GetFileName(file), out var hash))
+                    yield return hash;
+            }
+        }
+    }
+
+    private string PathOf(BlobHash hash)
+    {
+        var name = hash.ToString();
+        return Path.Combine(_root, name[..2], name);
+    }
+}
+
+/// <summary>
+/// Checks <paramref name="local"/> first, then falls back to a read-only <paramref name="backing"/> store for reads.
+/// Writes and deletes touch only <paramref name="local"/>.
+/// </summary>
+public sealed class LayeredBlobStore(IBlobStore backing, IBlobStore local) : IBlobStore
+{
+    public bool Contains(BlobHash hash) => local.Contains(hash) || backing.Contains(hash);
+
+    public Stream? OpenRead(BlobHash hash) => local.OpenRead(hash) ?? backing.OpenRead(hash);
+
+    public bool TryGetBytes(BlobHash hash, out ReadOnlyMemory<u8> bytes) =>
+        local.TryGetBytes(hash, out bytes) || backing.TryGetBytes(hash, out bytes);
+
+    public BlobWriter OpenWrite(BlobHash? expected = null) => local.OpenWrite(expected);
+
+    public BlobWriter OpenWrite(BlobHash? expected, u64 expectedSize) => local.OpenWrite(expected, expectedSize);
+
+    public bool Delete(BlobHash hash) => local.Delete(hash);
+
+    public IEnumerable<BlobHash> Enumerate() => local.Enumerate().Union(backing.Enumerate());
+}

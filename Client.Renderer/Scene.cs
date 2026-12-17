@@ -204,7 +204,17 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         try
         {
             _loader.Logger.LogInformation("Loading level {Level} ({Root}) from the asset catalog", levelName, root);
-            var closure = await assets.Source.LoadAsync(root, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token);
+            var resolveStart = Stopwatch.GetTimestamp();
+            var closure = await assets.Source.ResolveAsync(root, 0, AssetChannels.Render, token);
+            // Fetch only level + material metadata first so draws appear immediately and mesh/texture downloads overlap GPU uploads.
+            await assets.Source.FetchAsync(
+                closure.Assets
+                    .Where(entry => entry.Id == root || entry.Type == AssetType.Material)
+                    .SelectMany(entry => entry.Blobs)
+                    .Where(AssetResources.IsRenderBlob)
+                    .Select(blob => blob.Hash),
+                token);
+            var resolvedAt = Stopwatch.GetTimestamp();
             var entries = closure.Assets.ToDictionary(entry => entry.Id);
             var level = CreateStaticScene(assets, assets.Level(entries[root]), entries);
             if (token.IsCancellationRequested)
@@ -212,6 +222,18 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 level.Dispose();
                 token.ThrowIfCancellationRequested();
             }
+
+            // Batch-request all remaining mesh/texture blobs in one Want so cold/browser clients stream continuously.
+            var prefetch = assets.Source.FetchAsync(
+                closure.Assets
+                    .Where(entry => entry.Id != root && entry.Type != AssetType.Material)
+                    .SelectMany(entry => entry.Blobs)
+                    .Where(AssetResources.IsRenderBlob)
+                    .Select(blob => blob.Hash),
+                token);
+            _ = prefetch.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
 
             var uploadCount = level.MeshUsers.Count + level.TextureUsers.Count;
             Volatile.Write(ref _pendingUploads, uploadCount);
@@ -224,6 +246,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
             };
             AssetLevel = status;
 
+            var streamStart = Stopwatch.GetTimestamp();
             var failures = await StreamAssetsAsync(assets, level, entries, token);
             AssetLevel = status with
             {
@@ -232,9 +255,13 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 Error = failures.Count == 0 ? null : $"{failures.Count} assets failed, first: {failures[0].Message}",
             };
             _loader.Logger.LogInformation(
-                "Level {Level} revision {Revision}: {Assets} assets, {Draws} mesh draws, {Uploads} uploads, {Seconds:0.00} s",
+                "Level {Level} revision {Revision}: {Assets} assets, {Draws} mesh draws, {Uploads} uploads, {Seconds:0.00} s " +
+                "(resolve {ResolveMs:F0} ms, scene {SceneMs:F0} ms, stream {StreamMs:F0} ms)",
                 levelName, closure.Revision, closure.Assets.Count, level.Buffers.Length, uploadCount,
-                AssetLevel?.Duration?.TotalSeconds);
+                AssetLevel?.Duration?.TotalSeconds,
+                Stopwatch.GetElapsedTime(resolveStart, resolvedAt).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(resolvedAt, streamStart).TotalMilliseconds,
+                Stopwatch.GetElapsedTime(streamStart).TotalMilliseconds);
             return new LoadedLevel(closure, failures.Count == 0);
         }
         catch (Exception e)

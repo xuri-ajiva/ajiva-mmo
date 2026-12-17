@@ -376,7 +376,7 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
                 return;
             }
 
-            var writer = download.Writer ??= Cache.Blobs.OpenWrite(blob);
+            var writer = download.Writer ??= Cache.Blobs.OpenWrite(blob, totalSize);
             download.Size = totalSize;
             if (offset != writer.Length || offset + (u64)data.Length > totalSize)
                 throw new RpcProtocolException(

@@ -174,6 +174,8 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     private async Task<Cached<AjivaTexture>> UploadTextureAsync(AssetEntry entry, AssetBlob blob,
         CancellationToken token)
     {
+        if (!Source.Blobs.Contains(blob.Hash))
+            await Source.FetchAsync([blob.Hash], token);
         using var bytes = PooledBlob.Read(Source.Blobs, blob);
         var header = TextureBlobHeader.Read(bytes.Span, blob.Size);
         var gpuBytes = header.MipOffset(header.MipCount) - header.MipOffset(0);
@@ -236,6 +238,8 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
         AssetBlob blob, CancellationToken token)
     {
         var layout = PbrGBufferShader.AttributesLayout;
+        if (!Source.Blobs.Contains(blob.Hash))
+            await Source.FetchAsync([blob.Hash], token);
         using var bytes = PooledBlob.Read(Source.Blobs, blob);
         var header = MeshBlobHeader.Read(bytes.Span, blob.Size);
         if (header.LayoutHash != layout.Hash || header.Stride != layout.Stride)
@@ -270,8 +274,10 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             ? blob
             : throw new InvalidDataException($"{entry.Type} {entry.Name} has no render blob.");
 
-    private u8[] ReadAll(AssetBlob blob)
+    private ReadOnlySpan<u8> ReadAll(AssetBlob blob)
     {
+        if (Source.Blobs.TryGetBytes(blob.Hash, out var memory))
+            return memory.Span;
         using var stream = Source.Blobs.OpenRead(blob.Hash)
                            ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
         var bytes = new u8[blob.Size];
@@ -279,20 +285,23 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
         return bytes;
     }
 
-    /// <summary>A whole blob in a pooled array.</summary>
-    private readonly struct PooledBlob(u8[] array, i32 length) : IDisposable
+    /// <summary>A whole blob either borrowed from an in-memory store or read into a pooled array.</summary>
+    private readonly struct PooledBlob(u8[]? rented, ReadOnlyMemory<u8> memory) : IDisposable
     {
-        public ReadOnlySpan<u8> Span => array.AsSpan(0, length);
+        public ReadOnlySpan<u8> Span => memory.Span;
 
         public static PooledBlob Read(IBlobStore blobs, AssetBlob blob)
         {
+            if (blobs.TryGetBytes(blob.Hash, out var direct))
+                return new PooledBlob(null, direct);
+
             using var stream = blobs.OpenRead(blob.Hash)
                                ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
             var array = ArrayPool<u8>.Shared.Rent((i32)blob.Size);
             try
             {
                 stream.ReadExactly(array, 0, (i32)blob.Size);
-                return new PooledBlob(array, (i32)blob.Size);
+                return new PooledBlob(array, array.AsMemory(0, (i32)blob.Size));
             }
             catch
             {
@@ -301,7 +310,11 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             }
         }
 
-        public void Dispose() => ArrayPool<u8>.Shared.Return(array);
+        public void Dispose()
+        {
+            if (rented is not null)
+                ArrayPool<u8>.Shared.Return(rented);
+        }
     }
 }
 

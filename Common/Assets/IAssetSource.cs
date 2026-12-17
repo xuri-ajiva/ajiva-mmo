@@ -17,6 +17,13 @@ public interface IAssetSource
     Task<AssetClosure> LoadAsync(AssetId root, u64 revision, AssetChannels channels,
         Func<AssetBlob, bool>? select = null, CancellationToken token = default);
 
+    /// <summary>Resolves the closure without downloading its blobs yet, so callers can pipeline fetches with GPU uploads.</summary>
+    Task<AssetClosure> ResolveAsync(AssetId root, u64 revision, AssetChannels channels,
+        CancellationToken token = default) => LoadAsync(root, revision, channels, null, token);
+
+    /// <summary>Ensures every blob in <paramref name="blobs"/> is present in <see cref="Blobs"/>.</summary>
+    Task FetchAsync(IEnumerable<BlobHash> blobs, CancellationToken token = default) => Task.CompletedTask;
+
     /// <summary>
     /// Tells <paramref name="listener"/> about every new revision from now on, until <see cref="Unfollow"/>. A call
     /// already running can still arrive after that.

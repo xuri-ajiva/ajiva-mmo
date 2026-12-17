@@ -106,6 +106,112 @@ public abstract class BlobStoreTests
 public sealed class MemoryBlobStoreTests : BlobStoreTests
 {
     protected override IBlobStore Store { get; } = new MemoryBlobStore();
+
+    [Fact]
+    public void Sized_write_stores_exact_bytes_and_exposes_direct_memory()
+    {
+        var store = new MemoryBlobStore();
+        u8[] payload = [11, 22, 33, 44, 55, 66, 77];
+        var expected = BlobHash.Compute(payload);
+
+        using var writer = store.OpenWrite(expected, (u64)payload.Length);
+        writer.Write(payload.AsSpan(0, 3));
+        writer.Write(payload.AsSpan(3));
+        Assert.Equal(expected, writer.Commit());
+
+        Assert.True(store.TryGetBytes(expected, out var bytes));
+        Assert.Equal(payload, bytes.ToArray());
+    }
+}
+
+public sealed class ReadOnlyAndLayeredBlobStoreTests : IDisposable
+{
+    private readonly string _backingRoot = Path.Combine(Path.GetTempPath(), "ajiva-ro-blobs-" + Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_backingRoot))
+            Directory.Delete(_backingRoot, recursive: true);
+    }
+
+    [Fact]
+    public void Read_only_store_reads_backing_blobs_without_creating_temp_or_allowing_writes()
+    {
+        var writerStore = new DiskBlobStore(_backingRoot);
+        u8[] data = [1, 2, 3, 4, 5];
+        BlobHash hash;
+        using (var writer = writerStore.OpenWrite())
+        {
+            writer.Write(data);
+            hash = writer.Commit();
+        }
+
+        var readOnly = new ReadOnlyDiskBlobStore(_backingRoot);
+        Assert.True(readOnly.Contains(hash));
+        Assert.Contains(hash, readOnly.Enumerate());
+        using (var stream = readOnly.OpenRead(hash))
+        {
+            Assert.NotNull(stream);
+            var actual = new u8[data.Length];
+            stream.ReadExactly(actual);
+            Assert.Equal(data, actual);
+        }
+
+        Assert.Throws<NotSupportedException>(() => readOnly.OpenWrite());
+        Assert.Throws<NotSupportedException>(() => readOnly.Delete(hash));
+    }
+
+    [Fact]
+    public void Read_only_store_on_missing_directory_does_not_create_it()
+    {
+        var missing = Path.Combine(_backingRoot, "does-not-exist");
+        var readOnly = new ReadOnlyDiskBlobStore(missing);
+
+        Assert.False(readOnly.Contains(BlobHash.Compute([1])));
+        Assert.Null(readOnly.OpenRead(BlobHash.Compute([1])));
+        Assert.Empty(readOnly.Enumerate());
+        Assert.False(Directory.Exists(missing));
+    }
+
+    [Fact]
+    public void Layered_store_reads_backing_and_directs_writes_and_deletes_to_local_only()
+    {
+        var disk = new DiskBlobStore(_backingRoot);
+        u8[] backingData = [10, 20, 30];
+        BlobHash backingHash;
+        using (var writer = disk.OpenWrite())
+        {
+            writer.Write(backingData);
+            backingHash = writer.Commit();
+        }
+
+        var local = new MemoryBlobStore();
+        var layered = new LayeredBlobStore(new ReadOnlyDiskBlobStore(_backingRoot), local);
+
+        // Backing blob is visible without copying to local.
+        Assert.True(layered.Contains(backingHash));
+        Assert.False(local.Contains(backingHash));
+
+        // New writes go only to local and never touch backing.
+        u8[] localData = [40, 50, 60];
+        BlobHash localHash;
+        using (var writer = layered.OpenWrite(null, (u64)localData.Length))
+        {
+            writer.Write(localData);
+            localHash = writer.Commit();
+        }
+
+        Assert.True(local.Contains(localHash));
+        Assert.False(disk.Contains(localHash));
+        Assert.True(layered.TryGetBytes(localHash, out var mem));
+        Assert.Equal(localData, mem.ToArray());
+
+        // Deleting a backing blob through the layered store never removes it from backing.
+        Assert.False(layered.Delete(backingHash));
+        Assert.True(disk.Contains(backingHash));
+        Assert.True(layered.Delete(localHash));
+        Assert.False(layered.Contains(localHash));
+    }
 }
 
 public sealed class DiskBlobStoreTests : BlobStoreTests, IDisposable
