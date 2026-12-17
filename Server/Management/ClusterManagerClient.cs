@@ -46,7 +46,7 @@ public partial class ClusterManagerClient(
         _client = factory.CreateClient();
         _client.HandlePacketsAsync();
         await Policy.Handle<Exception>()
-            .WaitAndRetryForeverAsync(_ => TimeSpan.FromSeconds(5),
+            .WaitAndRetryForeverAsync(attempt => TimeSpan.FromMilliseconds(Math.Min(50 * Math.Pow(2, attempt - 1), 5000)),
                 (exception, timeSpan) => logger.LogWarning(exception,
                     "Failed to connect to ClusterManager, retrying in {TimeSpan}", timeSpan))
             .ExecuteAsync(async ct =>

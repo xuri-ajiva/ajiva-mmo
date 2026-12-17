@@ -39,8 +39,7 @@ public partial class ClusterServer(
             .Calls<IClusterClockListener>(LinkRole.Cluster)
             .Calls<IClusterMapListener>(LinkRole.Cluster | LinkRole.Management);
         _managementServer.Start(this);
-        await _managementServer.WaitForReady();
-        await gatewayServer.StartAsync();
+        await Task.WhenAll(_managementServer.WaitForReady(), gatewayServer.StartAsync());
         logger.LogInformation(
             "ClusterManager listening on ports {EntryPort} (clients) and {ManagementPort} (game servers)",
             configuration.EntryPort, configuration.ManagementPort);

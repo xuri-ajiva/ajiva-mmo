@@ -49,6 +49,11 @@ public partial class ClientNetworkManager(
     : IHostedLifecycleService
 {
     private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan InitialAutoConnectRetryDelay = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan MaxAutoConnectRetryDelay = TimeSpan.FromSeconds(5);
+
+    private readonly CancellationTokenSource _stopping = new();
+    private Task? _autoConnectTask;
 
     public GatewayHandler Gateway { get; private set; } = null!;
     public Guid ClientId { get; } = Guid.NewGuid();
@@ -96,7 +101,9 @@ public partial class ClientNetworkManager(
             updater.RegisterUpdate(UpdateCycle.Update, _ => PollGateway());
         }
 
-        return RunAutoConnect(cancellationToken);
+        if (clientConfiguration is { AutoConnect: true, AutoConnectAddress: not null })
+            _autoConnectTask = Task.Run(() => RunAutoConnect(_stopping.Token));
+        return Task.CompletedTask;
     }
 
     /// <summary>Dispatches pending packets for both the gateway and all game server connections on the calling thread.</summary>
@@ -128,6 +135,10 @@ public partial class ClientNetworkManager(
 
     public async Task StoppingAsync(CancellationToken cancellationToken)
     {
+        await _stopping.CancelAsync();
+        if (_autoConnectTask is not null)
+            await _autoConnectTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
         foreach (var client in _clients.Values.Select(context => context.Client).Where(client => client.IsConnected))
         {
             await Task.Run(client.DisconnectAsync, cancellationToken);
@@ -211,14 +222,8 @@ public partial class ClientNetworkManager(
         RemoteEndPoint = "Not connected";
     }
 
-    public async Task ConnectToAllGameServers(CancellationToken cancellationToken = default)
-    {
-        foreach (var serverEndpoint in GameServerEndpoints)
-        {
-            await ConnectGame(serverEndpoint, cancellationToken);
-            await Task.Delay(100, cancellationToken);
-        }
-    }
+    public Task ConnectToAllGameServers(CancellationToken cancellationToken = default) =>
+        Task.WhenAll(GameServerEndpoints.Select(endpoint => ConnectGame(endpoint, cancellationToken)));
 
     public void SendPlayerUpdate(Vector3 position, Quaternion rotation)
     {
@@ -261,28 +266,30 @@ public partial class ClientNetworkManager(
         if (clientConfiguration is not { AutoConnect: true, AutoConnectAddress: not null })
             return;
 
+        var retryDelay = InitialAutoConnectRetryDelay;
         while (!Gateway.Client.IsConnected && !cancellationToken.IsCancellationRequested)
         {
             using var span = instrumentation.StartActivity(ActivityKind.Client);
             try
             {
                 span?.AddEvent(new ActivityEvent("Connecting to server", DateTimeOffset.Now));
-                await Task.Delay(1000, cancellationToken);
                 logger.LogInformation("Connecting client to server on {ServerAddress}",
                     clientConfiguration.AutoConnectAddress);
                 await Gateway.Client.ConnectAsync(instrumentation, clientConfiguration.AutoConnectAddress,
                     cancellationToken);
-                while (Gateway.Client.State == ConnectionState.Connecting)
-                {
-                    await Task.Delay(100, cancellationToken);
-                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception e)
             {
                 span?.AddException(e);
-                logger.LogError(e, "Failed to connect to server at {ServerAddress}",
-                    clientConfiguration.AutoConnectAddress);
-                break;
+                logger.LogWarning(e, "Failed to connect to server at {ServerAddress}; retrying in {Delay}",
+                    clientConfiguration.AutoConnectAddress, retryDelay);
+                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxAutoConnectRetryDelay.TotalMilliseconds));
+                continue;
             }
 
             if (Gateway.Client.IsConnected)
@@ -295,6 +302,8 @@ public partial class ClientNetworkManager(
             {
                 span?.AddEvent(new ActivityEvent("Failed to connect to server", DateTimeOffset.Now));
                 span?.SetStatus(ActivityStatusCode.Error);
+                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxAutoConnectRetryDelay.TotalMilliseconds));
             }
         }
     }
@@ -353,5 +362,9 @@ public partial class ClientNetworkManager(
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
-    public Task StoppedAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task StoppedAsync(CancellationToken cancellationToken)
+    {
+        _stopping.Dispose();
+        return Task.CompletedTask;
+    }
 }

@@ -79,7 +79,7 @@ public sealed class ManagementClient(
         try
         {
             await Policy.Handle<Exception>(e => e is not OperationCanceledException)
-                .WaitAndRetryAsync(10, _ => TimeSpan.FromSeconds(5),
+                .WaitAndRetryAsync(15, attempt => TimeSpan.FromMilliseconds(Math.Min(100 * Math.Pow(2, attempt - 1), 5000)),
                     (exception, delay) => logger.LogWarning(exception,
                         "Failed to connect to the cluster manager, retrying in {Delay}", delay))
                 .ExecuteAsync(async ct =>

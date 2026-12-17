@@ -87,14 +87,13 @@ for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
         worker.WithExplicitStart();
 }
 
-// Clients are started from the dashboard. Their launch profiles still apply (working directory, environment), and
-// Aspire appends these arguments after the profile's own; for a repeated key the last argument wins.
+// Clients boot their window/GPU in parallel with the cluster and retry their initial Link connections on a short backoff.
+// Launch profiles still apply (working directory, environment), and Aspire appends these arguments after the profile's own.
 for (var i = 1; i <= clients.Desktop; i++)
 {
     builder.AddDotnetProject($"desktop-{i}", "../Client.Desktop/Client.Desktop.csproj")
         .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
             "--Assets:Address", assetEndpoint)
-        .WaitFor(clusterManager)
         .WithExplicitStart();
 }
 
@@ -103,8 +102,7 @@ for (var i = 1; i <= clients.Editor; i++)
     var editor = builder.AddDotnetProject($"editor-{i}", "../Client.Editor/Client.Editor.csproj")
         .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
             "--ClientConfiguration:ClusterManagerAddress", management, "--Assets:Address", assetEndpoint)
-        .WithLinkTokenKey(linkTokenKey)
-        .WaitFor(clusterManager);
+        .WithLinkTokenKey(linkTokenKey);
     if (!clients.AutoStartEditor || i > 1)
         editor.WithExplicitStart();
 }

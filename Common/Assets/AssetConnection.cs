@@ -41,7 +41,8 @@ public sealed class AssetConnection(
     /// <summary>Only checked in the handshake; every connection attempt mints a new one.</summary>
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
 
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(5);
 
     private readonly CancellationTokenSource _stopping = new();
     private readonly AssetPublisher? _publisher = tokenIssuer is null ? null : publisher;
@@ -82,6 +83,7 @@ public sealed class AssetConnection(
 
     private async Task RunAsync(LinkClient link, string address, CancellationToken token)
     {
+        var retryDelay = InitialRetryDelay;
         while (!token.IsCancellationRequested)
         {
             var disconnected = new TaskCompletionSource<LinkDisconnectInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -98,11 +100,13 @@ public sealed class AssetConnection(
                 catch (Exception e) when (e is not OperationCanceledException)
                 {
                     logger.LogWarning("Asset server {Address} unreachable ({Reason}); retrying in {Delay}", address,
-                        e.Message, RetryDelay);
-                    await Task.Delay(RetryDelay, token);
+                        e.Message, retryDelay);
+                    await Task.Delay(retryDelay, token);
+                    retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxRetryDelay.TotalMilliseconds));
                     continue;
                 }
 
+                retryDelay = InitialRetryDelay;
                 logger.LogInformation("Connected to asset server {Address}", address);
                 assets.OnConnected();
                 _publisher?.OnConnected();

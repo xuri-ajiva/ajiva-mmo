@@ -34,7 +34,8 @@ internal sealed class ClusterObserver(
     ILogger<ClusterObserver> logger) : IClusterMapListener, IAsyncDisposable
 {
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(1);
 
     private sealed record ObserverState(string Text, string Style, string Detail);
 
@@ -103,6 +104,7 @@ internal sealed class ClusterObserver(
         client.HandlePacketsAsync();
 
         var retrying = false;
+        var retryDelay = InitialRetryDelay;
         while (!stoppingToken.IsCancellationRequested)
         {
             var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -116,6 +118,7 @@ internal sealed class ClusterObserver(
                 client.AccessToken = signer.Issue(new LinkTokenClaims(LinkRole.Management, []), TokenLifetime);
                 await client.ConnectAsync(instrumentation, options.ManagementAddress, stoppingToken);
                 retrying = false;
+                retryDelay = InitialRetryDelay;
                 SetState("Connecting", KnownResourceStateStyles.Info, "Connected, waiting for the server map");
                 client.GetProxy<IClusterObservation>().Observe();
                 await disconnected.Task.WaitAsync(stoppingToken);
@@ -139,7 +142,8 @@ internal sealed class ClusterObserver(
                 Publish();
             }
 
-            await Task.Delay(RetryDelay, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Task.Delay(retryDelay, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxRetryDelay.TotalMilliseconds));
         }
     }
 

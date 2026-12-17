@@ -6,50 +6,30 @@ namespace Common.Networking.Transport;
 
 internal static class CertificateHelper
 {
-    internal static X509Certificate2 GenerateManualCertificate()
+    // One ephemeral self-signed cert per process: avoids touching the OS certificate store (which is slow and
+    // accumulates stale dev certs across runs) while giving every QUIC/TCP listener in the process a valid TLS 1.3 cert.
+    private static readonly Lazy<X509Certificate2> ProcessCertificate = new(CreateSelfSignedCertificate);
+
+    internal static X509Certificate2 GenerateManualCertificate() => ProcessCertificate.Value;
+
+    private static X509Certificate2 CreateSelfSignedCertificate()
     {
-        X509Certificate2? cert = null;
-        var store = new X509Store("KestrelWebTransportCertificates", StoreLocation.CurrentUser);
-        store.Open(OpenFlags.ReadWrite);
-        if (store.Certificates.Count > 0)
+        var now = DateTimeOffset.UtcNow;
+        SubjectAlternativeNameBuilder sanBuilder = new();
+        sanBuilder.AddDnsName("localhost");
+        using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        CertificateRequest req = new("CN=localhost", ec, HashAlgorithmName.SHA256);
+        req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection
         {
-            cert = store.Certificates[^1];
+            new Oid("1.3.6.1.5.5.7.3.1") // serverAuth
+        }, false));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
+        req.CertificateExtensions.Add(sanBuilder.Build());
 
-            // rotate key after it expires
-            if (!cert.HasPrivateKey || DateTime.Parse(cert.GetExpirationDateString(), null) < DateTimeOffset.UtcNow)
-            {
-                cert = null;
-            }
-        }
-
-        if (cert == null)
-        {
-            // generate a new cert
-            var now = DateTimeOffset.UtcNow;
-            SubjectAlternativeNameBuilder sanBuilder = new();
-            sanBuilder.AddDnsName("localhost");
-            using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            CertificateRequest req = new("CN=localhost", ec, HashAlgorithmName.SHA256);
-            // Adds purpose
-            req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection
-            {
-                new Oid("1.3.6.1.5.5.7.3.1") // serverAuth
-            }, false));
-            // Adds usage
-            req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, false));
-            // Adds subject alternate names
-            req.CertificateExtensions.Add(sanBuilder.Build());
-            // Sign
-            using var
-                crt = req.CreateSelfSigned(now,
-                    now.AddDays(14)); // 14 days is the max duration of a certificate for this
-            // Save
-            cert = X509CertificateLoader.LoadPkcs12(crt.Export(X509ContentType.Pkcs12), null,
-                X509KeyStorageFlags.Exportable);
-            store.Add(cert);
-        }
-
-        store.Close();
+        using var crt = req.CreateSelfSigned(now.AddMinutes(-1), now.AddDays(14));
+        // Round-trip through PKCS12 so Schannel/MsQuic on Windows sees a CNG-backed private key without persisting to a store.
+        var cert = X509CertificateLoader.LoadPkcs12(crt.Export(X509ContentType.Pkcs12), null,
+            X509KeyStorageFlags.Exportable);
         Debug.Assert(cert.HasPrivateKey);
         return cert;
     }
