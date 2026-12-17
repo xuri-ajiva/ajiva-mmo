@@ -15,6 +15,7 @@ if (!navigator.gpu) {
 
 const params = new URLSearchParams(window.location.search);
 const defaultGateway = params.get('gateway') || 'ws://localhost:5280/ws/gateway';
+const defaultAssets = params.get('assets') || defaultGateway.replace(/\/ws\/gateway\/?$/i, '/ws/assets');
 gatewayInput.value = defaultGateway;
 
 // Values must match AjivaMouseEventType / AjivaMouseButton / AjivaKeyboardEventType / AjivaKey in Client.Common/EventSystem.cs.
@@ -152,6 +153,7 @@ setModuleImports('main.js', {
         return drained;
     },
     getInitialGatewayUrl: () => defaultGateway,
+    getInitialAssetUrl: () => defaultAssets,
     takeConnectRequest: () => {
         const value = hudCommands.connectUrl;
         hudCommands.connectUrl = null;

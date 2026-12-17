@@ -7,19 +7,27 @@ namespace Common.Assets;
 
 /// <summary>
 /// Stable identity of an asset. It stays the same when the asset's content changes, so components and prefabs refer
-/// to assets by it. <c>default</c> means "no asset".
+/// to assets by it. <c>default</c> means "no asset". Stored as two <see cref="u64"/> words (little-endian order,
+/// matching <see cref="u128"/> on x64) so struct alignment is identical across x64 and WASM32.
 /// </summary>
 [MemoryPackable]
-public readonly partial record struct AssetId(u128 Value)
+public readonly partial record struct AssetId(u64 Lo, u64 Hi)
 {
-    public bool IsEmpty => Value == u128.Zero;
+    public AssetId(u128 value) : this((u64)value, (u64)(value >> 64)) { }
+
+    [MemoryPackIgnore]
+    public u128 Value => new(Hi, Lo);
+
+    public bool IsEmpty => (Lo | Hi) == 0;
 
     /// <summary>A new random id; collisions are as unlikely as for a random GUID.</summary>
     public static AssetId New()
     {
         Span<u8> bytes = stackalloc u8[16];
         RandomNumberGenerator.Fill(bytes);
-        return new AssetId(BinaryPrimitives.ReadUInt128LittleEndian(bytes));
+        return new AssetId(
+            BinaryPrimitives.ReadUInt64LittleEndian(bytes),
+            BinaryPrimitives.ReadUInt64LittleEndian(bytes[8..]));
     }
 
     /// <summary>
@@ -30,11 +38,13 @@ public readonly partial record struct AssetId(u128 Value)
     {
         Span<u8> digest = stackalloc u8[SHA256.HashSizeInBytes];
         SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("ajiva-asset:" + key), digest);
-        return new AssetId(BinaryPrimitives.ReadUInt128LittleEndian(digest));
+        return new AssetId(
+            BinaryPrimitives.ReadUInt64LittleEndian(digest),
+            BinaryPrimitives.ReadUInt64LittleEndian(digest[8..]));
     }
 
     /// <summary>32 lowercase hex digits.</summary>
-    public override string ToString() => Value.ToString("x32", CultureInfo.InvariantCulture);
+    public override string ToString() => $"{Hi:x16}{Lo:x16}";
 
     public static AssetId Parse(ReadOnlySpan<char> text) =>
         new(u128.Parse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture));

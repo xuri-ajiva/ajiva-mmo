@@ -29,7 +29,8 @@ internal sealed class BrowserConsoleLoggerProvider(LogLevel minimumLevel) : ILog
             if (!IsEnabled(logLevel)) return;
 
             var line = $"[{logLevel}] {category}: {formatter(state, exception)}";
-            if (exception is not null) line += Environment.NewLine + exception;
+            if (exception is not null)
+                line = exception + Environment.NewLine + $"{line} => {exception.GetType().Name}: {exception.Message}";
             if (logLevel >= LogLevel.Error) Console.Error.WriteLine(line);
             else Console.WriteLine(line);
         }

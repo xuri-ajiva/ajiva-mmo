@@ -13,14 +13,15 @@ using WebGpuSharp;
 namespace Client.Browser;
 
 /// <summary>
-/// Drives the deferred renderer, DOM event draining, <see cref="LayerStack"/>, Link packet polling, and
-/// <see cref="ClientGameLogic"/> from <c>requestAnimationFrame</c>. The browser runs .NET on its main thread, so this
-/// loop never blocks.
+/// Drives the deferred renderer, GPU upload/retire stages, DOM event draining, <see cref="LayerStack"/>, Link packet
+/// polling, and <see cref="ClientGameLogic"/> from <c>requestAnimationFrame</c>. The browser runs .NET on its main
+/// thread, so this loop never blocks.
 /// </summary>
 internal sealed class BrowserRenderLoop(
     GpuContextHost gpuHost,
     GpuOptions options,
     GpuRetireQueue retireQueue,
+    GpuUploadQueue uploadQueue,
     Scene scene,
     ICamera camera,
     LayerStack layerStack,
@@ -46,13 +47,14 @@ internal sealed class BrowserRenderLoop(
 
         if (camera is FreeCamera freeCamera)
         {
-            freeCamera.SetPosition(new Vector3(16, 10, 16));
-            freeCamera.SetLookDirection(-135, -30);
+            freeCamera.SetPosition(new Vector3(0, 2, 3));
+            freeCamera.SetLookDirection(-90, 0);
         }
 
         layerStack.PushLayer(playerInput);
         layerStack.Attach();
-        scene.LoadProceduralLevel();
+        if (scene.Assets is null)
+            scene.LoadProceduralLevel();
         renderer.Initiallize();
         networkManager.ServerListChanged += OnServerListChanged;
         StartConnect(PageInterop.GetInitialGatewayUrl());
@@ -74,6 +76,7 @@ internal sealed class BrowserRenderLoop(
                 networkManager.Poll();
                 gameLogic.Update(info);
                 layerStack.Update(info);
+                uploadQueue.RunFrame();
                 RenderFrame(info, context, surface, canvas);
                 if (frames % 10 == 0)
                     PushHud();
@@ -196,7 +199,14 @@ internal sealed class BrowserRenderLoop(
     private void PushHud()
     {
         var pos = camera.Position;
-        var detail = $"{_statusDetail} | Pos ({pos.X:F1}, {pos.Y:F1}, {pos.Z:F1})";
+        var levelText = scene.AssetLevel is { } level
+            ? level.Phase == LevelLoadPhase.Streaming
+                ? $" | Level: {level.Level} ({level.Uploads - scene.PendingUploads}/{level.Uploads})"
+                : level.Error is { Length: > 0 } err
+                    ? $" | Level: {level.Level} ({level.Phase}: {err})"
+                    : $" | Level: {level.Level} ({level.Phase}, {level.Draws} draws)"
+            : string.Empty;
+        var detail = $"{_statusDetail}{levelText} | Pos ({pos.X:F1}, {pos.Y:F1}, {pos.Z:F1})";
         PageInterop.SetConnectionHud(
             networkManager.Gateway.State.ToString(),
             networkManager.ConnectedGameServerCount,

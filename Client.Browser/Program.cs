@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
-using Client.Assets;
 using Client.Browser;
 using Client.Common;
 using Client.Game;
@@ -13,6 +12,7 @@ using Client.Renderer.Resources;
 using Client.WebGpu;
 using Client.Wgsl;
 using Common;
+using Common.Assets;
 using Common.Config;
 using Common.Ecs;
 using Common.Networking.Link;
@@ -27,7 +27,7 @@ using WebGpuSharp;
 
 const string canvasSelector = "#canvas";
 
-// Renderer, ECS game logic, platform-independent LayerStack + FreeCamera + PlayerInputSystem, and WebSocket Link.
+// Renderer, ECS game logic, asset client (in-memory cache over WebSocket), LayerStack + FreeCamera, and WebSocket Link.
 var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
 builder.Logging
     .SetMinimumLevel(LogLevel.Debug)
@@ -37,14 +37,23 @@ builder.Services.AddSingleton(new Instrumentation("Client.Browser", "1.0.0"));
 builder.Services.AddSingleton(new ClientConfiguration { AutoConnect = false });
 builder.Services.AddLink(link => link.AddWebSocket());
 
+var assetUrl = PageInterop.GetInitialAssetUrl();
+builder.Services.AddAssetClient(new AssetClientConfiguration
+{
+    Address = string.IsNullOrWhiteSpace(assetUrl) ? null : assetUrl,
+    CacheFolder = null, // Browser has no local disk store; keep blobs in memory.
+});
+
 builder.Services.AddSingleton(new GpuOptions { SurfaceColorDepth = SurfaceColorDepth.EightBit });
-builder.Services.AddWebGpu(builder.Configuration, DawnFeatures.ForMultiThreadedDevice);
+builder.Services.AddWebGpu(builder.Configuration, [.. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC]);
 builder.Services.AddService<ResourceManager>();
-builder.Services.AddSingleton<IShaderManager, CompiledShaderManager>();
-builder.Services.AddSingleton<ModelHelper>();
+builder.Services.AddSingleton<CompiledShaderManager>();
+if (string.IsNullOrWhiteSpace(assetUrl))
+    builder.Services.AddSingleton<IShaderManager>(sp => sp.GetRequiredService<CompiledShaderManager>());
+else
+    builder.Services.AddService<AssetShaderManager, IShaderManager>();
 builder.Services.AddSingleton<Scene>();
 builder.Services.AddSingleton<NClientEcsWorld>();
-builder.Services.AddSingleton<EntityAssetRegistry>();
 builder.Services.AddSingleton<ClientGameLogic>();
 builder.Services.AddSingleton<BrowserProxyEndpointResolver>();
 builder.Services.AddSingleton<IGameServerEndpointResolver>(sp => sp.GetRequiredService<BrowserProxyEndpointResolver>());
@@ -109,6 +118,10 @@ namespace Client.Browser
         /// <summary>Initial WebSocket gateway URL (from <c>?gateway=...</c> or the default local proxy).</summary>
         [JSImport("getInitialGatewayUrl", ModuleName)]
         public static partial string GetInitialGatewayUrl();
+
+        /// <summary>Initial WebSocket asset server URL (from <c>?assets=...</c> or derived from the proxy origin).</summary>
+        [JSImport("getInitialAssetUrl", ModuleName)]
+        public static partial string GetInitialAssetUrl();
 
         /// <summary>Returns the gateway URL requested by the Connect button since the last frame, or <c>null</c>.</summary>
         [JSImport("takeConnectRequest", ModuleName)]

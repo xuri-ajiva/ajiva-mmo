@@ -37,6 +37,8 @@ public sealed class ClusterTargetDirectory(
 
     public Uri ResolveGateway() => LinkAddress.Parse(options.GatewayAddress);
 
+    public Uri ResolveAssetServer() => LinkAddress.Parse(options.AssetServerAddress);
+
     /// <summary>Resolves <c>/ws/server/{serverId}</c> from the observed server map.</summary>
     public bool TryResolveServerId(u16 rawServerId, out Uri address)
     {

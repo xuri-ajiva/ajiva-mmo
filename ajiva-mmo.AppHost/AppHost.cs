@@ -112,9 +112,11 @@ builder.AddNativeLibraries();
 
 var webProxy = builder.AddDotnetProject("web-proxy", "../WebProxy/WebProxy.csproj")
     .WithHttpEndpoint(port: 5280, name: "http", isProxied: false)
-    .WithArgs("--WebProxy:GatewayAddress", gateway, "--WebProxy:ClusterManagerAddress", management)
+    .WithArgs("--WebProxy:GatewayAddress", gateway, "--WebProxy:AssetServerAddress", assetEndpoint,
+        "--WebProxy:ClusterManagerAddress", management)
     .WithLinkTokenKey(linkTokenKey)
-    .WaitFor(clusterManager);
+    .WaitFor(clusterManager)
+    .WaitFor(assetServer);
 
 builder.AddDotnetProject("browser-1", "../Client.Browser/Client.Browser.csproj")
     .WaitFor(webProxy)

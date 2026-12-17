@@ -27,6 +27,7 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapGet("/api/status", (ClusterTargetDirectory directory, IEdgeSessionHandler sessions) => Results.Ok(new
 {
     gateway = directory.ResolveGateway().ToString(),
+    assets = directory.ResolveAssetServer().ToString(),
     observingCluster = directory.IsObserving,
     activeSessions = sessions.ActiveSessions,
     servers = directory.Servers.Select(s => new
@@ -48,6 +49,19 @@ app.Map("/ws/gateway", async (HttpContext context, ClusterTargetDirectory direct
     }
 
     var upstream = directory.ResolveGateway();
+    var socket = await AcceptLinkWebSocketAsync(context);
+    await sessions.HandleAsync(socket, upstream, RemoteEndPoint(context), LocalEndPoint(context), context.RequestAborted);
+});
+
+app.Map("/ws/assets", async (HttpContext context, ClusterTargetDirectory directory, IEdgeSessionHandler sessions) =>
+{
+    if (!context.WebSockets.IsWebSocketRequest)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return;
+    }
+
+    var upstream = directory.ResolveAssetServer();
     var socket = await AcceptLinkWebSocketAsync(context);
     await sessions.HandleAsync(socket, upstream, RemoteEndPoint(context), LocalEndPoint(context), context.RequestAborted);
 });

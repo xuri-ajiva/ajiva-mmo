@@ -6,6 +6,9 @@ public sealed class WebProxyOptions
     /// <summary>Upstream ClusterManager gateway address (EntryPort), e.g. <c>quic://localhost:7777</c>.</summary>
     public string GatewayAddress { get; set; } = "quic://localhost:7777";
 
+    /// <summary>Upstream AssetServer address, e.g. <c>quic://localhost:7779</c>.</summary>
+    public string AssetServerAddress { get; set; } = "quic://localhost:7779";
+
     /// <summary>
     /// Optional ClusterManager management address, e.g. <c>quic://localhost:8888</c>. When set together with
     /// <c>Link:TokenKey</c>, the proxy observes <see cref="Server.Common.Rpc.IClusterObservation"/> so it can route

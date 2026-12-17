@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Quic;
 using System.Net.WebSockets;
 using System.Threading.Channels;
+using Common.Assets;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
 using Common.Networking.Link.Mux;
@@ -92,6 +93,85 @@ public sealed class LinkTransportBridgeTests
         Assert.Equal(LinkCodes.Kicked, disconnect.ErrorCode);
 
         await bridgeTask.WaitAsync(token);
+    }
+
+    [Fact(Timeout = 10_000)]
+    public async Task Bridge_forwards_large_asset_closure_over_websocket_and_quic()
+    {
+        if (!QuicListener.IsSupported || !QuicConnection.IsSupported)
+            return;
+
+        var token = TestContext.Current.CancellationToken;
+
+        var quic = new QuicTransport();
+        await using var listener = await quic.ListenAsync(new IPEndPoint(IPAddress.Loopback, 0), token);
+        var (wsClient, wsFrontend) = CreateWebSocketPair();
+
+        var backendConnect = quic.ConnectAsync(LinkAddress.From(QuicTransport.SchemeName, listener.LocalEndPoint), token).AsTask();
+        var serverAccept = listener.AcceptAsync(token).AsTask();
+        var quicBackend = await backendConnect;
+        var quicServer = await serverAccept;
+
+        var bridgeTask = LinkTransportBridge.RunAsync(wsFrontend, quicBackend, logger: null, token);
+
+        var received = new TaskCompletionSource<AssetClosure>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var catalog = RpcSystemDescriptors.Get<IAssetCatalog>();
+        var catalogClient = RpcSystemDescriptors.Get<IAssetCatalogClient>();
+        var entries = new List<AssetEntry>(300);
+        for (var i = 0; i < 300; i++)
+        {
+            var id = AssetId.FromKey($"asset/{i}");
+            var deps = i > 0 ? new[] { new AssetDependency(entries[i - 1].Id, AssetChannels.Render) } : Array.Empty<AssetDependency>();
+            var blobs = new[] { new AssetBlob(AssetChannels.Render, (u64)i, BlobHash.Compute([(u8)i, (u8)(i >> 8)]), (u64)(1024 + i)) };
+            entries.Add(new AssetEntry(id, AssetType.Mesh, $"sponza/mesh/long_name_mesh_{i:D4}", blobs, deps));
+        }
+
+        var expectedClosure = new AssetClosure(42, entries[^1].Id, AssetChannels.Render, entries);
+
+        var server = new LinkTestPeer([new(catalogClient)], []);
+        var client = new LinkTestPeer([new(catalog)], [new(catalogClient, new TestCatalogClient(received))]);
+        var served = new LinkServedSystems();
+        served.AddPerConnection(catalog, LinkRole.Public, gated: false, ctx => new TestCatalogServer(ctx, expectedClosure));
+        var called = new LinkCalledSystems();
+        called.Add(catalogClient.SystemId, LinkRole.Public);
+        var access = new LinkServerAccess(served, called, LinkAccessPolicy.TrustTokens, new NoLinkTokenValidator());
+
+        await using var clientLink = client.Link;
+        await using var serverLink = server.Link;
+
+        await Task.WhenAll(
+            clientLink.InitClientAsync(wsClient, accessToken: null, token),
+            serverLink.InitServerAsync(quicServer, access, token)).WaitAsync(token);
+        serverLink.PollContinuously(server);
+        clientLink.PollContinuously(client);
+
+        client.GetProxy<IAssetCatalog>().ResolveClosure(7, expectedClosure.Root, 0, AssetChannels.Render);
+
+        var actual = await received.Task.WaitAsync(token);
+        Assert.Equal(expectedClosure.Revision, actual.Revision);
+        Assert.Equal(expectedClosure.Assets.Count, actual.Assets.Count);
+        Assert.True(expectedClosure.HasSameContent(actual));
+
+        await serverLink.CloseAsync(LinkCodes.Normal).WaitAsync(token);
+        await clientLink.Completion.WaitAsync(token);
+        await bridgeTask.WaitAsync(token);
+    }
+
+    private sealed class TestCatalogServer(IRpcContext peer, AssetClosure closure) : IAssetCatalog
+    {
+        public void ResolveClosure(u32 requestId, AssetId root, u64 revision, AssetChannels channels) =>
+            peer.GetProxy<IAssetCatalogClient>().Closure(requestId, closure);
+        public void ListAssets(u32 requestId, u64 revision, AssetType type) { }
+        public void FollowRevisions(bool follow) { }
+    }
+
+    private sealed class TestCatalogClient(TaskCompletionSource<AssetClosure> received) : IAssetCatalogClient
+    {
+        public void Closure(u32 requestId, AssetClosure closure) => received.TrySetResult(closure);
+        public void Assets(u32 requestId, u64 revision, AssetSummary[] entries) { }
+        public void Failed(u32 requestId, string reason) => received.TrySetException(new Exception(reason));
+        public void RevisionPublished(u64 revision, ReadOnlySpan<AssetId> changed) { }
+        public void Offer(ReadOnlySpan<BlobHash> blobs) { }
     }
 
     private static (LinkMuxConnection Client, LinkMuxConnection Server) CreateWebSocketPair()
