@@ -82,6 +82,10 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     private readonly Lock _writeLock = new();
     private readonly Task _writerTask = Task.CompletedTask, _readerTask = Task.CompletedTask;
     private volatile bool _closed;
+
+    /// <summary>Open <see cref="Hold"/>s; guarded by <see cref="_writeLock"/>.</summary>
+    private i32 _holds;
+
     private i32 _disposed;
 
     /// <param name="onTerminated">
@@ -198,15 +202,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             foreach (var memory in message)
                 writer.Write(memory.Span);
 
-            // Without a pause threshold this completes synchronously; it only wakes the pump.
-            var flush = writer.FlushAsync();
-            if (!flush.IsCompleted)
-            {
-                _ = flush.AsTask(); // not expected; observe it rather than leave the pipe's awaitable pending
-                return;
-            }
-
-            if (flush.Result.IsCompleted)
+            if (_holds == 0 && !Flush(writer))
             {
                 _sendBuffer.Add(-frameBytes);
                 _closed = true;
@@ -218,6 +214,38 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             _sendBuffer.Add(-frameBytes);
             _closed = true;
             throw new RpcConnectionClosedException($"Stream {Id} was closed while sending.", e);
+        }
+    }
+
+    /// <summary>Hands what was written to the pump. False if that has stopped.</summary>
+    private static bool Flush(PipeWriter writer)
+    {
+        // Without a pause threshold this completes synchronously; it only wakes the pump.
+        var flush = writer.FlushAsync();
+        if (flush.IsCompleted) return !flush.Result.IsCompleted;
+        _ = flush.AsTask(); // not expected; observe it rather than leave the pipe's awaitable pending
+        return true;
+    }
+
+    public void Hold()
+    {
+        using var scope = _writeLock.EnterScope();
+        _holds++;
+    }
+
+    public void Release()
+    {
+        using var scope = _writeLock.EnterScope();
+        if (--_holds > 0 || _closed || _outbound is null) return;
+        try
+        {
+            if (!Flush(_outbound.Writer)) _closed = true;
+        }
+        catch (Exception e)
+        {
+            // Writers learn it from their next call, like from any other failure of the pump.
+            _closed = true;
+            _logger.LogDebug(e, "Could not flush stream {StreamId}", Id);
         }
     }
 

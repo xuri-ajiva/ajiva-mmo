@@ -7,6 +7,15 @@ namespace Common.Networking.Rpc;
 public interface IRpcOutbound
 {
     void WriteMessage(u16 methodId, scoped ref SerializedMessage message);
+
+    /// <summary>
+    /// Keeps calls back until <see cref="Release"/>, so that many small ones go to the transport as one write. For
+    /// short bursts such as a server tick. Does nothing where calls aren't queued.
+    /// </summary>
+    void Hold() { }
+
+    /// <summary>Ends one <see cref="Hold"/>; the last one sends what was kept back. Never throws.</summary>
+    void Release() { }
 }
 
 /// <summary>Owns the per-system Link streams of one connection.</summary>

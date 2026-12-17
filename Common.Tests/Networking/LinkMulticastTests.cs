@@ -31,6 +31,43 @@ public sealed class LinkMulticastTests
     }
 
     [Fact]
+    public async Task HeldCallsArriveInOrderOnceTheLastHoldIsReleased()
+    {
+        using var timeout = LinkTestPeer.TestDeadline();
+        await using var pairs = await Pairs.ConnectAsync(1, _pong, timeout.Token);
+        var multicast = pairs.Multicast();
+        var stream = pairs.Servers[0].StreamHandler.GetStreamFor<ILatencyClient>();
+
+        stream.Hold();
+        stream.Hold();
+        for (var i = 0; i < 5000; i++) multicast.Proxy.Pong(i);
+        stream.Release();
+        await Task.Delay(50, timeout.Token);
+        Assert.False(pairs.Received[0].Reader.TryRead(out _));
+        stream.Release();
+        multicast.Proxy.Pong(5000);
+
+        for (var i = 0; i <= 5000; i++) Assert.Equal(i, await pairs.Received[0].Reader.ReadAsync(timeout.Token));
+    }
+
+    [Fact]
+    public async Task AStreamThatClosesWhileHeldCanBeReleased()
+    {
+        using var timeout = LinkTestPeer.TestDeadline();
+        await using var pairs = await Pairs.ConnectAsync(1, _pong, timeout.Token);
+        var multicast = pairs.Multicast();
+        var stream = pairs.Servers[0].StreamHandler.GetStreamFor<ILatencyClient>();
+
+        stream.Hold();
+        multicast.Proxy.Pong(1);
+        await pairs.Servers[0].Link.CloseAsync().WaitAsync(timeout.Token);
+        stream.Release();
+
+        multicast.Proxy.Pong(2);
+        Assert.IsType<RpcConnectionClosedException>(Assert.Single(multicast.Failures).Error);
+    }
+
+    [Fact]
     public async Task AClosedTargetIsReportedAndTheOthersStillGetTheCall()
     {
         using var timeout = LinkTestPeer.TestDeadline();

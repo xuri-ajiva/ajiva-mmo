@@ -152,4 +152,7 @@ internal sealed class RecordingOutbound(IRpcOutbound inner, LinkRecordingTarget 
         inner.WriteMessage(methodId, ref message);
         target.Recorder.RecordSent(target.Connection, systemSignature, methodId, ref message);
     }
+
+    public void Hold() => inner.Hold();
+    public void Release() => inner.Release();
 }
