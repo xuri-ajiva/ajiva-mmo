@@ -1,5 +1,6 @@
 using Common.Assets;
 using MemoryPack;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Server.Common.Assets.Cooking;
 using Xunit;
@@ -36,6 +37,57 @@ public sealed class ModelCookerTests : IDisposable
         stream.ReadExactly(bytes);
         var material = MemoryPackSerializer.Deserialize<MaterialData>(bytes)!;
         Assert.Equal((mode, doubleSided), (material.AlphaMode, material.DoubleSided));
+    }
+
+    [Fact]
+    public void Missing_mtl_warns_by_default_and_fails_in_strict_mode()
+    {
+        var objPath = Path.Combine(_folder, "broken.obj");
+        File.WriteAllText(objPath,
+            "mtllib missing.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nusemtl Ghost\nf 1/1/1 2/2/1 3/3/1\n");
+        var layout = new VertexLayout(12, [new VertexElement("Position", VertexElementFormat.Float32x3, 0)]);
+
+        var logger = new CaptureLogger();
+        var session = new CookSession(new MemoryBlobStore());
+        new ModelCooker(session, new SourceFiles(_folder), null, logger).Cook(
+            objPath, new ModelCookOptions("broken", layout));
+
+        Assert.Contains(logger.Warnings, message => message.Contains("missing.mtl"));
+
+        var strictSession = new CookSession(new MemoryBlobStore());
+        var error = Assert.Throws<InvalidDataException>(() =>
+            new ModelCooker(strictSession, new SourceFiles(_folder), null, NullLogger.Instance).Cook(
+                objPath, new ModelCookOptions("broken", layout, TreatWarningsAsErrors: true)));
+        Assert.Contains("missing.mtl", error.Message);
+    }
+
+    [Fact]
+    public void Missing_texture_fails_in_strict_mode()
+    {
+        File.WriteAllText(Path.Combine(_folder, "missing_tex.mtl"), "newmtl Brick\nKd 1 1 1\nmap_Kd nonexistent.png\n");
+        var objPath = Path.Combine(_folder, "missing_tex.obj");
+        File.WriteAllText(objPath,
+            "mtllib missing_tex.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nusemtl Brick\nf 1/1/1 2/2/1 3/3/1\n");
+        var layout = new VertexLayout(12, [new VertexElement("Position", VertexElementFormat.Float32x3, 0)]);
+
+        var session = new CookSession(new MemoryBlobStore());
+        var error = Assert.Throws<InvalidDataException>(() =>
+            new ModelCooker(session, new SourceFiles(_folder), null, NullLogger.Instance).Cook(
+                objPath, new ModelCookOptions("missing_tex", layout, TreatWarningsAsErrors: true)));
+        Assert.Contains("nonexistent.png", error.Message);
+    }
+
+    private sealed class CaptureLogger : ILogger
+    {
+        public List<string> Warnings { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Warning) Warnings.Add(formatter(state, exception));
+        }
     }
 
     private static void WriteRgbaTga(string path, i32 width, i32 height, Func<i32, i32, (u8 R, u8 G, u8 B, u8 A)> pixel)

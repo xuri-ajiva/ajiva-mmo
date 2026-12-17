@@ -23,12 +23,13 @@ namespace Client.Editor.Assets;
 internal static class CookCommand
 {
     private const string Usage =
-        "usage: cook <model> --source <folder> <target> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>]\n" +
-        "       cook <name>.prefab.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>]\n" +
-        "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>]   (every *.prefab.json under it)\n" +
+        "usage: cook <model> --source <folder> <target> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>] [--strict]\n" +
+        "       cook <name>.prefab.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--strict]\n" +
+        "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--strict]   (every *.prefab.json under it)\n" +
         "       cook --shaders <target>   (the shaders this editor was built with)\n" +
         "target: --store <folder>     write the store folder directly (fails while an asset server serves it)\n" +
-        "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (needs Link__TokenKey)";
+        "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (needs Link__TokenKey)\n" +
+        "        --strict             treat cook warnings (missing .mtl or textures) as errors";
 
     public static async Task<i32> RunAsync(string[] args)
     {
@@ -104,6 +105,7 @@ internal static class CookCommand
         f32 scale = 1;
         var bc7 = 1;
         var shaders = false;
+        var strict = false;
         for (var i = 0; i < args.Length; i++)
         {
             var value = i + 1 < args.Length ? args[i + 1] : null;
@@ -114,6 +116,7 @@ internal static class CookCommand
                 case "--server": server = value; i++; break;
                 case "--key": key = value; i++; break;
                 case "--shaders": shaders = true; break;
+                case "--strict": strict = true; break;
                 case "--scale" when f32.TryParse(value, CultureInfo.InvariantCulture, out scale): i++; break;
                 case "--bc7" when i32.TryParse(value, CultureInfo.InvariantCulture, out bc7) && bc7 is >= 0 and <= 4: i++; break;
                 case var flag when flag.StartsWith("--", StringComparison.Ordinal):
@@ -154,7 +157,7 @@ internal static class CookCommand
             : "";
         if (model is null || error.Length > 0) return false;
 
-        options = new Options(new SourceCookInput(model, source, key, scale, bc7), store, server);
+        options = new Options(new SourceCookInput(model, source, key, scale, bc7, strict), store, server);
         error = "";
         return true;
     }

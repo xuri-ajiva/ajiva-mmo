@@ -12,7 +12,7 @@ namespace Server.Common.Assets.Cooking;
 /// have in common.
 /// </param>
 public sealed record ModelCookOptions(string KeyPrefix, VertexLayout Layout, f32 Scale = 1f,
-    TextureCookOptions? Textures = null, string? TextureKeyPrefix = null);
+    TextureCookOptions? Textures = null, string? TextureKeyPrefix = null, bool TreatWarningsAsErrors = false);
 
 /// <summary>What <see cref="ModelCooker.Cook"/> made from a model.</summary>
 /// <param name="Meshes">In mesh index order; several meshes can share a name.</param>
@@ -33,11 +33,13 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
 
     public CookedModel Cook(string modelPath, ModelCookOptions options)
     {
+        var modelDirectory = Path.GetDirectoryName(Path.GetFullPath(modelPath))!;
+        CheckObjMaterialLibraries(modelPath, modelDirectory, options);
+
         var model = ModelImporter.Import(modelPath, options.Scale);
         logger.LogInformation("Imported {Model}: {Meshes} meshes, {Materials} materials, {Instances} instances",
             modelPath, model.Meshes.Count, model.Materials.Count, model.Instances.Count);
 
-        var modelDirectory = Path.GetDirectoryName(Path.GetFullPath(modelPath))!;
         var materials = new Dictionary<i32, AssetId>();
         var meshes = new AssetId[model.Meshes.Count];
         for (var i = 0; i < model.Meshes.Count; i++)
@@ -152,12 +154,41 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         if (path is null) return default;
         if (files.Resolve(path, relativeTo) is not { } file)
         {
-            logger.LogWarning("Texture {Path} not found below {Root}; the slot stays empty", path, files.Root);
+            Warn(options, $"Texture '{path}' not found below '{files.Root}'; the slot stays empty.");
             return default;
         }
 
         var key = $"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(file)}#{kind}";
         return CookTexture(key, file, kind, options, _ => { });
+    }
+
+    private void CheckObjMaterialLibraries(string modelPath, string modelDirectory, ModelCookOptions options)
+    {
+        if (!Path.GetExtension(modelPath).Equals(".obj", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        foreach (var rawLine in File.ReadLines(modelPath))
+        {
+            var line = rawLine.AsSpan().TrimStart();
+            if (!line.StartsWith("mtllib", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (line.Length <= 6 || !char.IsWhiteSpace(line[6]))
+                continue;
+
+            var lib = line[6..].Trim().ToString();
+            if (lib.Length == 0) continue;
+
+            var resolved = Path.Combine(modelDirectory, lib);
+            if (!File.Exists(resolved))
+                Warn(options, $"Material file '{lib}' referenced by '{modelPath}' was not found in '{modelDirectory}'.");
+        }
+    }
+
+    private void Warn(ModelCookOptions options, string message)
+    {
+        if (options.TreatWarningsAsErrors)
+            throw new InvalidDataException(message);
+        logger.LogWarning("{Warning}", message);
     }
 
     private AssetId OrmFromMask(string mask, UnityMaterial material, ModelCookOptions options)
