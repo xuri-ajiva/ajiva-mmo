@@ -12,7 +12,7 @@ public partial class NetworkSystem : QServerEventListener
     public void OnClientConnected(LinkServer server, LinkServerConnection connection)
     {
         var context = Player(connection, world, logger);
-        world.DoLocked(() => _connectionContexts[connection] = context);
+        _connectionChanges.Enqueue((connection, context));
         logger.LogInformation("Client connected: {Client} ({Access})", context, connection.Access);
     }
 
@@ -20,11 +20,7 @@ public partial class NetworkSystem : QServerEventListener
     {
         logger.LogInformation("Client disconnected: {Client} ({Reason})", connection.RemoteEndPoint,
             connection.LastDisconnect);
-        world.DoLocked(() =>
-        {
-            if (_connectionContexts.TryGetValue(connection, out var context))
-                InternalRemovePlayer(context);
-        });
+        _connectionChanges.Enqueue((connection, null));
     }
 
     public void OnConnectionFailed(LinkServer server, IPEndPoint? connection, Exception exception)

@@ -1,4 +1,5 @@
-﻿using System.Net;
+﻿using System.Collections.Concurrent;
+using System.Net;
 using Common;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
@@ -35,6 +36,13 @@ public partial class NetworkSystem(
     internal readonly Dictionary<LinkServerConnection, ConnectionContext> _connectionContexts = new();
     private ChunkSystem _chunkSystem = null!;
 
+    /// <summary>
+    /// Players that came or left since the last tick. Link reports them on thread pool threads, which must not wait
+    /// for the world lock: with many at once none would be left for the network.
+    /// </summary>
+    private readonly ConcurrentQueue<(LinkServerConnection Connection, ConnectionContext? Joined)> _connectionChanges =
+        new();
+
     public async Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
         logger.LogInformation("Initializing network system");
@@ -55,7 +63,20 @@ public partial class NetworkSystem(
     public void Tick(UpdateInfo info)
     {
         using var poll = Instrumentation.NamedTrace("PollPackets");
-        world.DoLocked(_server.HandlePackets);
+        world.DoLocked(() =>
+        {
+            ApplyConnectionChanges();
+            _server.HandlePackets();
+        });
+    }
+
+    private void ApplyConnectionChanges()
+    {
+        while (_connectionChanges.TryDequeue(out var change))
+        {
+            if (change.Joined is { } joined) _connectionContexts[change.Connection] = joined;
+            else if (_connectionContexts.TryGetValue(change.Connection, out var left)) InternalRemovePlayer(left);
+        }
     }
 
     public void RemovePlayer(ConnectionContext context) => world.DoLocked(() => InternalRemovePlayer(context));

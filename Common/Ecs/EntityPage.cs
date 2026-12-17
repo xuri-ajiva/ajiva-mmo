@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Common.Systems;
 using Interception;
 
 namespace Common.Ecs;
@@ -109,7 +110,7 @@ internal sealed class PagePass
         {
             if (parallel && pages >= MinParallelPages)
             {
-                Parallel.For(0, pages, _runPage);
+                LoopThreads.Shared.For(pages, _runPage);
             }
             else
             {

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Common;
 using Common.Ecs;
 using Common.SpacialPartitioning;
+using Common.Systems;
 using Interception;
 using Server.Common.Core;
 
@@ -15,7 +16,7 @@ public class NServerEcs : EcsWorld
     /// <summary>Fewer entities changing chunk than this are not worth waking other threads for.</summary>
     private const i32 MinParallelMoves = 256;
 
-    private static readonly i32 Shards = Environment.ProcessorCount;
+    private static readonly i32 Shards = LoopThreads.Shared.Width;
 
     private readonly ServerMetrics _metrics;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
@@ -93,7 +94,7 @@ public class NServerEcs : EcsWorld
         Query(Spacial, Position).ForEachPage(_findMoved);
         var moves = 0;
         foreach (var moved in _moved) moves += moved.Count;
-        if (moves >= MinParallelMoves) Parallel.For(0, Shards, _moveShard);
+        if (moves >= MinParallelMoves) LoopThreads.Shared.For(Shards, _moveShard);
         else if (moves > 0) MoveShard(0, 1);
         foreach (var moved in _moved) moved.Clear();
         return _gridVersion = CloseVersion();
