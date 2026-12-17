@@ -8,6 +8,7 @@ using Client.Wgsl;
 using GlmSharp;
 using Microsoft.Extensions.Logging;
 using RmlUiNet;
+using StbImageSharp;
 using Client.WebGpu;
 using WebGpuSharp;
 
@@ -319,12 +320,33 @@ public unsafe class RmlWebGpuRenderer(
 
     public override IntPtr LoadTexture(ref Vector2i textureDimensions, string source)
     {
-        var texture = loader.SimpleSyncTextureLoad(source, out var img)
+        var texture = TryLoadTexture(source, out var img)
             ? AjivaTexture.FromData(img)
             : loader.DefaultTexture.Reference();
 
         textureDimensions = new Vector2i((i32)texture.Size.Width, (i32)texture.Size.Height);
         return _textureBindings.Register(new TextureAndBindGroup(texture));
+    }
+
+    private bool TryLoadTexture(string path, out TextureData texture)
+    {
+        try
+        {
+            using var stream = new FileStream(loader.FindFile(path), FileMode.Open, FileAccess.Read, FileShare.Read);
+            var image = ImageResult.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
+            var extent = new Extent3D((u32)image.Width, (u32)image.Height, 1);
+
+            texture = loader.CreateTexture(TextureUsage.TextureBinding | TextureUsage.CopyDst,
+                Path.GetFileNameWithoutExtension(path), 1, extent, TextureFormat.RGBA8Unorm, TextureAspect.All);
+            texture.WriteTexture(MemoryMarshal.Cast<u8, Rgba32>(image.Data), extent, mipLevel: 0);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to synchronously load texture {Path}", path);
+            texture = default!;
+            return false;
+        }
     }
 
     public override IntPtr GenerateTexture(u8* source, i32 numBytes, Vector2i dimensions)

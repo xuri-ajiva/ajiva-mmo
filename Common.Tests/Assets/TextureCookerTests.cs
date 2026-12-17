@@ -1,3 +1,4 @@
+using BitMiracle.LibTiff.Classic;
 using Common.Assets;
 using Server.Common.Assets.Cooking;
 using Xunit;
@@ -181,5 +182,46 @@ public sealed class TextureCookerTests
         for (var i = 0; i < cutTexels; i++) rgba[i * 4 + 3] = 0;
 
         Assert.Equal(expected, TextureCooker.HasCutout(rgba));
+    }
+
+    [Theory]
+    [InlineData(Compression.NONE, 4, new u8[] { 10, 200, 30, 50 })]
+    [InlineData(Compression.ADOBE_DEFLATE, 4, new u8[] { 10, 200, 30, 50 })]
+    [InlineData(Compression.LZW, 3, new u8[] { 10, 200, 30, 255 })]
+    public void Decode_reads_tiffs_without_premultiplying_alpha(Compression compression, i32 samples, u8[] expected)
+    {
+        var dir = Directory.CreateTempSubdirectory("ajiva-tiff-");
+        try
+        {
+            var path = Path.Combine(dir.FullName, "sample.tif");
+            using (var tiff = Tiff.Open(path, "w")!)
+            {
+                tiff.SetField(TiffTag.IMAGEWIDTH, 2);
+                tiff.SetField(TiffTag.IMAGELENGTH, 2);
+                tiff.SetField(TiffTag.SAMPLESPERPIXEL, samples);
+                tiff.SetField(TiffTag.BITSPERSAMPLE, 8);
+                tiff.SetField(TiffTag.ORIENTATION, Orientation.TOPLEFT);
+                tiff.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG);
+                tiff.SetField(TiffTag.PHOTOMETRIC, Photometric.RGB);
+                tiff.SetField(TiffTag.COMPRESSION, compression);
+                if (samples == 4)
+                    tiff.SetField(TiffTag.EXTRASAMPLES, 1, new[] { (u16)ExtraSample.UNSPECIFIED });
+
+                var row = new u8[2 * samples];
+                for (var x = 0; x < 2; x++)
+                    expected.AsSpan(0, samples).CopyTo(row.AsSpan(x * samples));
+                tiff.WriteScanline(row, 0);
+                tiff.WriteScanline(row, 1);
+            }
+
+            var (rgba, width, height) = TextureCooker.Decode(path);
+            Assert.Equal((2, 2), (width, height));
+            for (var i = 0; i < 4; i++)
+                Assert.Equal(expected, rgba[(i * 4)..(i * 4 + 4)]);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 }

@@ -1,7 +1,7 @@
 using System.Numerics;
+using BitMiracle.LibTiff.Classic;
 using Common.Assets;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
+using StbImageSharp;
 
 namespace Server.Common.Assets.Cooking;
 
@@ -44,23 +44,85 @@ public static class TextureCooker
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
+    static TextureCooker()
+    {
+        // Suppress LibTiff stderr chatter on unknown Photoshop private tags.
+        Tiff.SetErrorHandler(new SilentTiffErrorHandler());
+    }
+
     /// <summary>Decodes an image file into RGBA8 rows, top to bottom.</summary>
     public static (u8[] Rgba, i32 Width, i32 Height) Decode(string path)
     {
-        Image<Rgba32> image;
-        try
+        if (Path.GetExtension(path).ToLowerInvariant() is ".tif" or ".tiff")
+            return DecodeTiff(path);
+
+        using var stream = File.OpenRead(path);
+        var image = ImageResult.FromStream(stream, ColorComponents.RedGreenBlueAlpha);
+        return (image.Data, image.Width, image.Height);
+    }
+
+    private static (u8[] Rgba, i32 Width, i32 Height) DecodeTiff(string path)
+    {
+        using var tiff = Tiff.Open(path, "r") ?? throw new InvalidDataException($"Could not open TIFF '{path}'.");
+        var width = tiff.GetField(TiffTag.IMAGEWIDTH)?[0].ToInt()
+            ?? throw new InvalidDataException($"TIFF '{path}' has no width.");
+        var height = tiff.GetField(TiffTag.IMAGELENGTH)?[0].ToInt()
+            ?? throw new InvalidDataException($"TIFF '{path}' has no height.");
+        var samples = tiff.GetField(TiffTag.SAMPLESPERPIXEL)?[0].ToInt() ?? 1;
+        var bits = tiff.GetField(TiffTag.BITSPERSAMPLE)?[0].ToInt() ?? 8;
+        var planar = (PlanarConfig)(tiff.GetField(TiffTag.PLANARCONFIG)?[0].ToInt() ?? (i32)PlanarConfig.CONTIG);
+        var photometric = (Photometric)(tiff.GetField(TiffTag.PHOTOMETRIC)?[0].ToInt() ?? (i32)Photometric.RGB);
+        var orientation = (Orientation)(tiff.GetField(TiffTag.ORIENTATION)?[0].ToInt() ?? (i32)Orientation.TOPLEFT);
+
+        // Read 8-bit contiguous scanlines directly so mask maps with ExtraSamples=0 aren't premultiplied or rejected.
+        if (!tiff.IsTiled() && bits == 8 && planar == PlanarConfig.CONTIG && orientation == Orientation.TOPLEFT
+            && photometric is Photometric.RGB or Photometric.MINISBLACK && samples >= 1)
         {
-            image = Image.Load<Rgba32>(path);
-        }
-        catch (NotSupportedException) when (Path.GetExtension(path).ToLowerInvariant() is ".tif" or ".tiff")
-        {
-            return UncompressedTiff.Read(File.ReadAllBytes(path));
+            var scanline = new u8[tiff.ScanlineSize()];
+            var rgba = new u8[width * height * 4];
+            var grey = samples < 3;
+            for (var y = 0; y < height; y++)
+            {
+                if (!tiff.ReadScanline(scanline, y))
+                    throw new InvalidDataException($"Failed to read scanline {y} of TIFF '{path}'.");
+
+                var rowOut = y * width * 4;
+                for (var x = 0; x < width; x++)
+                {
+                    var s = x * samples;
+                    var o = rowOut + x * 4;
+                    rgba[o] = scanline[s];
+                    rgba[o + 1] = grey ? scanline[s] : scanline[s + 1];
+                    rgba[o + 2] = grey ? scanline[s] : scanline[s + 2];
+                    rgba[o + 3] = samples switch { 2 => scanline[s + 1], >= 4 => scanline[s + 3], _ => 255 };
+                }
+            }
+
+            return (rgba, width, height);
         }
 
-        using var _ = image;
-        var rgba = new u8[image.Width * image.Height * 4];
-        image.CopyPixelDataTo(rgba);
-        return (rgba, image.Width, image.Height);
+        var raster = new i32[width * height];
+        if (!tiff.ReadRGBAImageOriented(width, height, raster, Orientation.TOPLEFT, true))
+            throw new InvalidDataException($"Could not decode TIFF '{path}'.");
+
+        var pixels = new u8[width * height * 4];
+        for (var i = 0; i < raster.Length; i++)
+        {
+            var abgr = raster[i];
+            var o = i * 4;
+            pixels[o] = (u8)Tiff.GetR(abgr);
+            pixels[o + 1] = (u8)Tiff.GetG(abgr);
+            pixels[o + 2] = (u8)Tiff.GetB(abgr);
+            pixels[o + 3] = (u8)Tiff.GetA(abgr);
+        }
+
+        return (pixels, width, height);
+    }
+
+    private sealed class SilentTiffErrorHandler : TiffErrorHandler
+    {
+        public override void WarningHandler(Tiff tif, string method, string format, params object[] args) { }
+        public override void WarningHandlerExt(Tiff tif, object clientData, string method, string format, params object[] args) { }
     }
 
     /// <summary>

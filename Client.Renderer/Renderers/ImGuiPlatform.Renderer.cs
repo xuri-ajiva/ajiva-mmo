@@ -12,7 +12,6 @@ using Hexa.NET.SDL3;
 using Interception;
 using Silk.NET.Maths;
 using WebGpuSharp;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace Client.Renderer.Renderers;
 

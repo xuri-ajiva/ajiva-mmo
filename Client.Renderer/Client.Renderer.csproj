@@ -22,8 +22,6 @@
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
         <PackageReference Include="Silk.NET.Maths" />
-
-        <PackageReference Include="SixLabors.ImageSharp" />
     </ItemGroup>
 
 

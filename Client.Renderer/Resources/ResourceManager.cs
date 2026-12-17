@@ -2,8 +2,6 @@
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Renderers;
 using Client.WebGpu;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.PixelFormats;
 using Client.Wgsl;
 using System.Numerics;
 using Common.Helpers;
@@ -177,50 +175,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         return Task.CompletedTask;
     }
 
-    public bool SimpleSyncTextureLoad(string path,
-        out TextureData texture,
-        TextureUsage usage = TextureUsage.TextureBinding,
-        string? label = null,
-        TextureFormat format = TextureFormat.RGBA8Unorm, TextureAspect aspect = TextureAspect.All)
-    {
-        try
-        {
-            using var data = new FileStream(FindFile(path), FileMode.Open, FileAccess.Read, FileShare.Read, 4096,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
-            using var originalImage = Image.Load<Rgba32>(data);
-
-            var extent3D = new Extent3D((u32)originalImage.Width, (u32)originalImage.Height, 1);
-
-            texture = CreateTexture(usage | TextureUsage.CopyDst, label ?? Path.GetFileNameWithoutExtension(path),
-                1, extent3D, format, aspect);
-            var sizePixels = originalImage.Width * originalImage.Height; // Size in pixels
-
-            var rent = ArrayPool<Rgba32>.Shared.Rent(sizePixels);
-            try
-            {
-                originalImage.CopyPixelDataTo(rent.AsSpan(0, sizePixels));
-                texture.WriteTexture(rent.AsSpan(0, sizePixels), extent3D, mipLevel: 0);
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError(ex, "Error processing/uploading texture for '{Label}'.", label ?? path);
-                return false;
-            }
-            finally
-            {
-                ArrayPool<Rgba32>.Shared.Return(rent);
-            }
-
-            return true;
-        }
-        catch (Exception e)
-        {
-            Logger.LogCritical(e, "Failed to synchronously load texture {Path}", path);
-            throw;
-        }
-    }
-
-    private string FindFile(string filePath)
+    public string FindFile(string filePath)
     {
         // search for a given path, in the following order:
         // 1. filePath
