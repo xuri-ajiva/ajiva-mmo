@@ -8,6 +8,7 @@ using Common.Systems;
 using Server.Core;
 using Server.Common.Core;
 using Server.Visibility;
+using Interception;
 
 namespace Server.Systems;
 
@@ -76,12 +77,14 @@ public class ChunkSystem(
         HoldStreams();
         try
         {
+            using var send = Instrumentation.NamedTrace("SendChunks");
             foreach (var player in _players) SendUnloads(player);
             _nextDelivery = 0;
             LoopThreads.Shared.For(_senders.Length, SendDeliveries);
         }
         finally
         {
+            using var flush = Instrumentation.NamedTrace("FlushStreams");
             foreach (var stream in _held) stream.Release();
         }
 
@@ -121,6 +124,7 @@ public class ChunkSystem(
     }
 
     /// <summary>Takes deliveries until none are left. A chunk's calls to one player can't overtake each other: there is one per tick.</summary>
+    [ExcludeFromInterception]
     private void SendDeliveries(i32 index)
     {
         var sender = _senders[index];

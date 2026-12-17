@@ -1,8 +1,10 @@
 ﻿using MemoryPack;
 using MemoryPack.Internal;
+using Interception;
 
 namespace Common.Networking.Rpc;
 
+[ExcludeFromInterception]
 public ref struct SerializedMessage() : IDisposable
 {
     public ReusableLinkedArrayBufferWriter Writer = ReusableLinkedArrayBufferWriterPool.Rent();

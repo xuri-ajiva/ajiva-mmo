@@ -1,5 +1,6 @@
 ﻿using System.Buffers;
 using System.Buffers.Binary;
+using Interception;
 
 namespace Common.Networking.Rpc;
 
@@ -21,6 +22,7 @@ public enum MessageFlags : u8
 /// endian). The body is the optional field of each set flag, in bit order, then the payload; the length covers both,
 /// so a frame can be skipped without understanding its flags.
 /// </summary>
+[ExcludeFromInterception]
 public readonly record struct MessageHeader(u8 MethodId, MessageFlags Flags, u32 BodyLength)
 {
     public const i32 Size = 6;

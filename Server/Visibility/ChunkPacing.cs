@@ -1,8 +1,10 @@
 using Common.SpacialPartitioning;
+using Interception;
 
 namespace Server.Visibility;
 
 /// <summary>How often a player gets a chunk: every tick when it is near, every 8th when it is far.</summary>
+[ExcludeFromInterception]
 public static class ChunkPacing
 {
     /// <summary>Chunks up to this distance (<see cref="ChunkCoord.PosDistanceTo"/>) are given to a player.</summary>

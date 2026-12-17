@@ -66,8 +66,8 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
         if (node is not InvocationExpressionSyntax invocation)
             return false;
 
-        // Check if the invocation is within a class that has specific attributes
-        var containingClass = invocation.Ancestors().OfType<ClassDeclarationSyntax>().FirstOrDefault();
+        // Check if the invocation is within a type that has specific attributes
+        var containingClass = invocation.Ancestors().OfType<TypeDeclarationSyntax>().FirstOrDefault();
         if (!(containingClass?.AttributeLists.Count > 0)) return true;
         // Check for specific attributes you want to exclude
 

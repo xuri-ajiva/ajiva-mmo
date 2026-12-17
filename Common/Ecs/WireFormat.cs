@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.Intrinsics;
 using Common.SpacialPartitioning;
+using Interception;
 
 namespace Common.Ecs;
 
@@ -23,6 +24,7 @@ public readonly record struct WireFrame(Vector3 Origin, Vector3 Size, i32 Level)
 }
 
 /// <summary>A position as 16 bits per axis of the frame, about 0.5 mm in a 32 m chunk.</summary>
+[ExcludeFromInterception]
 public readonly record struct PositionWire(u16 X, u16 Y, u16 Z) : IWireFormat<PositionWire, Position>
 {
     public static PositionWire Encode(in Position value, in WireFrame frame)
@@ -37,6 +39,7 @@ public readonly record struct PositionWire(u16 X, u16 Y, u16 Z) : IWireFormat<Po
 }
 
 /// <summary>A unit quaternion as 16 bits per component.</summary>
+[ExcludeFromInterception]
 public readonly record struct RotationWire(u16 X, u16 Y, u16 Z, u16 W) : IWireFormat<RotationWire, Rotation>
 {
     public static RotationWire Encode(in Rotation value, in WireFrame frame)
