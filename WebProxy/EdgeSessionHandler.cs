@@ -13,7 +13,7 @@ namespace WebProxy;
 /// Currently implemented by <see cref="PassthroughEdgeSessionHandler"/>, which bridges each client WebSocket directly
 /// to an upstream Link server via <see cref="LinkTransportBridge"/>.
 /// To upgrade this proxy into a smart edge/replication node later (pulling chunk updates once per worker, buffering
-/// chunk baselines/deltas, and fanning out via <see cref="LinkMulticast{TSystem}"/> to all clients connected to this
+/// chunk baselines/deltas, and fanning out via <see cref="Common.Networking.Rpc.RpcCallBuffer{TSystem}"/> to all clients connected to this
 /// proxy), swap or extend this handler to terminate client connections in a <see cref="LinkServer"/> via
 /// <see cref="LinkServer.AddConnectionAsync"/> instead of calling <see cref="LinkTransportBridge.RunAsync"/>.
 /// Multiple proxy instances can then sit behind DNS round-robin / anycast while sharing the same client contract.
