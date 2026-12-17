@@ -119,7 +119,11 @@ var webProxy = builder.AddDotnetProject("web-proxy", "../WebProxy/WebProxy.cspro
     .WaitFor(clusterManager)
     .WaitFor(assetServer);
 
-builder.AddDotnetProject("browser-1", "../Client.Browser/Client.Browser.csproj")
+var repoRoot = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, ".."));
+builder.AddExecutable("browser-1", "dotnet", repoRoot,
+        "run", "--project", "Client.Browser/Client.Browser.csproj", "--launch-profile", "Client.Browser")
+    .WithHttpEndpoint(port: 5180, name: "http", isProxied: false)
+    .WithHttpsEndpoint(port: 7180, name: "https", isProxied: false)
     .WaitFor(webProxy)
     .WithExplicitStart();
 

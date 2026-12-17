@@ -4,6 +4,8 @@
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Skip git/SourceLink queries during non-Release builds; Release still embeds source metadata. -->
+    <EnableSourceControlManagerQueries Condition="'$(Configuration)' != 'Release'">false</EnableSourceControlManagerQueries>
   </PropertyGroup>
   <PropertyGroup>
     <!-- Our forks (WebGPUSharp, ...) are unpinned sibling checkouts of this repo. -->
