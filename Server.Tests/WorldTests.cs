@@ -206,7 +206,7 @@ public sealed class WorldTests
             {
                 if (seen == ChunkUpdate.NothingSeen) Chunks[coord] = [];
                 var members = Chunks[coord];
-                foreach (var entity in update.Removed) Assert.True(members.Remove(Entities[entity]));
+                foreach (var entity in update.Removed.Concat(update.Moved)) Assert.True(members.Remove(Entities[entity]));
                 foreach (var entity in update.Added)
                 {
                     if (!Entities.TryGetValue(entity, out var local)) Entities[entity] = local = World.CreateEntity();

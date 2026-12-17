@@ -1,0 +1,77 @@
+using Client.Game;
+using Common.Ecs;
+using Common.SpacialPartitioning;
+using Common.Systems;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+
+namespace Client.Renderer.Tests;
+
+/// <summary>Servers send chunks at different paces, so an entity can leave one before the next one has it.</summary>
+public sealed class MovedEntityTests
+{
+    private static readonly ChunkCoord From = new(9, 0, 0, 0);
+    private static readonly ChunkCoord To = new(10, 0, 0, 0);
+    private static readonly NetEntId Entity = new(new ServerId(1), new EntityId(5, 1));
+
+    private readonly NClientEcsWorld _world = new();
+    private readonly ClientGameLogic _logic;
+    private ulong _tick;
+
+    public MovedEntityTests()
+    {
+        _logic = new ClientGameLogic(_world, null!, NullLogger<ClientGameLogic>.Instance);
+        _logic.InitializeSpacialGrid(new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)));
+        _logic.HandleChunkLoad(From, [Entity], []);
+        _logic.HandleChunkLoad(To, [], []);
+        Run(0.1f);
+    }
+
+    [Fact]
+    public void A_moved_entity_stays_itself_until_its_new_chunk_arrives()
+    {
+        var local = OnlyEntity();
+        _logic.HandleChunkUpdate(From, [], [Entity], [], []);
+        Run(0.8f);
+        _logic.HandleChunkUpdate(To, [], [], [Entity], []);
+        Run(3);
+        Assert.Equal(local, OnlyEntity());
+    }
+
+    [Fact]
+    public void A_moved_entity_stays_if_its_new_chunk_came_first()
+    {
+        _logic.HandleChunkUpdate(To, [], [], [Entity], []);
+        _logic.HandleChunkUpdate(From, [], [Entity], [], []);
+        Run(3);
+        Assert.Equal(1, _logic.EntityCount);
+    }
+
+    [Fact]
+    public void A_moved_entity_goes_if_no_chunk_adds_it()
+    {
+        _logic.HandleChunkUpdate(From, [], [Entity], [], []);
+        Run(1.2f);
+        Assert.Equal(0, _logic.EntityCount);
+    }
+
+    [Fact]
+    public void A_removed_entity_goes_at_once()
+    {
+        _logic.HandleChunkUpdate(From, [Entity], [], [], []);
+        Run(0.1f);
+        Assert.Equal(0, _logic.EntityCount);
+    }
+
+    private EntityId OnlyEntity()
+    {
+        var entities = new List<EntityId>();
+        foreach (var entity in _world.Query(_world.NetState)) entities.Add(entity);
+        return Assert.Single(entities);
+    }
+
+    private void Run(float seconds)
+    {
+        for (var time = 0f; time < seconds; time += 0.02f) _logic.Update(new UpdateInfo(++_tick, 0.02f, 0));
+    }
+}

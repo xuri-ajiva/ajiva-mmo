@@ -2,7 +2,7 @@
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Rpc;
-using Common.SpacialPartitioning;
+using Server.Visibility;
 
 namespace Server;
 
@@ -14,8 +14,8 @@ namespace Server;
 public sealed class ConnectionContext(LinkServerConnection connection, NServerEcs world, ILogger logger)
     : IPlayerInput, ILatency
 {
-    /// <summary>The chunks the client has, each with the world version it has seen; see <see cref="Systems.ChunkSystem"/>.</summary>
-    public Dictionary<ChunkCoord, u32> SeenChunks { get; } = [];
+    /// <summary>The chunks the client has; see <see cref="Systems.ChunkSystem"/>.</summary>
+    public ChunkViewer View { get; } = new();
     public EntityId PrimaryEntity { get; set; } = EntityId.Invalid;
 
     /// <summary>

@@ -37,6 +37,7 @@ public partial class ClientGameLogic : IDisposable
     public void Update(UpdateInfo updateInfo)
     {
         _lastTick = updateInfo.Ticks;
+        _time += updateInfo.DeltaTime;
         if (Grid is null) return;
         foreach (var entity in World.Query(World.NetState))
             TryCleanUpEntity(entity);
@@ -49,6 +50,14 @@ public partial class ClientGameLogic : IDisposable
 
     public i32 EntityCount => _networkToEcs.Count;
     private u64 _lastTick;
+
+    /// <summary>
+    /// How long an entity that moved to another chunk stays while that chunk hasn't arrived, in seconds. Longer than
+    /// servers take between two updates of a far chunk.
+    /// </summary>
+    private const f64 MovedEntityPatience = 1;
+
+    private f64 _time;
 
     private void ClearWorld()
     {
@@ -132,6 +141,7 @@ public partial class ClientGameLogic : IDisposable
 
         ref var state = ref World.NetState.Edit(id);
         state.DeletedTick = null;
+        state.MovedAt = null;
         state.CreatedTick = _lastTick;
 
         state.GhostChunk = null;
@@ -147,14 +157,17 @@ public partial class ClientGameLogic : IDisposable
             chunk.Add(id, World.Version);
     }
 
-    private void RemoveChunkEntity(SpatialChunk chunk, EntityId id)
+    /// <param name="moved">The entity still exists, so another chunk may add it soon.</param>
+    private void RemoveChunkEntity(SpatialChunk chunk, EntityId id, bool moved = false)
     {
         chunk.Remove(id, World.Version);
         if (!_chunkMembership.TryGetValue(id, out var chunks)) return;
         chunks.Remove(chunk);
         if (chunks.Count != 0) return;
         _chunkMembership.Remove(id);
-        if (World.NetState.TryGet(id, out var state))
+        if (moved && World.NetState.Has(id))
+            World.NetState.Edit(id).MovedAt = _time;
+        else if (World.NetState.TryGet(id, out var state))
             TryMarkEntityForDeletion(id, state.Id);
     }
 
@@ -162,6 +175,8 @@ public partial class ClientGameLogic : IDisposable
     private bool TryCleanUpEntity(EntityId entityId)
     {
         ref var netState = ref World.NetState.Edit(entityId);
+        if (netState.MovedAt is { } movedAt && _time - movedAt > MovedEntityPatience)
+            return TryDeleteEntity(entityId, netState.Id);
         if (!netState.DeletedTick.HasValue || netState.DeletedTick.Value + 2 >= _lastTick) return false;
     
         return TryDeleteEntity(entityId, netState.Id);

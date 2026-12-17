@@ -11,9 +11,9 @@ public partial class ClientNetworkManager : IWorldStream, ILatencyClient
     public void ChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
         => GameLogic.HandleChunkLoad(coord, entities, components);
 
-    public void ChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> added,
-        ReadOnlySpan<u8> components)
-        => GameLogic.HandleChunkUpdate(coord, removed, added, components);
+    public void ChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
+        ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components)
+        => GameLogic.HandleChunkUpdate(coord, removed, moved, added, components);
 
     public void ChunkUnload(ChunkCoord coord) => GameLogic.HandleChunkUnload(coord);
 

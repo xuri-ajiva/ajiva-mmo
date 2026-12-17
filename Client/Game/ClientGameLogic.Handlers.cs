@@ -29,8 +29,8 @@ public partial class ClientGameLogic
     }
 
     /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkUpdate"/>.</summary>
-    public void HandleChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> added,
-        ReadOnlySpan<u8> components)
+    public void HandleChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
+        ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components)
     {
         if (!GridCheck()) return;
         if (!Grid.TryGetChunk(coord, out var chunk)) return;
@@ -42,6 +42,12 @@ public partial class ClientGameLogic
         {
             if (_networkToEcs.TryGetValue(id, out var local))
                 RemoveChunkEntity(chunk, local);
+        }
+
+        foreach (var id in moved)
+        {
+            if (_networkToEcs.TryGetValue(id, out var local))
+                RemoveChunkEntity(chunk, local, moved: true);
         }
 
         foreach (var id in added)
