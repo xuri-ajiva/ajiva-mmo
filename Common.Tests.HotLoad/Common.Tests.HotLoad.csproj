@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- Stands for a dungeon's own assembly: Common.Tests loads it at runtime and never references it. -->
+    <ItemGroup>
+        <ProjectReference Include="..\Common\Common.csproj" Private="false"/>
+        <ProjectReference Include="..\Generators\AjivaGenerator\AjivaGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
+    </ItemGroup>
+
+</Project>

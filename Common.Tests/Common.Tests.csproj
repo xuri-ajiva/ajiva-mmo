@@ -16,6 +16,9 @@
         <ProjectReference Include="..\Common\Common.csproj"/>
         <ProjectReference Include="..\Server.Common\Server.Common.csproj"/>
         <ProjectReference Include="..\Generators\AjivaGenerator\AjivaGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+        <!-- Only copied, so the tests load it at runtime like a dungeon's assembly. -->
+        <ProjectReference Include="..\Common.Tests.HotLoad\Common.Tests.HotLoad.csproj" ReferenceOutputAssembly="false"
+                          OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" TargetPath="hot\Common.Tests.HotLoad.dll"/>
     </ItemGroup>
 
     <ItemGroup>
