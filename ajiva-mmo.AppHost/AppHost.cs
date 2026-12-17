@@ -100,12 +100,13 @@ for (var i = 1; i <= clients.Desktop; i++)
 
 for (var i = 1; i <= clients.Editor; i++)
 {
-    builder.AddDotnetProject($"editor-{i}", "../Client.Editor/Client.Editor.csproj")
+    var editor = builder.AddDotnetProject($"editor-{i}", "../Client.Editor/Client.Editor.csproj")
         .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
             "--ClientConfiguration:ClusterManagerAddress", management, "--Assets:Address", assetEndpoint)
         .WithLinkTokenKey(linkTokenKey)
-        .WaitFor(clusterManager)
-        .WithExplicitStart();
+        .WaitFor(clusterManager);
+    if (!clients.AutoStartEditor || i > 1)
+        editor.WithExplicitStart();
 }
 
 builder.AddNativeLibraries();
@@ -145,6 +146,9 @@ internal sealed record ClientOptions
 {
     public int Desktop { get; init; } = 1;
     public int Editor { get; init; } = 1;
+
+    /// <summary>Start <c>editor-1</c> with the app host instead of waiting for a manual start from the dashboard.</summary>
+    public bool AutoStartEditor { get; init; } = true;
 }
 
 /// <summary>The <c>Assets</c> section: where the asset server listens and which store it serves.</summary>
