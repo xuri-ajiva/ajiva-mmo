@@ -28,10 +28,15 @@ using WebGpuSharp;
 const string canvasSelector = "#canvas";
 
 // Renderer, ECS game logic, asset client (in-memory cache over WebSocket), LayerStack + FreeCamera, and WebSocket Link.
+var verbose = args.Any(a =>
+    a.Equals("debug", StringComparison.OrdinalIgnoreCase) ||
+    a.Equals("--debug", StringComparison.OrdinalIgnoreCase) ||
+    a.StartsWith("debug=", StringComparison.OrdinalIgnoreCase));
+var logLevel = verbose ? LogLevel.Debug : LogLevel.Information;
 var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
 builder.Logging
-    .SetMinimumLevel(LogLevel.Debug)
-    .AddProvider(new BrowserConsoleLoggerProvider(LogLevel.Debug));
+    .SetMinimumLevel(logLevel)
+    .AddProvider(new BrowserConsoleLoggerProvider(logLevel));
 builder.Services.AddMetrics();
 builder.Services.AddSingleton(new Instrumentation("Client.Browser", "1.0.0"));
 builder.Services.AddSingleton(new ClientConfiguration { AutoConnect = false });

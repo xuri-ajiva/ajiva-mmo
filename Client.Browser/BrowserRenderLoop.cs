@@ -55,9 +55,11 @@ internal sealed class BrowserRenderLoop(
         layerStack.Attach();
         if (scene.Assets is null)
             scene.LoadProceduralLevel();
-        renderer.Initiallize();
+        // Kick off the WebSocket handshake before pipeline compilation so network I/O overlaps shader setup;
+        // single-threaded wasm resumes ConnectGatewayAsync only after Initiallize returns and awaits the first frame.
         networkManager.ServerListChanged += OnServerListChanged;
         StartConnect(PageInterop.GetInitialGatewayUrl());
+        renderer.Initiallize();
 
         try
         {
@@ -162,11 +164,8 @@ internal sealed class BrowserRenderLoop(
 
     private async Task ConnectServersAsync(string[] endpoints, CancellationToken ct)
     {
-        foreach (var endpoint in endpoints)
-        {
-            if (ct.IsCancellationRequested) return;
-            await networkManager.ConnectGame(endpoint, ct);
-        }
+        if (endpoints.Length > 0 && !ct.IsCancellationRequested)
+            await Task.WhenAll(endpoints.Select(endpoint => networkManager.ConnectGame(endpoint, ct)));
 
         if (!ct.IsCancellationRequested)
         {

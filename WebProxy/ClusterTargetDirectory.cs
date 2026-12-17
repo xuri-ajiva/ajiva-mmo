@@ -25,7 +25,8 @@ public sealed class ClusterTargetDirectory(
     ILinkTokenIssuer? tokenIssuer = null) : BackgroundService, IClusterMapListener
 {
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromMilliseconds(50);
+    private static readonly TimeSpan MaxRetryDelay = TimeSpan.FromSeconds(2);
 
     private volatile ServerInfo[] _servers = [];
     private volatile RegionAssignment[] _regions = [];
@@ -123,6 +124,7 @@ public sealed class ClusterTargetDirectory(
         await using var client = factory.CreateClient();
         client.HandlePacketsAsync();
 
+        var retryDelay = InitialRetryDelay;
         while (!stoppingToken.IsCancellationRequested)
         {
             var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -132,6 +134,7 @@ public sealed class ClusterTargetDirectory(
             {
                 client.AccessToken = tokenIssuer.Issue(new LinkTokenClaims(LinkRole.Management, []), TokenLifetime);
                 await client.ConnectAsync(instrumentation, options.ClusterManagerAddress, stoppingToken);
+                retryDelay = InitialRetryDelay;
                 client.GetProxy<IClusterObservation>().Observe();
                 _observing = true;
                 logger.LogInformation("Observing cluster manager at {Address}", options.ClusterManagerAddress);
@@ -153,7 +156,8 @@ public sealed class ClusterTargetDirectory(
                 _regions = [];
             }
 
-            await Task.Delay(RetryDelay, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Task.Delay(retryDelay, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            retryDelay = TimeSpan.FromTicks(Math.Min(retryDelay.Ticks * 2, MaxRetryDelay.Ticks));
         }
     }
 
