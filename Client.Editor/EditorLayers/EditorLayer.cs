@@ -5,7 +5,7 @@ using Hexa.NET.ImGui;
 
 namespace Client.Editor.EditorLayers;
 
-public class EditorLayer(IEnumerable<IEditorWidget> widgets)
+public class EditorLayer(IEnumerable<IEditorWidget> widgets, ILogger<EditorLayer> logger)
     : IUiRenderLayer
 {
     private readonly List<IEditorWidget> _widgets = widgets.ToList();
@@ -42,7 +42,28 @@ public class EditorLayer(IEnumerable<IEditorWidget> widgets)
 
         foreach (var iEditorWidget in _widgets)
         {
-            iEditorWidget.Render();
+            ImGuiErrorRecoveryState recovery = default;
+            ImGuiP.ErrorRecoveryStoreState(ref recovery);
+            try
+            {
+                iEditorWidget.Render();
+            }
+            catch (Exception e)
+            {
+                var io = ImGui.GetIO();
+                var prevAssert = io.ConfigErrorRecoveryEnableAssert;
+                io.ConfigErrorRecoveryEnableAssert = false;
+                try
+                {
+                    ImGuiP.ErrorRecoveryTryToRecoverState(ref recovery);
+                }
+                finally
+                {
+                    io.ConfigErrorRecoveryEnableAssert = prevAssert;
+                }
+
+                logger.LogError(e, "Exception while rendering editor widget {WidgetName}", iEditorWidget.GetType().Name);
+            }
         }
 
 

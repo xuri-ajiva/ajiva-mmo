@@ -188,6 +188,8 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
 
             if (layer is IUiRenderLayer uiRenderLayer)
             {
+                ImGuiErrorRecoveryState recovery = default;
+                ImGuiP.ErrorRecoveryStoreState(ref recovery);
                 try
                 {
                     using (Instrumentation.NamedTrace("ui rendering"))
@@ -195,6 +197,7 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
                 }
                 catch (Exception e)
                 {
+                    RecoverImGuiState(ref recovery);
                     _logger.LogError(e, "Exception while rendering UI layer {LayerName}", layer.GetType().Name);
                 }
             }
@@ -211,6 +214,21 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
 
         if (ImGui.GetFrameCount() == 2) //seems to be the magic number for loading dock layouts
             ImGui.LoadIniSettingsFromDisk("imgui.ini");
+    }
+
+    private static void RecoverImGuiState(ref ImGuiErrorRecoveryState recovery)
+    {
+        var io = ImGui.GetIO();
+        var prevAssert = io.ConfigErrorRecoveryEnableAssert;
+        io.ConfigErrorRecoveryEnableAssert = false;
+        try
+        {
+            ImGuiP.ErrorRecoveryTryToRecoverState(ref recovery);
+        }
+        finally
+        {
+            io.ConfigErrorRecoveryEnableAssert = prevAssert;
+        }
     }
 
     [SuppressMessage("ReSharper.DPA", "DPA0002: Excessive memory allocations in SOH",
