@@ -38,6 +38,12 @@ public partial class ClientNetworkManager : IGatewayClient
         public bool IsConnected => Client.IsConnected;
         public LinkDisconnectInfo? LastDisconnect => Client.LastDisconnect;
 
+        public event Action<LinkPeer, LinkDisconnectInfo>? Disconnected
+        {
+            add => Client.Disconnected += value;
+            remove => Client.Disconnected -= value;
+        }
+
         public async Task ConnectGateway(string address, CancellationToken cancellationToken = default)
         {
             if (Client.IsConnected)

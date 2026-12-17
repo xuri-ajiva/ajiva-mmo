@@ -7,6 +7,7 @@ using Client.Renderer;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Renderers;
 using Client.WebGpu;
+using Common.Networking.Link;
 using Common.Systems;
 using WebGpuSharp;
 
@@ -120,35 +121,83 @@ internal sealed class BrowserRenderLoop(
         _ = ConnectGatewayAsync(gatewayUrl, ct);
     }
 
+    private static readonly TimeSpan InitialGatewayRetryDelay = TimeSpan.FromMilliseconds(200);
+    private static readonly TimeSpan MaxGatewayRetryDelay = TimeSpan.FromSeconds(5);
+
     private async Task ConnectGatewayAsync(string gatewayUrl, CancellationToken ct)
     {
-        _statusDetail = $"Connecting to {gatewayUrl}...";
-        PushHud();
-        try
+        var retryDelay = InitialGatewayRetryDelay;
+        while (!ct.IsCancellationRequested)
         {
-            await networkManager.DisconnectGame();
-            await networkManager.Gateway.ConnectOnceAsync(gatewayUrl, ct);
-            if (networkManager.Gateway.IsConnected)
+            _statusDetail = $"Connecting to {gatewayUrl}...";
+            PushHud();
+
+            try
             {
+                await networkManager.DisconnectGame();
+                await networkManager.Gateway.DisconnectGateway();
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            var disconnected = new TaskCompletionSource<LinkDisconnectInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnDisconnected(LinkPeer _, LinkDisconnectInfo info) => disconnected.TrySetResult(info);
+            networkManager.Gateway.Disconnected += OnDisconnected;
+            try
+            {
+                try
+                {
+                    await networkManager.Gateway.ConnectOnceAsync(gatewayUrl, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return;
+                }
+                catch (Exception e)
+                {
+                    _statusDetail = $"Connect failed ({e.GetBaseException().Message}); retrying...";
+                    logger.LogWarning(e, "Failed to connect to gateway at {GatewayUrl}; retrying in {Delay}", gatewayUrl, retryDelay);
+                    PushHud();
+                    await Task.Delay(retryDelay, ct);
+                    retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxGatewayRetryDelay.TotalMilliseconds));
+                    continue;
+                }
+
+                if (!networkManager.Gateway.IsConnected)
+                {
+                    _statusDetail = $"Gateway closed ({networkManager.Gateway.LastDisconnect}); retrying...";
+                    PushHud();
+                    await Task.Delay(retryDelay, ct);
+                    retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxGatewayRetryDelay.TotalMilliseconds));
+                    continue;
+                }
+
+                retryDelay = InitialGatewayRetryDelay;
                 _statusDetail = $"Joined via {gatewayUrl}";
                 logger.LogInformation("Connected to gateway via {GatewayUrl}", gatewayUrl);
-            }
-            else
-            {
-                _statusDetail = $"Gateway closed ({networkManager.Gateway.LastDisconnect})";
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception e)
-        {
-            _statusDetail = $"Connect failed: {e.GetBaseException().Message}";
-            logger.LogWarning(e, "Failed to connect to gateway at {GatewayUrl}", gatewayUrl);
-        }
+                PushHud();
 
-        PushHud();
+                var info = await disconnected.Task.WaitAsync(ct);
+                if (info.Reason == LinkDisconnectReason.LocalClose)
+                    return;
+
+                _statusDetail = $"Gateway lost ({info}); reconnecting...";
+                logger.LogWarning("Gateway connection lost ({Reason}); reconnecting in {Delay}", info, retryDelay);
+                PushHud();
+                await Task.Delay(retryDelay, ct);
+                retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxGatewayRetryDelay.TotalMilliseconds));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return;
+            }
+            finally
+            {
+                networkManager.Gateway.Disconnected -= OnDisconnected;
+            }
+        }
     }
 
     private void OnServerListChanged(string[] endpoints)

@@ -267,46 +267,73 @@ public partial class ClientNetworkManager(
             return;
 
         var retryDelay = InitialAutoConnectRetryDelay;
-        while (!Gateway.Client.IsConnected && !cancellationToken.IsCancellationRequested)
+        while (!cancellationToken.IsCancellationRequested)
         {
-            using var span = instrumentation.StartActivity(ActivityKind.Client);
+            var disconnected = new TaskCompletionSource<LinkDisconnectInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnDisconnected(LinkPeer _, LinkDisconnectInfo info) => disconnected.TrySetResult(info);
+            Gateway.Client.Disconnected += OnDisconnected;
             try
             {
-                span?.AddEvent(new ActivityEvent("Connecting to server", DateTimeOffset.Now));
-                logger.LogInformation("Connecting client to server on {ServerAddress}",
-                    clientConfiguration.AutoConnectAddress);
-                await Gateway.Client.ConnectAsync(instrumentation, clientConfiguration.AutoConnectAddress,
-                    cancellationToken);
+                using (var span = instrumentation.StartActivity(ActivityKind.Client))
+                {
+                    try
+                    {
+                        span?.AddEvent(new ActivityEvent("Connecting to server", DateTimeOffset.Now));
+                        logger.LogInformation("Connecting client to server on {ServerAddress}",
+                            clientConfiguration.AutoConnectAddress);
+                        await Gateway.Client.ConnectAsync(instrumentation, clientConfiguration.AutoConnectAddress,
+                            cancellationToken);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (Exception e)
+                    {
+                        span?.AddException(e);
+                        logger.LogWarning(e, "Failed to connect to server at {ServerAddress}; retrying in {Delay}",
+                            clientConfiguration.AutoConnectAddress, retryDelay);
+                        await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                        retryDelay = NextRetryDelay(retryDelay);
+                        continue;
+                    }
+
+                    if (!Gateway.Client.IsConnected)
+                    {
+                        span?.AddEvent(new ActivityEvent("Failed to connect to server", DateTimeOffset.Now));
+                        span?.SetStatus(ActivityStatusCode.Error);
+                        await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                        retryDelay = NextRetryDelay(retryDelay);
+                        continue;
+                    }
+
+                    retryDelay = InitialAutoConnectRetryDelay;
+                    Gateway.Join();
+                    span?.AddEvent(new ActivityEvent("Connected to server", DateTimeOffset.Now));
+                    span?.SetStatus(ActivityStatusCode.Ok);
+                }
+
+                var info = await disconnected.Task.WaitAsync(cancellationToken);
+                if (info.Reason == LinkDisconnectReason.LocalClose)
+                    return;
+
+                logger.LogWarning("Gateway connection lost ({Reason}); reconnecting in {Delay}", info, retryDelay);
+                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                retryDelay = NextRetryDelay(retryDelay);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception e)
+            finally
             {
-                span?.AddException(e);
-                logger.LogWarning(e, "Failed to connect to server at {ServerAddress}; retrying in {Delay}",
-                    clientConfiguration.AutoConnectAddress, retryDelay);
-                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxAutoConnectRetryDelay.TotalMilliseconds));
-                continue;
-            }
-
-            if (Gateway.Client.IsConnected)
-            {
-                Gateway.Join();
-                span?.AddEvent(new ActivityEvent("Connected to server", DateTimeOffset.Now));
-                span?.SetStatus(ActivityStatusCode.Ok);
-            }
-            else
-            {
-                span?.AddEvent(new ActivityEvent("Failed to connect to server", DateTimeOffset.Now));
-                span?.SetStatus(ActivityStatusCode.Error);
-                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-                retryDelay = TimeSpan.FromMilliseconds(Math.Min(retryDelay.TotalMilliseconds * 2, MaxAutoConnectRetryDelay.TotalMilliseconds));
+                Gateway.Client.Disconnected -= OnDisconnected;
             }
         }
     }
+
+    private static TimeSpan NextRetryDelay(TimeSpan current)
+        => TimeSpan.FromMilliseconds(Math.Min(current.TotalMilliseconds * 2, MaxAutoConnectRetryDelay.TotalMilliseconds));
 
     private volatile LinkRecorder? _recorder;
     private volatile LinkReplay? _replay;
