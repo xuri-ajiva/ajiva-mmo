@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Interception;
@@ -23,9 +24,8 @@ public enum EcsSide : u8
 public class EcsWorld(EcsSide side)
 {
     /// <summary>Per entity index: odd while an entity lives there, even while it is free.</summary>
-    private u32[] _generations = [1]; // index 0 is never handed out, so default(EntityId) matches nothing
-    private readonly Stack<i32> _free = new();
-    private i32 _nextIndex = 1;
+    private u32[] _generations = [];
+    private readonly EntitySlots _slots = new();
 
     /// <summary>By <see cref="ComponentType.Index"/>; null where this world has not used the type yet.</summary>
     private ComponentStore?[] _stores = [];
@@ -33,9 +33,11 @@ public class EcsWorld(EcsSide side)
     /// <summary>The non-null <see cref="_stores"/>; replaced, never changed, so adding a store can't break a loop over it.</summary>
     private ComponentStore[] _used = [];
 
+    private PagePass? _pass;
+
     public EcsSide Side { get; } = side;
 
-    public i32 EntityCount => _nextIndex - 1 - _free.Count;
+    public i32 EntityCount { get; private set; }
 
     /// <summary>Stamped on every change to a synced component; see <see cref="CloseVersion"/>.</summary>
     public u32 Version { get; private set; } = 1;
@@ -49,14 +51,14 @@ public class EcsWorld(EcsSide side)
     /// <summary>The stores in use.</summary>
     public ReadOnlySpan<ComponentStore> Stores => _used;
 
-    public EntityId CreateEntity()
+    /// <param name="group">Which entities it should be stored next to, if they are often handled together.</param>
+    public EntityId CreateEntity(EntityGroup group = default)
     {
-        if (!_free.TryPop(out var index))
-        {
-            index = _nextIndex++;
-            if (index == _generations.Length) Array.Resize(ref _generations, _generations.Length * 2);
-        }
-
+        RequireNoPass();
+        var index = _slots.Allocate(group);
+        if (index >= _generations.Length)
+            Array.Resize(ref _generations, i32.Max(_slots.End, _generations.Length * 2));
+        EntityCount++;
         return new EntityId(index, ++_generations[index]);
     }
 
@@ -70,7 +72,7 @@ public class EcsWorld(EcsSide side)
 
     /// <summary>The entity that lives at <paramref name="index"/> now, or <see cref="EntityId.Invalid"/>; for tools.</summary>
     public EntityId FindAt(i32 index) =>
-        index > 0 && index < _nextIndex && (_generations[index] & 1) != 0 ? IdAt(index) : EntityId.Invalid;
+        index >= 0 && index < _generations.Length && (_generations[index] & 1) != 0 ? IdAt(index) : EntityId.Invalid;
 
     internal EntityId IdAt(i32 index) => new(index, _generations[index]);
 
@@ -79,6 +81,7 @@ public class EcsWorld(EcsSide side)
     public virtual bool DeleteEntity(EntityId id)
     {
         if (!IsAlive(id)) return false;
+        RequireNoPass();
         foreach (var store in _used)
         {
             if (store.HasSlot(id.Index)) store.RemoveSlot(id.Index);
@@ -91,8 +94,9 @@ public class EcsWorld(EcsSide side)
     /// <summary>Deletes every entity. Ids handed out before stay invalid.</summary>
     public virtual void ClearAllEntities()
     {
+        RequireNoPass();
         foreach (var store in _used) store.Clear();
-        for (var index = 1; index < _nextIndex; index++)
+        for (var index = 0; index < _generations.Length; index++)
         {
             if ((_generations[index] & 1) != 0) Release(index);
         }
@@ -101,8 +105,24 @@ public class EcsWorld(EcsSide side)
     private void Release(i32 index)
     {
         _generations[index]++;
-        _free.Push(index);
+        _slots.Release(index);
+        EntityCount--;
     }
+
+    /// <summary>Pages of a pass run on several threads, so only their own values may change until it is over.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void RequireNoPass()
+    {
+        if (_pass is { IsRunning: true }) ThrowInPass();
+    }
+
+    [DoesNotReturn]
+    private static void ThrowInPass() => throw new InvalidOperationException(
+        $"The world can't change while {nameof(EntityQuery.ForEachPage)} runs. Change values through the page and the " +
+        $"rest with {nameof(EntityPage)}.{nameof(EntityPage.Later)}.");
+
+    internal void RunPages(EntityQuery query, PageJob job, bool parallel) =>
+        (_pass ??= new PagePass(this)).Run(query, job, parallel);
 
     public ComponentStore<T> Store<T>() where T : struct, IEcsComponent<T> =>
         (ComponentStore<T>)Store(ComponentTypes.Get<T>());
@@ -119,6 +139,7 @@ public class EcsWorld(EcsSide side)
     public void DropStore(ComponentType type)
     {
         if (FindStore(type) is not { } store) return;
+        RequireNoPass();
         _stores[type.Index] = null;
         _used = [.. _used.Where(used => used != store)];
     }
@@ -127,6 +148,7 @@ public class EcsWorld(EcsSide side)
     {
         if (!type.ExistsOn(Side))
             throw new InvalidOperationException($"{type.Name} is a {type.Scope} component; this is a {Side} world.");
+        RequireNoPass();
         if (type.Index >= _stores.Length) Array.Resize(ref _stores, i32.Max(type.Index + 1, ComponentTypes.All.Count));
         var store = _stores[type.Index] = type.CreateStore(this);
         _used = [.. _used, store];
@@ -156,7 +178,7 @@ public class EcsWorld(EcsSide side)
 
 /// <summary>Intersects presence bits, 64 entities at a time. See <see cref="EcsWorld.Query"/>.</summary>
 [ExcludeFromInterception]
-public readonly ref struct EntityQuery(EcsWorld world, ComponentStore first, ComponentStore? second,
+public readonly struct EntityQuery(EcsWorld world, ComponentStore first, ComponentStore? second,
     ComponentStore? third, ComponentStore? fourth, ComponentStore? without)
 {
     private readonly EcsWorld _world = world;
@@ -170,7 +192,25 @@ public readonly ref struct EntityQuery(EcsWorld world, ComponentStore first, Com
 
     public Enumerator GetEnumerator() => new(this);
 
-    private u64 Word(i32 word)
+    /// <summary>
+    /// Runs <paramref name="job"/> once for every page that has matching entities, on several threads, and returns when
+    /// all are done. Much faster than visiting entities one by one when a system does the same to all of them.
+    /// </summary>
+    /// <remarks>
+    /// The job may change the values of its own page and must report them with
+    /// <see cref="EntityPage.MarkChanged(ComponentStore)"/>. It may read components of other entities only if no page
+    /// writes that component. Everything else (creating, deleting, giving or taking components) goes through
+    /// <see cref="EntityPage.Later"/>; the world throws otherwise. If a job throws, the pages that ran keep their
+    /// changes, nothing queued with Later happens, and exceptions from several threads arrive as an
+    /// <see cref="AggregateException"/>.
+    /// </remarks>
+    /// <param name="job">Keep it in a field: a lambda or method group that captures something allocates every time.</param>
+    /// <param name="parallel">False to run all pages on this thread, in order.</param>
+    public void ForEachPage(PageJob job, bool parallel = true) => _world.RunPages(this, job, parallel);
+
+    internal i32 Pages => _first.PageCount;
+
+    internal u64 Word(i32 word)
     {
         var bits = _first.PresenceWord(word);
         if (_second is not null) bits &= _second.PresenceWord(word);

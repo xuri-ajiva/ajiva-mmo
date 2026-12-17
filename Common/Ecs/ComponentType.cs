@@ -282,7 +282,7 @@ public sealed class ComponentType<T, TWire>(ComponentScope scope, ComponentStora
 
 /// <summary>The positions of the set bits in a member mask, lowest first.</summary>
 [ExcludeFromInterception]
-internal ref struct MaskedMembers(ReadOnlySpan<u8> mask)
+public ref struct MaskedMembers(ReadOnlySpan<u8> mask)
 {
     private readonly ReadOnlySpan<u8> _mask = mask;
     private i32 _byte = -1;

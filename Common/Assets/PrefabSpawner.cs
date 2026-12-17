@@ -36,7 +36,9 @@ public static class PrefabSpawner
     /// exist on the world's side are skipped. The caller must have called
     /// <see cref="Validate"/>: a prefab that fails it can leave some of its entities created.
     /// </summary>
-    public static EntityId[] Spawn(EcsWorld world, PrefabData prefab, Vector3 position, Quaternion rotation)
+    /// <param name="group">See <see cref="EcsWorld.CreateEntity"/>.</param>
+    public static EntityId[] Spawn(EcsWorld world, PrefabData prefab, Vector3 position, Quaternion rotation,
+        EntityGroup group = default)
     {
         var entities = new EntityId[prefab.Entities.Count];
         var placements = new (Vector3 Position, Quaternion Rotation)[prefab.Entities.Count];
@@ -48,7 +50,7 @@ public static class PrefabSpawner
             var local = new Position(Vector3.Zero);
             var localRotation = Quaternion.Identity;
             var scaled = false;
-            var entity = entities[i] = world.CreateEntity();
+            var entity = entities[i] = world.CreateEntity(group);
             foreach (var component in source.Components)
             {
                 if (component.Type == Position.ComponentTypeId)

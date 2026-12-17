@@ -27,6 +27,9 @@ public abstract class ComponentStore
     private u32[] _pageChanged = [];
     private readonly bool _tracked;
 
+    /// <summary>Set by any thread of a page pass, and turned into the store-wide numbers when it ends.</summary>
+    private volatile bool _changedInPass;
+
     private protected ComponentStore(EcsWorld world, ComponentType type)
     {
         World = world;
@@ -74,6 +77,7 @@ public abstract class ComponentStore
 
     internal void RemoveSlot(i32 index)
     {
+        World.RequireNoPass();
         ReleaseSlot(index);
         _present[index >> 6] &= ~(1UL << index);
         Count--;
@@ -100,6 +104,9 @@ public abstract class ComponentStore
 
     internal i32 PresenceWords => _present.Length;
 
+    /// <summary>Upper bound for <see cref="EntityPage.Index"/> in queries that start with this store.</summary>
+    public i32 PageCount => (PresenceWords + EntityPage.Words - 1) / EntityPage.Words;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool HasSlot(i32 index) => (PresenceWord(index >> 6) >> index & 1) != 0;
 
@@ -123,6 +130,7 @@ public abstract class ComponentStore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private protected void MarkChanged(i32 index)
     {
+        World.RequireNoPass();
         Revision++;
         if (!_tracked) return;
         var version = World.Version;
@@ -132,6 +140,53 @@ public abstract class ComponentStore
         versions[index & PageMask] = version;
         _pageChanged[page] = version;
         LastChanged = version;
+    }
+
+    /// <summary><see cref="MarkChanged"/> for entities of one page that all have the component. Safe from page jobs.</summary>
+    internal void MarkPageChanged(i32 page, i32 word, u64 entities)
+    {
+        _changedInPass = true;
+        if (!_tracked) return;
+        var version = World.Version;
+        var versions = _changed[page].AsSpan(word * 64, 64);
+        if (entities == ~0UL)
+        {
+            versions.Fill(version);
+        }
+        else
+        {
+            for (var lane = 0; lane < 64; lane += Vector<u32>.Count)
+            {
+                var at = versions[lane..];
+                Vector.ConditionalSelect(Vector.AsVectorUInt32(Lanes.Mask(entities, lane)), new Vector<u32>(version),
+                    new Vector<u32>(at)).CopyTo(at);
+            }
+        }
+
+        _pageChanged[page] = version;
+    }
+
+    /// <summary>The slots of 64 in a page that changed after <paramref name="version"/>.</summary>
+    internal u64 PageChangedSince(i32 page, i32 word, u32 version)
+    {
+        if (page >= _pageChanged.Length || _pageChanged[page] <= version) return 0;
+        var versions = _changed[page].AsSpan(word * 64, 64);
+        var changed = 0UL;
+        for (var lane = 0; lane < 64; lane += Vector<u32>.Count)
+        {
+            var later = Vector.GreaterThan(new Vector<u32>(versions[lane..]), new Vector<u32>(version));
+            changed |= Lanes.Bits(Vector.AsVectorInt32(later), lane);
+        }
+
+        return changed;
+    }
+
+    internal void EndPass()
+    {
+        if (!_changedInPass) return;
+        _changedInPass = false;
+        Revision++;
+        if (_tracked) LastChanged = World.Version;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -209,6 +264,7 @@ public abstract class ComponentStore<T> : ComponentStore where T : struct, IEcsC
     {
         if (!World.IsAlive(id))
             throw new InvalidOperationException($"{id} doesn't exist (any more); can't set its {Type.Name}.");
+        World.RequireNoPass();
         if (!HasSlot(id.Index))
         {
             ReserveSlot(id.Index);
@@ -268,6 +324,10 @@ public sealed class DenseStore<T> : ComponentStore<T> where T : struct, IEcsComp
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal override ref T Slot(i32 index) => ref _pages[index >> PageShift]![index & PageMask];
+
+    internal Span<T> Page(i32 page) => page < _pages.Length && _pages[page] is { } values
+        ? values
+        : throw new InvalidOperationException($"No entity of this page has {Type.Name}; was its store in the query?");
 
     internal override void Clear()
     {

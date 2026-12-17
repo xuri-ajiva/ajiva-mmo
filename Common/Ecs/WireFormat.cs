@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.Intrinsics;
 using Common.SpacialPartitioning;
 
 namespace Common.Ecs;
@@ -27,7 +28,8 @@ public readonly record struct PositionWire(u16 X, u16 Y, u16 Z) : IWireFormat<Po
     public static PositionWire Encode(in Position value, in WireFrame frame)
     {
         var local = Vector3.Clamp((value.Value - frame.Origin) / frame.Size, Vector3.Zero, Vector3.One) * u16.MaxValue;
-        return new PositionWire((u16)MathF.Round(local.X), (u16)MathF.Round(local.Y), (u16)MathF.Round(local.Z));
+        var rounded = Vector128.ConvertToInt32(Vector128.Round(local.AsVector128()));
+        return new PositionWire((u16)rounded[0], (u16)rounded[1], (u16)rounded[2]);
     }
 
     public Position Decode(in WireFrame frame) =>
@@ -39,13 +41,14 @@ public readonly record struct RotationWire(u16 X, u16 Y, u16 Z, u16 W) : IWireFo
 {
     public static RotationWire Encode(in Rotation value, in WireFrame frame)
     {
-        var rotation = Quaternion.Normalize(value.Value);
-        return new RotationWire(Pack(rotation.X), Pack(rotation.Y), Pack(rotation.Z), Pack(rotation.W));
+        var rotation = Vector4.Clamp(Quaternion.Normalize(value.Value).AsVector4(), -Vector4.One, Vector4.One);
+        var packed = (rotation + Vector4.One) * 0.5f * u16.MaxValue;
+        var rounded = Vector128.ConvertToInt32(Vector128.Round(packed.AsVector128()));
+        return new RotationWire((u16)rounded[0], (u16)rounded[1], (u16)rounded[2], (u16)rounded[3]);
     }
 
     public Rotation Decode(in WireFrame frame) =>
         new(Quaternion.Normalize(new Quaternion(Unpack(X), Unpack(Y), Unpack(Z), Unpack(W))));
 
-    private static u16 Pack(f32 value) => (u16)MathF.Round((Math.Clamp(value, -1, 1) + 1) * 0.5f * u16.MaxValue);
     private static f32 Unpack(u16 value) => value / (f32)u16.MaxValue * 2 - 1;
 }
