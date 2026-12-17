@@ -101,6 +101,7 @@ internal sealed record RpcSystemModel(
     long SendBufferBytes,
     string HintName,
     EquatableArray<RpcMethodModel> Methods,
+    EquatableArray<string> MemoryPackTypes,
     EquatableArray<DiagnosticInfo> Diagnostics,
     LocationInfo? Location)
 {

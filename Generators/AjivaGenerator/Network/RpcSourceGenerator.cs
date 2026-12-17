@@ -160,6 +160,9 @@ public class RpcSourceGenerator : IIncrementalGenerator
                 rpcMethods.Count.ToString()));
 
         var methods = new List<RpcMethodModel>();
+        var memoryPackTypes = new SortedSet<string>(StringComparer.Ordinal);
+        var visitedTypes = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var compilationAssembly = ctx.SemanticModel.Compilation.Assembly;
         var hash = new StringBuilder();
         hash.Append(rpcName).Append("_v").Append(version);
 
@@ -228,6 +231,10 @@ public class RpcSourceGenerator : IIncrementalGenerator
                     diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.NotMemoryPackableWarning,
                         paramLocation, method.Name, parameter.Name, codec.NotPackableType));
                 }
+                else
+                {
+                    CollectMemoryPackTypes(parameter.Type, compilationAssembly, visitedTypes, memoryPackTypes);
+                }
 
                 parameters.Add(new RpcParameterModel(name, declaredType, isNullable, codec.WriteFormat,
                     codec.ReadExpression, codec.ViewReadExpression));
@@ -251,8 +258,147 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
         var signature = hash.ToString();
         return new RpcSystemModel(ns, fullName, baseName, rpcName, version, signature, SystemIdOf(signature), isPublic,
-            maxPayloadBytes, sendBufferBytes, hintName, methods.ToEquatableArray(), diagnostics.ToEquatableArray(),
-            LocationInfo.From(location));
+            maxPayloadBytes, sendBufferBytes, hintName, methods.ToEquatableArray(), memoryPackTypes.ToEquatableArray(),
+            diagnostics.ToEquatableArray(), LocationInfo.From(location));
+    }
+
+    /// <summary>
+    /// Collects every non-primitive type reachable from an RPC parameter that MemoryPack resolves through
+    /// <c>MemoryPackFormatterProvider</c>, including array forms, so the module initializer can register them on one
+    /// thread before any connection opens.
+    /// </summary>
+    private static void CollectMemoryPackTypes(ITypeSymbol type, IAssemblySymbol currentAssembly,
+        HashSet<ITypeSymbol> visited, SortedSet<string> result)
+    {
+        var clean = type.WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+        if (!visited.Add(clean))
+            return;
+
+        if (clean.TypeKind is TypeKind.Error or TypeKind.TypeParameter or TypeKind.Pointer or TypeKind.FunctionPointer or TypeKind.Delegate)
+            return;
+
+        if (IsNullableValueType(clean, out var underlying))
+        {
+            if (IsAccessible(clean, currentAssembly) && !underlying!.IsUnmanagedType)
+                result.Add(clean.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            CollectMemoryPackTypes(underlying!, currentAssembly, visited, result);
+            return;
+        }
+
+        if (clean is IArrayTypeSymbol array)
+        {
+            if (array.Rank == 1 && IsAccessible(array, currentAssembly) && ValidateSerializable(array.ElementType, out var np) is null && np is null)
+                result.Add(array.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+            CollectMemoryPackTypes(array.ElementType, currentAssembly, visited, result);
+            return;
+        }
+
+        if (clean is INamedTypeSymbol { IsGenericType: true, TypeArguments.Length: 1 } spanLike)
+        {
+            var def = spanLike.OriginalDefinition.ToDisplayString();
+            if (def is "System.Span<T>" or "System.ReadOnlySpan<T>" or "System.Memory<T>" or "System.ReadOnlyMemory<T>")
+            {
+                var elem = spanLike.TypeArguments[0].WithNullableAnnotation(NullableAnnotation.NotAnnotated);
+                if (IsAccessible(elem, currentAssembly) && ValidateSerializable(elem, out var np) is null && np is null)
+                {
+                    if (!elem.IsUnmanagedType)
+                        result.Add(elem.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "[]");
+                    if (def is "System.Memory<T>" or "System.ReadOnlyMemory<T>" && IsAccessible(spanLike, currentAssembly))
+                        result.Add(spanLike.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat));
+                }
+
+                CollectMemoryPackTypes(elem, currentAssembly, visited, result);
+                return;
+            }
+        }
+
+        if (clean.IsRefLikeType || clean.SpecialType == SpecialType.System_String || clean.TypeKind == TypeKind.Enum)
+            return;
+
+        if (clean is not INamedTypeSymbol named)
+            return;
+
+        var isPackable = HasAttribute(named, "MemoryPack.MemoryPackableAttribute");
+        var isUnion = HasAttribute(named, "MemoryPack.MemoryPackUnionAttribute");
+
+        if (named.IsUnmanagedType && !isPackable && !isUnion)
+            return;
+
+        if (IsAccessible(named, currentAssembly) && ValidateSerializable(named, out var notPackable) is null && notPackable is null)
+        {
+            var full = named.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            result.Add(full);
+            if (isPackable || isUnion)
+                result.Add(full + "[]");
+        }
+
+        if (named.IsGenericType)
+        {
+            foreach (var arg in named.TypeArguments)
+                CollectMemoryPackTypes(arg, currentAssembly, visited, result);
+        }
+
+        if (isUnion)
+        {
+            foreach (var attr in named.GetAttributes())
+            {
+                if (attr.AttributeClass?.ToDisplayString() == "MemoryPack.MemoryPackUnionAttribute"
+                    && attr.ConstructorArguments.Length >= 2
+                    && attr.ConstructorArguments[1].Value is ITypeSymbol unionTarget)
+                {
+                    CollectMemoryPackTypes(unionTarget, currentAssembly, visited, result);
+                }
+            }
+        }
+
+        if (isPackable)
+        {
+            for (var current = named; current is not null && current.SpecialType != SpecialType.System_Object && current.SpecialType != SpecialType.System_ValueType; current = current.BaseType)
+            {
+                foreach (var member in current.GetMembers())
+                {
+                    if (member.IsStatic || member.IsImplicitlyDeclared) continue;
+                    if (member.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "MemoryPack.MemoryPackIgnoreAttribute"))
+                        continue;
+
+                    switch (member)
+                    {
+                        case IPropertySymbol { IsIndexer: false, GetMethod: not null } prop:
+                            CollectMemoryPackTypes(prop.Type, currentAssembly, visited, result);
+                            break;
+                        case IFieldSymbol { IsConst: false } field:
+                            CollectMemoryPackTypes(field.Type, currentAssembly, visited, result);
+                            break;
+                    }
+                }
+            }
+        }
+    }
+
+    private static bool IsAccessible(ITypeSymbol type, IAssemblySymbol currentAssembly)
+    {
+        switch (type)
+        {
+            case IArrayTypeSymbol array:
+                return IsAccessible(array.ElementType, currentAssembly);
+            case INamedTypeSymbol named:
+                if (named.IsRefLikeType) return false;
+                for (var t = named; t is not null; t = t.ContainingType)
+                {
+                    var ok = t.DeclaredAccessibility == Accessibility.Public
+                        || (t.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedOrInternal
+                            && SymbolEqualityComparer.Default.Equals(t.ContainingAssembly, currentAssembly));
+                    if (!ok) return false;
+                }
+
+                foreach (var arg in named.TypeArguments)
+                    if (!IsAccessible(arg, currentAssembly))
+                        return false;
+
+                return true;
+            default:
+                return false;
+        }
     }
 
     // Must match Common.Networking.Rpc.RpcLimits and the MessageHeader size.
@@ -708,7 +854,12 @@ public class RpcSourceGenerator : IIncrementalGenerator
         sb.AppendLine($"internal static class {className}");
         sb.EnterScope();
         sb.AppendLine("[global::System.Runtime.CompilerServices.ModuleInitializer]");
-        sb.AppendLine($"internal static void Register() => {Rpc}.RpcSystemDescriptors.Register({DescriptorName(m)}.Instance);");
+        sb.AppendLine("internal static void Register()");
+        sb.EnterScope();
+        sb.AppendLine($"{Rpc}.RpcSystemDescriptors.Register({DescriptorName(m)}.Instance);");
+        foreach (var type in m.MemoryPackTypes)
+            sb.AppendLine($"{Rpc}.RpcMemoryPackWarmup.Register<{type}>();");
+        sb.ExitScope();
         sb.ExitScope();
     }
 
