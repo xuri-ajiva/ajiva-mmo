@@ -175,6 +175,8 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
 
             if (layer is IRenderLayer renderLayer)
             {
+                ImGuiErrorRecoveryState recovery = default;
+                ImGuiP.ErrorRecoveryStoreState(ref recovery);
                 try
                 {
                     using (Instrumentation.NamedTrace("rendering"))
@@ -182,6 +184,7 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
                 }
                 catch (Exception e)
                 {
+                    RecoverImGuiState(ref recovery);
                     _logger.LogError(e, "Exception while rendering layer {LayerName}", layer.GetType().Name);
                 }
             }

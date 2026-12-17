@@ -22,6 +22,12 @@ public class NClientEcsWorld : EcsWorld
     public DenseStore<Renderable> Renderable { get; }
     public SpacialGrid? Grid { get; private set; }
 
+    /// <summary>
+    /// Held by whoever reads or changes the entities: network updates arrive on the update thread, while drawing and the
+    /// editor run on the render thread.
+    /// </summary>
+    public Lock Sync { get; } = new();
+
     /// <summary>Where the entity is drawn. False without a <see cref="Position"/>; rotation and scale are optional.</summary>
     public bool TryGetPlacement(EntityId id, out Placement placement)
     {

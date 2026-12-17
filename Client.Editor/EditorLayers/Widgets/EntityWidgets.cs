@@ -42,6 +42,7 @@ public class EntityWidgets(
                 }
             }
 
+            using var sync = world.Sync.EnterScope();
             var selectedIndex = _selectedEntityId.Index;
             if (ImGui.DragInt("##EntityId", ref selectedIndex))
                 _selectedEntityId = world.FindAt(selectedIndex) is var found && found != EntityId.Invalid

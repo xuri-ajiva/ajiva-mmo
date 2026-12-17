@@ -14,6 +14,7 @@ namespace Client.Game;
 /// Client-side game logic using EcsV2 with simple entity management.
 /// No spatial partitioning needed since server pre-filters entities within range.
 /// </summary>
+/// <remarks>Takes <see cref="NClientEcsWorld.Sync"/> for whatever touches the world.</remarks>
 public partial class ClientGameLogic : IDisposable
 {
     private readonly Scene _scene;
@@ -36,6 +37,7 @@ public partial class ClientGameLogic : IDisposable
 
     public void Update(UpdateInfo updateInfo)
     {
+        using var sync = World.Sync.EnterScope();
         _lastTick = updateInfo.Ticks;
         _time += updateInfo.DeltaTime;
         if (Grid is null) return;
@@ -79,6 +81,7 @@ public partial class ClientGameLogic : IDisposable
 
     public NetEntId? GetNetworkId(EntityId ecsEntity)
     {
+        using var sync = World.Sync.EnterScope();
         return World.NetState.TryGet(ecsEntity, out var netState) ? netState.Id : null;
     }
 
@@ -235,6 +238,7 @@ public partial class ClientGameLogic : IDisposable
 
     public void InitializeSpacialGrid(SpacialGridInfo gridInfo)
     {
+        using var sync = World.Sync.EnterScope();
         if (Grid?.GridInfo == gridInfo) return;
         ClearWorld();
         World.InitGrid(gridInfo);

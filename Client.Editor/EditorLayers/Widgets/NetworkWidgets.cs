@@ -64,6 +64,7 @@ public class NetworkWidgets(
                 ImGui.TableSetupColumn("Scale");
                 ImGui.TableHeadersRow();
 
+                using var sync = gameLogic.World.Sync.EnterScope();
                 var listed = 0;
                 foreach (var entityId in gameLogic.World.Query(gameLogic.World.Position))
                 {

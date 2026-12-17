@@ -17,6 +17,7 @@ public partial class ClientGameLogic
     public void HandleChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
     {
         _logger.LogTrace("Chunk load received: {ChunkCoord} with {EntityCount} entities", coord, entities.Length);
+        using var sync = World.Sync.EnterScope();
         if (!GridCheck()) return;
 
         var chunk = Grid.GetChunkData(coord);
@@ -32,6 +33,7 @@ public partial class ClientGameLogic
     public void HandleChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
         ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components)
     {
+        using var sync = World.Sync.EnterScope();
         if (!GridCheck()) return;
         if (!Grid.TryGetChunk(coord, out var chunk)) return;
         using var _ = chunk.UseLock();
@@ -58,6 +60,7 @@ public partial class ClientGameLogic
     public void HandleChunkUnload(ChunkCoord coord)
     {
         _logger.LogTrace("Chunk unload received: {ChunkCoord}", coord);
+        using var sync = World.Sync.EnterScope();
         if (!GridCheck()) return;
         if (Grid.TryDeleteChunk(coord, out var chunk))
         {

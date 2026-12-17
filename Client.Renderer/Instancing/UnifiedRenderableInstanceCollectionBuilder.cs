@@ -19,28 +19,67 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
     private u64 _renderableMeshVersion;
     private u64 _appearanceVersion;
-    private readonly Dictionary<(AssetId Mesh, AssetId Material), List<EntityId>> _entitiesByLook = [];
 
-    /// <summary>The entities of each draw, in draw order; a draw's object id is its index plus one.</summary>
-    private readonly List<List<EntityId>> _groups = [];
+    /// <summary>A draw per look; kept while entities look like that, so its GPU buffers aren't made again.</summary>
+    private readonly Dictionary<(AssetId Mesh, AssetId Material), LookDraw> _looks = [];
+
+    /// <summary>The draws in draw order; a draw's object id is its index plus one.</summary>
+    private readonly List<LookDraw> _groups = [];
+
+    /// <summary>
+    /// The transform each entity was last drawn with, by entity index, to smooth from. Kept per entity, not per instance,
+    /// because instances shift whenever an entity of the same look comes or goes.
+    /// </summary>
+    private Matrix4x4[] _shown = [];
+
+    /// <summary>Whose <see cref="_shown"/> it is; an index can belong to a new entity by now.</summary>
+    private EntityId[] _shownIds = [];
 
     [TraceInterception]
     public void PrepareDrawEntities(RenderableInstanceCollection target)
     {
+        using var sync = _world.Sync.EnterScope();
+        if (target.OpaqueMeshes.Count != _groups.Count)
+        {
+            // The renderer was torn down, which disposed the draws.
+            _looks.Clear();
+            _groups.Clear();
+            _renderableMeshVersion = 0;
+        }
+
         if (_renderableMeshVersion == _world.Renderable.Revision && _appearanceVersion == _appearances.Version) return;
         _renderableMeshVersion = _world.Renderable.Revision;
-        _appearanceVersion = _appearances.Version;
+        if (_appearanceVersion != _appearances.Version)
+        {
+            // A look arrived or changed: its draws have to be made from the new one.
+            _appearanceVersion = _appearances.Version;
+            foreach (var look in _looks.Values) look.Draw.Dispose();
+            _looks.Clear();
+        }
 
-        _entitiesByLook.Clear();
-        _groups.Clear();
+        foreach (var look in _looks.Values) look.Entities.Clear();
         ForwardScan(_world);
 
-        foreach (var mesh in target.OpaqueMeshes) mesh.Dispose();
+        _groups.Clear();
         target.OpaqueMeshes.Clear();
-        foreach (var (look, entities) in _entitiesByLook)
+        foreach (var (key, look) in _looks)
         {
-            _groups.Add(entities);
-            target.OpaqueMeshes.Add(_appearances.CreateDraw(look));
+            if (look.Entities.Count == 0)
+            {
+                look.Draw.Dispose();
+                _looks.Remove(key);
+                continue;
+            }
+
+            _groups.Add(look);
+            target.OpaqueMeshes.Add(look.Draw);
+        }
+
+        var indices = _world.Renderable.PageCount * EntityPage.Size;
+        if (_shown.Length < indices)
+        {
+            Array.Resize(ref _shown, indices);
+            Array.Resize(ref _shownIds, indices);
         }
     }
 
@@ -52,37 +91,36 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         foreach (var entity in ecs.Query(ecs.Renderable))
         {
             ref readonly var renderable = ref ecs.Renderable.Get(entity);
-            var look = (renderable.Mesh, renderable.Material);
-            if (!_entitiesByLook.TryGetValue(look, out var list))
-                _entitiesByLook[look] = list = [];
+            var key = (renderable.Mesh, renderable.Material);
+            if (!_looks.TryGetValue(key, out var look))
+                _looks[key] = look = new LookDraw(_appearances.CreateDraw(key));
 
-            list.Add(entity);
+            look.Entities.Add(entity);
         }
     }
 
     [TraceInterception]
     public void UpdateDrawEntities(UpdateInfo info, RenderableInstanceCollection target)
     {
-        //UpdateScene(queue, _sceneRenderCollection.StaticMeshes);
+        using var sync = _world.Sync.EnterScope();
         f32 sFrame = 1f - MathF.Pow(0.01f, info.DeltaTime * _smoothingFrames);
         var index = 0;
-        foreach (var entities in _groups)
+        foreach (var (draw, entities) in _groups)
         {
-            var dynamicMesh = target.OpaqueMeshes[index++];
-            dynamicMesh.MaterialUniform.ObjectId = (u32)index;
+            index++;
+            draw.MaterialUniform.ObjectId = (u32)index;
 
-            if (dynamicMesh._instanceInfos.Count < entities.Count)
+            if (draw._instanceInfos.Count < entities.Count)
             {
-                dynamicMesh._instanceInfos.AddRange(Enumerable.Repeat(new PbrGBufferShader.Instance(),
-                    entities.Count - dynamicMesh._instanceInfos.Count));
+                draw._instanceInfos.AddRange(Enumerable.Repeat(new PbrGBufferShader.Instance(),
+                    entities.Count - draw._instanceInfos.Count));
             }
-            else if (dynamicMesh._instanceInfos.Count > entities.Count)
+            else if (draw._instanceInfos.Count > entities.Count)
             {
-                dynamicMesh._instanceInfos.RemoveRange(entities.Count,
-                    dynamicMesh._instanceInfos.Count - entities.Count);
+                draw._instanceInfos.RemoveRange(entities.Count, draw._instanceInfos.Count - entities.Count);
             }
 
-            CoreLoop(entities, dynamicMesh, _world, sFrame);
+            CoreLoop(entities, draw, _world, sFrame);
         }
     }
 
@@ -100,13 +138,13 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             ref var instance = ref dynamicMesh.InstanceInfos[i];
             if (ecs.TryGetPlacement(entity, out var transform))
             {
+                ref var shown = ref _shown[entity.Index];
+                if (_shownIds[entity.Index] != entity) (shown, _shownIds[entity.Index]) = (default, entity);
                 var cc = _world.Grid!.GetChunkCoord(transform.Position, 0);
                 const f32 max = 10.0f;
                 instance.HighlightColorRef = _chunkColors ? new Vector4(cc.X / max, cc.Y / max, cc.Z / max, 1f) : default;
-                var currentTransform = instance.GetTransform();
-                var blended = SmoothStep(currentTransform, transform.Scale, transform.Rotation,
-                    transform.Position, sFrame);
-                instance.SetTransform(blended);
+                shown = SmoothStep(shown, transform.Scale, transform.Rotation, transform.Position, sFrame);
+                instance.SetTransform(shown);
             }
             else
             {
@@ -150,15 +188,27 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
     public string Stats()
     {
-        return $"Groups: {_groups.Count}, Meshes: {string.Join(", ", _groups.Select(group => group.Count))}";
+        return $"Groups: {_groups.Count}, Meshes: {string.Join(", ", _groups.Select(group => group.Entities.Count))}";
     }
 
     public EntityId GetEntityId(u32 selectedObjectId, u32 selectedInstanceId)
     {
-        return selectedObjectId - 1 < (u32)_groups.Count && selectedInstanceId < _groups[(i32)selectedObjectId - 1].Count
-            ? _groups[(i32)selectedObjectId - 1][(i32)selectedInstanceId]
+        return selectedObjectId - 1 < (u32)_groups.Count &&
+               selectedInstanceId < _groups[(i32)selectedObjectId - 1].Entities.Count
+            ? _groups[(i32)selectedObjectId - 1].Entities[(i32)selectedInstanceId]
             : EntityId.Invalid;
     }
 
+    /// <summary>The draws belong to the <see cref="RenderableInstanceCollection"/> they were handed to.</summary>
     public void Dispose() => _appearances.Dispose();
+
+    // Internal, not private: the trace interceptors are generated outside this class.
+    [ExcludeFromInterception]
+    internal sealed record LookDraw(PbrInstancedMeshBuffer Draw)
+    {
+        public List<EntityId> Entities { get; } = [];
+
+        public void Deconstruct(out PbrInstancedMeshBuffer draw, out List<EntityId> entities) =>
+            (draw, entities) = (Draw, Entities);
+    }
 }
