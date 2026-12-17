@@ -216,22 +216,24 @@ public sealed class ManagementClient(
         logger.LogInformation("Spawn transaction {Transaction} sent to {Count} workers", transaction, targets.Count);
     }
 
+    // Headroom above the highest ready tick so Execute reaches every worker before that tick elapses (~100 ms at 50 Hz).
+    private const u64 SpawnExecuteTickMargin = 5;
+
     public void Prepared(TransactionId transaction, ServerId server, u64 readyTick)
     {
         if (!_spawns.TryGetValue(transaction, out var collector) || !collector.Waiting.Remove(server)) return;
         collector.MaxReadyTick = Math.Max(collector.MaxReadyTick, readyTick);
         if (collector.Waiting.Count > 0) return;
 
-        // TODO: workers' ticks aren't actually in sync yet (the initial time sync with the cluster manager doesn't
-        // work), so the same tick number isn't the same moment on every worker.
+        var executeTick = collector.MaxReadyTick + SpawnExecuteTickMargin;
         logger.LogInformation("All workers ready for transaction {Transaction}, executing at tick {Tick}",
-            transaction, collector.MaxReadyTick);
+            transaction, executeTick);
         _spawns.Remove(transaction);
         foreach (var participant in collector.Participants)
         {
             try
             {
-                participant.Execute(transaction, collector.MaxReadyTick);
+                participant.Execute(transaction, executeTick);
             }
             catch (RpcException e)
             {
