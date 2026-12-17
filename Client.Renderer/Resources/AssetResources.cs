@@ -1,0 +1,381 @@
+using System.Buffers;
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using Client.WebGpu;
+using Client.Wgsl;
+using Common.Assets;
+using GlmSharp;
+using Interception;
+using MemoryPack;
+using WebGpuSharp;
+using IndexFormat = Common.Assets.IndexFormat;
+
+namespace Client.Renderer.Resources;
+
+public enum AssetResourceKind { Texture, Mesh }
+
+/// <summary>
+/// A GPU resource held by <see cref="AssetResources"/>, for tools. <see cref="Handles"/> counts the handles given out
+/// that are still alive, without the cache's own.
+/// </summary>
+public readonly record struct AssetResourceInfo(AssetId Id, BlobHash Blob, string Name, AssetResourceKind Kind, i32 Handles,
+    u64 GpuBytes);
+
+/// <summary>
+/// GPU resources made from cooked blobs, one per blob: assets with the same content share one, and a new revision of an
+/// asset with other content gets another, so both can be drawn while one replaces the other. The async getters return a
+/// new handle the caller disposes; the cache keeps its own handle until <see cref="Trim"/> finds it unused or
+/// <see cref="Dispose"/>.
+/// Blobs are read and parsed on the thread pool; the GPU part goes through the <see cref="GpuUploadQueue"/>, which
+/// decides when it runs. Concurrent requests for one blob share its load. Thread-safe.
+/// </summary>
+[ExcludeFromInterception]
+public sealed class AssetResources(ResourceManager loader, IAssetSource source, GpuUploadQueue uploads) : IDisposable
+{
+    private readonly Lock _lock = new();
+    private readonly Dictionary<BlobHash, Task<Cached<AjivaTexture>>> _textures = [];
+    private readonly Dictionary<BlobHash, Task<Cached<AjivaMesh<PbrGBufferShader.Attributes>>>> _meshes = [];
+
+    /// <param name="Asset">The asset it was first loaded for.</param>
+    private sealed record Cached<T>(AssetId Asset, T Resource, u64 GpuBytes) where T : IGpuResourceHandle;
+
+    public IAssetSource Source { get; } = source;
+
+    /// <summary>Accepts the blobs this renderer draws: render blobs, and of meshes only the G-buffer layout's variant.</summary>
+    public static bool IsRenderBlob(AssetBlob blob) =>
+        (blob.Channel & AssetChannels.Render) != 0 &&
+        (blob.Variant == 0 || blob.Variant == PbrGBufferShader.AttributesLayout.Hash);
+
+    public async Task<AjivaTexture> TextureAsync(AssetEntry entry, CancellationToken token = default)
+    {
+        var blob = RenderBlob(entry);
+        return await AcquireAsync(_textures, blob.Hash, () => UploadTextureAsync(entry, blob, token),
+            cached => cached.Resource.Reference(), token);
+    }
+
+    public async Task<AjivaMesh<PbrGBufferShader.Attributes>> MeshAsync(AssetEntry entry, CancellationToken token = default)
+    {
+        var blob = MeshBlob(entry);
+        return await AcquireAsync(_meshes, blob.Hash, () => UploadMeshAsync(entry, blob, token),
+            cached => new AjivaMesh<PbrGBufferShader.Attributes>(cached.Resource.Data), token);
+    }
+
+    public MaterialData Material(AssetEntry entry) =>
+        MemoryPackSerializer.Deserialize<MaterialData>(ReadAll(RenderBlob(entry)))
+        ?? throw new InvalidDataException($"Material {entry.Name} is empty.");
+
+    public StaticScene Level(AssetEntry entry) =>
+        MemoryPackSerializer.Deserialize<StaticScene>(ReadAll(RenderBlob(entry)))
+        ?? throw new InvalidDataException($"Level {entry.Name} is empty.");
+
+    /// <summary>The resources that finished loading, textures first.</summary>
+    public List<AssetResourceInfo> Snapshot()
+    {
+        lock (_lock)
+        {
+            List<AssetResourceInfo> result = new(_textures.Count + _meshes.Count);
+            Add(_textures, AssetResourceKind.Texture);
+            Add(_meshes, AssetResourceKind.Mesh);
+            return result;
+
+            void Add<T>(Dictionary<BlobHash, Task<Cached<T>>> cache, AssetResourceKind kind) where T : IGpuResourceHandle
+            {
+                foreach (var (blob, load) in cache)
+                {
+                    if (!load.IsCompletedSuccessfully) continue;
+                    var cached = load.Result;
+                    result.Add(new AssetResourceInfo(cached.Asset, blob, cached.Resource.Name, kind,
+                        cached.Resource.References - 1, cached.GpuBytes));
+                }
+            }
+        }
+    }
+
+    /// <summary>Releases cached resources that nothing but the cache references any more.</summary>
+    public void Trim()
+    {
+        lock (_lock)
+        {
+            TrimCache(_textures);
+            TrimCache(_meshes);
+        }
+
+        static void TrimCache<T>(Dictionary<BlobHash, Task<Cached<T>>> cache) where T : IGpuResourceHandle
+        {
+            foreach (var (blob, load) in cache)
+            {
+                if (!load.IsCompletedSuccessfully || load.Result.Resource.References != 1) continue;
+                cache.Remove(blob);
+                load.Result.Resource.Dispose();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            DisposeCache(_textures);
+            DisposeCache(_meshes);
+        }
+
+        // A load still running releases its resource once it completes.
+        static void DisposeCache<T>(Dictionary<BlobHash, Task<Cached<T>>> cache) where T : IGpuResourceHandle
+        {
+            foreach (var load in cache.Values)
+                load.ContinueWith(static done => done.Result.Resource.Dispose(), CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            cache.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Returns a new handle for <paramref name="blob"/>, starting its load unless one is running or done. A failed or
+    /// cancelled load leaves the cache, so the next request tries again.
+    /// </summary>
+    private async Task<T> AcquireAsync<T, TCached>(Dictionary<BlobHash, Task<Cached<TCached>>> cache, BlobHash blob,
+        Func<Task<Cached<TCached>>> upload, Func<Cached<TCached>, T> reference, CancellationToken token)
+        where TCached : IGpuResourceHandle
+    {
+        while (true)
+        {
+            Task<Cached<TCached>>? load;
+            lock (_lock)
+            {
+                if (!cache.TryGetValue(blob, out load)) cache[blob] = load = Task.Run(upload, CancellationToken.None);
+            }
+
+            Cached<TCached> cached;
+            try
+            {
+                cached = await load.WaitAsync(token);
+            }
+            catch (Exception e) when (load.IsFaulted || load.IsCanceled)
+            {
+                lock (_lock)
+                {
+                    if (cache.TryGetValue(blob, out var current) && current == load) cache.Remove(blob);
+                }
+
+                // Someone else's load was cancelled under us: ours still wants the asset.
+                if (e is OperationCanceledException && !token.IsCancellationRequested) continue;
+                throw;
+            }
+
+            lock (_lock)
+            {
+                // Trim may have released it between the await and the lock; then it loads again.
+                if (cache.TryGetValue(blob, out var current) && current == load) return reference(cached);
+            }
+        }
+    }
+
+    private async Task<Cached<AjivaTexture>> UploadTextureAsync(AssetEntry entry, AssetBlob blob,
+        CancellationToken token)
+    {
+        using var bytes = PooledBlob.Read(Source.Blobs, blob);
+        var header = TextureBlobHeader.Read(bytes.Span, blob.Size);
+        var gpuBytes = header.MipOffset(header.MipCount) - header.MipOffset(0);
+        var texture = await uploads.Upload(entry.Name, gpuBytes, () => CreateTexture(entry.Name, header, bytes), token);
+        return new Cached<AjivaTexture>(entry.Id, texture, gpuBytes);
+    }
+
+    private AjivaTexture CreateTexture(string name, TextureBlobHeader header, PooledBlob bytes)
+    {
+        var (storage, view) = CookedTexture.Formats(header.Format);
+        var texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
+        {
+            Label = name,
+            Usage = TextureUsage.TextureBinding | TextureUsage.CopyDst,
+            Dimension = TextureDimension.D2,
+            Size = new Extent3D(header.Width, header.Height, 1),
+            Format = storage,
+            MipLevelCount = header.MipCount,
+            SampleCount = 1,
+            ViewFormats = storage == view ? [] : [view],
+        });
+        TextureView textureView;
+        try
+        {
+            for (var level = 0u; level < header.MipCount; level++)
+            {
+                var data = bytes.Span.Slice((i32)header.MipOffset(level),
+                    (i32)header.MipBytes(level));
+                loader.Gpu.Queue.WriteTexture(
+                    new TexelCopyTextureInfo { Texture = texture, MipLevel = level, Aspect = TextureAspect.All },
+                    data,
+                    new TexelCopyBufferLayout { BytesPerRow = header.BytesPerRow(level), RowsPerImage = header.RowCount(level) },
+                    CookedTexture.CopyExtent(header, level));
+            }
+
+            textureView = texture.CreateView(new TextureViewDescriptor
+            {
+                Label = $"{name} - View",
+                Format = view,
+                Dimension = TextureViewDimension.D2,
+                Aspect = TextureAspect.All,
+                BaseMipLevel = 0,
+                MipLevelCount = header.MipCount,
+                BaseArrayLayer = 0,
+                ArrayLayerCount = 1,
+            });
+        }
+        catch
+        {
+            texture.Destroy();
+            texture.Dispose();
+            throw;
+        }
+
+        return AjivaTexture.FromData(new TextureData(loader, name, texture, textureView,
+            new Extent3D(header.Width, header.Height, 1), TextureAspect.All, header.MipCount));
+    }
+
+    private async Task<Cached<AjivaMesh<PbrGBufferShader.Attributes>>> UploadMeshAsync(AssetEntry entry,
+        AssetBlob blob, CancellationToken token)
+    {
+        var layout = PbrGBufferShader.AttributesLayout;
+        using var bytes = PooledBlob.Read(Source.Blobs, blob);
+        var header = MeshBlobHeader.Read(bytes.Span, blob.Size);
+        if (header.LayoutHash != layout.Hash || header.Stride != layout.Stride)
+            throw new InvalidDataException($"Mesh {entry.Name} was cooked for another vertex layout.");
+
+        var gpuBytes = header.VertexBytes + header.IndexBytes;
+        var mesh = await uploads.Upload(entry.Name, gpuBytes, () => CreateMesh(entry.Name, header, bytes), token);
+        return new Cached<AjivaMesh<PbrGBufferShader.Attributes>>(entry.Id, mesh, gpuBytes);
+    }
+
+    private AjivaMesh<PbrGBufferShader.Attributes> CreateMesh(string name, MeshBlobHeader header, PooledBlob bytes)
+    {
+        var vertices = MemoryMarshal.Cast<u8, PbrGBufferShader.Attributes>(
+            bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
+        var indexBytes = bytes.Span.Slice((i32)header.IndexOffset, (i32)header.IndexBytes);
+        return new AjivaMesh<PbrGBufferShader.Attributes>(header.IndexFormat == IndexFormat.Uint16
+            ? loader.CreateMesh(name, vertices, MemoryMarshal.Cast<u8, u16>(indexBytes))
+            : loader.CreateMesh(name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes)));
+    }
+
+    private static AssetBlob MeshBlob(AssetEntry entry)
+    {
+        var layout = PbrGBufferShader.AttributesLayout;
+        var blob = entry.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Render) != 0 && blob.Variant == layout.Hash);
+        return blob.Hash != default
+            ? blob
+            : throw new InvalidDataException($"Mesh {entry.Name} has no render blob for the G-buffer layout {layout}.");
+    }
+
+    private static AssetBlob RenderBlob(AssetEntry entry) =>
+        entry.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Render) != 0) is { Hash: var hash } blob && hash != default
+            ? blob
+            : throw new InvalidDataException($"{entry.Type} {entry.Name} has no render blob.");
+
+    private u8[] ReadAll(AssetBlob blob)
+    {
+        using var stream = Source.Blobs.OpenRead(blob.Hash)
+                           ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
+        var bytes = new u8[blob.Size];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
+    /// <summary>A whole blob in a pooled array.</summary>
+    private readonly struct PooledBlob(u8[] array, i32 length) : IDisposable
+    {
+        public ReadOnlySpan<u8> Span => array.AsSpan(0, length);
+
+        public static PooledBlob Read(IBlobStore blobs, AssetBlob blob)
+        {
+            using var stream = blobs.OpenRead(blob.Hash)
+                               ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
+            var array = ArrayPool<u8>.Shared.Rent((i32)blob.Size);
+            try
+            {
+                stream.ReadExactly(array, 0, (i32)blob.Size);
+                return new PooledBlob(array, (i32)blob.Size);
+            }
+            catch
+            {
+                ArrayPool<u8>.Shared.Return(array);
+                throw;
+            }
+        }
+
+        public void Dispose() => ArrayPool<u8>.Shared.Return(array);
+    }
+}
+
+/// <summary>How cooked textures map onto WebGPU.</summary>
+public static class CookedTexture
+{
+    /// <summary>
+    /// The format the texture is stored in, and the one it is sampled through. The renderer lights in gamma space
+    /// today (no linear-to-sRGB output step), like every texture it loaded before the asset system, so sRGB
+    /// textures are sampled through their UNORM view. Once the output step exists, sample the sRGB format.
+    /// </summary>
+    public static (TextureFormat Storage, TextureFormat View) Formats(TextureBlobFormat format) => format switch
+    {
+        TextureBlobFormat.Rgba8Unorm => (TextureFormat.RGBA8Unorm, TextureFormat.RGBA8Unorm),
+        TextureBlobFormat.Rgba8UnormSrgb => (TextureFormat.RGBA8UnormSrgb, TextureFormat.RGBA8Unorm),
+        TextureBlobFormat.Bc4RUnorm => (TextureFormat.BC4RUnorm, TextureFormat.BC4RUnorm),
+        TextureBlobFormat.Bc5RgUnorm => (TextureFormat.BC5RGUnorm, TextureFormat.BC5RGUnorm),
+        TextureBlobFormat.Bc7RgbaUnorm => (TextureFormat.BC7RGBAUnorm, TextureFormat.BC7RGBAUnorm),
+        TextureBlobFormat.Bc7RgbaUnormSrgb => (TextureFormat.BC7RGBAUnormSrgb, TextureFormat.BC7RGBAUnorm),
+        _ => throw new InvalidDataException($"Texture format {format} is not supported."),
+    };
+
+    /// <summary>
+    /// The size of one mip level's copy. Block-compressed copies cover whole 4x4 blocks, so levels smaller than a
+    /// block (2x2, 1x1) are copied as one block, which WebGPU requires.
+    /// </summary>
+    public static Extent3D CopyExtent(TextureBlobHeader header, u32 level)
+    {
+        var width = TextureBlobHeader.MipWidth(header.Width, level);
+        var height = TextureBlobHeader.MipHeight(header.Height, level);
+        return TextureBlobHeader.IsBlockCompressed(header.Format)
+            ? new Extent3D((width + 3) & ~3u, (height + 3) & ~3u, 1)
+            : new Extent3D(width, height, 1);
+    }
+}
+
+/// <summary>Turns <see cref="MaterialData"/> into the G-buffer shader's material uniform.</summary>
+public static class PbrMaterials
+{
+    public const u32 BaseColorBit = 1, NormalBit = 2, MetallicRoughnessBit = 4, EmissiveBit = 8, OcclusionBit = 16;
+
+    /// <summary>Shifting a texture bit by this marks the texture as sampled with the second UV set.</summary>
+    public const i32 SecondUvShift = 8;
+
+    public static PbrGBufferShader.PbrMaterialUniform ToUniform(MaterialData material, u32 materialId, u32 objectId)
+    {
+        var uniform = new PbrGBufferShader.PbrMaterialUniform
+        {
+            MetallicFactor = material.MetallicFactor,
+            RoughnessFactor = material.RoughnessFactor,
+            OcclusionStrength = material.OcclusionStrength,
+            MaterialId = materialId,
+            NormalScale = material.NormalScale,
+            TextureFlags = Flag(material.BaseColorTexture, BaseColorBit) | Flag(material.NormalTexture, NormalBit)
+                           | Flag(material.MetallicRoughnessTexture, MetallicRoughnessBit)
+                           | Flag(material.EmissiveTexture, EmissiveBit) | Flag(material.OcclusionTexture, OcclusionBit),
+            AlphaCutoff = material.AlphaCutoff,
+            AlphaMode = (u32)material.AlphaMode,
+            ObjectId = objectId,
+        };
+        uniform.BaseColorFactorRef = material.BaseColorFactor;
+        uniform.EmissiveFactorRef = material.EmissiveFactor * material.EmissiveStrength;
+        return uniform;
+    }
+
+    /// <summary>
+    /// The material of entities without assets: brown and rough, sampling the built-in default textures (the
+    /// missing-texture pattern, a flat normal), so it is plain to see that it stands in for something.
+    /// </summary>
+    public static PbrGBufferShader.PbrMaterialUniform Placeholder() => new(
+        baseColorFactor: new vec4(0.4f, 0.2f, 0.1f, 1.0f), metallicFactor: 0, roughnessFactor: 0.75f,
+        occlusionStrength: 1, objectId: 11, materialId: 2, emissiveFactor: new vec3(0), normalScale: 1,
+        textureFlags: BaseColorBit | NormalBit | MetallicRoughnessBit, alphaCutoff: 0.5f, alphaMode: 0);
+
+    private static u32 Flag(TextureRef texture, u32 bit) =>
+        texture.IsEmpty ? 0 : texture.TexCoord == 0 ? bit : bit | bit << SecondUvShift;
+}

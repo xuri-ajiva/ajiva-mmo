@@ -1,14 +1,22 @@
+using System.Diagnostics;
 using System.Numerics;
+using Client.Editor.Assets;
 using Client.Wgsl;
 using Hexa.NET.ImGui;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
 /// Lists the reload manager's latest result per shader file, which hot reload keeps current, and checks the files on
-/// disk on request. The compiled-in shaders are covered by <c>ShaderCompilationTests</c>.
+/// disk on request. The compiled-in shaders are covered by <c>ShaderCompilationTests</c>. Also publishes the shaders this
+/// editor uses to the asset server, on request or after every reload, which is how running game clients get them.
 /// </summary>
-public class ShaderWidgets(ShaderReloadManager shaderManager, ILogger<ShaderWidgets> logger) : IEditorWidget
+public class ShaderWidgets(
+    ShaderReloadManager shaderManager,
+    ShaderPublisher publisher,
+    ShaderReloadPublisher reloadPublisher,
+    ILogger<ShaderWidgets> logger) : IEditorWidget
 {
     private static readonly Vector4 Valid = new(.5f, .9f, .5f, 1f);
     private static readonly Vector4 Invalid = new(.9f, .4f, .4f, 1f);
@@ -24,9 +32,38 @@ public class ShaderWidgets(ShaderReloadManager shaderManager, ILogger<ShaderWidg
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
         if (ImGui.Begin("Shader Validation", ref _windowOpen))
+        {
+            RenderPublishing();
+            ImGui.Separator();
             RenderResults();
+        }
+
         ImGui.End();
     }
+
+    private void RenderPublishing()
+    {
+        ImGui.BeginDisabled(!publisher.CanPublish || publisher.IsPublishing);
+        if (ImGui.Button("Publish shaders"))
+            PublishCurrent();
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        var publishOnReload = reloadPublisher.Enabled;
+        if (ImGui.Checkbox("Publish on reload", ref publishOnReload))
+            reloadPublisher.Enabled = publishOnReload;
+
+        if (!publisher.CanPublish)
+            ImGui.TextDisabled("Publishing needs a connection to the asset server and the cluster's token key.");
+        else if (publisher.IsPublishing)
+            ImGui.Text("Publishing...");
+        else if (publisher.Last is { Error: { } error })
+            ImGui.TextColored(Invalid, $"Publishing failed: {error}");
+        else if (publisher.Last is { } last)
+            ImGui.TextColored(Valid, $"Revision {last.Revision} published, {last.Elapsed.TotalMilliseconds:F0} ms after the edit or click");
+    }
+
+    private void PublishCurrent() =>
+        _ = publisher.Publish([.. shaderManager.CurrentShaders.Select(shader => shader.ToData())], Stopwatch.GetTimestamp());
 
     private void RenderResults()
     {
@@ -68,6 +105,12 @@ public class ShaderWidgets(ShaderReloadManager shaderManager, ILogger<ShaderWidg
         {
             _windowOpen = true;
             StartValidation(force: false);
+        }
+
+        if (ImGui.MenuItem("Publish shaders", string.Empty, false, publisher.CanPublish && !publisher.IsPublishing))
+        {
+            _windowOpen = true;
+            PublishCurrent();
         }
 
         ImGui.MenuItem("Validation Results", string.Empty, ref _windowOpen);

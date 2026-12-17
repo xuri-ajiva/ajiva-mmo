@@ -1,0 +1,79 @@
+using System.Numerics;
+using MemoryPack;
+
+namespace Common.Assets;
+
+/// <summary>glTF <c>alphaMode</c>.</summary>
+public enum AlphaMode : u8
+{
+    Opaque,
+
+    /// <summary>Texels with alpha below <see cref="MaterialData.AlphaCutoff"/> are discarded.</summary>
+    Mask,
+
+    /// <summary>Alpha-blended; drawn in the transparent pass.</summary>
+    Blend,
+}
+
+/// <summary>A texture slot: the texture asset and the UV set it is sampled with (glTF <c>texCoord</c>).</summary>
+[MemoryPackable]
+public readonly partial record struct TextureRef(AssetId Texture, u8 TexCoord = 0)
+{
+    public bool IsEmpty => Texture.IsEmpty;
+
+    public static implicit operator TextureRef(AssetId texture) => new(texture);
+}
+
+/// <summary>
+/// The render blob of a material asset, with the meaning and defaults of glTF 2.0's metallic-roughness material
+/// (plus <c>KHR_materials_emissive_strength</c>). Start from <see cref="Default"/> and set what differs with
+/// <c>with</c>. Empty slots are unused.
+/// <para>
+/// Slots may share a texture, most often <see cref="MetallicRoughnessTexture"/> and <see cref="OcclusionTexture"/>
+/// (one ORM image: R occlusion, G roughness, B metallic). Consumers load and bind per <see cref="AssetId"/>, so a
+/// shared texture exists once; <see cref="Textures"/> lists each one once.
+/// </para>
+/// </summary>
+[MemoryPackable]
+public sealed partial record MaterialData
+{
+    public static MaterialData Default { get; } = new();
+
+    /// <summary>Linear RGBA, multiplied with the base colour texture (sRGB).</summary>
+    public Vector4 BaseColorFactor { get; init; } = Vector4.One;
+
+    public TextureRef BaseColorTexture { get; init; }
+
+    public f32 MetallicFactor { get; init; } = 1;
+    public f32 RoughnessFactor { get; init; } = 1;
+
+    /// <summary>G roughness, B metallic, multiplied with the factors.</summary>
+    public TextureRef MetallicRoughnessTexture { get; init; }
+
+    /// <summary>Tangent-space normals, stored as BC5 (X, Y); the shader rebuilds Z.</summary>
+    public TextureRef NormalTexture { get; init; }
+
+    public f32 NormalScale { get; init; } = 1;
+
+    /// <summary>R ambient occlusion.</summary>
+    public TextureRef OcclusionTexture { get; init; }
+
+    public f32 OcclusionStrength { get; init; } = 1;
+
+    public TextureRef EmissiveTexture { get; init; }
+
+    /// <summary>Linear RGB in 0..1; <see cref="EmissiveStrength"/> scales it for HDR emission.</summary>
+    public Vector3 EmissiveFactor { get; init; } = Vector3.Zero;
+
+    public f32 EmissiveStrength { get; init; } = 1;
+
+    public AlphaMode AlphaMode { get; init; } = AlphaMode.Opaque;
+    public f32 AlphaCutoff { get; init; } = 0.5f;
+    public bool DoubleSided { get; init; }
+
+    /// <summary>Every texture this material uses, each once.</summary>
+    [MemoryPackIgnore]
+    public IEnumerable<AssetId> Textures =>
+        new[] { BaseColorTexture, MetallicRoughnessTexture, NormalTexture, OcclusionTexture, EmissiveTexture }
+            .Where(slot => !slot.IsEmpty).Select(slot => slot.Texture).Distinct();
+}

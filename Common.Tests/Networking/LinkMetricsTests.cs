@@ -76,6 +76,36 @@ public sealed class LinkMetricsTests : IDisposable
     }
 
     [Fact]
+    public async Task SendBuffersAreReportedPerBudget()
+    {
+        using var timeout = LinkTestPeer.TestDeadline();
+        using var listener = new MetricsListener(_meterFactory);
+        var small = RpcSystemDescriptors.Get<ISmallPayload>();
+        var server = new LinkTestPeer([], [], _metrics);
+        var client = new LinkTestPeer([new(small)], [], _metrics);
+        await using (var serverLink = server.Link)
+        await using (var clientLink = client.Link)
+        {
+            var served = new LinkServedSystems();
+            served.AddPerConnection(small, LinkRole.Public, gated: false, _ => new IgnoreSmallPayload());
+            await LinkTestPeer.ConnectAsync(clientLink, serverLink,
+                new(served, new(), LinkAccessPolicy.TrustTokens, new NoLinkTokenValidator()), timeout.Token);
+
+            listener.Collect();
+            Assert.Equal(1, listener.Count("link.send.buffered", ("budget", "shared")));
+            Assert.Equal(1, listener.Count("link.send.buffered", ("budget", "tests.limits.small")));
+            Assert.Equal(0, listener.Last("link.send.buffered", ("budget", "tests.limits.small")));
+            Assert.Equal(0, listener.Last("link.send.congested", ("budget", "tests.limits.small")));
+            Assert.Equal(0, listener.Last("link.send.congested", ("budget", "shared")));
+        }
+    }
+
+    private sealed class IgnoreSmallPayload : ISmallPayload
+    {
+        public void Data(ReadOnlySpan<u8> bytes) { }
+    }
+
+    [Fact]
     public async Task ARefusedHandshakeIsCountedOnBothSidesWithItsReason()
     {
         using var timeout = LinkTestPeer.TestDeadline();

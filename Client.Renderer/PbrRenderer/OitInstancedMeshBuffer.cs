@@ -20,12 +20,12 @@ public class OitInstancedMeshBuffer(
     public required AjivaTexture AlbedoTexture;
     public AjivaTexture? EmissionTexture;
 
-    public void Deconstruct(out AjivaBuffer<WboitAccumShader.Attributes> vertexBuffer, out AjivaBuffer<u32> indexBuffer,
+    public void Deconstruct(out AjivaBuffer<WboitAccumShader.Attributes> vertexBuffer, out MeshIndices indexBuffer,
         out AjivaBuffer<WboitAccumShader.Instance>? instanceBuffer, out BindGroup? modelBindGroup,
         out List<WboitAccumShader.Instance> instanceInfos)
     {
         vertexBuffer = Mesh.VertexBuffer;
-        indexBuffer = Mesh.IndexBuffer;
+        indexBuffer = Mesh.Indices;
         instanceBuffer = InstanceBuffer;
         modelBindGroup = ModelBindGroup;
         instanceInfos = _instanceInfos;

@@ -7,8 +7,9 @@ using Microsoft.Extensions.Logging;
 namespace Common.Networking.Link;
 
 /// <summary>
-/// Outbound bytes that callers have queued on one connection but the transport has not taken yet, shared by all of the
-/// connection's outbound streams. Grows when the peer reads slower than this side sends.
+/// Outbound bytes that callers have queued but the transport has not taken yet, shared by the outbound streams of one
+/// connection, or owned by one stream whose system has its own budget. Grows when the peer reads slower than this
+/// side sends.
 /// </summary>
 [ExcludeFromInterception]
 public sealed class LinkSendBuffer(i64 limit)
@@ -45,6 +46,12 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     private const i32 SegmentSize = 16 * 1024;
 
     /// <summary>
+    /// Most queued bytes handed to the transport before they leave the pipe and <see cref="LinkSendBuffer"/>. A whole
+    /// backlog at once would stay counted until its last byte is written, while the peer already answers its start.
+    /// </summary>
+    private const i32 MaxWriteBatch = 256 * 1024;
+
+    /// <summary>
     /// Smallest free space a transport read is given. Deliberately much smaller than <see cref="SegmentSize"/>: a
     /// <c>GetMemory</c> hint larger than the space left starts a new segment, so a big hint would rent a fresh
     /// segment for every small read. ReadAsync returns as soon as any data is there, so this never delays a message.
@@ -69,6 +76,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     private readonly Action<LinkStream, Exception?> _onTerminated;
     private readonly Action<LinkStream>? _onSendBufferFull;
     private readonly LinkSendBuffer _sendBuffer;
+    private readonly i32 _maxPayloadBytes;
     private readonly CancellationToken _token;
     private readonly Pipe? _outbound, _inbound;
     private readonly Lock _writeLock = new();
@@ -86,9 +94,10 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// The write is rejected and the stream is closed; the owner is expected to close the connection.
     /// </param>
     /// <param name="counters">Counts every message written, under the write lock.</param>
+    /// <param name="maxPayloadBytes">Largest payload <see cref="WriteMessage"/> accepts, the system's limit.</param>
     internal LinkStream(LinkTransportStream stream, ILogger logger, Action<LinkStream, Exception?> onTerminated,
         CancellationToken token, LinkSendBuffer? sendBuffer = null, Action<LinkStream>? onSendBufferFull = null,
-        LinkChannelCounters? counters = null)
+        LinkChannelCounters? counters = null, i32 maxPayloadBytes = RpcLimits.DefaultMaxPayloadBytes)
     {
         Counters = counters;
         _transport = stream;
@@ -96,6 +105,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
         _onTerminated = onTerminated;
         _onSendBufferFull = onSendBufferFull;
         _sendBuffer = sendBuffer ?? new LinkSendBuffer(i64.MaxValue);
+        _maxPayloadBytes = maxPayloadBytes;
         _token = token;
 
         if (stream.CanWrite)
@@ -133,8 +143,8 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(methodId), methodId, "Method ids are 1 to 255 on the wire.");
 
         var length = message.Length;
-        if (length > RpcLimits.MaxPayloadBytes)
-            throw new RpcException($"RPC payload of {length} bytes exceeds the {RpcLimits.MaxPayloadBytes} byte limit.");
+        if (length > (u64)_maxPayloadBytes)
+            throw new RpcException($"RPC payload of {length} bytes exceeds the {_maxPayloadBytes} byte limit.");
 
         var trace = RpcTraceContext.Current;
         var bodyLength = (trace is null ? 0 : RpcTraceContext.Size) + (i64)length;
@@ -246,7 +256,8 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             while (true)
             {
                 var result = await reader.ReadAsync(_token);
-                var buffer = result.Buffer;
+                var all = result.Buffer.Length <= MaxWriteBatch;
+                var buffer = all ? result.Buffer : result.Buffer.Slice(0, MaxWriteBatch);
                 // Read before AdvanceTo: afterwards the segments go back to the pipe's pool and Length is garbage.
                 var length = buffer.Length;
                 try
@@ -261,7 +272,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
                     _sendBuffer.Add(-length);
                 }
 
-                if (result.IsCompleted || result.IsCanceled) break;
+                if (result.IsCanceled || (result.IsCompleted && all)) break;
             }
 
             _transport.CompleteWrites();

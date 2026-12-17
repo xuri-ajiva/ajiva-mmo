@@ -5,6 +5,33 @@
     <_AjivaNativeRid Condition="'$(_AjivaNativeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_AjivaNativeRid>
   </PropertyGroup>
 
+  <!-- bcenc: AjivaNativeBcenc empty or 'package' uses Ajiva.Native.BcEnc; a config name (release, debug)
+       uses that local build from $(AjivaNativeRoot); any other value is a directory with the built files. -->
+  <PropertyGroup Condition="'$(AjivaNativeBcenc)' != '' And '$(AjivaNativeBcenc)' != 'package'">
+    <_AjivaNativeBcencDir Condition="$([System.IO.Path]::IsPathRooted('$(AjivaNativeBcenc)'))">$([MSBuild]::NormalizeDirectory('$(AjivaNativeBcenc)'))</_AjivaNativeBcencDir>
+    <_AjivaNativeBcencDir Condition="'$(_AjivaNativeBcencDir)' == ''">$([MSBuild]::NormalizeDirectory('$(AjivaNativeRoot)', 'bcenc', 'build', '$(_AjivaNativeRid)', '$(AjivaNativeBcenc)'))</_AjivaNativeBcencDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_AjivaNativeBcencDir)' != ''">
+    <PackageReference Update="Ajiva.Native.BcEnc" ExcludeAssets="native" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_AjivaNativeBcencDir)' != '' And '$(_AjivaNativeRid)' == 'win-x64'">
+    <_AjivaNativeBcencFile Include="$(_AjivaNativeBcencDir)ajiva_bcenc.dll" Required="true" />
+    <_AjivaNativeBcencFile Include="$(_AjivaNativeBcencDir)ajiva_bcenc.pdb" Required="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_AjivaNativeBcencDir)' != ''">
+    <Watch Include="@(_AjivaNativeBcencFile)" />
+  </ItemGroup>
+  <Target Name="_UseAjivaNativeBcencLocalBuild" BeforeTargets="AssignTargetPaths"
+          Condition="'$(_AjivaNativeBcencDir)' != '' And '@(PackageReference->WithMetadataValue('Identity', 'Ajiva.Native.BcEnc'))' != ''">
+    <Error Condition="'%(_AjivaNativeBcencFile.Required)' == 'true' And !Exists('%(_AjivaNativeBcencFile.FullPath)')"
+           Text="AjivaNativeBcenc=$(AjivaNativeBcenc) needs %(_AjivaNativeBcencFile.FullPath). Build it with: dotnet run native/build.cs -- bcenc --config &lt;config&gt;" />
+    <ItemGroup>
+      <None Include="@(_AjivaNativeBcencFile)" Condition="Exists('%(FullPath)')" Link="%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+    <Message Importance="high" Text="$(MSBuildProjectName): using local bcenc from $(_AjivaNativeBcencDir)" />
+  </Target>
+
   <!-- dawn: AjivaNativeDawn empty or 'package' uses Ajiva.Native.Dawn; a config name (release, debug)
        uses that local build from $(AjivaNativeRoot); any other value is a directory with the built files. -->
   <PropertyGroup Condition="'$(AjivaNativeDawn)' != '' And '$(AjivaNativeDawn)' != 'package'">

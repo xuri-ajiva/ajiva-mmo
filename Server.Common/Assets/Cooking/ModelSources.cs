@@ -1,0 +1,65 @@
+using Common.Assets;
+
+namespace Server.Common.Assets.Cooking;
+
+/// <summary>
+/// Cooks the models that prefabs refer to by source file, each once per session. A model's assets are keyed
+/// <c>&lt;root name&gt;/&lt;path below the root without extension&gt;</c> in lower case, so <c>Props/cube.obj</c> gives
+/// the same ids as <c>cook cube.obj --key props/cube</c>. Textures are keyed under the root name, so models cooked
+/// together share the images they have in common.
+/// </summary>
+/// <param name="options">The options every model is cooked with; the key prefixes are replaced per model.</param>
+public sealed class ModelSources(
+    CookSession session, SourceFiles files, UnityMaterialLibrary? unity, ModelCookOptions options, ILogger logger)
+{
+    private readonly ModelCooker _cooker = new(session, files, unity, logger);
+    private readonly Dictionary<string, CookedModel> _cooked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string _prefix = Path.GetFileName(files.Root).ToLowerInvariant();
+
+    private static readonly HashSet<string> ModelExtensions =
+        new([".obj", ".fbx", ".gltf", ".glb", ".dae", ".blend", ".3ds"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="path"/> names a model file this cooker can import.</summary>
+    public static bool IsModel(string path) => ModelExtensions.Contains(Path.GetExtension(path));
+
+    /// <summary>
+    /// The asset <paramref name="part"/> names in the model at <paramref name="modelPath"/>: <c>level</c>,
+    /// <c>material/&lt;name&gt;</c>, <c>mesh/&lt;name&gt;</c>, or <c>mesh/&lt;index&gt;/&lt;name&gt;</c> when several
+    /// meshes share the name. Cooks the model first unless this session already did.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The model is missing, outside the root, or has no such part.</exception>
+    public AssetId Resolve(string modelPath, string part)
+    {
+        var full = Path.GetFullPath(modelPath);
+        if (!File.Exists(full)) throw new InvalidDataException($"Model {modelPath} does not exist.");
+        var relative = files.Relative(full);
+        if (relative.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+            throw new InvalidDataException($"Model {full} is outside the source folder {files.Root}.");
+
+        if (!_cooked.TryGetValue(full, out var model))
+        {
+            var key = $"{_prefix}/{Path.ChangeExtension(relative, null).ToLowerInvariant()}";
+            _cooked[full] = model = _cooker.Cook(full, options with { KeyPrefix = key, TextureKeyPrefix = _prefix });
+        }
+
+        var segments = part.Split('/');
+        var found = segments switch
+        {
+            ["level"] => model.Level,
+            ["material", var name] => model.Materials.GetValueOrDefault(name),
+            ["mesh", var name] => model.Meshes.Count(mesh => mesh.Name == name) > 1
+                ? throw new InvalidDataException(
+                    $"{relative} has several meshes called {name}; use mesh/<index>/{name} with one of " +
+                    string.Join(", ", model.Meshes.Index().Where(mesh => mesh.Item.Name == name).Select(mesh => mesh.Index)) + ".")
+                : model.Meshes.FirstOrDefault(mesh => mesh.Name == name).Id,
+            ["mesh", var index, var name] when i32.TryParse(index, out var i) && i >= 0 && i < model.Meshes.Count &&
+                                               model.Meshes[i].Name == name => model.Meshes[i].Id,
+            _ => default,
+        };
+        if (found.IsEmpty)
+            throw new InvalidDataException(
+                $"{relative} has no {part}. Meshes: {string.Join(", ", model.Meshes.Select(mesh => mesh.Name).Distinct())}; " +
+                $"materials: {string.Join(", ", model.Materials.Keys)}.");
+        return found;
+    }
+}

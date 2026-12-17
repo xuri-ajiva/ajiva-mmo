@@ -48,6 +48,9 @@ public interface IRenderableInstanceCollectionBuilder
     void UpdateDrawEntities(UpdateInfo info, RenderableInstanceCollection target);
 
     ref f32 SmoothingFrames { get; }
+
+    /// <summary>Tints entities by their chunk coordinate, drawn as emission over the material.</summary>
+    ref bool ChunkColors { get; }
     void RequestReBuild();
 
     string Stats();

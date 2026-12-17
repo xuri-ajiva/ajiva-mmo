@@ -4,6 +4,7 @@ using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Wgsl;
 using Common;
+using Common.Assets;
 using Common.Ecs;
 using Common.SpacialPartitioning;
 using Common.Systems;
@@ -19,7 +20,7 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     private readonly ResourceManager _loader = loader;
 
     private u64 _renderableMeshVersion;
-    private readonly Dictionary<(ChunkCoord chunk, u32 meshId), i32> _chunkToInstance = [];
+    private readonly Dictionary<(ChunkCoord chunk, AssetId mesh), i32> _chunkToInstance = [];
     private Queue<i32> _freeList = [];
     private Lock _lock = new();
 
@@ -29,7 +30,7 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         if (_world.Grid is null) return;
         //if (_renderableMeshVersion == _gameLogic.RenderEntityVersion) return;
         _renderableMeshVersion = _world.RenderEntityVersion;
-        List<(ChunkCoord chunk, u32 meshId)> seenChunks = [];
+        List<(ChunkCoord chunk, AssetId mesh)> seenChunks = [];
         var max = 0;
         using (var activity = Instrumentation.NamedTrace("Prepare"))
             foreach (var (coord, chunk) in _world.Grid.Chunks)
@@ -71,20 +72,20 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
     internal i32 ChunkLoop(RenderableInstanceCollection target, SpatialChunk chunk, NClientEcsWorld ecs,
         ChunkCoord coord,
-        List<(ChunkCoord chunk, u32 meshId)> seenChunks, i32 max) =>
+        List<(ChunkCoord chunk, AssetId mesh)> seenChunks, i32 max) =>
         _ChunkLoop(target, chunk, ecs, coord, seenChunks, max);
 
     [ExcludeFromInterception]
     private i32 _ChunkLoop(RenderableInstanceCollection target, SpatialChunk chunk, NClientEcsWorld ecs,
         ChunkCoord coord,
-        List<(ChunkCoord chunk, u32 meshId)> seenChunks, i32 max)
+        List<(ChunkCoord chunk, AssetId mesh)> seenChunks, i32 max)
     {
         using var _ = chunk.UseLock();
         foreach (var entityId in chunk.Entities)
         {
-            if (!ecs.RenderMesh.TryGet(entityId, out var renderMesh)) continue;
+            if (!ecs.Renderable.TryGet(entityId, out var renderable)) continue;
 
-            var key = (coord, renderMesh.MeshId);
+            var key = (coord, renderable.Mesh);
             seenChunks.Add(key);
             if (!_chunkToInstance.ContainsKey(key))
             {
@@ -105,7 +106,7 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             if (index < target.OpaqueMeshes.Count) continue;
 
             var dynamicMesh = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh,
-                ModelHelper.PbrMaterialExamples.WornLeather(),
+                PbrMaterials.Placeholder(),
                 _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(
                     BufferUsage.Uniform | BufferUsage.CopyDst, 1,
                     label: $"{nameof(ChunkedRenderableInstanceCollectionBuilder)}::ModelUniformBuffer"),
@@ -204,13 +205,16 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 instance.SetTransform(default);
             }
 
-            instance.HighlightColorRef = chunkColor;
+            instance.HighlightColorRef = _chunkColors ? chunkColor : default;
             i++;
         }
     }
 
     private f32 _smoothingFrames = 10f;
     public ref f32 SmoothingFrames => ref _smoothingFrames;
+
+    private bool _chunkColors;
+    public ref bool ChunkColors => ref _chunkColors;
     private i32 _renderingCount = 0;
 
     [ExcludeFromInterception]

@@ -1,17 +1,24 @@
 ﻿using Client.Common;
 using Client.Config;
 using Client.Desktop;
+using Client.Editor.Assets;
 using Client.Editor.EditorLayers;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
 using Client.LayerSystem;
+using Client.Wgsl;
 using Common;
+using Common.Assets;
 using Common.Config;
 using Common.Networking.Rpc;
 using Serilog;
+using Server.Common.Assets.Cooking;
 using Server.Common.Rpc;
 using Serilog.Expressions;
 using Serilog.Settings.Configuration;
+
+if (args is ["cook", .. var cookArgs])
+    return await CookCommand.RunAsync(cookArgs);
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {
@@ -44,12 +51,23 @@ builder.AddServiceDefaults();
 builder.Services.AddSingleton(logWidget);
 builder.Services.AddSingleton(builder.Configuration.GetSection("Window").Get<WindowConfig>() ?? new WindowConfig());
 
-var clientConfiguration = builder.Configuration.GetSection(nameof(ClientConfiguration)).Get<ClientConfiguration>();
+// The editor works on shader sources and publishes them; configuration can still turn that off.
+var clientConfiguration = new ClientConfiguration { ShadersFromSource = true };
+builder.Configuration.GetSection(nameof(ClientConfiguration)).Bind(clientConfiguration);
 var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfiguration);
 builder.Services.AddScoped<EditorLayer>();
 builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();
 builder.Services.AddScoped<IEditorWidget, EntityWidgets>();
-builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
+if (clientConfiguration.ShadersFromSource)
+    builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
+builder.Services.AddScoped<IEditorWidget, AssetWidgets>();
+builder.Services.AddScoped<IEditorWidget, AssetBrowserWidgets>();
+builder.Services.AddScoped<IEditorWidget, PublishWidgets>();
+builder.Services.AddAssetPublishing();
+builder.Services.AddSingleton<SessionPublisher>();
+builder.Services.AddSingleton<ShaderPublisher>();
+builder.Services.AddService<SourcePublisher>();
+builder.Services.AddService<ShaderReloadPublisher, IShaderReloadListener>();
 builder.Services.AddService<ManagementClient>();
 builder.Services.AddAsRpcSystem<IClusterMapListener, ManagementClient>();
 builder.Services.AddAsRpcSystem<ISpawnCoordinator, ManagementClient>();
@@ -60,3 +78,4 @@ var host = builder.Build();
 var stack = host.Services.GetRequiredService<LayerStack>();
 stack.PushLayer<EditorLayer>();
 await client.RunAsync(host);
+return 0;

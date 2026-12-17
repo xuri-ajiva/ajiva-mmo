@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
@@ -17,6 +18,8 @@ public class PbrPipeline : IDisposable
     private readonly IPbrDeferredLightingShader _deferredShader;
 
     private readonly RenderPipeline _gBufferPipeline;
+    private readonly RenderPipeline _gBufferDoubleSidedPipeline; // Same, without back-face culling
+    private RenderPipeline? _boundGBufferPipeline; // What the current G-buffer pass has set
     private readonly RenderPipeline _deferredLightingPipeline;
     private readonly BindGroupLayout _gBufferSceneLayout; // Group 0 (GBuffer Pass)
     private readonly BindGroupLayout _gBufferMaterialLayout; // Group 1 (GBuffer Pass - Material Uniform)
@@ -36,7 +39,7 @@ public class PbrPipeline : IDisposable
     private PbrPipeline(
         ResourceManager loader, GBuffer gBuffer, IPbrGBufferShader gBufferShader,
         IPbrDeferredLightingShader deferredShader, RenderPipeline gBufferPipeline,
-        RenderPipeline deferredLightingPipeline, BindGroupLayout gBufferSceneLayout,
+        RenderPipeline gBufferDoubleSidedPipeline, RenderPipeline deferredLightingPipeline, BindGroupLayout gBufferSceneLayout,
         BindGroupLayout gBufferMaterialLayout, BindGroupLayout gBufferTextureLayout,
         BindGroupLayout deferredSceneLayout, BindGroupLayout deferredTextureLayout, Sampler materialSampler,
         AjivaBuffer<PbrGBufferShader.SceneUniform> gBufferSceneUniformBuffer,
@@ -48,6 +51,7 @@ public class PbrPipeline : IDisposable
         _gBufferShader = gBufferShader;
         _deferredShader = deferredShader;
         _gBufferPipeline = gBufferPipeline;
+        _gBufferDoubleSidedPipeline = gBufferDoubleSidedPipeline;
         _deferredLightingPipeline = deferredLightingPipeline;
         _gBufferSceneLayout = gBufferSceneLayout;
         _gBufferMaterialLayout = gBufferMaterialLayout;
@@ -100,9 +104,12 @@ public class PbrPipeline : IDisposable
         using var gBufferModule = gBufferShader.CreateShaderModule(device);
         using var deferredModule = deferredShader.CreateShaderModule(device);
 
-        var gBufferPipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+        var gBufferPipeline = CreateGBufferPipeline("PBR_GBufferPipeline", CullMode.Back);
+        var gBufferDoubleSidedPipeline = CreateGBufferPipeline("PBR_GBufferPipeline_DoubleSided", CullMode.None);
+
+        RenderPipeline CreateGBufferPipeline(string label, CullMode cullMode) => device.CreateRenderPipelineSync(new RenderPipelineDescriptor
         {
-            Label = "PBR_GBufferPipeline",
+            Label = label,
             Layout = gBufferPipelineLayout,
             Vertex = new VertexState
             {
@@ -114,7 +121,7 @@ public class PbrPipeline : IDisposable
             {
                 Topology = PrimitiveTopology.TriangleList,
                 FrontFace = FrontFace.CCW,
-                CullMode = CullMode.Back // Standard culling for opaque
+                CullMode = cullMode
             },
             DepthStencil = new DepthStencilState
             {
@@ -183,7 +190,7 @@ public class PbrPipeline : IDisposable
         });
 
         return new PbrPipeline(loader, gBuffer, gBufferShader, deferredShader, gBufferPipeline,
-            deferredLightingPipeline, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout,
+            gBufferDoubleSidedPipeline, deferredLightingPipeline, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout,
             deferredSceneLayout, deferredTextureLayout, materialSampler, gBufferSceneUniformBuffer,
             deferredSceneUniformBuffer, gBufferSceneBindGroup);
 
@@ -203,11 +210,18 @@ public class PbrPipeline : IDisposable
             new ReadOnlySpan<PbrDeferredLightingShader.SceneUniforms>(ref sceneUniform));
     }
 
+    /// <summary>
+    /// Which view a slot binds. Versions alone start at 0 for every fresh texture, so they can't tell an empty slot
+    /// (bound to a default) from one a texture was just assigned to.
+    /// </summary>
+    private static i32 TextureKey(AjivaTexture? texture) =>
+        texture is null ? 0 : HashCode.Combine(RuntimeHelpers.GetHashCode(texture.View), texture.Version);
+
     public void RecreateMaterialBindGroup(PbrInstancedMeshBuffer materialData)
     {
-        var textureHash = HashCode.Combine(_gBufferTextureLayout, materialData.BaseColorTexture?.Version ?? 0,
-            materialData.NormalTexture?.Version ?? 0, materialData.MetallicRoughnessAoTexture?.Version ?? 0,
-            materialData.EmissiveTexture?.Version ?? 0);
+        var textureHash = HashCode.Combine(_gBufferTextureLayout, TextureKey(materialData.BaseColorTexture),
+            TextureKey(materialData.NormalTexture), TextureKey(materialData.MetallicRoughnessTexture),
+            TextureKey(materialData.EmissiveTexture), TextureKey(materialData.OcclusionTexture));
 
         if (materialData.TextureBindGroupHash != textureHash)
         {
@@ -219,9 +233,9 @@ public class PbrPipeline : IDisposable
                 _materialSampler,
                 materialData.BaseColorTexture?.View ?? _loader.DefaultTexture.View,
                 materialData.NormalTexture?.View ?? _loader.DefaultNormal.View,
-                materialData.MetallicRoughnessAoTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View,
-                materialData.EmissiveTexture?.View ?? _loader.DefaultEmissive.View
-                // Add occlusion texture view if separate
+                materialData.MetallicRoughnessTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View,
+                materialData.EmissiveTexture?.View ?? _loader.DefaultEmissive.View,
+                materialData.OcclusionTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View
             );
         }
 
@@ -285,6 +299,7 @@ public class PbrPipeline : IDisposable
     internal void ConfigureGBufferPass(RenderPassEncoder pass)
     {
         pass.SetPipeline(_gBufferPipeline);
+        _boundGBufferPipeline = _gBufferPipeline;
         pass.SetBindGroup(0, _gBufferSceneBindGroup);
     }
 
@@ -303,6 +318,14 @@ public class PbrPipeline : IDisposable
         }
 
 
+        // Both pipelines share one layout, so the bound groups stay valid across the switch.
+        var pipeline = instance.DoubleSided ? _gBufferDoubleSidedPipeline : _gBufferPipeline;
+        if (!ReferenceEquals(pipeline, _boundGBufferPipeline))
+        {
+            pass.SetPipeline(pipeline);
+            _boundGBufferPipeline = pipeline;
+        }
+
         pass.SetBindGroup(1, materialBindGroup);
         pass.SetBindGroup(2, textureBindGroup);
 
@@ -310,8 +333,8 @@ public class PbrPipeline : IDisposable
         pass.SetVertexBuffer(0, vertexBuffer.Buffer, vertexBuffer.OffsetBytes, vertexBuffer.Size);
         pass.SetVertexBuffer(1, instanceBuffer!.Buffer, instanceBuffer.OffsetBytes, instanceBuffer.Size);
 
-        pass.SetIndexBuffer(indexBuffer.Buffer, IndexFormat.Uint32, indexBuffer.OffsetBytes, indexBuffer.Size);
-        pass.DrawIndexed((u32)(indexBuffer.Size / sizeof(u32)), (u32)instances.Count, 0, 0, 0);
+        indexBuffer.Bind(pass);
+        pass.DrawIndexed(indexBuffer.Count, (u32)instances.Count, 0, 0, 0);
     }
 
 
@@ -368,6 +391,7 @@ public class PbrPipeline : IDisposable
         if (_deferredTextureBindGroup is not null) _loader.Retire(_deferredTextureBindGroup);
         _loader.Retire(_gBufferSceneBindGroup);
         _loader.Retire(_gBufferPipeline);
+        _loader.Retire(_gBufferDoubleSidedPipeline);
         _loader.Retire(_deferredLightingPipeline);
         _loader.Retire(_gBufferSceneLayout);
         _loader.Retire(_gBufferMaterialLayout);

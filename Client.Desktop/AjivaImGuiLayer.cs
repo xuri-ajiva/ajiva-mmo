@@ -22,6 +22,7 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
 
     private readonly GpuContext _gpu;
     private readonly GpuRetireQueue _retireQueue;
+    private readonly GpuUploadQueue _uploadQueue;
     private readonly GpuLeakReporter _leakReporter;
     private readonly PeriodicUpdater _periodicUpdater;
 
@@ -31,13 +32,15 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
     private readonly ImGuiPlatform _imGuiPlatform;
 
     public AjivaImGuiLayer(ILogger<AjivaImGuiLayer> logger, LayerStack layerStack, GpuContext gpu,
-        GpuRetireQueue retireQueue, GpuLeakReporter leakReporter, PeriodicUpdater periodicUpdater,
+        GpuRetireQueue retireQueue, GpuUploadQueue uploadQueue, GpuLeakReporter leakReporter,
+        PeriodicUpdater periodicUpdater,
         IServiceProvider serviceProvider, WindowingLayer windowingLayer, ImGuiPlatform imGuiPlatform)
     {
         _logger = logger;
         _layerStack = layerStack;
         _gpu = gpu;
         _retireQueue = retireQueue;
+        _uploadQueue = uploadQueue;
         _leakReporter = leakReporter;
         _periodicUpdater = periodicUpdater;
         _serviceProvider = serviceProvider;
@@ -118,6 +121,8 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
 
         try
         {
+            var upload = Upload();
+            RecordFrame(info, upload);
             _imGuiPlatform.NewFrame(info, new Vector2D<i32>(width, height));
             var renderTarget = new RenderTarget(_gpu.Queue);
             try
@@ -135,6 +140,13 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
         {
             Retire();
         }
+    }
+
+    /// <summary>The frame's Upload stage: GPU uploads the queue's pacing lets into this frame.</summary>
+    private UploadFrame Upload()
+    {
+        using var upload = Instrumentation.NamedTrace("Upload");
+        return _uploadQueue.RunFrame();
     }
 
     /// <summary>
@@ -308,7 +320,11 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
 
     private i32 _location = -1;
     private bool _showOverlay = true, _demoWindow;
-    private readonly f32[] _frameTimes = new f32[100];
+    private const i32 FrameHistory = 300;
+    private readonly f32[] _frameTimes = new f32[FrameHistory];
+    private readonly UploadFrame[] _frameUploads = new UploadFrame[FrameHistory];
+    private UploadFrame _previousUpload;
+    private i32 _latestFrame;
     private readonly Type[] _layerTypes;
     private PeriodicUpdater.UpdateHandle? _renderUpdateHandle;
 
@@ -318,7 +334,6 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
             ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.AlwaysAutoResize |
             ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoNav;
         const f32 pad = 10.0f;
-        _frameTimes[info.Ticks % (u64)_frameTimes.Length] = Math.Max(0, info.DeltaTime * 1000);
 
         if (_location >= 0)
         {
@@ -363,12 +378,56 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
                 ImGui.EndPopup();
             }
 
-            // render small graphs with fps
-            ImGui.PlotLines("##", ref _frameTimes[0], _frameTimes.Length, 0, "Frame Times", 0, 50,
-                new Vector2(300, 80));
+            RenderFrameTimes();
         }
 
         ImGui.End();
+    }
+
+    /// <summary>
+    /// A frame's delta time measures the frame before it, so that frame's uploads are stored next to it: a spike and the
+    /// marker of the uploads that caused it land on the same point of the graph.
+    /// </summary>
+    private void RecordFrame(UpdateInfo info, UploadFrame upload)
+    {
+        _latestFrame = (i32)(info.Ticks % FrameHistory);
+        _frameTimes[_latestFrame] = Math.Max(0, info.DeltaTime * 1000);
+        _frameUploads[_latestFrame] = _previousUpload;
+        _previousUpload = upload;
+    }
+
+    /// <summary>Frame times, oldest first, with a vertical marker on each frame that uploaded to the GPU.</summary>
+    private void RenderFrameTimes()
+    {
+        const f32 maxMilliseconds = 50;
+        var oldest = (_latestFrame + 1) % FrameHistory;
+        ImGui.PlotLines("##frameTimes", ref _frameTimes[0], FrameHistory, oldest, "Frame Times", 0, maxMilliseconds,
+            new Vector2(FrameHistory, 80));
+
+        var padding = ImGui.GetStyle().FramePadding;
+        var min = ImGui.GetItemRectMin() + padding;
+        var max = ImGui.GetItemRectMax() - padding;
+        var step = (max.X - min.X) / (FrameHistory - 1);
+        var hovered = ImGui.IsItemHovered() ? (i32)MathF.Round((ImGui.GetMousePos().X - min.X) / step) : -1;
+        var drawList = ImGui.GetWindowDrawList();
+        for (var i = 0; i < FrameHistory; i++)
+        {
+            var upload = _frameUploads[(oldest + i) % FrameHistory];
+            if (upload.IsEmpty) continue;
+            // Brighter for more bytes: 1 KiB is faint, 64 MiB and more is solid.
+            var strength = Math.Clamp((MathF.Log2(Math.Max(1, upload.Bytes)) - 10) / 16, 0.25f, 1);
+            var x = min.X + i * step;
+            drawList.AddLine(new Vector2(x, min.Y), new Vector2(x, max.Y),
+                ImGui.GetColorU32(new Vector4(1f, .55f, .1f, strength)), i == hovered ? 3 : 1);
+        }
+
+        var pending = _uploadQueue.PendingCount;
+        ImGui.Text(pending > 0
+            ? $"Uploads: {pending} queued ({_uploadQueue.PendingBytes / (1024.0 * 1024):0.0} MiB), {_uploadQueue.Pacing}"
+            : $"Uploads: none queued, {_uploadQueue.Pacing}");
+        if (hovered is >= 0 and < FrameHistory && _frameUploads[(oldest + hovered) % FrameHistory] is
+                { IsEmpty: false } frame)
+            ImGui.Text($"That frame: {frame.Uploads} uploads, {frame.Bytes / (1024.0 * 1024):0.00} MiB, {frame.Milliseconds:0.00} ms");
     }
 
     public void Dispose()

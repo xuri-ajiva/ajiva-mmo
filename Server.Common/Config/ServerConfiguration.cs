@@ -1,7 +1,20 @@
 namespace Server.Common.Config;
 
+/// <summary>What one Server process does. A process can take several roles.</summary>
+[Flags]
+public enum ServerRoles
+{
+    /// <summary>A game server worker that registers with the cluster manager.</summary>
+    Worker = 1,
+
+    /// <summary>The asset server, configured in the <c>AssetServer</c> section.</summary>
+    Assets = 2,
+}
+
 public class ServerConfiguration
 {
+    public ServerRoles Roles { get; set; } = ServerRoles.Worker;
+
     public string? ClusterManagerAddress { get; set; }
 
     /// <summary>

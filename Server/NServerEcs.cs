@@ -16,13 +16,13 @@ public class NServerEcs
     public DirtyTrackedStore<Scale, DenseStore<Scale>, DenseStore<Scale>.Iterator> Scale;
     public DenseStore<Velocity> Velocity;
     public DenseStore<SpacialData> Spacial;
-    public SparseSetStore<EntityType> EntityType;
+    public DenseStore<Renderable> Renderable;
     public DenseStore<EntityOwnership> EntityOwnership;
     public SpacialGrid Grid = null!;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
 
     [MemberNotNull(nameof(NetState), nameof(Position), nameof(Rotation), nameof(Scale), nameof(Velocity),
-        nameof(EntityType), nameof(Spacial), nameof(EntityOwnership))]
+        nameof(Renderable), nameof(Spacial), nameof(EntityOwnership))]
     public void ClearAllEntities()
     {
         NetState = new DenseStore<NetState>();
@@ -30,7 +30,7 @@ public class NServerEcs
         Rotation = new DirtyTrackedStore<Rotation, DenseStore<Rotation>, DenseStore<Rotation>.Iterator>(new DenseStore<Rotation>());
         Scale = new DirtyTrackedStore<Scale, DenseStore<Scale>, DenseStore<Scale>.Iterator>(new DenseStore<Scale>());
         Velocity = new DenseStore<Velocity>();
-        EntityType = new SparseSetStore<EntityType>();
+        Renderable = new DenseStore<Renderable>();
         Spacial = new DenseStore<SpacialData>();
         EntityOwnership = new DenseStore<EntityOwnership>();
         _entityIdFreeList = new FreeList(1);
@@ -92,7 +92,7 @@ public class NServerEcs
         Rotation.Remove(id);
         Scale.Remove(id);
         Velocity.Remove(id);
-        EntityType.Remove(id);
+        Renderable.Remove(id);
         Spacial.Remove(id);
     }
 

@@ -1,0 +1,14 @@
+newmtl Stone
+Kd 0.55 0.54 0.5
+Ns 16
+d 1
+
+newmtl Brass
+Kd 0.78 0.6 0.24
+Ns 64
+d 1
+
+newmtl Pearl
+Kd 0.9 0.88 0.82
+Ns 96
+d 1

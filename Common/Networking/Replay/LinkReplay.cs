@@ -112,7 +112,7 @@ public sealed class LinkReplay
                     var methodId = reader.ReadUInt16();
                     var length = reader.ReadInt32();
                     if ((u32)connection >= (u32)connections.Count || (u32)system >= (u32)systems.Count ||
-                        (u32)length > RpcLimits.MaxPayloadBytes)
+                        (u32)length > RpcLimits.MaxPayloadBytesCap)
                         throw new InvalidDataException($"Corrupt call record at offset {reader.BaseStream.Position}.");
                     calls.Add(new ReplayCall(at, connection, systems[system], methodId, received,
                         reader.ReadBytes(length)));

@@ -1,0 +1,12 @@
+// A brass pyramid turning around the vertical axis; like the rotating box it has a Velocity, so it also falls and bounces.
+{
+  "entities": [
+    {
+      "components": {
+        "Scale": { "Value": [1.2, 1.2, 1.2] },
+        "Velocity": { "Angular": [0, 1.5, 0] },
+        "Renderable": { "Mesh": "shapes.obj#mesh/Pyramid", "Material": "shapes.obj#material/Brass" }
+      }
+    }
+  ]
+}

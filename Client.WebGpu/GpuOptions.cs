@@ -41,6 +41,15 @@ public sealed record class GpuOptions
 
     /// <summary>Upper bound for adapter and device requests at startup.</summary>
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(15);
+
+    /// <summary>The <see cref="GpuUploadQueue"/>'s settings at startup; tools may change them while running.</summary>
+    public UploadPacing UploadPacing { get; init; } = UploadPacing.FrameStage;
+
+    /// <inheritdoc cref="GpuUploadQueue.MaxUploadsPerFrame"/>
+    public i32 MaxUploadsPerFrame { get; init; }
+
+    /// <inheritdoc cref="GpuUploadQueue.MaxBytesPerFrame"/>
+    public u64 MaxUploadBytesPerFrame { get; init; }
 }
 
 /// <summary>

@@ -69,4 +69,20 @@ public static class EcsGeneratorRules
         category: Category,
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor DuplicateTypeIdRule = new(
+        id: "ECS009",
+        title: "Duplicate component type id",
+        messageFormat: "Components '{0}' and '{1}' have the same type id {2}; rename one of them",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    public static readonly DiagnosticDescriptor MustBeTopLevelRule = new(
+        id: "ECS010",
+        title: "Must be a top-level type",
+        messageFormat: "ECS component '{0}' must not be nested in another type",
+        category: Category,
+        defaultSeverity: DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
 }

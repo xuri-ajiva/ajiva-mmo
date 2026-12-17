@@ -23,12 +23,12 @@ public partial class ClientGameLogic
 
     /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkUpdate"/> for what each span holds.</summary>
     public void HandleChunkUpdate(ChunkCoord coord,
-        ReadOnlySpan<NetEntId> added, ReadOnlySpan<NetEntId> removed,
+        ReadOnlySpan<NetEntId> added, ReadOnlySpan<Renderable> addedRenderables, ReadOnlySpan<NetEntId> removed,
         ReadOnlySpan<PositionChunkData> positions,
         ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u16> rotationIndices,
         ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u16> scaleIndices)
     {
-        if (!GridCheck()) return;
+        if (!GridCheck() || !RenderablesMatch(coord, added.Length, addedRenderables.Length)) return;
         if (!Grid.TryGetChunk(coord, out var chunk)) return;
         using var _ = chunk.UseLock();
 
@@ -41,12 +41,10 @@ public partial class ClientGameLogic
             RemoveChunkEntity(chunk, local);
         }
 
-        foreach (var netEntId in added)
+        for (var i = 0; i < added.Length; i++)
         {
-            SpecialEntity(netEntId, "Added in ChunkUpdate");
-            if (!TryResurrectEntity(netEntId, out var id))
-                id = CreateEntity(netEntId, 1);
-            AddChunkEntity(chunk, id);
+            SpecialEntity(added[i], "Added in ChunkUpdate");
+            AddChunkEntity(chunk, AddEntity(added[i], addedRenderables[i]));
         }
 
         using (Instrumentation.NamedTrace("PositionChunkData"))
@@ -103,22 +101,18 @@ public partial class ClientGameLogic
         }
     }
 
-    public void HandleChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities)
+    public void HandleChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<Renderable> renderables)
     {
         _logger.LogTrace("Chunk load received: {ChunkCoord} with {EntityCount} entities", coord, entities.Length);
-        if (!GridCheck()) return;
+        if (!GridCheck() || !RenderablesMatch(coord, entities.Length, renderables.Length)) return;
 
         var chunk = Grid.GetChunkData(coord);
         using var _ = chunk.UseLock();
         foreach (var id in chunk.Entities.ToArray())
             RemoveChunkEntity(chunk, id);
 
-        foreach (var netEntId in entities)
-        {
-            if (!TryResurrectEntity(netEntId, out var id))
-                id = CreateEntity(netEntId, 1);
-            AddChunkEntity(chunk, id);
-        }
+        for (var i = 0; i < entities.Length; i++)
+            AddChunkEntity(chunk, AddEntity(entities[i], renderables[i]));
 
         chunk.MarkDirty();
     }

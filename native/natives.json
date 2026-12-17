@@ -1,5 +1,29 @@
 {
   "libs": {
+    "bcenc": {
+      "package": "Ajiva.Native.BcEnc",
+      "upstreamVersion": "0.0.0",
+      "description": "BC4, BC5 and BC7 block encoders and decoders from bc7enc_rdo, behind a C API, for the asset cooker.",
+      "git": "https://github.com/richgel999/bc7enc_rdo",
+      "rev": "b9438627eef73a1157e84201b6fa6eb2ffd6d9f0",
+      "sidecar": "bcenc",
+      "packageConfig": "release",
+      "configs": {
+        "release": {
+          "flags": [ "CMAKE_BUILD_TYPE=Release" ]
+        },
+        "debug": {
+          "flags": [ "CMAKE_BUILD_TYPE=RelWithDebInfo" ]
+        }
+      },
+      "rids": {
+        "win-x64": {
+          "flags": [ "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" ],
+          "outputs": [ "ajiva_bcenc.dll" ],
+          "symbols": [ "ajiva_bcenc.pdb" ]
+        }
+      }
+    },
     "dawn": {
       "package": "Ajiva.Native.Dawn",
       "upstreamVersion": "155.0.0",

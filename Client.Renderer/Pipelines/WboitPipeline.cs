@@ -225,12 +225,11 @@ public class WboitPipeline(
         transparentPass.SetVertexBuffer(1, instances.InstanceBuffer!.Buffer,
             instances.InstanceBuffer.OffsetBytes, instances.InstanceBuffer.Size);
 
-        transparentPass.SetIndexBuffer(instances.Mesh.IndexBuffer.Buffer, IndexFormat.Uint32,
-            instances.Mesh.IndexBuffer.OffsetBytes, instances.Mesh.IndexBuffer.Size);
+        instances.Mesh.Indices.Bind(transparentPass);
 
         transparentPass.SetBindGroup(1, instances.ModelBindGroup!);
 
-        transparentPass.DrawIndexed((u32)(instances.Mesh.IndexBuffer.Size / sizeof(u32)),
+        transparentPass.DrawIndexed(instances.Mesh.Indices.Count,
             (u32)instances.InstanceInfos.Length, 0, 0, 0);
     }
 }

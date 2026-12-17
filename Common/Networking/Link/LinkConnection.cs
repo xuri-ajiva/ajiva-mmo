@@ -35,12 +35,13 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         Debugger.IsAttached ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// Most outbound data one connection may have queued (sent by callers, not yet taken by the transport). Sending past it
-    /// closes the connection with <see cref="LinkCodes.SendBufferFull"/> instead of blocking the caller. The default
-    /// fits one maximum-size payload with room to spare; lower it on servers with many connections. Read when a
-    /// connection is created.
+    /// Most outbound data one connection may have queued (sent by callers, not yet taken by the transport) across the
+    /// systems that share the connection's budget. Sending past it closes the connection with
+    /// <see cref="LinkCodes.SendBufferFull"/> instead of blocking the caller. Systems with their own
+    /// <see cref="RpcSystemAttribute.SendBufferBytes"/> are budgeted separately. The default fits one default-size
+    /// payload with room to spare; lower it on servers with many connections. Read when a connection is created.
     /// </summary>
-    public static i64 SendBufferLimit { get; set; } = 2L * RpcLimits.MaxPayloadBytes;
+    public static i64 SendBufferLimit { get; set; } = 2L * RpcLimits.DefaultMaxPayloadBytes;
 
     /// <summary>Queued outbound data above which <see cref="LinkPeer.IsSendCongested"/> reports true.</summary>
     public static i64 SendCongestionThreshold { get; set; } = 1024 * 1024;
@@ -57,6 +58,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private readonly Instrumentation? _instrumentation;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LinkSendBuffer _sendBuffer = new(SendBufferLimit);
+    private readonly ConcurrentDictionary<IRpcSystemDescriptor, LinkSendBuffer> _systemSendBuffers = new();
     private readonly ConcurrentDictionary<Type, LinkStream> _outbound = new();
     private readonly ConcurrentDictionary<Type, RecordingOutbound> _recordingOutbound = new();
     private volatile LinkRecordingTarget? _recording;
@@ -108,7 +110,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     public bool IsClosed => Volatile.Read(ref _closeStarted) != 0;
 
-    /// <summary>Outbound bytes queued on this connection that the transport has not taken yet.</summary>
+    /// <inheritdoc cref="IStreamHandler.SendBufferedBytes"/>
     public i64 SendBufferedBytes => _sendBuffer.Buffered;
     public LinkDisconnectInfo? DisconnectInfo => _disconnectInfo;
 
@@ -127,6 +129,12 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     internal IEnumerable<LinkChannelCounters> ChannelCounters
         => _inbound.Values.Select(c => c.Counters).Concat(_outbound.Values.Select(s => s.Counters!));
+
+    /// <summary>The shared send budget, which <see cref="SendBufferedBytes"/> reports.</summary>
+    internal LinkSendBuffer SharedSendBuffer => _sendBuffer;
+
+    /// <summary>The send budgets of systems with their own <see cref="RpcSystemAttribute.SendBufferBytes"/>.</summary>
+    internal IEnumerable<KeyValuePair<IRpcSystemDescriptor, LinkSendBuffer>> SystemSendBuffers => _systemSendBuffers;
 
     #region Setup
 
@@ -211,8 +219,12 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             BinaryPrimitives.WriteUInt32LittleEndian(header, mapping.Id);
             await transportStream.Stream.WriteAsync(header, token);
 
+            var sendBuffer = descriptor.SendBufferBytes > 0
+                ? _systemSendBuffers.GetOrAdd(descriptor, d => new LinkSendBuffer(d.SendBufferBytes))
+                : _sendBuffer;
             _outbound[descriptor.SystemType] = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
-                _sendBuffer, OnSendBufferFull, new LinkChannelCounters(descriptor, LinkDirection.Transmit));
+                sendBuffer, OnSendBufferFull, new LinkChannelCounters(descriptor, LinkDirection.Transmit),
+                descriptor.MaxPayloadBytes);
         }
     }
 
@@ -520,9 +532,9 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
             if (!MessageHeader.TryRead(buffer, out var header)) return;
             var payloadLength = header.ReadPayloadLength();
-            if (payloadLength > RpcLimits.MaxPayloadBytes)
+            if (payloadLength > channel.Descriptor.MaxPayloadBytes)
                 throw new RpcProtocolException(
-                    $"Peer sent a {payloadLength} byte message for {channel.Descriptor.SystemType.Name}; the limit is {RpcLimits.MaxPayloadBytes}.");
+                    $"Peer sent a {payloadLength} byte message for {channel.Descriptor.SystemType.Name}; the limit is {channel.Descriptor.MaxPayloadBytes}.");
 
             var length = (i32)header.BodyLength;
             var total = MessageHeader.Size + length;

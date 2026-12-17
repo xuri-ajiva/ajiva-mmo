@@ -160,6 +160,8 @@ public class LinkAccessTests
         public string Name => hash;
         public IReadOnlyList<string> MethodNames => [];
         public Type SystemType => typeof(IRpcSystem);
+        public i32 MaxPayloadBytes => RpcLimits.DefaultMaxPayloadBytes;
+        public i64 SendBufferBytes => 0;
         public IRpcSystem CreateProxy(IRpcContext context) => throw new NotSupportedException();
         public void Dispatch(IRpcSystem implementation, IRpcContext context, u16 methodId, ReadOnlySpan<u8> payload) { }
         public string DispatchDebug(u16 methodId, ReadOnlySpan<u8> payload) => "";

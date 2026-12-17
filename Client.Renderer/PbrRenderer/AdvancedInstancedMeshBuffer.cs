@@ -27,6 +27,10 @@ public class AdvancedInstancedMeshBuffer<TAttributes, TInstance, TModelUniform>(
     public readonly List<TInstance> _instanceInfos = [..instanceInfos];
     public Span<TInstance> InstanceInfos => CollectionsMarshal.AsSpan(_instanceInfos);
 
+    /// <summary>Writes <see cref="MaterialUniform"/> again after it changed.</summary>
+    public void WriteUniform(Queue queue) =>
+        UniformBuffer.QueuedWrite(new ReadOnlySpan<TModelUniform>(ref MaterialUniform), queue);
+
     public void CreateAndWriteBuffers(Queue queue, ResourceManager loader)
     {
         UniformBuffer.QueuedWrite(new ReadOnlySpan<TModelUniform>(ref MaterialUniform), queue);

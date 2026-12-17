@@ -39,7 +39,9 @@ public class ChunkSystem(
 
     // Reused every tick; only touched under the world lock.
     private readonly List<ConnectionContext> _visiblePlayers = [];
+    private readonly List<(ConnectionContext Context, ChunkCoord Chunk)> _playerChunks = [];
     private readonly List<NetEntId> _entityIds = [];
+    private readonly List<Renderable> _renderables = [];
     private readonly ChunkUpdateBuffer _delta = new();
     private readonly ChunkUpdateBuffer _baseline = new();
 
@@ -106,6 +108,33 @@ public class ChunkSystem(
     {
         foreach (var context in _networkSystem._connectionContexts.Values)
             UnloadPlayerChunks(context);
+        MarkChunksToLoad();
+    }
+
+    /// <summary>
+    /// Chunks only go out while dirty, so a chunk where nothing moves would never load for a player who comes into
+    /// range. Marking it dirty lets <see cref="SendChunkUpdates"/> load it for that player.
+    /// </summary>
+    // PROTOTYPE: checks every chunk against every player each tick. A real version checks only the chunks that came
+    // into a player's range since the last tick.
+    private void MarkChunksToLoad()
+    {
+        _playerChunks.Clear();
+        foreach (var context in _networkSystem._connectionContexts.Values)
+            _playerChunks.Add((context, world.Grid.GetChunkCoord(context.Position.Value, context.Position.Level)));
+        if (_playerChunks.Count == 0) return;
+
+        foreach (var (coord, chunk) in world.Grid.Chunks)
+        {
+            if (chunk.IsDirty || chunk.Entities.Count == 0) continue;
+            foreach (var (context, playerChunk) in _playerChunks)
+            {
+                if (playerChunk.PosDistanceTo(coord) > _currentSendRangeChunks || context.LoadedChunks.Contains(coord))
+                    continue;
+                chunk.MarkDirty();
+                break;
+            }
+        }
     }
 
     [TraceInterception]
@@ -137,15 +166,20 @@ public class ChunkSystem(
     {
         var chunk = world.Grid.GetChunkData(chunkCoord);
         _entityIds.Clear();
+        _renderables.Clear();
         using (chunk.UseLock())
         {
             foreach (var entity in chunk.Entities)
+            {
                 _entityIds.Add(new NetEntId(_serverId, entity));
+                _renderables.Add(RenderableOf(entity));
+            }
         }
 
         try
         {
-            context.World.ChunkLoad(chunkCoord, CollectionsMarshal.AsSpan(_entityIds));
+            context.World.ChunkLoad(chunkCoord, CollectionsMarshal.AsSpan(_entityIds),
+                CollectionsMarshal.AsSpan(_renderables));
         }
         catch (RpcException e) when (HandleSendFailure(context, e))
         {
@@ -235,7 +269,10 @@ public class ChunkSystem(
         if (!fullState && world.Grid.TryGetDeltaInfo(chunkCoord, out var added, out var removed))
         {
             foreach (var entity in added ?? [])
+            {
                 update.Added.Add(new NetEntId(_serverId, entity));
+                update.AddedRenderables.Add(RenderableOf(entity));
+            }
             foreach (var entity in removed ?? [])
                 update.Removed.Add(new NetEntId(_serverId, entity));
         }
@@ -271,6 +308,9 @@ public class ChunkSystem(
             i++;
         }
     }
+
+    private Renderable RenderableOf(EntityId entity) =>
+        world.Renderable.TryGet(entity, out var renderable) ? renderable : default;
 
     public void RemovePlayerFromChunks(ConnectionContext context)
     {
@@ -330,6 +370,7 @@ public class ChunkSystem(
     private sealed class ChunkUpdateBuffer
     {
         public readonly List<NetEntId> Added = [];
+        public readonly List<Renderable> AddedRenderables = [];
         public readonly List<NetEntId> Removed = [];
         public readonly List<PositionChunkData> Positions = [];
         public readonly List<RotationChunkData> Rotations = [];
@@ -340,6 +381,7 @@ public class ChunkSystem(
         public void Clear()
         {
             Added.Clear();
+            AddedRenderables.Clear();
             Removed.Clear();
             Positions.Clear();
             Rotations.Clear();
@@ -350,12 +392,14 @@ public class ChunkSystem(
 
         public i64 DataBytes =>
             (i64)(Added.Count + Removed.Count) * Unsafe.SizeOf<NetEntId>() +
+            (i64)AddedRenderables.Count * Unsafe.SizeOf<Renderable>() +
             (i64)Positions.Count * Unsafe.SizeOf<PositionChunkData>() +
             (i64)Rotations.Count * Unsafe.SizeOf<RotationChunkData>() + (i64)RotationIndices.Count * sizeof(u16) +
             (i64)Scales.Count * Unsafe.SizeOf<ScaleChunkData>() + (i64)ScaleIndices.Count * sizeof(u16);
 
         public void SendTo(IWorldStream world, ChunkCoord coord) => world.ChunkUpdate(coord,
-            CollectionsMarshal.AsSpan(Added), CollectionsMarshal.AsSpan(Removed),
+            CollectionsMarshal.AsSpan(Added), CollectionsMarshal.AsSpan(AddedRenderables),
+            CollectionsMarshal.AsSpan(Removed),
             CollectionsMarshal.AsSpan(Positions),
             CollectionsMarshal.AsSpan(Rotations), CollectionsMarshal.AsSpan(RotationIndices),
             CollectionsMarshal.AsSpan(Scales), CollectionsMarshal.AsSpan(ScaleIndices));

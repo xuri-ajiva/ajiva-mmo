@@ -41,6 +41,9 @@ public sealed class ShaderCompilerTests
             var libraryInterface = typeof(IWgslShader).Assembly.GetType($"{type.Namespace}.I{type.Name}");
             Assert.NotNull(libraryInterface);
             Assert.True(libraryInterface.IsInstanceOfType(shader));
+            // Clients compare it with their own build's hash before taking WGSL the editor published.
+            var built = new CompiledShaderManager().Shaders.SingleOrDefault(s => s.GetType().Name == type.Name);
+            if (built is not null) Assert.Equal(built.InterfaceHash, shader.InterfaceHash);
         }
         finally
         {

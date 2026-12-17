@@ -16,7 +16,7 @@ namespace Client.UI.Desktop.wgpu;
 public unsafe class RmlWebGpuRenderer(
     ILoggerFactory loggerFactory,
     ResourceManager loader,
-    ShaderReloadManager shaderReloadManager,
+    IShaderManager shaderManager,
     u32 width = 1920,
     u32 height = 1080)
     : RenderInterface
@@ -187,7 +187,7 @@ public unsafe class RmlWebGpuRenderer(
 
     public void ExecuteRender()
     {
-        var shader = shaderReloadManager.GetCurrentShader<IRmlShader>();
+        var shader = shaderManager.GetCurrentShader<IRmlShader>();
         RecreatePipelineIfNeeded(shader);
 
         RetireIfSet(ref _sceneBind);

@@ -38,6 +38,15 @@ internal static class ComponentValidator
             isValid = false;
         }
 
+        if (structSymbol.ContainingType != null)
+        {
+            diagnostics.Add(Diagnostic.Create(
+                EcsGeneratorRules.MustBeTopLevelRule,
+                structSyntax.GetLocation(),
+                structSymbol.Name));
+            isValid = false;
+        }
+
         // Must implement IComponent
         var implementsIComponent = structSymbol.AllInterfaces.Any(i => i.Name == "IComponent");
 

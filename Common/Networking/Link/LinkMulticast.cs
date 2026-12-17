@@ -20,6 +20,7 @@ namespace Common.Networking.Link;
 public sealed class LinkMulticast<TSystem> where TSystem : IRpcSystem
 {
     private readonly List<(IRpcContext Target, RpcException Error)> _failures = [];
+    private readonly i32 _maxPayloadBytes = RpcSystemDescriptors.Get<TSystem>().MaxPayloadBytes;
 
     /// <param name="registry">Must have the proxy for <typeparamref name="TSystem"/> (<c>Add{Name}Proxy()</c>).</param>
     public LinkMulticast(RpcSystemRegistry registry)
@@ -38,8 +39,8 @@ public sealed class LinkMulticast<TSystem> where TSystem : IRpcSystem
     private void Write(u16 methodId, scoped ref SerializedMessage message)
     {
         _failures.Clear();
-        if (message.Length > RpcLimits.MaxPayloadBytes)
-            throw new RpcException($"RPC payload of {message.Length} bytes exceeds the {RpcLimits.MaxPayloadBytes} byte limit.");
+        if (message.Length > (u64)_maxPayloadBytes)
+            throw new RpcException($"RPC payload of {message.Length} bytes exceeds the {_maxPayloadBytes} byte limit.");
 
         foreach (var target in Targets)
         {

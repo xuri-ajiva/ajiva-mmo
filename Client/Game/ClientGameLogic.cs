@@ -3,7 +3,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Ajiva.Ecs;
-using Client.Assets;
 using Client.LayerSystem;
 using Client.Renderer;
 using Common.Ecs;
@@ -19,7 +18,6 @@ namespace Client.Game;
 public partial class ClientGameLogic : IDisposable
 {
     private readonly Scene _scene;
-    private readonly EntityAssetRegistry _assetRegistry;
     private readonly Dictionary<NetEntId, EntityId> _networkToEcs = new();
     private readonly Dictionary<EntityId, HashSet<SpatialChunk>> _chunkMembership = new();
 
@@ -29,12 +27,10 @@ public partial class ClientGameLogic : IDisposable
 
     private readonly ILogger<ClientGameLogic> _logger;
 
-    public ClientGameLogic(NClientEcsWorld world, Scene scene, EntityAssetRegistry assetRegistry,
-        ILogger<ClientGameLogic> logger, PeriodicUpdater? updater = null)
+    public ClientGameLogic(NClientEcsWorld world, Scene scene, ILogger<ClientGameLogic> logger, PeriodicUpdater? updater = null)
     {
         _logger = logger;
         _scene = scene;
-        _assetRegistry = assetRegistry;
         World = world;
         _updateHandle = updater?.RegisterUpdate(UpdateCycle.Update, Update);
     }
@@ -208,7 +204,32 @@ public partial class ClientGameLogic : IDisposable
         return true;
     }
 
-    private EntityId CreateEntity(NetEntId netEntId, u32 typeId)
+    /// <summary>Brings back the entity if it is still being deleted, otherwise creates it.</summary>
+    private EntityId AddEntity(NetEntId netEntId, Renderable renderable)
+    {
+        if (!TryResurrectEntity(netEntId, out var id))
+            return CreateEntity(netEntId, renderable);
+
+        // The server reuses entity ids, so a resurrected id can be a different entity.
+        ref var current = ref World.Renderable.Update(id);
+        if (current.Mesh != renderable.Mesh || current.Material != renderable.Material)
+        {
+            current = renderable;
+            IncrementRenderVersion();
+        }
+
+        return id;
+    }
+
+    private bool RenderablesMatch(ChunkCoord coord, i32 entities, i32 renderables)
+    {
+        if (entities == renderables) return true;
+        _logger.LogError("Chunk {ChunkCoord}: {Entities} entities but {Renderables} renderables; ignoring the call",
+            coord, entities, renderables);
+        return false;
+    }
+
+    private EntityId CreateEntity(NetEntId netEntId, Renderable renderable)
     {
         SpecialEntity(netEntId, nameof(CreateEntity));
 
@@ -224,37 +245,13 @@ public partial class ClientGameLogic : IDisposable
         Debug.Assert(!_networkToEcs.ContainsValue(entity), "Entity with the same EntityId already exists.");
         _networkToEcs.Add(netEntId, entity);
         World.NetState.Add(entity, new NetState { Id = netEntId, CreatedTick = _lastTick });
-        World.EntityType.Add(entity, new EntityType { TypeId = typeId });
+        World.Renderable.Add(entity, renderable);
 
-        World.Transform.Add(entity, new Transform());
-
-        // Add render components based on entity type using asset registry
-        if (_assetRegistry.GetAssetDefinition(typeId) is { } assetDef)
-        {
-            World.Transform.Update(entity).Scale *= assetDef.Scale;
-            // Apply position offset if defined
-            World.Transform.Update(entity).Position += assetDef.PositionOffset;
-
-            // Add RenderAsset component for asset streaming
-            World.RenderAsset.Add(entity, new RenderAsset
-            {
-                AssetPath = assetDef.MeshPath,
-                MaterialPath = assetDef.MaterialPath,
-                IsLoaded = false
-            });
-        }
-
-        var transform = World.Transform.Get(entity);
+        var transform = new Transform();
+        World.Transform.Add(entity, transform);
         World.Position.Add(entity, new Position { Value = transform.Position });
         World.Rotation.Add(entity, new Rotation { Value = transform.Rotation });
         World.Scale.Add(entity, new Scale { Value = transform.Scale });
-
-        // Add RenderMesh component 
-        World.RenderMesh.Add(entity, new RenderMesh
-        {
-            MeshId = typeId,
-            EntityId = (u32)entity.Value
-        });
         IncrementRenderVersion();
         return entity;
     }

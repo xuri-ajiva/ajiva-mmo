@@ -1,6 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using Client.Assets;
+using Common.Assets;
 using Client.Common;
 using Client.Game;
 using Client.LayerSystem;
@@ -18,6 +18,7 @@ using Common.Networking.Rpc;
 using Common.Rpc;
 using Common.Ecs;
 using Common.Systems;
+using WebGpuSharp;
 
 namespace Client;
 
@@ -28,16 +29,18 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
     protected ClientRunner(IHostApplicationBuilder builder, ClientConfiguration? clientConfiguration)
     {
         var services = builder.Services;
-        services.AddSingleton(clientConfiguration ?? new ClientConfiguration());
+        clientConfiguration ??= new ClientConfiguration();
+        services.AddSingleton(clientConfiguration);
 
         // Platform and core systems
-        services.AddSingleton<ModelHelper>();
         services.AddSingleton<Scene>();
         services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
         services.AddSingleton<ICamera, FreeCamera>();
 
         // Asset management
-        services.AddSingleton<EntityAssetRegistry>();
+        var assetConfiguration = builder.Configuration.GetSection(AssetClientConfiguration.Section)
+                                     .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration();
+        services.AddAssetClient(assetConfiguration);
 
         // Ecs Game Logic
         services.AddSingleton<ClientGameLogic>();
@@ -50,11 +53,20 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<ClientConnectionLayer>();
 
 
-        services.AddWebGpu(builder.Configuration, DawnFeatures.ForMultiThreadedDevice);
+        // Cooked textures are BC-compressed; every desktop GPU supports BC.
+        services.AddWebGpu(builder.Configuration, [.. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC]);
         services.AddService<ResourceManager>();
 
         services.AddService<PeriodicUpdater>();
-        services.AddService<ShaderReloadManager, IShaderManager>();
+        if (clientConfiguration.ShadersFromSource || assetConfiguration.Address is null)
+        {
+            services.AddService<ShaderReloadManager, IShaderManager>();
+        }
+        else
+        {
+            services.AddSingleton<CompiledShaderManager>();
+            services.AddService<AssetShaderManager, IShaderManager>();
+        }
 
         // Background services
         services.AddHostedService<TApplication>();

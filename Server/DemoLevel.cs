@@ -58,7 +58,6 @@ public class DemoLevel
             world.Rotation.Add(rotation, new Rotation { Value = Quaternion.Identity });
             world.Scale.Add(rotation, new Scale { Value = Vector3.One });
             world.Velocity.Add(rotation, new Velocity { Angular = Vector3.UnitZ });
-            world.EntityType.Add(rotation, new EntityType { TypeId = 1 });
 
             // Add to spatial grid
             var chunk = world.Grid.GetChunkCoord(new Position(centerChunkWorld + new Vector3(0, 5, 0)).Value, 0);
@@ -105,7 +104,6 @@ public class DemoLevel
                 world.Rotation.Add(box, new Rotation { Value = Quaternion.Identity });
                 world.Scale.Add(box, new Scale { Value = Vector3.One });
                 world.Velocity.Add(box, new Velocity());
-                world.EntityType.Add(box, new EntityType { TypeId = 1 });
 
                 // Add to spatial grid
                 var chunk1 = world.Grid.GetChunkCoord(new Position(new Vector3(

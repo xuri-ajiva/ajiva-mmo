@@ -83,6 +83,8 @@ public class RpcSourceGenerator : IIncrementalGenerator
             version = ver;
         }
 
+        var (maxPayloadBytes, sendBufferBytes) = ReadLimits(attribute, symbol.Name, location, diagnostics);
+
         if (!symbol.AllInterfaces.Any(i => i.ToDisplayString() == IRpcSystemName))
             diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.MustImplementIRpcSystemRule, location, symbol.Name));
 
@@ -249,7 +251,51 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
         var signature = hash.ToString();
         return new RpcSystemModel(ns, fullName, baseName, rpcName, version, signature, SystemIdOf(signature), isPublic,
-            hintName, methods.ToEquatableArray(), diagnostics.ToEquatableArray(), LocationInfo.From(location));
+            maxPayloadBytes, sendBufferBytes, hintName, methods.ToEquatableArray(), diagnostics.ToEquatableArray(),
+            LocationInfo.From(location));
+    }
+
+    // Must match Common.Networking.Rpc.RpcLimits and the MessageHeader size.
+    private const int DefaultMaxPayloadBytes = 64 * 1024 * 1024;
+    private const int MaxPayloadBytesCap = 1024 * 1024 * 1024;
+    private const int MessageHeaderSize = 6;
+
+    /// <summary>Reads <c>MaxPayloadBytes</c> and <c>SendBufferBytes</c>; 0 for each one not given.</summary>
+    private static (int MaxPayloadBytes, long SendBufferBytes) ReadLimits(AttributeData attribute, string typeName,
+        Location? location, List<DiagnosticInfo> diagnostics)
+    {
+        var maxPayloadBytes = 0;
+        long sendBufferBytes = 0;
+        foreach (var argument in attribute.NamedArguments)
+        {
+            switch (argument.Key)
+            {
+                case "MaxPayloadBytes" when argument.Value.Value is int value:
+                    maxPayloadBytes = value;
+                    break;
+                case "SendBufferBytes" when argument.Value.Value is long value:
+                    sendBufferBytes = value;
+                    break;
+            }
+        }
+
+        if (maxPayloadBytes is < 0 or > MaxPayloadBytesCap)
+            diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.UnexpectedAttributeError, location, typeName,
+                $"MaxPayloadBytes must be 1 to {MaxPayloadBytesCap} (or 0 for the default), not {maxPayloadBytes}"));
+
+        if (sendBufferBytes < 0)
+            diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.UnexpectedAttributeError, location, typeName,
+                $"SendBufferBytes must not be negative, not {sendBufferBytes}"));
+
+        var effectivePayload = maxPayloadBytes == 0 ? DefaultMaxPayloadBytes : maxPayloadBytes;
+        if (sendBufferBytes == 0 && effectivePayload > DefaultMaxPayloadBytes)
+            diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.UnexpectedAttributeError, location, typeName,
+                "MaxPayloadBytes above the default needs its own SendBufferBytes"));
+        else if (sendBufferBytes > 0 && sendBufferBytes < (long)effectivePayload + MessageHeaderSize)
+            diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.UnexpectedAttributeError, location, typeName,
+                $"SendBufferBytes ({sendBufferBytes}) must fit one maximum-size message ({effectivePayload} bytes plus a {MessageHeaderSize} byte header)"));
+
+        return (maxPayloadBytes, sendBufferBytes);
     }
 
     /// <summary>SHA-256 of the signature folded to 64 bits; the same function as <c>RpcSystemId.FromSignature</c>.</summary>
@@ -524,6 +570,10 @@ public class RpcSourceGenerator : IIncrementalGenerator
             m.Methods.Select(method => SymbolDisplay.FormatLiteral(method.Name.TrimStart('@'), quote: true)));
         sb.AppendLine($"public global::System.Collections.Generic.IReadOnlyList<string> MethodNames {{ get; }} = [{methodNames}];");
         sb.AppendLine($"public global::System.Type SystemType => typeof({m.InterfaceFullName});");
+        sb.AppendLine(m.MaxPayloadBytes == 0
+            ? $"public int MaxPayloadBytes => {Rpc}.RpcLimits.DefaultMaxPayloadBytes;"
+            : $"public int MaxPayloadBytes => {m.MaxPayloadBytes};");
+        sb.AppendLine($"public long SendBufferBytes => {m.SendBufferBytes}L;");
         sb.AppendLine();
         sb.AppendLine($"public {Rpc}.IRpcSystem CreateProxy({Rpc}.IRpcContext context) => new {ProxyName(m)}(context);");
         sb.AppendLine();

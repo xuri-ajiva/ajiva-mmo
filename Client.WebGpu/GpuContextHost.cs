@@ -51,7 +51,7 @@ public static class GpuServiceCollectionExtensions
     extension(IServiceCollection services)
     {
         /// <summary>
-        /// Registers the GPU backend: options from the <c>Gpu</c> section, the context and its host, the retire queue
+        /// Registers the GPU backend: options from the <c>Gpu</c> section, the context and its host, the retire and upload queues
         /// and the leak reporter. <see cref="GpuContext"/> resolves only after the host has started.
         /// </summary>
         public IServiceCollection AddWebGpu(IConfiguration configuration, params IReadOnlyList<FeatureName> requiredFeatures)
@@ -59,6 +59,16 @@ public static class GpuServiceCollectionExtensions
             services.AddSingleton(configuration.GetSection(GpuOptions.SectionName).Get<GpuOptions>() ?? new GpuOptions());
             services.AddSingleton(new GpuRequirements(requiredFeatures));
             services.AddSingleton<GpuRetireQueue>();
+            services.AddSingleton(provider =>
+            {
+                var options = provider.GetRequiredService<GpuOptions>();
+                return new GpuUploadQueue
+                {
+                    Pacing = options.UploadPacing,
+                    MaxUploadsPerFrame = options.MaxUploadsPerFrame,
+                    MaxBytesPerFrame = options.MaxUploadBytesPerFrame,
+                };
+            });
             services.AddSingleton<GpuLeakReporter>();
             services.AddSingleton<GpuContextHost>();
             services.AddHostedService(provider => provider.GetRequiredService<GpuContextHost>());

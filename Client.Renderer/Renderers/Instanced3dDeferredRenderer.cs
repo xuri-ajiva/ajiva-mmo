@@ -79,12 +79,6 @@ public class Instanced3dDeferredRenderer(
         _logger.LogDebug("Creating Model Buffers");
 
         _logger.LogDebug("Creating uniform resources");
-        {
-            using var albedo = _loader.AsyncTextureLoad("resources/Temple/TempleStone_alb.png");
-            using var normal = _loader.AsyncTextureLoad("resources/Temple/TempleStone_nrm.png");
-            using var emission = _loader.AsyncTextureLoad("resources/Temple/TempleStone_emm.png");
-        }
-
         _sceneLights = new SceneLights();
         _lightsBuffer = _loader.CreateBuffer(BufferUsage.Storage | BufferUsage.CopyDst, _sceneLights.LightData,
             "LightBuffer");
@@ -247,8 +241,10 @@ public class Instanced3dDeferredRenderer(
         {
             _pbrPipeline.ConfigureGBufferPass(pass);
 
+            var drawPending = _scene.DrawPendingMeshes;
             foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
             {
+                if (meshBuffer.MeshPending && !drawPending) continue;
                 _pbrPipeline.DrawMesh(pass, meshBuffer);
             }
 

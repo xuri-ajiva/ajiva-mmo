@@ -1,4 +1,4 @@
-using System.Net.Sockets;
+﻿using System.Net.Sockets;
 using Aspire.Hosting.ApplicationModel;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
@@ -12,6 +12,7 @@ builder.AddDockerComposeEnvironment("compose");
 
 var cluster = builder.Configuration.GetSection("Cluster").Get<ClusterOptions>() ?? new ClusterOptions();
 var clients = builder.Configuration.GetSection("Clients").Get<ClientOptions>() ?? new ClientOptions();
+var assets = builder.Configuration.GetSection("Assets").Get<AssetOptions>() ?? new AssetOptions();
 
 // One Link token key per run. Every process that gets it can mint its own access token, so only cluster processes
 // and tools get it; game clients connect without a token (role Public).
@@ -59,14 +60,25 @@ var health = builder.Services.AddHealthChecks()
     .AddTypeActivatedCheck<ClusterManagerHealthCheck>("cluster-manager-link");
 clusterManager.WithHealthCheck("cluster-manager-link");
 
+// The asset server is a role of the Server exe. It holds its store's lock while it runs, so cooks publish through it.
+var assetServer = builder.AddDotnetProject("assets", "../Server/Server.csproj")
+    .WithQuicEndpoint("assets", assets.Port)
+    .WithArgs("--ServerConfiguration:Roles", "Assets", "--AssetServer:Port", assets.Port.ToString(),
+        "--AssetServer:Store", Path.GetFullPath(assets.Store ?? "../../ajiva-assets", builder.AppHostDirectory))
+    .WithLinkTokenKey(linkTokenKey)
+    .WithCookCommand(linkTokenKey, $"quic://localhost:{assets.Port}");
+var assetEndpoint = assetServer.GetEndpoint("assets");
+
 // Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
-// `Workers` start with the app host; the rest wait to be started from the dashboard.
+// `Workers` start with the app host; the rest wait to be started from the dashboard. They load prefabs from the asset
+// server into an in-memory cache: several processes sharing one cache folder would race on its closure pointers.
 for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
 {
     var name = $"worker-{i}";
     health.AddTypeActivatedCheck<WorkerHealthCheck>($"{name}-ready", name);
     var worker = builder.AddDotnetProject(name, "../Server/Server.csproj")
-        .WithArgs("--ServerConfiguration:ClusterManagerAddress", management, "--ServerConfiguration:Name", name)
+        .WithArgs("--ServerConfiguration:ClusterManagerAddress", management, "--ServerConfiguration:Name", name,
+            "--Assets:Address", assetEndpoint)
         .WithLinkTokenKey(linkTokenKey)
         .WithHealthCheck($"{name}-ready")
         .WithParentRelationship(clusterManager)
@@ -80,7 +92,8 @@ for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
 for (var i = 1; i <= clients.Desktop; i++)
 {
     builder.AddDotnetProject($"desktop-{i}", "../Client.Desktop/Client.Desktop.csproj")
-        .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway)
+        .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
+            "--Assets:Address", assetEndpoint)
         .WaitFor(clusterManager)
         .WithExplicitStart();
 }
@@ -89,7 +102,7 @@ for (var i = 1; i <= clients.Editor; i++)
 {
     builder.AddDotnetProject($"editor-{i}", "../Client.Editor/Client.Editor.csproj")
         .WithArgs("--ClientConfiguration:AutoConnect=true", "--ClientConfiguration:AutoConnectAddress", gateway,
-            "--ClientConfiguration:ClusterManagerAddress", management)
+            "--ClientConfiguration:ClusterManagerAddress", management, "--Assets:Address", assetEndpoint)
         .WithLinkTokenKey(linkTokenKey)
         .WaitFor(clusterManager)
         .WithExplicitStart();
@@ -130,6 +143,15 @@ internal sealed record ClientOptions
 {
     public int Desktop { get; init; } = 1;
     public int Editor { get; init; } = 1;
+}
+
+/// <summary>The <c>Assets</c> section: where the asset server listens and which store it serves.</summary>
+internal sealed record AssetOptions
+{
+    public int Port { get; init; } = 7779;
+
+    /// <summary>The blob store folder, relative to the app host project. Defaults to a sibling of the repository.</summary>
+    public string? Store { get; init; }
 }
 
 internal static class AppHostExtensions

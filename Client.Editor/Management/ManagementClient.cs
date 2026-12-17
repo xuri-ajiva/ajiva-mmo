@@ -164,10 +164,11 @@ public sealed class ManagementClient(
     }
 
     /// <summary>
-    /// Spawns test entities across every worker whose region intersects the test area, traced from here until every
-    /// worker reports <see cref="Executed"/>. Render thread only.
+    /// Spawns <paramref name="prefab"/> on a grid across every worker whose region intersects the test area, traced
+    /// from here until every worker reports <see cref="Executed"/>. Render thread only.
     /// </summary>
-    public void SpawnTestEntities()
+    /// <param name="revision">The catalog revision every worker loads; 0 lets each take the latest it sees.</param>
+    public void SpawnTestEntities(AssetId prefab, u64 revision)
     {
         using var trace = instrumentation.BeginTrace("spawn test entities");
         HyperAreaCoord area = new(new ChunkCoord(-2, 5, -2, 0), new ChunkExtent(4, 1, 4, 1));
@@ -197,7 +198,7 @@ public sealed class ManagementClient(
             collector.Participants.Add(spawn);
             try
             {
-                spawn.Prepare(transaction, new PrefabId(0),
+                spawn.Prepare(transaction, prefab, revision,
                     spawnArea.Min.ToVector4().AsVector3() * size,
                     spawnArea.Max.ToVector4().AsVector3() * size, 2);
             }

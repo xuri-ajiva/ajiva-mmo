@@ -1,0 +1,187 @@
+using System.Numerics;
+using Common.Assets;
+using MemoryPack;
+
+namespace Server.Common.Assets.Cooking;
+
+/// <param name="KeyPrefix">Starts every asset key, so two sources never share ids, for example <c>sponza</c>.</param>
+/// <param name="Layout">The vertex layout meshes are written in: the shader's generated <c>AttributesLayout</c>.</param>
+/// <param name="Scale">Applied to every instance, for example 0.01 for centimetres.</param>
+/// <param name="TextureKeyPrefix">
+/// Starts texture keys instead of <paramref name="KeyPrefix"/>, so models cooked in one session share the images they
+/// have in common.
+/// </param>
+public sealed record ModelCookOptions(string KeyPrefix, VertexLayout Layout, f32 Scale = 1f,
+    TextureCookOptions? Textures = null, string? TextureKeyPrefix = null);
+
+/// <summary>What <see cref="ModelCooker.Cook"/> made from a model.</summary>
+/// <param name="Meshes">In mesh index order; several meshes can share a name.</param>
+/// <param name="Materials">By material name.</param>
+public sealed record CookedModel(
+    AssetId Level,
+    IReadOnlyList<(string Name, AssetId Id)> Meshes,
+    IReadOnlyDictionary<string, AssetId> Materials);
+
+/// <summary>
+/// Cooks one model file into assets: a texture per used image, a material per used material, a mesh (render and
+/// collision blob) per mesh, and a level holding every instance. Materials take their textures and parameters from a
+/// Unity HDRP material of the same name when a <see cref="UnityMaterialLibrary"/> has one, otherwise from the model.
+/// </summary>
+public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMaterialLibrary? unity, ILogger logger)
+{
+    private readonly HashSet<AssetId> _cutoutTextures = [];
+
+    public CookedModel Cook(string modelPath, ModelCookOptions options)
+    {
+        var model = ModelImporter.Import(modelPath, options.Scale);
+        logger.LogInformation("Imported {Model}: {Meshes} meshes, {Materials} materials, {Instances} instances",
+            modelPath, model.Meshes.Count, model.Materials.Count, model.Instances.Count);
+
+        var modelDirectory = Path.GetDirectoryName(Path.GetFullPath(modelPath))!;
+        var materials = new Dictionary<i32, AssetId>();
+        var meshes = new AssetId[model.Meshes.Count];
+        for (var i = 0; i < model.Meshes.Count; i++)
+        {
+            meshes[i] = CookMesh(model.Meshes[i], i, options);
+            var material = model.MeshMaterials[i];
+            if (!materials.ContainsKey(material))
+                materials[material] = CookMaterial(model.Materials[material], modelDirectory, options);
+        }
+
+        StaticMeshInstance[] instances = [.. model.Instances.Select(instance => new StaticMeshInstance(
+            meshes[instance.Mesh], materials[model.MeshMaterials[instance.Mesh]], instance.Transform))];
+        var level = AssetId.FromKey($"{options.KeyPrefix}/level");
+        StaticMeshBounds[] bounds = [.. model.Instances.Select(instance => instance.Mesh).Distinct().Select(index =>
+        {
+            var (min, max) = MeshCooker.Bounds(model.Meshes[index].Positions);
+            return new StaticMeshBounds(meshes[index], min, max);
+        })];
+        var scene = MemoryPackSerializer.Serialize(new StaticScene(instances, bounds));
+        session.Add(new AssetEntry(level, AssetType.Level, options.KeyPrefix,
+            [session.WriteBlob(AssetChannels.Render | AssetChannels.Collision | AssetChannels.Logic, 0, scene)],
+            [
+                .. meshes.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render | AssetChannels.Collision)),
+                .. materials.Values.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render)),
+            ]));
+        Dictionary<string, AssetId> materialsByName = [];
+        foreach (var (index, id) in materials) materialsByName[model.Materials[index].Name] = id;
+        return new CookedModel(level, [.. model.Meshes.Select((mesh, i) => (mesh.Name, meshes[i]))], materialsByName);
+    }
+
+    private AssetId CookMesh(MeshSource mesh, i32 index, ModelCookOptions options)
+    {
+        var id = AssetId.FromKey($"{options.KeyPrefix}/mesh/{index}/{mesh.Name}");
+        session.Add(new AssetEntry(id, AssetType.Mesh, mesh.Name,
+            [
+                session.WriteBlob(AssetChannels.Render, options.Layout.Hash, MeshCooker.CookRender(mesh, options.Layout)),
+                session.WriteBlob(AssetChannels.Collision, 0, MeshCooker.CookCollision(mesh)),
+            ], []));
+        return id;
+    }
+
+    private AssetId CookMaterial(ImportedMaterial imported, string modelDirectory, ModelCookOptions options)
+    {
+        var id = AssetId.FromKey($"{options.KeyPrefix}/material/{imported.Name}");
+        var data = unity?.Find(imported.Name) is { } hdrp
+            ? FromUnity(hdrp, options)
+            : FromModel(imported, modelDirectory, options);
+
+        session.Add(new AssetEntry(id, AssetType.Material, imported.Name,
+            [session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(data))],
+            [.. data.Textures.Select(texture => new AssetDependency(texture, AssetChannels.Render))]));
+        return id;
+    }
+
+    private MaterialData FromModel(ImportedMaterial material, string modelDirectory, ModelCookOptions options)
+    {
+        logger.LogInformation("Material {Material}: no Unity material, using the model's", material.Name);
+        var baseColor = Texture(material.BaseColorTexture, modelDirectory, TextureKind.Color, options);
+        // Formats like OBJ carry no alpha mode or sidedness; a base colour with cut-outs is foliage or a fence card,
+        // seen from both sides.
+        var cutout = _cutoutTextures.Contains(baseColor);
+        // Not glTF's defaults (fully metallic and rough): a model without PBR data is most likely a plain dielectric.
+        return MaterialData.Default with
+        {
+            BaseColorFactor = material.BaseColor,
+            BaseColorTexture = baseColor,
+            AlphaMode = cutout ? AlphaMode.Mask : AlphaMode.Opaque,
+            DoubleSided = cutout,
+            MetallicFactor = 0,
+            RoughnessFactor = 0.5f,
+            NormalTexture = Texture(material.NormalTexture, modelDirectory, TextureKind.Normal, options),
+        };
+    }
+
+    private MaterialData FromUnity(UnityMaterial material, ModelCookOptions options)
+    {
+        var data = MaterialData.Default with
+        {
+            BaseColorFactor = material.BaseColor,
+            BaseColorTexture = Texture(material.BaseColorMap, null, TextureKind.Color, options),
+            MetallicFactor = material.Metallic,
+            RoughnessFactor = 1 - material.Smoothness,
+            NormalTexture = Texture(material.NormalMap, null, TextureKind.Normal, options),
+            NormalScale = material.NormalScale,
+            EmissiveTexture = Texture(material.EmissiveColorMap, null, TextureKind.Color, options),
+            AlphaMode = material.AlphaCutoffEnabled ? AlphaMode.Mask : AlphaMode.Opaque,
+            AlphaCutoff = material.AlphaCutoff,
+            DoubleSided = material.DoubleSided,
+        };
+
+        // HDRP stores HDR emission in the colour; glTF keeps the factor in 0..1 and scales it by the strength.
+        var emissivePeak = MathF.Max(material.EmissiveColor.X, MathF.Max(material.EmissiveColor.Y, material.EmissiveColor.Z));
+        data = emissivePeak > 1
+            ? data with { EmissiveFactor = material.EmissiveColor / emissivePeak, EmissiveStrength = emissivePeak }
+            : data with { EmissiveFactor = material.EmissiveColor };
+
+        if (material.MaskMap is not { } mask) return data;
+
+        // One ORM texture serves both slots; the remap ranges are baked in, so the factors become 1.
+        var orm = OrmFromMask(mask, material, options);
+        return data with
+        {
+            MetallicFactor = 1,
+            RoughnessFactor = 1,
+            MetallicRoughnessTexture = orm,
+            OcclusionTexture = orm,
+        };
+    }
+
+    private AssetId Texture(string? path, string? relativeTo, TextureKind kind, ModelCookOptions options)
+    {
+        if (path is null) return default;
+        if (files.Resolve(path, relativeTo) is not { } file)
+        {
+            logger.LogWarning("Texture {Path} not found below {Root}; the slot stays empty", path, files.Root);
+            return default;
+        }
+
+        var key = $"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(file)}#{kind}";
+        return CookTexture(key, file, kind, options, _ => { });
+    }
+
+    private AssetId OrmFromMask(string mask, UnityMaterial material, ModelCookOptions options)
+    {
+        var (metal, smooth, ao) = (material.MetallicRemap, material.SmoothnessRemap, material.AORemap);
+        var key = FormattableString.Invariant(
+            $"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(mask)}#Orm({metal.X},{metal.Y};{smooth.X},{smooth.Y};{ao.X},{ao.Y})");
+        return CookTexture(key, mask, TextureKind.Data, options, rgba => HdrpMaskMap.ToOrm(rgba, material));
+    }
+
+    private AssetId CookTexture(string key, string file, TextureKind kind, ModelCookOptions options,
+        Action<u8[]> transform)
+    {
+        var id = AssetId.FromKey(key);
+        if (session.Contains(id)) return id;
+
+        var (rgba, width, height) = TextureCooker.Decode(file);
+        transform(rgba);
+        if (kind == TextureKind.Color && TextureCooker.HasCutout(rgba)) _cutoutTextures.Add(id);
+        var blob = TextureCooker.Cook(rgba, width, height, kind, options.Textures);
+        session.Add(new AssetEntry(id, AssetType.Texture, files.Relative(file),
+            [session.WriteBlob(AssetChannels.Render, 0, blob)], []));
+        logger.LogInformation("Texture {File} ({Kind}, {Width}x{Height}): {Bytes} bytes", files.Relative(file), kind,
+            width, height, blob.Length);
+        return id;
+    }
+}

@@ -49,7 +49,16 @@ public abstract class GpuResource<TSelf>(
     }
 }
 
-public class GpuResourceHandle<T> : IAjivaVersionedObject, IDisposable where T : GpuResource<T>
+/// <summary>What caches and tools need from a handle, whatever its resource type.</summary>
+internal interface IGpuResourceHandle : IDisposable
+{
+    string Name { get; }
+
+    /// <summary>The handles sharing the resource, this one included.</summary>
+    i32 References { get; }
+}
+
+public class GpuResourceHandle<T> : IAjivaVersionedObject, IGpuResourceHandle where T : GpuResource<T>
 {
     private i32 _disposed;
 
@@ -85,6 +94,8 @@ public class GpuResourceHandle<T> : IAjivaVersionedObject, IDisposable where T :
     public u64 Version => _version + Data.Version;
 
     public string Name => Data.Label;
+
+    i32 IGpuResourceHandle.References => Volatile.Read(ref Data.RefCount);
 
     internal void Assign(GpuResourceHandle<T> other) =>
         Assign(other.Data);

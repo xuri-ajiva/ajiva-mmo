@@ -11,6 +11,7 @@
     <ItemGroup>
         <InternalsVisibleTo Include="Client"/>
         <InternalsVisibleTo Include="Client.Editor"/>
+        <InternalsVisibleTo Include="Client.Renderer.Tests"/>
         <Compile Include="../Common/GlobalUsings.cs"/>
     </ItemGroup>
 
@@ -20,8 +21,8 @@
         <PackageReference Include="Hexa.NET.ImGui" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <PackageReference Include="Silk.NET.Maths" />
 
-        <PackageReference Include="Silk.NET.Assimp" />
         <PackageReference Include="SixLabors.ImageSharp" />
     </ItemGroup>
 

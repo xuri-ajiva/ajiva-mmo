@@ -62,9 +62,14 @@ public class EcsSourceGenerator : IIncrementalGenerator
             .Select(f => new FieldInfo(f.Name, f.Type.ToDisplayString()))
             .ToImmutableArray();
 
+        var serializable = structSymbol.IsUnmanagedType || structSymbol.GetAttributes()
+            .Any(attr => attr.AttributeClass?.ToDisplayString() == "MemoryPack.MemoryPackableAttribute");
+
         var componentInfo = new ComponentInfo(
             structSymbol.Name,
-            structSymbol.ContainingNamespace?.ToDisplayString() ?? "Global",
+            structSymbol.ContainingNamespace is { IsGlobalNamespace: false } ns ? ns.ToDisplayString() : "",
+            structSymbol.ToDisplayString(),
+            serializable,
             scope,
             sync,
             flags,
@@ -119,6 +124,8 @@ public class EcsSourceGenerator : IIncrementalGenerator
         var clientComponents = components
             .Where(c => c.Scope == ComponentScope.Shared || c.Scope == ComponentScope.Client)
             .ToImmutableArray();
+
+        ComponentTableGenerator.Generate(context, components);
 
         // Generate ServerEcsWorld and ClientEcsWorld
         EcsWorldGenerator.GenerateEcsWorld(context, serverComponents, "ServerEcsWorld");

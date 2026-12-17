@@ -14,4 +14,17 @@ public interface IWgslShader
 
     /// <summary>The C# file the shader was generated from, as the compiler saw its path; empty when it had none.</summary>
     public string ShaderSourceFile { get; }
+
+    /// <summary>
+    /// Identifies the generated C# side of the shader: bind group and vertex layouts, structs, entry points and colour
+    /// targets. Two builds of a shader with the same hash differ only in WGSL that the same layout code fits, such as
+    /// function bodies, so <see cref="WithSource"/> can take the other's text.
+    /// </summary>
+    public ulong InterfaceHash { get; }
+
+    /// <summary>
+    /// The same shader with <paramref name="wgsl"/> as its source and no source map, for WGSL built elsewhere with the
+    /// same <see cref="InterfaceHash"/>. A new instance, so pipelines built from this one see the change.
+    /// </summary>
+    public IWgslShader WithSource(string wgsl);
 }

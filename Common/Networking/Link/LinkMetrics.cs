@@ -47,9 +47,11 @@ public sealed class LinkMetrics
         _dispatchDuration = meter.CreateHistogram<f64>("link.dispatch.duration", "s",
             $"Handler time of one in {DispatchSampleInterval} received calls per channel.");
         meter.CreateObservableGauge("link.send.buffered", ObserveSendBuffered, "By",
-            "Outbound bytes queued on all connections that the transports have not taken yet.");
+            "Outbound bytes queued on all connections that the transports have not taken yet, per send budget: " +
+            "'shared', or the name of a system with its own budget. The sum over budgets is everything queued.");
         meter.CreateObservableGauge("link.send.congested", ObserveSendCongested, "{connection}",
-            "Connections with more than LinkConnection.SendCongestionThreshold queued.");
+            "Connections per send budget that are congested: the shared budget above " +
+            "LinkConnection.SendCongestionThreshold, a system's own budget more than half full.");
     }
 
     internal void HandshakeCompleted(LinkConnection connection, i64 startedTimestamp)
@@ -172,16 +174,45 @@ public sealed class LinkMetrics
         }
     }
 
-    private i64 ObserveSendBuffered()
-    {
-        lock (_lock)
-            return _connections.Sum(c => c.SendBufferedBytes);
-    }
+    private const string SharedBudget = "shared";
 
-    private i64 ObserveSendCongested()
+    /// <summary>A system's own budget counts as congested above this fraction of its limit, close to SendBufferFull.</summary>
+    private const f64 SystemCongestionFraction = 0.5;
+
+    private IEnumerable<Measurement<i64>> ObserveSendBuffered()
+        => SendBudgetSnapshot().Select(budget => new Measurement<i64>(budget.Value.Buffered,
+            new KeyValuePair<string, object?>("budget", budget.Key)));
+
+    private IEnumerable<Measurement<i64>> ObserveSendCongested()
+        => SendBudgetSnapshot().Select(budget => new Measurement<i64>(budget.Value.Congested,
+            new KeyValuePair<string, object?>("budget", budget.Key)));
+
+    /// <summary>Queued bytes and congested connections per budget, summed over open connections.</summary>
+    private Dictionary<string, (i64 Buffered, i64 Congested)> SendBudgetSnapshot()
     {
+        var budgets = new Dictionary<string, (i64 Buffered, i64 Congested)> { [SharedBudget] = default };
         lock (_lock)
-            return _connections.Count(c => c.SendBufferedBytes > LinkConnection.SendCongestionThreshold);
+        {
+            foreach (var connection in _connections)
+            {
+                var shared = connection.SharedSendBuffer.Buffered;
+                Add(SharedBudget, shared, shared > LinkConnection.SendCongestionThreshold);
+
+                foreach (var (descriptor, buffer) in connection.SystemSendBuffers)
+                {
+                    var buffered = buffer.Buffered;
+                    Add(descriptor.Name, buffered, buffered > buffer.Limit * SystemCongestionFraction);
+                }
+            }
+        }
+
+        return budgets;
+
+        void Add(string budget, i64 buffered, bool congested)
+        {
+            var (total, count) = budgets.GetValueOrDefault(budget);
+            budgets[budget] = (total + buffered, count + (congested ? 1 : 0));
+        }
     }
 }
 

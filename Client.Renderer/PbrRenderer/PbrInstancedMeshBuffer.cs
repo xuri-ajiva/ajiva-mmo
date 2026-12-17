@@ -20,18 +20,25 @@ public class PbrInstancedMeshBuffer(
     public BindGroup? MaterialBindGroup { get; set; }
     public i32 MaterialBindGroupHash { get; set; }
 
+    /// <summary>Drawn without back-face culling, with back faces lit from their own side.</summary>
+    public bool DoubleSided;
+
+    /// <summary><see cref="AdvancedInstancedMeshBuffer{TAttributes,TInstance,TModelUniform}.Mesh"/> is a placeholder until its asset uploads.</summary>
+    public bool MeshPending;
+
     // values
     public AjivaTexture? BaseColorTexture;
     public AjivaTexture? NormalTexture;
-    public AjivaTexture? MetallicRoughnessAoTexture;
+    public AjivaTexture? MetallicRoughnessTexture;
+    public AjivaTexture? OcclusionTexture;
     public AjivaTexture? EmissiveTexture;
 
-    public void Deconstruct(out AjivaBuffer<PbrGBufferShader.Attributes> vertexBuffer, out AjivaBuffer<u32> indexBuffer,
+    public void Deconstruct(out AjivaBuffer<PbrGBufferShader.Attributes> vertexBuffer, out MeshIndices indexBuffer,
         out AjivaBuffer<PbrGBufferShader.Instance>? instanceBuffer, out BindGroup? textureBindGroup,
         out BindGroup? materialBindGroup, out List<PbrGBufferShader.Instance> instanceInfos)
     {
         vertexBuffer = Mesh.VertexBuffer;
-        indexBuffer = Mesh.IndexBuffer;
+        indexBuffer = Mesh.Indices;
         instanceBuffer = InstanceBuffer;
         textureBindGroup = TextureBindGroup;
         materialBindGroup = MaterialBindGroup;
@@ -48,7 +55,8 @@ public class PbrInstancedMeshBuffer(
 
         BaseColorTexture?.Dispose();
         NormalTexture?.Dispose();
-        MetallicRoughnessAoTexture?.Dispose();
+        MetallicRoughnessTexture?.Dispose();
+        OcclusionTexture?.Dispose();
         EmissiveTexture?.Dispose();
     }
 }

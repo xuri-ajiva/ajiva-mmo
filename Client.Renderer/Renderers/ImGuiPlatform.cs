@@ -18,7 +18,7 @@ namespace Client.Renderer.Renderers;
 public partial class ImGuiPlatform(
     ResourceManager loader,
     ILogger<ImGuiPlatform> logger,
-    ShaderReloadManager shaderReloadManager,
+    IShaderManager shaderManager,
     ISurfaceManager surfaceManager)
     : IEventHandler<SDLEvent>
 {
@@ -132,7 +132,7 @@ public partial class ImGuiPlatform(
     {
         _textureBindingFrame++;
         ImGui.SetCurrentContext(_context);
-        var currentShader = shaderReloadManager.GetCurrentShader<IImGuiShader>();
+        var currentShader = shaderManager.GetCurrentShader<IImGuiShader>();
         var surfaceFormat = surfaceManager.GetSurfaceFormat(_mainWindow);
         if (_pipeline is null || !_pipeline.IsUpToDate(currentShader, surfaceFormat))
             CreateDeviceObjects(currentShader, surfaceFormat);
