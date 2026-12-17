@@ -17,10 +17,10 @@ public sealed partial record PrefabData(IReadOnlyList<PrefabEntity> Entities);
 [MemoryPackable]
 public sealed partial record PrefabEntity(i32 Parent, IReadOnlyList<PrefabComponent> Components);
 
-/// <summary>A component as <see cref="ComponentSerializer"/> stores it.</summary>
+/// <summary>A component as <see cref="ComponentType.ToData"/> stores it.</summary>
 [MemoryPackable]
 public readonly partial record struct PrefabComponent(ComponentTypeId Type, u8[] Data)
 {
     public static PrefabComponent Of<T>(in T component) where T : struct, IEcsComponent<T> =>
-        new(T.ComponentTypeId, ComponentSerializer.Write(component));
+        new(T.ComponentTypeId, ComponentTypes.Get<T>().ToData(component));
 }

@@ -28,14 +28,14 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     {
         using var guard = _lock.EnterScope();
         if (_world.Grid is null) return;
-        //if (_renderableMeshVersion == _gameLogic.RenderEntityVersion) return;
-        _renderableMeshVersion = _world.RenderEntityVersion;
+        //if (_renderableMeshVersion == _world.Renderable.Revision) return;
+        _renderableMeshVersion = _world.Renderable.Revision;
         List<(ChunkCoord chunk, AssetId mesh)> seenChunks = [];
         var max = 0;
         using (var activity = Instrumentation.NamedTrace("Prepare"))
             foreach (var (coord, chunk) in _world.Grid.Chunks)
             {
-                if (chunk.Entities.Count < 0) continue;
+                if (chunk.Entities.IsEmpty) continue;
                 max = ChunkLoop(target, chunk, _world, coord, seenChunks, max);
             }
 
@@ -181,7 +181,7 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         foreach (var entity in tmpEntities)
         {
             ref var instance = ref meshBuffer.InstanceInfos[i];
-            if (ecs.Transform.TryGet(entity, out var transform))
+            if (ecs.TryGetPlacement(entity, out var transform))
             {
                 var currentTransform = instance.GetTransform();
                 Matrix4x4 matrix;

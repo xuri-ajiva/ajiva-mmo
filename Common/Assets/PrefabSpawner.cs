@@ -3,7 +3,7 @@ using Common.Ecs;
 
 namespace Common.Assets;
 
-/// <summary>Creates a prefab's entities through the generated component table (<see cref="ComponentTypes"/>).</summary>
+/// <summary>Creates a prefab's entities in a world.</summary>
 public static class PrefabSpawner
 {
     /// <summary>
@@ -22,7 +22,7 @@ public static class PrefabSpawner
                     $"Entity {i} has parent {entity.Parent}; a parent must come before its children, or be -1.");
             foreach (var component in entity.Components)
             {
-                if (ComponentTypes.Find(component.Type) is not { Apply: not null })
+                if (ComponentTypes.Find(component.Type) is not { Serializable: true })
                     throw new InvalidDataException(
                         $"Entity {i} has component type {component.Type}, which this build doesn't know or can't read.");
             }
@@ -33,11 +33,10 @@ public static class PrefabSpawner
     /// Creates the prefab's entities and returns them in prefab order. Roots are placed at <paramref name="position"/>
     /// and <paramref name="rotation"/>; every entity gets a <see cref="Position"/> and <see cref="Rotation"/> in world
     /// space, and a <see cref="Scale"/> of one unless it has its own (scale isn't inherited). Components that don't
-    /// exist on <paramref name="side"/> are skipped. The caller must have called
+    /// exist on the world's side are skipped. The caller must have called
     /// <see cref="Validate"/>: a prefab that fails it can leave some of its entities created.
     /// </summary>
-    public static EntityId[] Spawn(IGameWorld world, PrefabData prefab, Vector3 position, Quaternion rotation,
-        EcsSide side)
+    public static EntityId[] Spawn(EcsWorld world, PrefabData prefab, Vector3 position, Quaternion rotation)
     {
         var entities = new EntityId[prefab.Entities.Count];
         var placements = new (Vector3 Position, Quaternion Rotation)[prefab.Entities.Count];
@@ -53,22 +52,22 @@ public static class PrefabSpawner
             foreach (var component in source.Components)
             {
                 if (component.Type == Position.ComponentTypeId)
-                    local = ComponentSerializer.Read<Position>(component.Data);
+                    local = ComponentTypes.Get<Position>().Read(component.Data);
                 else if (component.Type == Rotation.ComponentTypeId)
-                    localRotation = ComponentSerializer.Read<Rotation>(component.Data).Value;
-                else if (ComponentTypes.Find(component.Type) is { Apply: { } apply } type && type.ExistsOn(side))
+                    localRotation = ComponentTypes.Get<Rotation>().Read(component.Data).Value;
+                else if (ComponentTypes.Find(component.Type) is { } type && type.ExistsOn(world.Side))
                 {
-                    apply(world, entity, component.Data);
+                    type.Set(world, entity, component.Data);
                     scaled |= component.Type == Scale.ComponentTypeId;
                 }
             }
 
-            if (!scaled) world.SetComponent(entity, new Scale { Value = Vector3.One });
+            if (!scaled) world.Store<Scale>().Set(entity, new Scale { Value = Vector3.One });
 
             placements[i] = (parent.Position + Vector3.Transform(local.Value, parent.Rotation),
                 parent.Rotation * localRotation);
-            world.SetComponent(entity, local with { Value = placements[i].Position });
-            world.SetComponent(entity, new Rotation(placements[i].Rotation));
+            world.Store<Position>().Set(entity, local with { Value = placements[i].Position });
+            world.Store<Rotation>().Set(entity, new Rotation(placements[i].Rotation));
         }
 
         return entities;

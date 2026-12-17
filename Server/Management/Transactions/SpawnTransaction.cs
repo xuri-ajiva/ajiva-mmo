@@ -27,7 +27,6 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs, 
     {
         var prefab = _prefab ?? throw new UnreachableException(
             $"Spawn transaction {Id} executes without a prefab; it is only executed after it was prepared.");
-        var worldWrapper = new GameWorldWrapper(ecs);
 
         var count = 0;
         ecs.DoLocked(() =>
@@ -40,16 +39,9 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs, 
                 for (float z = MinBounds.Z; z < MaxBounds.Z; z += Spacing)
                 {
                     var spawnPoint = new Vector3(x, MinBounds.Y, z);
-                    foreach (var entity in PrefabSpawner.Spawn(worldWrapper, prefab, spawnPoint,
-                                 Quaternion.Identity, EcsSide.Server))
+                    foreach (var entity in PrefabSpawner.Spawn(ecs, prefab, spawnPoint, Quaternion.Identity))
                     {
-                        var position = ecs.Position.Get(entity);
-                        var chunkCoord = ecs.Grid.GetChunkCoord(position.Value, position.Level);
-                        var spatialChunk = ecs.Grid.GetChunkData(chunkCoord);
-                        ecs.Spacial.Add(entity,
-                            new SpacialData { CurrentChunk = chunkCoord, PreviousChunk = chunkCoord });
-                        spatialChunk.Add(entity);
-                        spatialChunk.MarkDirty();
+                        ecs.Place(entity);
                         count++;
                     }
                 }

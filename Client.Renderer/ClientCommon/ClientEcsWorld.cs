@@ -1,91 +1,46 @@
-﻿using System.Collections;
-using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
 using Common.SpacialPartitioning;
 
 namespace Common.Ecs;
 
-public class NClientEcsWorld
+/// <summary>What this client knows of the servers' worlds.</summary>
+public class NClientEcsWorld : EcsWorld
 {
-    public DenseStore<NetState> NetState;
-    public DenseStore<Position> Position;
-    public DenseStore<Rotation> Rotation;
-    public DenseStore<Scale> Scale;
-    public DenseStore<Transform> Transform;
-    public DenseStore<Velocity> Velocity;
-    public DenseStore<Renderable> Renderable;
-    public SpacialGrid? Grid;
-    public u64 RenderEntityVersion { get; set; }
-
-    [MemberNotNull(nameof(NetState), nameof(Position), nameof(Rotation), nameof(Scale), nameof(Velocity),
-        nameof(Renderable), nameof(Transform))]
-    public void ClearAllEntities()
+    public NClientEcsWorld() : base(EcsSide.Client)
     {
-        Transform = new();
-        NetState = new();
-        Position = new();
-        Rotation = new();
-        Scale = new();
-        Velocity = new();
-        Renderable = new();
-        _entityIdFreeList = new(1);
+        NetState = Dense<NetState>();
+        Position = Dense<Position>();
+        Rotation = Dense<Rotation>();
+        Scale = Dense<Scale>();
+        Renderable = Dense<Renderable>();
+    }
+
+    public DenseStore<NetState> NetState { get; }
+    public DenseStore<Position> Position { get; }
+    public DenseStore<Rotation> Rotation { get; }
+    public DenseStore<Scale> Scale { get; }
+    public DenseStore<Renderable> Renderable { get; }
+    public SpacialGrid? Grid { get; private set; }
+
+    /// <summary>Where the entity is drawn. False without a <see cref="Position"/>; rotation and scale are optional.</summary>
+    public bool TryGetPlacement(EntityId id, out Placement placement)
+    {
+        if (!Position.TryGet(id, out var position))
+        {
+            placement = default;
+            return false;
+        }
+
+        placement = new Placement(position.Value,
+            Rotation.TryGet(id, out var rotation) ? rotation.Value : Quaternion.Identity,
+            Scale.TryGet(id, out var scale) ? scale.Value : Vector3.One, position.Level);
+        return true;
+    }
+
+    public override void ClearAllEntities()
+    {
+        base.ClearAllEntities();
         Grid = null;
-    }
-
-    public NClientEcsWorld()
-    {
-        ClearAllEntities();
-    }
-
-    internal FreeList _entityIdFreeList = new(1);
-
-    public EntityId CreateEntity() => new(_entityIdFreeList.GetFreeId());
-
-    public Iterator GetEnumerator() => new Iterator(Position.GetEnumerator());
-
-    public ref struct Iterator(DenseStore<Position>.Iterator iterator)
-    {
-        private DenseStore<Position>.Iterator _iterator = iterator;
-
-        public bool MoveNext()
-        {
-            return _iterator.MoveNext();
-        }
-
-        public EntityId Current => _iterator.Current.Key;
-
-        public Iterator GetEnumerator() => this;
-    }
-
-    public ref struct TakeIterator(DenseStore<Position>.Iterator iterator, i32 limit = i32.MaxValue)
-    {
-        private DenseStore<Position>.Iterator _iterator = iterator;
-        private i32 _remaining = limit;
-
-        public bool MoveNext()
-        {
-            return _remaining-- > 0 && _iterator.MoveNext();
-        }
-
-        public EntityId Current => _iterator.Current.Key;
-
-        public TakeIterator GetEnumerator() => this;
-    }
-
-    public TakeIterator Take(i32 limit)
-    {
-        return new TakeIterator(Position.GetEnumerator(), limit);
-    }
-
-    public void DeleteEntity(EntityId id)
-    {
-        _entityIdFreeList.ReleaseId(id.Value);
-        Transform.Remove(id);
-        NetState.Remove(id);
-        Position.Remove(id);
-        Rotation.Remove(id);
-        Scale.Remove(id);
-        Velocity.Remove(id);
-        Renderable.Remove(id);
     }
 
     public void InitGrid(SpacialGridInfo gridInfo)
@@ -93,3 +48,5 @@ public class NClientEcsWorld
         Grid = new SpacialGrid(gridInfo);
     }
 }
+
+public readonly record struct Placement(Vector3 Position, Quaternion Rotation, Vector3 Scale, i32 Level);

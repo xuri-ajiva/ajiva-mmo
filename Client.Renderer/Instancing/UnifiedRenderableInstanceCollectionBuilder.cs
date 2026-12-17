@@ -27,8 +27,8 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     [TraceInterception]
     public void PrepareDrawEntities(RenderableInstanceCollection target)
     {
-        if (_renderableMeshVersion == _world.RenderEntityVersion && _appearanceVersion == _appearances.Version) return;
-        _renderableMeshVersion = _world.RenderEntityVersion;
+        if (_renderableMeshVersion == _world.Renderable.Revision && _appearanceVersion == _appearances.Version) return;
+        _renderableMeshVersion = _world.Renderable.Revision;
         _appearanceVersion = _appearances.Version;
 
         _entitiesByLook.Clear();
@@ -49,13 +49,14 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     [ExcludeFromInterception]
     private void _ForwardScan(NClientEcsWorld ecs)
     {
-        foreach (var kv in ecs.Renderable)
+        foreach (var entity in ecs.Query(ecs.Renderable))
         {
-            var look = (kv.Value.Mesh, kv.Value.Material);
+            ref readonly var renderable = ref ecs.Renderable.Get(entity);
+            var look = (renderable.Mesh, renderable.Material);
             if (!_entitiesByLook.TryGetValue(look, out var list))
                 _entitiesByLook[look] = list = [];
 
-            list.Add(kv.Key);
+            list.Add(entity);
         }
     }
 
@@ -86,7 +87,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     }
 
     internal void CoreLoop(List<EntityId> entities, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs,
-        f32 sFrame) => _CoreLoopV2(entities, dynamicMesh, ecs, sFrame);
+        f32 sFrame) => _CoreLoop(entities, dynamicMesh, ecs, sFrame);
 
     [ExcludeFromInterception]
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
@@ -97,34 +98,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         {
             var entity = entities[i];
             ref var instance = ref dynamicMesh.InstanceInfos[i];
-            if (ecs.Position.TryGet(entity, out var pos) &&
-                ecs.Rotation.TryGet(entity, out var rot) &&
-                ecs.Scale.TryGet(entity, out var scale))
-            {
-                var cc = _world.Grid!.GetChunkCoord(pos.Value, 0);
-                const f32 max = 10.0f;
-                instance.HighlightColorRef = _chunkColors ? new Vector4(cc.X / max, cc.Y / max, cc.Z / max, 1f) : default;
-                var currentTransform = instance.GetTransform();
-                var blended = SmoothStep(currentTransform, scale.Value, rot.Value, pos.Value, sFrame);
-                instance.SetTransform(blended);
-            }
-            else
-            {
-                instance.SetTransform(default);
-            }
-        }
-    }
-
-    [ExcludeFromInterception]
-    [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
-    private void _CoreLoopV2(List<EntityId> entities, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs,
-        f32 sFrame)
-    {
-        for (var i = 0; i < entities.Count; i++)
-        {
-            var entity = entities[i];
-            ref var instance = ref dynamicMesh.InstanceInfos[i];
-            if (ecs.Transform.TryGet(entity, out var transform))
+            if (ecs.TryGetPlacement(entity, out var transform))
             {
                 var cc = _world.Grid!.GetChunkCoord(transform.Position, 0);
                 const f32 max = 10.0f;

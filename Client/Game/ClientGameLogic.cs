@@ -2,7 +2,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Ajiva.Ecs;
 using Client.LayerSystem;
 using Client.Renderer;
 using Common.Ecs;
@@ -39,15 +38,8 @@ public partial class ClientGameLogic : IDisposable
     {
         _lastTick = updateInfo.Ticks;
         if (Grid is null) return;
-        var delCount = 0;
-        foreach (var pair in World.NetState)
-        {
-            if (TryCleanUpEntity(pair.Key))
-                delCount++;
-        }
-
-        if (delCount > 0)
-            IncrementRenderVersion("Auto-delete final");
+        foreach (var entity in World.Query(World.NetState))
+            TryCleanUpEntity(entity);
     }
 
 
@@ -58,12 +50,6 @@ public partial class ClientGameLogic : IDisposable
     public i32 EntityCount => _networkToEcs.Count;
     private u64 _lastTick;
 
-    private void IncrementRenderVersion([CallerMemberName] string caller = "")
-    {
-        // _logger.LogDebug("Incrementing RenderEntityVersion due to {Caller}", caller);
-        World.RenderEntityVersion++;
-    }
-
     private void ClearWorld()
     {
         _logger.LogWarning("Clearing entire world state");
@@ -72,11 +58,6 @@ public partial class ClientGameLogic : IDisposable
         _chunkMembership.Clear();
 
         World.ClearAllEntities();
-
-        // Note: EcsWorld doesn't have a clear method, so we'd need to implement that
-        // For now, just create a new world
-        // TODO: Add ClearAll method to EcsWorld generator
-        IncrementRenderVersion();
     }
 
     private void SpecialEntity(NetEntId entId, string reason)
@@ -96,7 +77,7 @@ public partial class ClientGameLogic : IDisposable
     {
         if (World.NetState.Has(entity))
         {
-            World.NetState.Update(entity).DeletedTick = _lastTick;
+            World.NetState.Edit(entity).DeletedTick = _lastTick;
             return true;
         }
 
@@ -129,7 +110,7 @@ public partial class ClientGameLogic : IDisposable
         SpecialEntity(netEntId, nameof(TryMarkEntityForDeletion));
         if (World.NetState.Has(entity))
         {
-            World.NetState.Update(entity).DeletedTick = _lastTick;
+            World.NetState.Edit(entity).DeletedTick = _lastTick;
         }
         else
         {
@@ -149,7 +130,7 @@ public partial class ClientGameLogic : IDisposable
             return false;
         }
 
-        ref var state = ref World.NetState.Update(id);
+        ref var state = ref World.NetState.Edit(id);
         state.DeletedTick = null;
         state.CreatedTick = _lastTick;
 
@@ -163,12 +144,12 @@ public partial class ClientGameLogic : IDisposable
             _chunkMembership[id] = chunks = new(ReferenceEqualityComparer.Instance);
         // Keep server ordering for positional updates, without duplicate delta additions.
         if (chunks.Add(chunk))
-            chunk.Entities.Add(id);
+            chunk.Add(id, World.Version);
     }
 
     private void RemoveChunkEntity(SpatialChunk chunk, EntityId id)
     {
-        chunk.Entities.RemoveAll(entity => entity == id);
+        chunk.Remove(id, World.Version);
         if (!_chunkMembership.TryGetValue(id, out var chunks)) return;
         chunks.Remove(chunk);
         if (chunks.Count != 0) return;
@@ -180,7 +161,7 @@ public partial class ClientGameLogic : IDisposable
 
     private bool TryCleanUpEntity(EntityId entityId)
     {
-        ref var netState = ref World.NetState.Update(entityId);
+        ref var netState = ref World.NetState.Edit(entityId);
         if (!netState.DeletedTick.HasValue || netState.DeletedTick.Value + 2 >= _lastTick) return false;
     
         return TryDeleteEntity(entityId, netState.Id);
@@ -194,9 +175,7 @@ public partial class ClientGameLogic : IDisposable
         if (_chunkMembership.Remove(id, out var chunks))
             foreach (var chunk in chunks)
             {
-                using var scope = chunk.UseLock();
-                chunk.Entities.RemoveAll(entity => entity == id);
-                chunk.MarkDirty();
+                chunk.Remove(id, World.Version);
             }
         _networkToEcs.Remove(netId, out var entity);
         Debug.Assert(entity == id, "EntityId mismatch on deletion");
@@ -205,31 +184,10 @@ public partial class ClientGameLogic : IDisposable
     }
 
     /// <summary>Brings back the entity if it is still being deleted, otherwise creates it.</summary>
-    private EntityId AddEntity(NetEntId netEntId, Renderable renderable)
-    {
-        if (!TryResurrectEntity(netEntId, out var id))
-            return CreateEntity(netEntId, renderable);
+    private EntityId AddEntity(NetEntId netEntId) =>
+        TryResurrectEntity(netEntId, out var id) ? id : CreateEntity(netEntId);
 
-        // The server reuses entity ids, so a resurrected id can be a different entity.
-        ref var current = ref World.Renderable.Update(id);
-        if (current.Mesh != renderable.Mesh || current.Material != renderable.Material)
-        {
-            current = renderable;
-            IncrementRenderVersion();
-        }
-
-        return id;
-    }
-
-    private bool RenderablesMatch(ChunkCoord coord, i32 entities, i32 renderables)
-    {
-        if (entities == renderables) return true;
-        _logger.LogError("Chunk {ChunkCoord}: {Entities} entities but {Renderables} renderables; ignoring the call",
-            coord, entities, renderables);
-        return false;
-    }
-
-    private EntityId CreateEntity(NetEntId netEntId, Renderable renderable)
+    private EntityId CreateEntity(NetEntId netEntId)
     {
         SpecialEntity(netEntId, nameof(CreateEntity));
 
@@ -244,21 +202,8 @@ public partial class ClientGameLogic : IDisposable
         var entity = World.CreateEntity();
         Debug.Assert(!_networkToEcs.ContainsValue(entity), "Entity with the same EntityId already exists.");
         _networkToEcs.Add(netEntId, entity);
-        World.NetState.Add(entity, new NetState { Id = netEntId, CreatedTick = _lastTick });
-        World.Renderable.Add(entity, renderable);
-
-        var transform = new Transform();
-        World.Transform.Add(entity, transform);
-        World.Position.Add(entity, new Position { Value = transform.Position });
-        World.Rotation.Add(entity, new Rotation { Value = transform.Rotation });
-        World.Scale.Add(entity, new Scale { Value = transform.Scale });
-        IncrementRenderVersion();
+        World.NetState.Set(entity, new NetState { Id = netEntId, CreatedTick = _lastTick });
         return entity;
-    }
-
-    private void UpdateEntity(EntityId entity, Transform transform)
-    {
-        World.Transform.Update(entity) = transform;
     }
 
     [MemberNotNullWhen(true, nameof(Grid))]

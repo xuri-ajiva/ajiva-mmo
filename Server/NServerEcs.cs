@@ -1,5 +1,4 @@
-﻿using System.Diagnostics;
-using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics;
 using Common;
 using Common.Ecs;
 using Common.SpacialPartitioning;
@@ -7,95 +6,55 @@ using Server.Common.Core;
 
 namespace Server;
 
-public class NServerEcs
+/// <summary>A worker's world. Everything touches it under the world lock (<see cref="DoLocked"/>).</summary>
+public class NServerEcs : EcsWorld
 {
     private readonly ServerMetrics _metrics;
-    public DenseStore<NetState> NetState;
-    public DenseStore<Position> Position;
-    public DirtyTrackedStore<Rotation, DenseStore<Rotation>, DenseStore<Rotation>.Iterator> Rotation;
-    public DirtyTrackedStore<Scale, DenseStore<Scale>, DenseStore<Scale>.Iterator> Scale;
-    public DenseStore<Velocity> Velocity;
-    public DenseStore<SpacialData> Spacial;
-    public DenseStore<Renderable> Renderable;
-    public DenseStore<EntityOwnership> EntityOwnership;
-    public SpacialGrid Grid = null!;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
 
-    [MemberNotNull(nameof(NetState), nameof(Position), nameof(Rotation), nameof(Scale), nameof(Velocity),
-        nameof(Renderable), nameof(Spacial), nameof(EntityOwnership))]
-    public void ClearAllEntities()
-    {
-        NetState = new DenseStore<NetState>();
-        Position = new DenseStore<Position>();
-        Rotation = new DirtyTrackedStore<Rotation, DenseStore<Rotation>, DenseStore<Rotation>.Iterator>(new DenseStore<Rotation>());
-        Scale = new DirtyTrackedStore<Scale, DenseStore<Scale>, DenseStore<Scale>.Iterator>(new DenseStore<Scale>());
-        Velocity = new DenseStore<Velocity>();
-        Renderable = new DenseStore<Renderable>();
-        Spacial = new DenseStore<SpacialData>();
-        EntityOwnership = new DenseStore<EntityOwnership>();
-        _entityIdFreeList = new FreeList(1);
-    }
-
-    public NServerEcs(ServerMetrics metrics)
+    public NServerEcs(ServerMetrics metrics) : base(EcsSide.Server)
     {
         _metrics = metrics;
+        Position = Dense<Position>();
+        Rotation = Dense<Rotation>();
+        Scale = Dense<Scale>();
+        Velocity = Dense<Velocity>();
+        Renderable = Dense<Renderable>();
+        Spacial = Dense<SpacialData>();
+        EntityOwnership = Dense<EntityOwnership>();
+    }
+
+    public DenseStore<Position> Position { get; }
+    public DenseStore<Rotation> Rotation { get; }
+    public DenseStore<Scale> Scale { get; }
+    public DenseStore<Velocity> Velocity { get; }
+    public DenseStore<Renderable> Renderable { get; }
+    public DenseStore<SpacialData> Spacial { get; }
+    public DenseStore<EntityOwnership> EntityOwnership { get; }
+    public SpacialGrid Grid { get; private set; } = null!;
+
+    /// <summary>Empties the world for a new game server instance.</summary>
+    public void Reset(SpacialGridInfo gridInfo)
+    {
         ClearAllEntities();
+        Grid = new SpacialGrid(gridInfo);
     }
 
-    private FreeList _entityIdFreeList= new(1);
-
-    public i32 EntityCount => _entityIdFreeList.Count;
-
-    public EntityId CreateEntity() => new(_entityIdFreeList.GetFreeId());
-
-    public Iterator GetEnumerator() => new Iterator(Position.GetEnumerator());
-
-    public ref struct Iterator(DenseStore<Position>.Iterator iterator)
+    /// <summary>Puts a new entity into the chunk of its <see cref="Position"/>, which makes players see it.</summary>
+    public void Place(EntityId entity)
     {
-        private DenseStore<Position>.Iterator _iterator = iterator;
-
-        public bool MoveNext()
-        {
-            return _iterator.MoveNext();
-        }
-
-        public EntityId Current => _iterator.Current.Key;
-
-        public Iterator GetEnumerator() => this;
+        ref readonly var position = ref Position.Get(entity);
+        var chunk = Grid.GetChunkCoord(position.Value, position.Level);
+        Spacial.Set(entity, new SpacialData { CurrentChunk = chunk });
+        Grid.GetChunkData(chunk).Add(entity, Version);
     }
 
-    public ref struct TakeIterator(DenseStore<Position>.Iterator iterator, i32 limit = i32.MaxValue)
+    public override bool DeleteEntity(EntityId id)
     {
-        private DenseStore<Position>.Iterator _iterator = iterator;
-        private i32 _remaining = limit;
-
-        public bool MoveNext()
-        {
-            return _remaining-- > 0 && _iterator.MoveNext();
-        }
-
-        public EntityId Current => _iterator.Current.Key;
-
-        public TakeIterator GetEnumerator() => this;
+        if (Spacial.TryGet(id, out var spacial) && Grid.TryGetChunk(spacial.CurrentChunk, out var chunk))
+            chunk.Remove(id, Version);
+        return base.DeleteEntity(id);
     }
-
-    public TakeIterator Take(i32 limit)
-    {
-        return new TakeIterator(Position.GetEnumerator(), limit);
-    }
-
-    public void DeleteEntity(EntityId id)
-    {
-        _entityIdFreeList.ReleaseId(id.Value);
-        NetState.Remove(id);
-        Position.Remove(id);
-        Rotation.Remove(id);
-        Scale.Remove(id);
-        Velocity.Remove(id);
-        Renderable.Remove(id);
-        Spacial.Remove(id);
-    }
-
 
     public void DoLocked(Action action)
     {

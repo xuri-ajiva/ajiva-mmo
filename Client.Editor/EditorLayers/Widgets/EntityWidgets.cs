@@ -1,7 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Ajiva.Ecs;
 using Client.Renderer;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
@@ -43,15 +42,22 @@ public class EntityWidgets(
                 }
             }
 
-            ImGui.DragInt("##EntityId", ref Unsafe.As<EntityId, i32>(ref _selectedEntityId));
-            if (_selectedEntityId != EntityId.Invalid && world.Transform.Has(_selectedEntityId))
+            var selectedIndex = _selectedEntityId.Index;
+            if (ImGui.DragInt("##EntityId", ref selectedIndex))
+                _selectedEntityId = world.FindAt(selectedIndex) is var found && found != EntityId.Invalid
+                    ? found
+                    : new EntityId(selectedIndex, 0);
+            if (world.TryGetPlacement(_selectedEntityId, out var transform))
             {
-                ref var transform = ref world.Transform.Update(_selectedEntityId);
-                ImGui.DragFloat3("##EntityPosition", ref transform.Position);
+                var (position, rotation, scale, level) = transform;
+                if (ImGui.DragFloat3("##EntityPosition", ref position))
+                    world.Position.Set(_selectedEntityId, new Position(position) { Level = level });
 
-                ImGui.DragFloat4("##EntityRotation", ref Unsafe.As<Quaternion, Vector4>(ref transform.Rotation));
+                if (ImGui.DragFloat4("##EntityRotation", ref Unsafe.As<Quaternion, Vector4>(ref rotation)))
+                    world.Rotation.Set(_selectedEntityId, new Rotation(rotation));
 
-                ImGui.DragFloat3("##EntityScale", ref transform.Scale);
+                if (ImGui.DragFloat3("##EntityScale", ref scale))
+                    world.Scale.Set(_selectedEntityId, new Scale { Value = scale });
 
                 if (world.NetState.Has(_selectedEntityId))
                 {
@@ -70,8 +76,7 @@ public class EntityWidgets(
                 {
                     ImGui.Text($"Chunk Coord: {chunk}");
                     var spatialChunk = world.Grid.GetChunkData(chunk);
-                    ImGui.Text($"Chunk Entities: {spatialChunk.Entities.Count}");
-                    ImGui.Text($"Chunk Dirty: {spatialChunk.IsDirty}");
+                    ImGui.Text($"Chunk Entities: {spatialChunk.Entities.Length}");
                     ImGui.Text($"Contains Entity: {spatialChunk.Entities.Contains(_selectedEntityId)}");
                 }
                 else
@@ -257,7 +262,7 @@ public class EntityWidgets(
         ImGui.TextColored(new Vector4(.9f, .9f, .5f, 1f), nameof(NClientEcsWorld));
         if (ImGui.IsItemHovered())
         {
-            ImGui.SetTooltip($"Entities: {world._entityIdFreeList.Count}");
+            ImGui.SetTooltip($"Entities: {world.EntityCount}");
         }
 
         ImGui.TextColored(new Vector4(.5f, .5f, .9f, 1f), nameof(Scene));

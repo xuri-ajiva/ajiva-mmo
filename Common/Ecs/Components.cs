@@ -1,117 +1,57 @@
-﻿using System.Numerics;
-using Ajiva.Ecs;
+using System.Numerics;
 using Common.Assets;
-using Common.SpacialPartitioning;
-using MemoryPack;
 
 namespace Common.Ecs;
 
-// Core transform components - separated for better granularity and MMO optimization
-[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
-    ComponentFlags.Dense | ComponentFlags.UnreliableSync)]
-public partial struct Position(Vector3 value) : IComponent
+// Components that servers and clients share. Position, rotation and scale are separate because most entities that
+// move don't change the other two, and each is only sent when it changes.
+
+[EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Clients | ComponentSync.Workers,
+    WireFormat = typeof(PositionWire))]
+public partial struct Position(Vector3 value)
 {
     public Vector3 Value = value;
     public i32 Level;
 }
 
-[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
-    ComponentFlags.Dense | ComponentFlags.DirtyTracked | ComponentFlags.UnreliableSync)]
-public partial struct Rotation(Quaternion value) : IComponent
+[EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Clients | ComponentSync.Workers,
+    WireFormat = typeof(RotationWire))]
+public partial struct Rotation(Quaternion value)
 {
     public Quaternion Value = value;
 }
 
-[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
-    ComponentFlags.Dense | ComponentFlags.DirtyTracked | ComponentFlags.UnreliableSync)]
-public partial struct Scale : IComponent
+[EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+public partial struct Scale
 {
     public Vector3 Value;
 }
 
-[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
-    ComponentFlags.Dense | ComponentFlags.DirtyTracked | ComponentFlags.UnreliableSync)]
-public partial struct Velocity : IComponent
+[EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Workers)]
+public partial struct Velocity
 {
     public Vector3 Linear;
     public Vector3 Angular;
 }
 
-// Player input - client sends to server
-[EcsComponent(ComponentScope.Shared, ComponentSync.ClientToServer, ComponentFlags.Dense)]
-public partial struct PlayerInput : IComponent
+[EcsComponent]
+public partial struct PlayerInput
 {
     public Vector3 MovementInput;
     public bool JumpPressed;
 }
 
-// What an entity looks like: the client draws Mesh with Material, or the built-in placeholder cube without both.
-[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
-    ComponentFlags.Dense | ComponentFlags.ReliableSync | ComponentFlags.SyncOnce)]
-public partial struct Renderable : IComponent
+/// <summary>What an entity looks like: the client draws Mesh with Material, or the built-in placeholder cube without both.</summary>
+[EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+public partial struct Renderable
 {
     public AssetId Mesh;
     public AssetId Material;
 }
 
-// Server-only spatial partitioning component
-[EcsComponent(ComponentScope.Server, ComponentSync.None, ComponentFlags.Dense)]
-public partial struct SpacialData : IComponent
-{
-    public ChunkCoord CurrentChunk;
-    public ChunkCoord PreviousChunk;
-}
-
-// Server-only entity ownership component - tracks which server is authoritative
-[EcsComponent(ComponentScope.Server, ComponentSync.None, ComponentFlags.Dense)]
-public partial struct EntityOwnership : IComponent
-{
-    public ServerId OwnerServerId; // Which server owns this entity
-    public bool IsProxy; // True if this is a proxy entity from another server
-    public bool IsInProxyRange; // True if entity is in proxy range of neighboring servers
-    public i64 LastSyncTick; // Last time we received an update (for proxies)
-}
-
-// Server-only authority transfer component - for entities moving between server regions
-[EcsComponent(ComponentScope.Server, ComponentSync.None, ComponentFlags.Sparse)]
-public partial struct AuthorityTransfer : IComponent
-{
-    public ServerId TargetServerId; // Server we're transferring to
-    public i64 InitiatedAt; // When the transfer started
-    public bool IsTransferring; // Transfer in progress
-}
-
-// Client-side prediction component
-[EcsComponent(ComponentScope.Client, ComponentSync.None, ComponentFlags.Dense)]
-public partial struct PredictedPosition : IComponent
-{
-    public Vector3 Value;
-    public f32 Confidence;
-}
-
-// Example/test components
-[EcsComponent(ComponentScope.Shared, ComponentSync.ServerToClient,
-    ComponentFlags.Dense | ComponentFlags.DirtyTracked | ComponentFlags.ImmediateSync | ComponentFlags.ReliableSync)]
-public partial struct Health : IComponent
+[EcsComponent(Sync = ComponentSync.Clients | ComponentSync.Workers)]
+public partial struct Health
 {
     public i32 Current;
     public i32 Max;
-}
-
-[EcsComponent(ComponentScope.Client, ComponentSync.None, ComponentFlags.Dense)]
-public partial struct NetState : IComponent
-{
-    public NetEntId Id;
-    public u64? DeletedTick;
-    public u64 CreatedTick;
-    public SpatialChunk? GhostChunk;
-}
-
-[MemoryPackable]
-public partial struct Transform() : IComponent
-{
-    public Vector3 Position;
-    public i32 Level;
-    public Quaternion Rotation = Quaternion.Identity;
-    public Vector3 Scale = Vector3.One;
 }

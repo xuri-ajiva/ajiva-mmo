@@ -59,11 +59,11 @@ public sealed class PrefabCookerTests
         Assert.Equal(0, prefab.Entities[1].Parent);
         var renderable = prefab.Entities[0].Components.Single(c => c.Type == Renderable.ComponentTypeId);
         Assert.Equal(new Renderable { Mesh = Mesh, Material = Material },
-            ComponentSerializer.Read<Renderable>(renderable.Data));
+            ComponentTypes.Get<Renderable>().Read(renderable.Data));
         var position = prefab.Entities[1].Components.Single(c => c.Type == Position.ComponentTypeId);
-        Assert.Equal(new Position(Vector3.UnitY) { Level = 2 }, ComponentSerializer.Read<Position>(position.Data));
+        Assert.Equal(new Position(Vector3.UnitY) { Level = 2 }, ComponentTypes.Get<Position>().Read(position.Data));
         var rotation = prefab.Entities[1].Components.Single(c => c.Type == Rotation.ComponentTypeId);
-        Assert.Equal(Quaternion.Identity, ComponentSerializer.Read<Rotation>(rotation.Data).Value);
+        Assert.Equal(Quaternion.Identity, ComponentTypes.Get<Rotation>().Read(rotation.Data).Value);
     }
 
     private static u8[] ReadAll(Stream stream)

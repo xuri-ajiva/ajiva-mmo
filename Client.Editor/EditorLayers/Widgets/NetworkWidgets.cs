@@ -41,7 +41,7 @@ public class NetworkWidgets(
     {
         if (_networkInfoEnabled && ImGui.Begin("Network Entities", ref _networkInfoEnabled))
         {
-            ImGui.Text($"RenderVersion: {world.RenderEntityVersion}");
+            ImGui.Text($"RenderVersion: {world.Renderable.Revision}");
             ImGui.SameLine();
             ImGui.Text($"EntityCount: {gameLogic.EntityCount}");
 
@@ -64,10 +64,12 @@ public class NetworkWidgets(
                 ImGui.TableSetupColumn("Scale");
                 ImGui.TableHeadersRow();
 
-                foreach (var entityId in gameLogic.World.Take(200))
+                var listed = 0;
+                foreach (var entityId in gameLogic.World.Query(gameLogic.World.Position))
                 {
+                    if (++listed > 200) break;
                     var networkId = gameLogic.GetNetworkId(entityId);
-                    var transform = gameLogic.World.Transform.Get(entityId);
+                    if (!gameLogic.World.TryGetPlacement(entityId, out var transform)) continue;
 
                     var mesh = gameLogic.World.Renderable.TryGet(entityId, out var renderable)
                         ? renderable.Mesh.IsEmpty ? "<cube>" : renderable.Mesh.ToString()[..8]
@@ -75,7 +77,7 @@ public class NetworkWidgets(
 
                     ImGui.TableNextRow();
                     ImGui.TableSetColumnIndex(0);
-                    ImGui.Text($"{entityId.Value}");
+                    ImGui.Text($"{entityId.Index}");
                     ImGui.TableSetColumnIndex(1);
                     ImGui.Text($"{networkId}");
                     ImGui.TableSetColumnIndex(2);

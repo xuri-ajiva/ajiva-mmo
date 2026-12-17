@@ -1,5 +1,4 @@
 ﻿using System.Numerics;
-using Ajiva.Ecs;
 using Common;
 using Common.Ecs;
 using Common.SpacialPartitioning;
@@ -54,17 +53,15 @@ public class DemoLevel
         {
             var rotation = world.CreateEntity();
 
-            world.Position.Add(rotation, new Position(centerChunkWorld + new Vector3(0, 5, 0)));
-            world.Rotation.Add(rotation, new Rotation { Value = Quaternion.Identity });
-            world.Scale.Add(rotation, new Scale { Value = Vector3.One });
-            world.Velocity.Add(rotation, new Velocity { Angular = Vector3.UnitZ });
+            world.Position.Set(rotation, new Position(centerChunkWorld + new Vector3(0, 5, 0)));
+            world.Rotation.Set(rotation, new Rotation { Value = Quaternion.Identity });
+            world.Scale.Set(rotation, new Scale { Value = Vector3.One });
+            world.Velocity.Set(rotation, new Velocity { Angular = Vector3.UnitZ });
 
-            // Add to spatial grid
-            var chunk = world.Grid.GetChunkCoord(new Position(centerChunkWorld + new Vector3(0, 5, 0)).Value, 0);
-            world.Spacial.Add(rotation, new SpacialData { CurrentChunk = chunk, PreviousChunk = chunk });
+            world.Place(rotation);
 
             // Mark as owned by this server
-            world.EntityOwnership.Add(rotation, new EntityOwnership
+            world.EntityOwnership.Set(rotation, new EntityOwnership
             {
                 OwnerServerId = localServerId,
                 IsProxy = false,
@@ -99,22 +96,16 @@ public class DemoLevel
             {
                 var box = world.CreateEntity();
 
-                world.Position.Add(box,
+                world.Position.Set(box,
                     new Position(new Vector3(minWorld.X + i * spacing, chunkSize.Y * 10, minWorld.Z + j * spacing)));
-                world.Rotation.Add(box, new Rotation { Value = Quaternion.Identity });
-                world.Scale.Add(box, new Scale { Value = Vector3.One });
-                world.Velocity.Add(box, new Velocity());
+                world.Rotation.Set(box, new Rotation { Value = Quaternion.Identity });
+                world.Scale.Set(box, new Scale { Value = Vector3.One });
+                world.Velocity.Set(box, new Velocity());
 
-                // Add to spatial grid
-                var chunk1 = world.Grid.GetChunkCoord(new Position(new Vector3(
-                    minWorld.X + i * spacing,
-                    chunkSize.Y * 10,
-                    minWorld.Z + j * spacing
-                )).Value, 0);
-                world.Spacial.Add(box, new SpacialData { CurrentChunk = chunk1, PreviousChunk = chunk1 });
+                world.Place(box);
 
                 // Mark as owned by this server
-                world.EntityOwnership.Add(box, new EntityOwnership
+                world.EntityOwnership.Set(box, new EntityOwnership
                 {
                     OwnerServerId = localServerId,
                     IsProxy = false,

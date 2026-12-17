@@ -1,21 +1,23 @@
-﻿using System.Runtime.CompilerServices;
 using Common.SpacialPartitioning;
+using Interception;
 
 namespace Common.Ecs;
 
-public readonly record struct EntityId(i32 Value) : IComparable<EntityId>
+/// <summary>
+/// An entity of one <see cref="EcsWorld"/>. The index is reused after the entity is deleted, the generation is not, so
+/// an id that outlives its entity never finds the next one: every store and <see cref="EcsWorld.IsAlive"/> reject it.
+/// </summary>
+/// <param name="Generation">Odd for every id a world hands out; <c>default</c> is never a living entity.</param>
+[ExcludeFromInterception]
+public readonly record struct EntityId(i32 Index, u32 Generation)
 {
-    public static readonly EntityId Invalid = new(-1);
-    public override string ToString() => $"Entity({Value})";
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public i32 CompareTo(EntityId other) => Value.CompareTo(other.Value);
+    public static EntityId Invalid => default;
+    public override string ToString() => $"Entity({Index}:{Generation})";
 }
 
-/// <summary>
-/// Network entity ID - same structure as EntityId but explicitly for network serialization
-/// </summary>
+/// <summary>An entity as other processes name it: <paramref name="Entity"/> is <paramref name="Server"/>'s own id.</summary>
+[ExcludeFromInterception]
 public readonly record struct NetEntId(ServerId Server, EntityId Entity)
 {
-    public override string ToString() => $"NetEnt({Server.Value}:{Entity.Value})";
+    public override string ToString() => $"NetEnt({Server.Value}:{Entity.Index}:{Entity.Generation})";
 }

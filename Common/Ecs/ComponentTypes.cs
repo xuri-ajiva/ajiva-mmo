@@ -1,88 +1,94 @@
-using System.Collections.Frozen;
-using System.Globalization;
+using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using Ajiva.Ecs;
-using MemoryPack;
 
 namespace Common.Ecs;
 
 /// <summary>
-/// Stable id of an <c>[EcsComponent]</c> type: FNV-1a (32 bit) of its UTF-8 full name, such as
-/// <c>Common.Ecs.Position</c>, so every process agrees on it without a registration order. Renaming or moving a
-/// component changes it, and data that stores the old id has to be cooked again. The generator reports two components
-/// with the same id as an error (ECS009).
+/// The component types this process knows. Every assembly with components registers its own when it loads (a generated
+/// module initializer), so an assembly loaded later, such as a dungeon's, adds its components to running worlds.
 /// </summary>
-[MemoryPackable]
-public readonly partial record struct ComponentTypeId(u32 Value)
-{
-    public override string ToString() => Value.ToString("x8", CultureInfo.InvariantCulture);
-}
-
-/// <summary>Implemented by the generator on every <c>[EcsComponent]</c> struct.</summary>
-public interface IEcsComponent<TSelf> : IComponent where TSelf : struct, IEcsComponent<TSelf>
-{
-    static abstract ComponentTypeId ComponentTypeId { get; }
-}
-
-/// <summary>Reads a stored component and sets it on <paramref name="entity"/>.</summary>
-public delegate void ComponentApply(IGameWorld world, EntityId entity, ReadOnlySpan<u8> data);
-
-public enum EcsSide
-{
-    Server,
-    Client,
-}
-
-/// <summary>A component type as the generator describes it.</summary>
-/// <param name="Serialize">
-/// Stores a boxed component as data. Null, like <paramref name="Apply"/>, when the component can't be stored: it
-/// holds references and isn't <c>[MemoryPackable]</c>.
-/// </param>
-public sealed record ComponentType(
-    ComponentTypeId Id,
-    string Name,
-    Type ClrType,
-    bool OnServer,
-    bool OnClient,
-    Func<object, u8[]>? Serialize,
-    ComponentApply? Apply)
-{
-    public bool ExistsOn(EcsSide side) => side == EcsSide.Server ? OnServer : OnClient;
-}
-
-/// <summary>Every <c>[EcsComponent]</c> in <c>Common</c>, by type id.</summary>
 public static class ComponentTypes
 {
-    private static readonly FrozenDictionary<ComponentTypeId, ComponentType> ById =
-        EcsComponentTable.All.ToFrozenDictionary(type => type.Id);
+    private static readonly Lock Gate = new();
+    private static volatile Snapshot _current = new([]);
+    private static i32 _nextIndex;
 
-    public static IReadOnlyList<ComponentType> All => EcsComponentTable.All;
+    /// <summary>The registered types right now; a snapshot that later registrations don't change.</summary>
+    public static IReadOnlyList<ComponentType> All => _current.All;
 
-    public static ComponentType? Find(ComponentTypeId id) => ById.GetValueOrDefault(id);
-}
+    public static ComponentType? Find(ComponentTypeId id) => _current.ById.GetValueOrDefault(id);
 
-/// <summary>
-/// How components are stored in data. An unmanaged component is stored as its memory, like MemoryPack stores
-/// unmanaged structs: the struct's layout, little-endian, padding included. Changing its fields means cooking the
-/// data again. Other components go through their MemoryPack formatter.
-/// </summary>
-public static class ComponentSerializer
-{
-    public static u8[] Write<T>(in T value) where T : struct
+    /// <param name="name">The full name, or the struct's name alone where that is unambiguous. Ignores case.</param>
+    /// <exception cref="AmbiguousMatchException">Several components have the short name.</exception>
+    public static ComponentType? Find(string name)
     {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-            return MemoryPackSerializer.Serialize(value);
-        return MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value)).ToArray();
+        if (!_current.ByName.TryGetValue(name, out var type)) return null;
+        return type ?? throw new AmbiguousMatchException($"Several components are called {name}; use the full name.");
     }
 
-    public static T Read<T>(ReadOnlySpan<u8> data) where T : struct
+    /// <exception cref="InvalidOperationException">The assembly that defines the component was unregistered.</exception>
+    public static ComponentType<T> Get<T>() where T : struct, IEcsComponent<T> => ComponentType<T>.Registered ??
+        throw new InvalidOperationException($"{typeof(T)} is not registered (any more).");
+
+    /// <summary>
+    /// Registers the components of <paramref name="assembly"/> now instead of when its code first runs. Call it after
+    /// loading an assembly that is only known by its data.
+    /// </summary>
+    public static void RegisterFrom(Assembly assembly) =>
+        RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
+
+    /// <summary>Called by generated module initializers.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// A type's id is taken: two names have the same hash, or an older load of the assembly is still registered.
+    /// </exception>
+    public static void Register<T>(ComponentType<T> type) where T : struct, IEcsComponent<T>
     {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-            return MemoryPackSerializer.Deserialize<T>(data);
-        if (data.Length != Unsafe.SizeOf<T>())
-            throw new InvalidDataException(
-                $"A stored {typeof(T).Name} has {data.Length} bytes; the component has {Unsafe.SizeOf<T>()}.");
-        return MemoryMarshal.Read<T>(data);
+        lock (Gate)
+        {
+            if (_current.ById.TryGetValue(type.Id, out var other))
+                throw new InvalidOperationException(other.Name == type.Name
+                    ? $"{type.Name} is already registered from {other.ClrType.Assembly}; unregister that first."
+                    : $"{type.Name} and {other.Name} have the same type id {type.Id}; rename one of them.");
+            type.Index = _nextIndex++;
+            ComponentType<T>.Registered = type;
+            _current = new Snapshot([.. _current.All, type]);
+        }
+    }
+
+    /// <summary>
+    /// Forgets the components of <paramref name="assembly"/> so it can be unloaded or replaced. The caller must already
+    /// have dropped their stores from every world (<see cref="EcsWorld.DropStore"/>).
+    /// </summary>
+    /// <returns>The types that were removed.</returns>
+    public static IReadOnlyList<ComponentType> Unregister(Assembly assembly)
+    {
+        lock (Gate)
+        {
+            var removed = _current.All.Where(type => type.ClrType.Assembly == assembly).ToArray();
+            foreach (var type in removed) type.OnUnregistered();
+            _current = new Snapshot([.. _current.All.Except(removed)]);
+            return removed;
+        }
+    }
+
+    private sealed class Snapshot
+    {
+        public readonly ComponentType[] All;
+        public readonly Dictionary<ComponentTypeId, ComponentType> ById;
+
+        /// <summary>Null for a short name that several types have.</summary>
+        public readonly Dictionary<string, ComponentType?> ByName = new(StringComparer.OrdinalIgnoreCase);
+
+        public Snapshot(ComponentType[] all)
+        {
+            All = all;
+            ById = all.ToDictionary(type => type.Id);
+            foreach (var type in all)
+            {
+                ByName[type.Name] = type;
+                var shortName = type.Name[(type.Name.LastIndexOf('.') + 1)..];
+                if (shortName != type.Name) ByName[shortName] = ByName.ContainsKey(shortName) ? null : type;
+            }
+        }
     }
 }

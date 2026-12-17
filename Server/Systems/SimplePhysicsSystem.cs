@@ -16,18 +16,17 @@ public class SimplePhysicsSystem(NServerEcs world) : IServerSystem
     private void UpdateVelocity(f32 deltaTime)
     {
         using var act = Instrumentation.NamedTrace("PhysicsSystem.UpdateVelocity");
-        foreach (var kv in world.Velocity)
+        foreach (var entityId in world.Query(world.Velocity, world.Position, world.Rotation))
         {
-            var entityId = kv.Key;
-
+            ref var velocity = ref world.Velocity.Edit(entityId);
 
             // linear
             {
-                ref var posRef = ref world.Position.Update(entityId);
+                ref var posRef = ref world.Position.Edit(entityId);
                 var position = posRef.Value;
                 const f32 minY = 1f;
                 // simple bounce logic
-                var linearVel = kv.Value.Linear;
+                var linearVel = velocity.Linear;
                 if (position.Y < minY)
                 {
                     linearVel.Y = -linearVel.Y; // Reverse Y velocity on hit
@@ -44,14 +43,15 @@ public class SimplePhysicsSystem(NServerEcs world) : IServerSystem
                 position += linearVel * deltaTime;
 
                 posRef.Value = position;
-                kv.Value.Linear = linearVel;
+                velocity.Linear = linearVel;
             }
             
-            // angular
+            // angular; a rotation that doesn't change isn't sent
+            if (velocity.Angular != Vector3.Zero)
             {
-                ref var rotRef = ref world.Rotation.Update(entityId);
+                ref var rotRef = ref world.Rotation.Edit(entityId);
                 var rotation = rotRef.Value;
-                var angularVel = kv.Value.Angular;
+                var angularVel = velocity.Angular;
 
                 // Update rotation based on angular velocity
                 var deltaRotation = Quaternion.CreateFromYawPitchRoll(
@@ -61,11 +61,6 @@ public class SimplePhysicsSystem(NServerEcs world) : IServerSystem
                 rotation = Quaternion.Normalize(Quaternion.Concatenate(rotation, deltaRotation));
 
                 rotRef.Value = rotation;
-            }
-
-            if (world.Spacial.TryGet(entityId, out var spacial))
-            {
-                world.Grid.GetChunkData(spacial.CurrentChunk).MarkDirty();
             }
         }
     }

@@ -1,5 +1,4 @@
-﻿using System.Numerics;
-using Common.Ecs;
+﻿using Common.Ecs;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Rpc;
@@ -15,7 +14,8 @@ namespace Server;
 public sealed class ConnectionContext(LinkServerConnection connection, NServerEcs world, ILogger logger)
     : IPlayerInput, ILatency
 {
-    public HashSet<ChunkCoord> LoadedChunks { get; } = [];
+    /// <summary>The chunks the client has, each with the world version it has seen; see <see cref="Systems.ChunkSystem"/>.</summary>
+    public Dictionary<ChunkCoord, u32> SeenChunks { get; } = [];
     public EntityId PrimaryEntity { get; set; } = EntityId.Invalid;
 
     /// <summary>
@@ -34,9 +34,9 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
     {
         // todo validation / anti-cheat
         Position.Value = position.Value;
-        if (PrimaryEntity != EntityId.Invalid)
-            UpdateEntity(PrimaryEntity, new Transform
-                { Position = position.Value, Rotation = rotation.Value, Scale = Vector3.One });
+        if (!world.IsAlive(PrimaryEntity)) return;
+        world.Position.Edit(PrimaryEntity).Value = position.Value;
+        world.Rotation.Edit(PrimaryEntity).Value = rotation.Value;
     }
 
     public void Ping(i64 clientTimestamp)
@@ -48,19 +48,6 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
         catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
         {
             logger.LogDebug(e, "Could not answer ping from {Client}", this);
-        }
-    }
-
-    private void UpdateEntity(EntityId entity, Transform transform)
-    {
-        if (!world.Position.Has(entity)) return;
-        world.Position.Update(entity).Value = transform.Position;
-        world.Rotation.Update(entity).Value = transform.Rotation;
-        world.Scale.Update(entity).Value = transform.Scale;
-
-        if (world.Spacial.TryGet(entity, out var spacialData))
-        {
-            world.Grid.GetChunkData(spacialData.CurrentChunk).MarkDirty();
         }
     }
 

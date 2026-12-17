@@ -50,7 +50,7 @@ public partial interface IPingPongSystem : IRpcSystem
         Vector3? Position,
         Quaternion? Rotation,
         Vector3? Velocity,
-        PositionChunkData chunkData,
+        PositionWire chunkData,
         string[] IpEndpoints
     );
 }
@@ -81,7 +81,7 @@ public partial record struct TestData(
     Vector3? Position,
     Quaternion? Rotation,
     Vector3? Velocity,
-    PositionChunkData chunkData,
+    PositionWire chunkData,
     string[] IpEndpoints);
 
 public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
@@ -116,7 +116,7 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
         HashSet<string> set, Span<byte> span, ReadOnlySpan<byte> readOnlySpan, Memory<EntityId> memory,
         ReadOnlyMemory<Vector3?> readOnlyMemory,
         ActivityTraceFlags traceFlags, Guid guid, TestKind type, NetEntId EntityId, Vector3? Position,
-        Quaternion? Rotation, Vector3? Velocity, PositionChunkData chunkData, string[] IpEndpoints)
+        Quaternion? Rotation, Vector3? Velocity, PositionWire chunkData, string[] IpEndpoints)
     {
         /*
                      pingPong.Test(
@@ -133,17 +133,16 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
                 ["apple", "banana", "cherry"],
                 [1, 2, 3, 4, 5],
                 [5, 4, 3, 2, 1],
-                new Memory<EntityId>([new EntityId(1), new EntityId(2)]),
+                new Memory<EntityId>([new EntityId(1, 1), new EntityId(2, 1)]),
                 new ReadOnlyMemory<Vector3?>([new Vector3(1, 2, 3), null]),
                 ActivityTraceFlags.Recorded,
                 Guid.NewGuid(),
                 TestKind.EntryPoint,
-                new NetEntId(123, new EntityId(23)),
+                new NetEntId(123, new EntityId(23, 1)),
                 new Vector3(10, 20, 30),
                 Quaternion.Identity,
                 new Vector3(0.1f, 0.2f, 0.3f),
-                PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0),
-                    new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)), new Vector3(5, 10, 15)),
+                new PositionWire(20480, 40959, 61439),
                 ["asd"]);
          */
 
@@ -160,19 +159,18 @@ public class PingPongImple(ILogger<PingPongImple> logger) : IPingPongSystem
         Expect(set.SetEquals(["apple", "banana", "cherry"]));
         Expect(span.SequenceEqual(new u8[] { 1, 2, 3, 4, 5 }));
         Expect(readOnlySpan.SequenceEqual(new u8[] { 5, 4, 3, 2, 1 }));
-        Expect(memory.Span.SequenceEqual(new[] { new EntityId(1), new EntityId(2) }));
+        Expect(memory.Span.SequenceEqual(new[] { new EntityId(1, 1), new EntityId(2, 1) }));
         Expect(readOnlyMemory.Length == 2);
         Expect(readOnlyMemory.Span[0] == new Vector3(1, 2, 3));
         Expect(readOnlyMemory.Span[1] == null);
         Expect(traceFlags == ActivityTraceFlags.Recorded);
         Expect(guid != Guid.Empty);
         Expect(type == TestKind.EntryPoint);
-        Expect(EntityId.Server == 123 && EntityId.Entity == new EntityId(23));
+        Expect(EntityId.Server == 123 && EntityId.Entity == new EntityId(23, 1));
         Expect(Position == new Vector3(10, 20, 30));
         Expect(Rotation == Quaternion.Identity);
         Expect(Velocity == new Vector3(0.1f, 0.2f, 0.3f));
-        Expect(chunkData == PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0),
-            new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)), new Vector3(5, 10, 15)));
+        Expect(chunkData == new PositionWire(20480, 40959, 61439));
         Expect(IpEndpoints.SequenceEqual(new[] { "asd" }));
         Interlocked.Increment(ref TestCallsPassed);
     }
@@ -419,17 +417,16 @@ class Program
                 ["apple", "banana", "cherry"],
                 [1, 2, 3, 4, 5],
                 [5, 4, 3, 2, 1],
-                new Memory<EntityId>([new EntityId(1), new EntityId(2)]),
+                new Memory<EntityId>([new EntityId(1, 1), new EntityId(2, 1)]),
                 new ReadOnlyMemory<Vector3?>([new Vector3(1, 2, 3), null]),
                 ActivityTraceFlags.Recorded,
                 Guid.NewGuid(),
                 TestKind.EntryPoint,
-                new NetEntId(123, new EntityId(23)),
+                new NetEntId(123, new EntityId(23, 1)),
                 new Vector3(10, 20, 30),
                 Quaternion.Identity,
                 new Vector3(0.1f, 0.2f, 0.3f),
-                PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0),
-                    new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)), new Vector3(5, 10, 15)),
+                new PositionWire(20480, 40959, 61439),
                 ["asd"]);
 
             client.HandlePacketsAsync();

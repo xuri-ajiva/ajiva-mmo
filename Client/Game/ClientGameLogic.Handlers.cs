@@ -1,92 +1,52 @@
-﻿using Common;
+using Common;
 using Common.Ecs;
 using Common.SpacialPartitioning;
-using Common.Rpc;
 
 namespace Client.Game;
 
 public partial class ClientGameLogic
 {
-    public void HandleEntityDestroyed(NetEntId id)
-    {
-        _logger.LogTrace("Entity destroyed: {EntityId}", id);
-        if (!_networkToEcs.TryGetValue(id, out var entity))
-            return;
-        if (TryMarkEntityForDeletion(entity, id))
-            IncrementRenderVersion();
-    }
+    private readonly HashSet<ComponentTypeId> _unknownComponents = [];
 
     public void LoadLevel(string levelName)
     {
         _scene.LoadLevel(levelName);
     }
 
-    /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkUpdate"/> for what each span holds.</summary>
-    public void HandleChunkUpdate(ChunkCoord coord,
-        ReadOnlySpan<NetEntId> added, ReadOnlySpan<Renderable> addedRenderables, ReadOnlySpan<NetEntId> removed,
-        ReadOnlySpan<PositionChunkData> positions,
-        ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u16> rotationIndices,
-        ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u16> scaleIndices)
+    /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkLoad"/>.</summary>
+    public void HandleChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
     {
-        if (!GridCheck() || !RenderablesMatch(coord, added.Length, addedRenderables.Length)) return;
+        _logger.LogTrace("Chunk load received: {ChunkCoord} with {EntityCount} entities", coord, entities.Length);
+        if (!GridCheck()) return;
+
+        var chunk = Grid.GetChunkData(coord);
+        using var _ = chunk.UseLock();
+        foreach (var id in chunk.Entities.ToArray())
+            RemoveChunkEntity(chunk, id);
+        foreach (var id in entities)
+            AddChunkEntity(chunk, AddEntity(id));
+        ApplyComponents(coord, chunk, components);
+    }
+
+    /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkUpdate"/>.</summary>
+    public void HandleChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> added,
+        ReadOnlySpan<u8> components)
+    {
+        if (!GridCheck()) return;
         if (!Grid.TryGetChunk(coord, out var chunk)) return;
         using var _ = chunk.UseLock();
 
         // Removals before additions: an entity bouncing between chunks within one tick must end up added, not
         // marked for deletion.
-        foreach (var entId in removed)
+        foreach (var id in removed)
         {
-            SpecialEntity(entId, "Removed in ChunkUpdate");
-            if (!_networkToEcs.TryGetValue(entId, out var local)) continue;
-            RemoveChunkEntity(chunk, local);
+            if (_networkToEcs.TryGetValue(id, out var local))
+                RemoveChunkEntity(chunk, local);
         }
 
-        for (var i = 0; i < added.Length; i++)
-        {
-            SpecialEntity(added[i], "Added in ChunkUpdate");
-            AddChunkEntity(chunk, AddEntity(added[i], addedRenderables[i]));
-        }
-
-        using (Instrumentation.NamedTrace("PositionChunkData"))
-        {
-            var count = Math.Min(chunk.Entities.Count, positions.Length);
-            for (var i = 0; i < count; i++)
-            {
-                var id = chunk.Entities[i];
-                if (!World.Transform.Has(id)) continue;
-                var position = positions[i].Restore(coord, Grid.GridInfo);
-                World.Transform.Update(id).Position = position;
-                World.Position.Update(id).Value = position;
-            }
-        }
-
-        using (Instrumentation.NamedTrace("RotationChunkData"))
-        {
-            for (var i = 0; i < rotations.Length && i < rotationIndices.Length; i++)
-            {
-                if (rotationIndices[i] >= chunk.Entities.Count) break;
-                var id = chunk.Entities[rotationIndices[i]];
-                if (!World.Transform.Has(id)) continue;
-                var rotation = rotations[i].Restore();
-                World.Transform.Update(id).Rotation = rotation;
-                World.Rotation.Update(id).Value = rotation;
-            }
-        }
-
-        using (Instrumentation.NamedTrace("ScaleChunkData"))
-        {
-            for (var i = 0; i < scales.Length && i < scaleIndices.Length; i++)
-            {
-                if (scaleIndices[i] >= chunk.Entities.Count) break;
-                var id = chunk.Entities[scaleIndices[i]];
-                if (!World.Transform.Has(id)) continue;
-                var scale = scales[i].Value;
-                World.Transform.Update(id).Scale = scale;
-                World.Scale.Update(id).Value = scale;
-            }
-        }
-
-        chunk.MarkDirty();
+        foreach (var id in added)
+            AddChunkEntity(chunk, AddEntity(id));
+        ApplyComponents(coord, chunk, components);
     }
 
     public void HandleChunkUnload(ChunkCoord coord)
@@ -101,19 +61,22 @@ public partial class ClientGameLogic
         }
     }
 
-    public void HandleChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<Renderable> renderables)
+    private void ApplyComponents(ChunkCoord coord, SpatialChunk chunk, ReadOnlySpan<u8> components)
     {
-        _logger.LogTrace("Chunk load received: {ChunkCoord} with {EntityCount} entities", coord, entities.Length);
-        if (!GridCheck() || !RenderablesMatch(coord, entities.Length, renderables.Length)) return;
-
-        var chunk = Grid.GetChunkData(coord);
-        using var _ = chunk.UseLock();
-        foreach (var id in chunk.Entities.ToArray())
-            RemoveChunkEntity(chunk, id);
-
-        for (var i = 0; i < entities.Length; i++)
-            AddChunkEntity(chunk, AddEntity(entities[i], renderables[i]));
-
-        chunk.MarkDirty();
+        using var trace = Instrumentation.NamedTrace("ApplyComponents");
+        try
+        {
+            var unknown = EntityColumns.Read(components, World, chunk.Entities, ComponentSync.Clients,
+                WireFrame.ForChunk(coord, Grid!.GridInfo));
+            foreach (var type in unknown)
+            {
+                if (_unknownComponents.Add(type))
+                    _logger.LogWarning("The server sends component type {Type}, which this client doesn't know", type);
+            }
+        }
+        catch (InvalidDataException e)
+        {
+            _logger.LogError(e, "Could not apply the components of chunk {ChunkCoord}", coord);
+        }
     }
 }

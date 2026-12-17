@@ -77,7 +77,7 @@ public class GameServerInstance(
         config.Validate();
 
         _world = serviceProvider.GetRequiredService<NServerEcs>();
-        _world.Grid = new SpacialGrid(config.GridInfo);
+        _world.Reset(config.GridInfo);
 
         systemManager.RegisterSystem(_networkSystem = serviceProvider.GetRequiredService<NetworkSystem>());
         systemManager.RegisterSystem(_managementSystem = serviceProvider.GetRequiredService<ManagementSystem>());

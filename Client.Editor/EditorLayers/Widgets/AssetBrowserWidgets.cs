@@ -520,18 +520,15 @@ public sealed class AssetBrowserWidgets(
         {
             var entity = prefab.Entities[i];
             lines.Add(($"Entity {i}", entity.Parent < 0 ? "root" : $"child of entity {entity.Parent}"));
-            var world = new CapturingWorld();
             foreach (var component in entity.Components)
             {
-                if (ComponentTypes.Find(component.Type) is not { Apply: { } apply } type)
+                if (ComponentTypes.Find(component.Type) is not { Serializable: true } type)
                 {
                     lines.Add(($"  {component.Type}", "unknown component type"));
                     continue;
                 }
 
-                world.Captured = null;
-                apply(world, default, component.Data);
-                AddFields(world.Captured!, $"  {type.Name[(type.Name.LastIndexOf('.') + 1)..]}.", lines, name);
+                AddFields(type.FromData(component.Data), $"  {type.Name[(type.Name.LastIndexOf('.') + 1)..]}.", lines, name);
             }
         }
     }
@@ -556,15 +553,5 @@ public sealed class AssetBrowserWidgets(
                 null => "null",
                 _ => memberValue.ToString() ?? "",
             }));
-    }
-
-    /// <summary>Receives the one component a prefab entry applies, so its fields can be shown.</summary>
-    private sealed class CapturingWorld : IGameWorld
-    {
-        public object? Captured;
-
-        public EntityId CreateEntity() => throw new NotSupportedException();
-
-        public void SetComponent<T>(EntityId id, T component) where T : struct, IComponent => Captured = component;
     }
 }

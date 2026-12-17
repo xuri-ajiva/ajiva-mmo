@@ -295,12 +295,11 @@ public static class SelfTest
         client.GetProxy<IPingPongSystem>().Test("TestData", "String value", 42, 1234567890123456789, 3.14f, 2.71828,
             true, 12345.6789m, [1, 2, 3, 4, 5], new Dictionary<string, i32> { { "one", 1 }, { "two", 2 } },
             ["apple", "banana", "cherry"], [1, 2, 3, 4, 5], [5, 4, 3, 2, 1],
-            new Memory<EntityId>([new EntityId(1), new EntityId(2)]),
+            new Memory<EntityId>([new EntityId(1, 1), new EntityId(2, 1)]),
             new ReadOnlyMemory<Vector3?>([new Vector3(1, 2, 3), null]), ActivityTraceFlags.Recorded, Guid.NewGuid(),
-            TestKind.EntryPoint, new NetEntId(123, new EntityId(23)), new Vector3(10, 20, 30),
+            TestKind.EntryPoint, new NetEntId(123, new EntityId(23, 1)), new Vector3(10, 20, 30),
             Quaternion.Identity, new Vector3(0.1f, 0.2f, 0.3f),
-            PositionChunkData.QuantizeFor(new ChunkCoord(0, 0, 0, 0), new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)),
-                new Vector3(5, 10, 15)), ["asd"]);
+            new PositionWire(20480, 40959, 61439), ["asd"]);
         await Check("every supported parameter type round-trips", () => PingPongImple.TestCallsPassed == 1);
 
         var before = serverRecorder.EchoCount;

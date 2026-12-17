@@ -15,8 +15,6 @@ public class SpacialGrid(SpacialGridInfo spacialGridInfo)
 {
     public SpacialGridInfo GridInfo { get; } = spacialGridInfo;
     private readonly ConcurrentDictionary<ChunkCoord, SpatialChunk> _chunks = new();
-    private readonly ConcurrentDictionary<ChunkCoord, List<EntityId>> _deltaAdded = new();
-    private readonly ConcurrentDictionary<ChunkCoord, List<EntityId>> _deltaRemoved = new();
 
     [ExcludeFromInterception]
     public ChunkCoord GetChunkCoord(Vector3 position, i32 level)
@@ -30,7 +28,7 @@ public class SpacialGrid(SpacialGridInfo spacialGridInfo)
     public ConcurrentDictionary<ChunkCoord, SpatialChunk> Chunks => _chunks;
 
     public SpatialChunk GetChunkData(ChunkCoord chunkCoord) =>
-        _chunks.GetOrAdd(chunkCoord, _ => new SpatialChunk([]));
+        _chunks.GetOrAdd(chunkCoord, static _ => new SpatialChunk());
 
     public bool HasChunk(ChunkCoord chunkCoord) => _chunks.ContainsKey(chunkCoord);
 
@@ -40,47 +38,11 @@ public class SpacialGrid(SpacialGridInfo spacialGridInfo)
     public bool TryGetChunk(ChunkCoord chunkCoord, [MaybeNullWhen(false)] out SpatialChunk chunk) =>
         _chunks.TryGetValue(chunkCoord, out chunk);
 
-    public void MoveEntity(EntityId entityId, ChunkCoord oldCoord, ChunkCoord newCoord)
+    /// <param name="version">See <see cref="SpatialChunk.Add"/>.</param>
+    public void MoveEntity(EntityId entityId, ChunkCoord oldCoord, ChunkCoord newCoord, u32 version)
     {
-        if (oldCoord.Equals(newCoord))
-        {
-            // Entity stayed in the same chunk - optionally mark dirty if needed
-            if (_chunks.TryGetValue(newCoord, out var spatialChunk))
-                spatialChunk.MarkDirty();
-        }
-        else
-        {
-            if (_chunks.TryGetValue(oldCoord, out var oldSpatialChunk))
-            {
-                oldSpatialChunk.Remove(entityId);
-                oldSpatialChunk.MarkDirty();
-                _deltaRemoved.GetOrAdd(oldCoord, _ => []).Add(entityId);
-            }
-
-            var newSpatialChunk = GetChunkData(newCoord);
-            newSpatialChunk.MarkDirty();
-            newSpatialChunk.Add(entityId);
-            _deltaAdded.GetOrAdd(newCoord, []).Add(entityId);
-        }
-    }
-
-    public IEnumerable<(ChunkCoord chunkCoord, SpatialChunk chunk)> GetDirtyChunks()
-    {
-        return _chunks.Where(kvp => kvp.Value.IsDirty).Select(kvp => (kvp.Key, kvp.Value));
-    }
-
-    public void ClearDirtyFlags()
-    {
-        foreach (var chunk in _chunks.Values)
-            chunk.ClearDirty();
-        _deltaAdded.Clear();
-        _deltaRemoved.Clear();
-    }
-
-    public bool TryGetDeltaInfo(ChunkCoord chunkCoord, out List<EntityId>? added, out List<EntityId>? removed)
-    {
-        var hasAdded = _deltaAdded.TryGetValue(chunkCoord, out added);
-        var hasRemoved = _deltaRemoved.TryGetValue(chunkCoord, out removed);
-        return hasAdded || hasRemoved;
+        if (oldCoord == newCoord) return;
+        if (_chunks.TryGetValue(oldCoord, out var oldChunk)) oldChunk.Remove(entityId, version);
+        GetChunkData(newCoord).Add(entityId, version);
     }
 }

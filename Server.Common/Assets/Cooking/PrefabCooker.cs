@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Common.Assets;
@@ -39,19 +40,6 @@ public sealed class PrefabCooker(
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
     };
-
-    private static readonly Lazy<Dictionary<string, ComponentType?>> ByName = new(() =>
-    {
-        var byName = new Dictionary<string, ComponentType?>(StringComparer.OrdinalIgnoreCase);
-        foreach (var type in ComponentTypes.All.Where(type => type.Serialize is not null))
-        {
-            byName[type.Name] = type;
-            var shortName = type.Name[(type.Name.LastIndexOf('.') + 1)..];
-            byName[shortName] = byName.ContainsKey(shortName) ? null : type;
-        }
-
-        return byName;
-    });
 
     private sealed record Source(EntitySource[]? Entities);
 
@@ -99,10 +87,19 @@ public sealed class PrefabCooker(
             var components = new List<PrefabComponent>();
             foreach (var (name, value) in entity.Components ?? [])
             {
-                var type = ByName.Value.GetValueOrDefault(name) ?? throw new InvalidDataException(
-                    ByName.Value.ContainsKey(name)
-                        ? $"Prefab {key}, entity {i}: component name {name} is ambiguous; use the full name."
-                        : $"Prefab {key}, entity {i}: no storable component is called {name}.");
+                ComponentType? type;
+                try
+                {
+                    type = ComponentTypes.Find(name);
+                }
+                catch (AmbiguousMatchException e)
+                {
+                    throw new InvalidDataException($"Prefab {key}, entity {i}: {e.Message}", e);
+                }
+
+                if (type is not { Serializable: true })
+                    throw new InvalidDataException(
+                        $"Prefab {key}, entity {i}: no storable component is called {name}.");
                 object component;
                 try
                 {
@@ -114,7 +111,7 @@ public sealed class PrefabCooker(
                     throw new InvalidDataException($"Prefab {key}, entity {i}, {name}: {e.Message}", e);
                 }
 
-                components.Add(new PrefabComponent(type.Id, type.Serialize!(component)));
+                components.Add(new PrefabComponent(type.Id, type.ToData(component)));
             }
 
             entities[i] = new PrefabEntity(entity.Parent, components);

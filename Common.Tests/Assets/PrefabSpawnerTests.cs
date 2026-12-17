@@ -1,6 +1,7 @@
 using System.Numerics;
 using Common.Assets;
 using Common.Ecs;
+using Common.Tests.Ecs;
 using MemoryPack;
 using Xunit;
 
@@ -8,42 +9,6 @@ namespace Common.Tests.Assets;
 
 public sealed class PrefabSpawnerTests
 {
-    private sealed class RecordingWorld : IGameWorld
-    {
-        private i32 _next = 1;
-        public readonly Dictionary<EntityId, List<IComponent>> Entities = [];
-
-        public EntityId CreateEntity()
-        {
-            var id = new EntityId(_next++);
-            Entities[id] = [];
-            return id;
-        }
-
-        public void SetComponent<T>(EntityId id, T component) where T : struct, IComponent =>
-            Entities[id].Add(component);
-
-        public T Get<T>(EntityId id) where T : struct, IComponent => Entities[id].OfType<T>().Single();
-    }
-
-    [Fact]
-    public void Type_ids_are_the_hash_of_the_full_name()
-    {
-        // FNV-1a 32 of "Common.Ecs.Position"; cooked prefabs depend on this staying the same.
-        Assert.Equal(new ComponentTypeId(0x11926750), Position.ComponentTypeId);
-        Assert.Equal(ComponentTypes.All.Count, ComponentTypes.All.Select(type => type.Id).Distinct().Count());
-        Assert.Equal(typeof(Velocity), ComponentTypes.Find(Velocity.ComponentTypeId)?.ClrType);
-    }
-
-    [Fact]
-    public void Components_with_references_that_are_not_MemoryPackable_cannot_be_stored()
-    {
-        var netState = ComponentTypes.Find(NetState.ComponentTypeId);
-        Assert.NotNull(netState);
-        Assert.Null(netState.Serialize);
-        Assert.Null(netState.Apply);
-    }
-
     [Fact]
     public void Children_are_placed_relative_to_their_parent_and_components_are_applied()
     {
@@ -62,32 +27,36 @@ public sealed class PrefabSpawnerTests
         prefab = MemoryPackSerializer.Deserialize<PrefabData>(MemoryPackSerializer.Serialize(prefab))!;
         PrefabSpawner.Validate(prefab);
 
-        var world = new RecordingWorld();
-        var entities = PrefabSpawner.Spawn(world, prefab, new Vector3(10, 2, 0), turn, EcsSide.Server);
+        var world = new EcsWorld(EcsSide.Server);
+        var entities = PrefabSpawner.Spawn(world, prefab, new Vector3(10, 2, 0), turn);
 
         Assert.Equal(2, entities.Length);
-        Assert.Equal(Vector3.UnitZ, world.Get<Velocity>(entities[0]).Angular);
-        Assert.Equal(new Vector3(10, 2, 0), world.Get<Position>(entities[0]).Value);
-        Assert.Equal(new Health { Current = 5, Max = 10 }, world.Get<Health>(entities[1]));
+        Assert.Equal(Vector3.UnitZ, world.Store<Velocity>().Get(entities[0]).Angular);
+        Assert.Equal(new Vector3(10, 2, 0), world.Store<Position>().Get(entities[0]).Value);
+        Assert.Equal(new Health { Current = 5, Max = 10 }, world.Store<Health>().Get(entities[1]));
         // (1, 0, 0) turned a quarter around Y is (0, 0, -1).
-        var child = world.Get<Position>(entities[1]).Value;
+        var child = world.Store<Position>().Get(entities[1]).Value;
         Assert.True(Vector3.Distance(new Vector3(10, 2, -1), child) < 1e-5f, $"child at {child}");
-        Assert.Equal(turn, world.Get<Rotation>(entities[1]).Value);
-        Assert.Equal(new Vector3(2), world.Get<Scale>(entities[0]).Value);
-        Assert.Equal(Vector3.One, world.Get<Scale>(entities[1]).Value);
+        Assert.Equal(turn, world.Store<Rotation>().Get(entities[1]).Value);
+        Assert.Equal(new Vector3(2), world.Store<Scale>().Get(entities[0]).Value);
+        Assert.Equal(Vector3.One, world.Store<Scale>().Get(entities[1]).Value);
     }
 
     [Fact]
     public void Components_of_the_other_side_are_skipped()
     {
         var prefab = new PrefabData([
-            new PrefabEntity(-1, [PrefabComponent.Of(new PredictedPosition { Confidence = 1 })]),
+            new PrefabEntity(-1, [PrefabComponent.Of(new ClientOnly { Value = 1 })]),
         ]);
 
-        var world = new RecordingWorld();
-        var entity = PrefabSpawner.Spawn(world, prefab, Vector3.Zero, Quaternion.Identity, EcsSide.Server).Single();
+        var type = ComponentTypes.Get<ClientOnly>();
+        var server = new EcsWorld(EcsSide.Server);
+        PrefabSpawner.Spawn(server, prefab, Vector3.Zero, Quaternion.Identity);
+        Assert.Null(server.FindStore(type));
 
-        Assert.Empty(world.Entities[entity].OfType<PredictedPosition>());
+        var client = new EcsWorld(EcsSide.Client);
+        PrefabSpawner.Spawn(client, prefab, Vector3.Zero, Quaternion.Identity);
+        Assert.Equal(1, client.FindStore(type)?.Count);
     }
 
     public static TheoryData<PrefabData> Broken() =>
@@ -96,7 +65,7 @@ public sealed class PrefabSpawnerTests
         new PrefabData([new PrefabEntity(0, [])]),
         new PrefabData([new PrefabEntity(-1, []), new PrefabEntity(2, []), new PrefabEntity(-1, [])]),
         new PrefabData([new PrefabEntity(-1, [new PrefabComponent(new ComponentTypeId(1), [])])]),
-        new PrefabData([new PrefabEntity(-1, [new PrefabComponent(NetState.ComponentTypeId, [])])]),
+        new PrefabData([new PrefabEntity(-1, [new PrefabComponent(LocalReference.ComponentTypeId, [])])]),
     ];
 
     [Theory]
@@ -106,5 +75,5 @@ public sealed class PrefabSpawnerTests
 
     [Fact]
     public void Stored_data_of_the_wrong_size_is_rejected() =>
-        Assert.Throws<InvalidDataException>(() => ComponentSerializer.Read<Velocity>(new u8[3]));
+        Assert.Throws<InvalidDataException>(() => ComponentTypes.Get<Velocity>().Read(new u8[3]));
 }

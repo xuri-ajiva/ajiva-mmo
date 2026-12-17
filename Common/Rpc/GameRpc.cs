@@ -35,29 +35,28 @@ public interface ILatencyClient : IRpcSystem
 /// arrives in the order the server made it. Span parameters are views into the received data and only valid
 /// during the call.
 /// </summary>
-[RpcSystem("game.world", 2)]
+/// <remarks>
+/// Components travel as <see cref="EntityColumns"/> for <see cref="ComponentSync.Clients"/>, with the chunk's
+/// <see cref="WireFrame"/>. Their members are the chunk's, in the order they joined, so both ends keep that order. The
+/// contract therefore doesn't name any component, and a server can send ones it loaded after the client connected.
+/// </remarks>
+[RpcSystem("game.world", 3)]
 public interface IWorldStream : IRpcSystem
 {
     /// <summary>
-    /// The client starts seeing <paramref name="coord"/>; <paramref name="entities"/> is its full membership and
-    /// <paramref name="renderables"/> what each of them looks like, in the same order.
+    /// The client starts seeing <paramref name="coord"/>, or sees it from scratch: <paramref name="entities"/> is its
+    /// full membership and <paramref name="components"/> has everything about them.
     /// </summary>
-    void ChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<Renderable> renderables);
+    void ChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components);
 
     /// <summary>
-    /// Changes to a loaded chunk. Membership changes come first (<paramref name="removed"/>, then
-    /// <paramref name="added"/>, with <paramref name="addedRenderables"/> in the same order). Then
-    /// <paramref name="positions"/> has one entry per member, in membership order. Rotations and scales only cover
-    /// the members listed in the matching index span, so a chunk update addresses at most 65535 members.
+    /// Changes to a loaded chunk since the last call for it. First <paramref name="removed"/> leave, then
+    /// <paramref name="added"/> join at the end. <paramref name="components"/> is about the members after that: what
+    /// changed for the ones that stayed, everything for the added ones.
     /// </summary>
-    void ChunkUpdate(ChunkCoord coord,
-        ReadOnlySpan<NetEntId> added, ReadOnlySpan<Renderable> addedRenderables, ReadOnlySpan<NetEntId> removed,
-        ReadOnlySpan<PositionChunkData> positions,
-        ReadOnlySpan<RotationChunkData> rotations, ReadOnlySpan<u16> rotationIndices,
-        ReadOnlySpan<ScaleChunkData> scales, ReadOnlySpan<u16> scaleIndices);
+    void ChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> added,
+        ReadOnlySpan<u8> components);
 
     /// <summary>The client stops seeing <paramref name="coord"/>.</summary>
     void ChunkUnload(ChunkCoord coord);
-
-    void EntityDestroyed(NetEntId id);
 }

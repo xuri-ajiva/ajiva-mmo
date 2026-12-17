@@ -59,11 +59,3 @@ public interface IWorkerDiagnostics : IRpcSystem
 
 [MemoryPackable]
 public partial record struct TransactionId(Guid Id);
-
-[MemoryPackable]
-public partial record struct CoreEntityData(
-    EntityId EntityId,
-    Transform Transform,
-    Velocity Velocity,
-    Renderable Renderable
-);
