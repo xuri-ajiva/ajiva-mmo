@@ -94,10 +94,10 @@ public class DemoLevel
         {
             for (var j = 0; j < entitiesZ; j++)
             {
-                var box = world.CreateEntity();
+                var position = new Vector3(minWorld.X + i * spacing, chunkSize.Y * 10, minWorld.Z + j * spacing);
+                var box = world.CreateEntity(world.GroupAt(position));
 
-                world.Position.Set(box,
-                    new Position(new Vector3(minWorld.X + i * spacing, chunkSize.Y * 10, minWorld.Z + j * spacing)));
+                world.Position.Set(box, new Position(position));
                 world.Rotation.Set(box, new Rotation { Value = Quaternion.Identity });
                 world.Scale.Set(box, new Scale { Value = Vector3.One });
                 world.Velocity.Set(box, new Velocity());

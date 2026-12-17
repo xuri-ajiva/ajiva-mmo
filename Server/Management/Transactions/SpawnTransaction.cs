@@ -39,7 +39,8 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs, 
                 for (float z = MinBounds.Z; z < MaxBounds.Z; z += Spacing)
                 {
                     var spawnPoint = new Vector3(x, MinBounds.Y, z);
-                    foreach (var entity in PrefabSpawner.Spawn(ecs, prefab, spawnPoint, Quaternion.Identity))
+                    foreach (var entity in PrefabSpawner.Spawn(ecs, prefab, spawnPoint, Quaternion.Identity,
+                                 ecs.GroupAt(spawnPoint)))
                     {
                         ecs.Place(entity);
                         count++;

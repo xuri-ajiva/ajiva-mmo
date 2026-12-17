@@ -30,8 +30,10 @@ public class ChunkSystem(
     RpcSystemRegistry registry)
     : IServerSystem
 {
-    /// <summary>Stands for a chunk the player doesn't have; real versions start at 1.</summary>
-    private const u32 NothingSeen = 0;
+    /// <summary>Calls built together before they are sent; bounds the memory they need.</summary>
+    private const i32 MaxCalls = 512;
+
+    private const i32 MinParallelCalls = 8;
 
     private ServerId _serverId = ServerId.Invalid;
 
@@ -44,21 +46,23 @@ public class ChunkSystem(
     private i32 _rangeStep;
     private const i32 MaxRangeSteps = 100;
 
-    /// <summary>The newest world version whose changes have been put into the grid.</summary>
+    /// <summary>The version that <see cref="NServerEcs.UpdateGrid"/> last covered.</summary>
     private u32 _gridVersion;
 
     // Reused every tick; only touched under the world lock.
     private readonly List<(ConnectionContext Context, ChunkCoord Chunk)> _playerChunks = [];
     private readonly List<(ConnectionContext Context, u32 Seen)> _recipients = [];
-    private readonly List<EntityId> _left = [];
     private readonly List<NetEntId> _removed = [];
     private readonly List<NetEntId> _added = [];
-    private readonly List<u8> _components = [];
+    private readonly List<ChunkCall> _calls = [];
+    private i32 _callCount;
+    private Action<i32> _buildCall = null!;
     private readonly LinkMulticast<IWorldStream> _multicast = new(registry);
 
     public Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
         _networkSystem = manager.GetSystem<NetworkSystem>()!;
+        _buildCall = BuildCall;
         logger.LogInformation("Chunk system initialized");
         return Task.CompletedTask;
     }
@@ -71,46 +75,10 @@ public class ChunkSystem(
         UpdateSendRange();
 
         using (Instrumentation.NamedTrace("SpatialPartitioning"))
-            world.DoLocked(UpdateGrid);
+            world.DoLocked(() => _gridVersion = world.UpdateGrid());
 
         using (Instrumentation.NamedTrace("ChunkUpdates"))
             world.DoLocked(SendChunks);
-    }
-
-    /// <summary>
-    /// Moves entities to the chunk of their position, and notes the chunks in which a component that clients get has
-    /// changed. Systems only edit components; nobody has to tell the grid.
-    /// </summary>
-    [TraceInterception]
-    public void UpdateGrid()
-    {
-        var since = _gridVersion;
-        _gridVersion = world.CloseVersion();
-
-        foreach (var entity in world.Position.ChangedSince(since))
-        {
-            if (!world.Spacial.Has(entity) || !world.Position.TryGet(entity, out var position)) continue;
-            var chunk = world.Grid.GetChunkCoord(position.Value, position.Level);
-            var previous = world.Spacial.Get(entity).CurrentChunk;
-            if (chunk == previous) continue;
-            world.Grid.MoveEntity(entity, previous, chunk, _gridVersion);
-            world.Spacial.Edit(entity).CurrentChunk = chunk;
-        }
-
-        foreach (var store in world.Stores)
-        {
-            if ((store.Type.Sync & ComponentSync.Clients) == 0 || store.LastChanged <= since) continue;
-            // Neighbouring ids are mostly spawned together, so the chunk is usually the one of the entity before.
-            SpatialChunk? chunk = null;
-            ChunkCoord coord = default;
-            foreach (var entity in store.ChangedSince(since))
-            {
-                if (!world.Spacial.TryGet(entity, out var spacial)) continue;
-                if (chunk is null || coord != spacial.CurrentChunk)
-                    chunk = world.Grid.GetChunkData(coord = spacial.CurrentChunk);
-                chunk.Touch(_gridVersion);
-            }
-        }
     }
 
     private void UpdateSendRange()
@@ -144,10 +112,10 @@ public class ChunkSystem(
                 if (!context.SeenChunks.TryGetValue(coord, out var seen))
                 {
                     if (chunk.Entities.IsEmpty) continue;
-                    seen = NothingSeen;
+                    seen = ChunkUpdate.NothingSeen;
                 }
                 else if (seen >= chunk.LastChanged) continue;
-                else if (!chunk.RemembersSince(seen)) seen = NothingSeen;
+                else if (!chunk.RemembersSince(seen)) seen = ChunkUpdate.NothingSeen;
 
                 _recipients.Add((context, seen));
                 context.SeenChunks[coord] = _gridVersion;
@@ -159,19 +127,27 @@ public class ChunkSystem(
             while (!recipients.IsEmpty)
             {
                 var seen = recipients[0].Seen;
-                _multicast.Targets.Clear();
+                var call = NextCall();
+                (call.Coord, call.Chunk, call.Seen) = (coord, chunk, seen);
                 while (!recipients.IsEmpty && recipients[0].Seen == seen)
                 {
-                    _multicast.Targets.Add(recipients[0].Context.Connection);
+                    call.Targets.Add(recipients[0].Context.Connection);
                     recipients = recipients[1..];
                 }
 
-                var (reached, bytes) = SendChunk(coord, chunk, seen);
-                (sent, sentBytes) = (sent + reached, sentBytes + reached * bytes);
+                if (_callCount == MaxCalls) Flush();
             }
         }
 
+        Flush();
         metrics.ChunkUpdatesSent(sent, sentBytes);
+
+        void Flush()
+        {
+            var (calls, bytes) = SendCalls();
+            sent += calls;
+            sentBytes += bytes;
+        }
     }
 
     private void UnloadFarChunks(ConnectionContext context, ChunkCoord playerChunk)
@@ -191,41 +167,75 @@ public class ChunkSystem(
         }
     }
 
-    /// <summary>Sends what changed after <paramref name="seen"/> to the multicast's targets.</summary>
-    private (i64 Reached, i64 Bytes) SendChunk(ChunkCoord coord, SpatialChunk chunk, u32 seen)
+    /// <summary>Takes the next call to fill; its targets are empty.</summary>
+    [ExcludeFromInterception]
+    private ChunkCall NextCall()
     {
-        _left.Clear();
-        _removed.Clear();
+        if (_callCount == _calls.Count) _calls.Add(new ChunkCall());
+        var call = _calls[_callCount++];
+        call.Targets.Clear();
+        return call;
+    }
+
+    /// <summary>Builds the collected calls on several threads, then sends them from this one, in order.</summary>
+    private (i64 Sent, i64 Bytes) SendCalls()
+    {
+        if (_callCount >= MinParallelCalls) Parallel.For(0, _callCount, _buildCall);
+        else for (var i = 0; i < _callCount; i++) BuildCall(i);
+
+        i64 sent = 0, bytes = 0;
+        foreach (var call in CollectionsMarshal.AsSpan(_calls)[.._callCount])
+        {
+            var reached = Send(call);
+            sent += reached;
+            bytes += reached * ((i64)(call.Update.Removed.Count + call.Update.Added.Count) *
+                Unsafe.SizeOf<NetEntId>() + call.Update.Components.Count);
+        }
+
+        _callCount = 0;
+        return (sent, bytes);
+    }
+
+    private void BuildCall(i32 index)
+    {
+        var call = _calls[index];
+        call.Update.Build(world, world.Grid.GridInfo, call.Coord, call.Chunk, call.Seen);
+    }
+
+    /// <returns>How many of the call's targets it reached.</returns>
+    [ExcludeFromInterception]
+    private i32 Send(ChunkCall call)
+    {
+        _multicast.Targets.Clear();
+        _multicast.Targets.AddRange(call.Targets);
         _added.Clear();
-        _components.Clear();
-
-        var known = chunk.MembersSince(seen);
-        foreach (var entity in chunk.Entities[known..]) _added.Add(new NetEntId(_serverId, entity));
-        EntityColumns.WriteChanges(_components, world, chunk.Entities, known, seen, ComponentSync.Clients,
-            WireFrame.ForChunk(coord, world.Grid.GridInfo));
-
-        if (seen == NothingSeen)
-        {
-            _multicast.Proxy.ChunkLoad(coord, CollectionsMarshal.AsSpan(_added), CollectionsMarshal.AsSpan(_components));
-        }
-        else
-        {
-            chunk.CollectLeft(seen, _left);
-            foreach (var entity in _left) _removed.Add(new NetEntId(_serverId, entity));
-            _multicast.Proxy.ChunkUpdate(coord, CollectionsMarshal.AsSpan(_removed), CollectionsMarshal.AsSpan(_added),
-                CollectionsMarshal.AsSpan(_components));
-        }
+        _removed.Clear();
+        foreach (var entity in call.Update.Added) _added.Add(new NetEntId(_serverId, entity));
+        foreach (var entity in call.Update.Removed) _removed.Add(new NetEntId(_serverId, entity));
+        var added = CollectionsMarshal.AsSpan(_added);
+        var components = CollectionsMarshal.AsSpan(call.Update.Components);
+        if (call.Seen == ChunkUpdate.NothingSeen) _multicast.Proxy.ChunkLoad(call.Coord, added, components);
+        else _multicast.Proxy.ChunkUpdate(call.Coord, CollectionsMarshal.AsSpan(_removed), added, components);
 
         foreach (var (target, error) in _multicast.Failures)
         {
             if (_networkSystem._connectionContexts.TryGetValue((LinkServerConnection)target, out var context) &&
                 HandleSendFailure(context, error))
                 continue;
-            logger.LogError(error, "Could not send chunk {Chunk} to {Client}", coord, target);
+            logger.LogError(error, "Could not send chunk {Chunk} to {Client}", call.Coord, target);
         }
 
-        return (_multicast.Targets.Count - _multicast.Failures.Count,
-            (i64)(_removed.Count + _added.Count) * Unsafe.SizeOf<NetEntId>() + _components.Count);
+        return call.Targets.Count - _multicast.Failures.Count;
+    }
+
+    /// <summary>One chunk for the players that have seen the same version of it.</summary>
+    private sealed class ChunkCall
+    {
+        public ChunkCoord Coord;
+        public SpatialChunk Chunk = null!;
+        public u32 Seen;
+        public readonly List<IRpcContext> Targets = [];
+        public readonly ChunkUpdate Update = new();
     }
 
     /// <summary>The player left: its entity leaves its chunk, which the players that see it are told like any change.</summary>
