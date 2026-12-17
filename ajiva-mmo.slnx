@@ -26,6 +26,7 @@
         <Project Path="Client.WebGpu.Tests/Client.WebGpu.Tests.csproj" />
         <Project Path="Common.Tests/Common.Tests.csproj" />
         <Project Path="Common.Tests.HotLoad/Common.Tests.HotLoad.csproj" />
+        <Project Path="Server.Tests/Server.Tests.csproj" />
         <Project Path="TestRpc/TestRpc.csproj" />
     </Folder>
     <Project Path="ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj" />
