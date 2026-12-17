@@ -24,7 +24,11 @@ public enum TextureKind : u8
 }
 
 /// <param name="Bc7UberLevel">0 (fast) to 4 (best quality).</param>
-public sealed record TextureCookOptions(i32 Bc7UberLevel = 1, bool Mips = true)
+/// <param name="Mips">Whether to generate a full mip chain.</param>
+/// <param name="MaxResolution">
+/// Caps the longer edge when greater than 0 (preserving aspect ratio, rounded to a multiple of 4). 0 disables the cap.
+/// </param>
+public sealed record TextureCookOptions(i32 Bc7UberLevel = 1, bool Mips = true, i32 MaxResolution = 4096)
 {
     public static TextureCookOptions Default { get; } = new();
 }
@@ -151,13 +155,31 @@ public static class TextureCooker
         options ??= TextureCookOptions.Default;
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
+        ArgumentOutOfRangeException.ThrowIfNegative(options.MaxResolution);
         if (rgba.Length != width * height * 4)
             throw new ArgumentException($"Expected {width * height * 4} bytes for {width}x{height} RGBA8.", nameof(rgba));
 
         var level = ToLinear(rgba, width, height, kind);
-        var (cookedWidth, cookedHeight) = ((width + 3) & ~3, (height + 3) & ~3);
-        if ((cookedWidth, cookedHeight) != (width, height))
-            level = Resample(level, width, height, cookedWidth, cookedHeight);
+        var (curWidth, curHeight) = (width, height);
+        if (options.MaxResolution > 0 && (curWidth > options.MaxResolution || curHeight > options.MaxResolution))
+        {
+            while (curWidth >= options.MaxResolution * 2 || curHeight >= options.MaxResolution * 2)
+                (level, curWidth, curHeight) = Downsample(level, curWidth, curHeight);
+
+            if (curWidth > options.MaxResolution || curHeight > options.MaxResolution)
+            {
+                var scale = (f64)options.MaxResolution / Math.Max(curWidth, curHeight);
+                var maxAligned = Math.Max(4, options.MaxResolution & ~3);
+                var targetWidth = Math.Clamp(((i32)Math.Round(curWidth * scale) + 2) & ~3, 4, maxAligned);
+                var targetHeight = Math.Clamp(((i32)Math.Round(curHeight * scale) + 2) & ~3, 4, maxAligned);
+                level = Resample(level, curWidth, curHeight, targetWidth, targetHeight);
+                (curWidth, curHeight) = (targetWidth, targetHeight);
+            }
+        }
+
+        var (cookedWidth, cookedHeight) = ((curWidth + 3) & ~3, (curHeight + 3) & ~3);
+        if ((cookedWidth, cookedHeight) != (curWidth, curHeight))
+            level = Resample(level, curWidth, curHeight, cookedWidth, cookedHeight);
 
         var header = new TextureBlobHeader(FormatOf(kind), (u32)cookedWidth, (u32)cookedHeight,
             options.Mips ? TextureBlobHeader.FullMipCount((u32)cookedWidth, (u32)cookedHeight) : 1);

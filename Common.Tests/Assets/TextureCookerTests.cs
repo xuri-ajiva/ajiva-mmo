@@ -224,4 +224,18 @@ public sealed class TextureCookerTests
             dir.Delete(recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(32, 16, 8, 8u, 4u)]
+    [InlineData(20, 10, 12, 12u, 8u)]
+    [InlineData(32, 16, 0, 32u, 16u)]
+    public void Max_resolution_caps_larger_textures_and_can_be_disabled(
+        i32 width, i32 height, i32 maxResolution, u32 expectedWidth, u32 expectedHeight)
+    {
+        var blob = TextureCooker.Cook(SampleImage(width, height), width, height, TextureKind.Color,
+            new TextureCookOptions(Bc7UberLevel: 0, MaxResolution: maxResolution));
+        var header = TextureBlobHeader.Read(blob, (u64)blob.Length);
+
+        Assert.Equal((expectedWidth, expectedHeight), (header.Width, header.Height));
+    }
 }

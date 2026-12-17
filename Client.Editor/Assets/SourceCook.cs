@@ -9,7 +9,7 @@ namespace Client.Editor.Assets;
 /// <param name="Source">Where models and textures are keyed from; null for the folder, or the file's folder.</param>
 /// <param name="Key">The key of a single model or prefab; null for its file name. Not for folders.</param>
 internal sealed record SourceCookInput(string Path, string? Source = null, string? Key = null, f32 Scale = 1,
-    i32 Bc7UberLevel = 1, bool Strict = false);
+    i32 Bc7UberLevel = 1, bool Strict = false, i32 MaxTextureResolution = 4096);
 
 /// <summary>
 /// Cooks a model, a prefab (<see cref="PrefabCooker"/>) or every prefab under a folder. Prefabs bring the model files
@@ -75,7 +75,8 @@ internal static class SourceCook
     }
 
     private static ModelCookOptions ModelOptions(SourceCookInput input, string key) => new(key,
-        PbrGBufferShader.AttributesLayout, input.Scale, new TextureCookOptions(input.Bc7UberLevel),
+        PbrGBufferShader.AttributesLayout, input.Scale,
+        new TextureCookOptions(input.Bc7UberLevel, MaxResolution: input.MaxTextureResolution),
         TreatWarningsAsErrors: input.Strict);
 
     private static string PrefabKey(string path) => Path.GetFileName(path)[..^PrefabSuffix.Length].ToLowerInvariant();
