@@ -26,7 +26,7 @@ builder.Configuration
 LogWidget logWidget = new();
 
 Log.Logger = new LoggerConfiguration()
-    .ReadFrom.Configuration(builder.Configuration,
+    .ReadFrom.Configuration(builder.Configuration.WithoutSerilogFileSinksUnderAspire(),
         new ConfigurationReaderOptions(typeof(ConsoleLoggerConfigurationExtensions).Assembly,
             typeof(SerilogExpression).Assembly))
     .Enrich.FromLogContext()

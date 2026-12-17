@@ -11,7 +11,7 @@ using Server.Common.Rpc;
 var builder = Host.CreateApplicationBuilder(args);
 
 Log.Logger = new LoggerConfiguration()
-    .ReadFrom.Configuration(builder.Configuration)
+    .ReadFrom.Configuration(builder.Configuration.WithoutSerilogFileSinksUnderAspire())
     .Enrich.FromLogContext()
     .WriteTo.OpenTelemetry()
     .MinimumLevel.Verbose()

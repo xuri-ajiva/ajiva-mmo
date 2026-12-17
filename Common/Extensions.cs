@@ -4,6 +4,7 @@ using System.Net.Quic;
 using System.Net.Security;
 using Common.Networking.Link;
 using Common.Networking.Transport.Quic;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -96,5 +97,47 @@ public static class Extensions
         //}
 
         return builder;
+    }
+
+    /// <summary>
+    /// Returns <paramref name="configuration"/> with Serilog <c>File</c> sinks stripped when running under Aspire
+    /// (<c>OTEL_EXPORTER_OTLP_ENDPOINT</c> is set), avoiding redundant disk writes alongside the dashboard.
+    /// </summary>
+    public static IConfiguration WithoutSerilogFileSinksUnderAspire(this IConfiguration configuration)
+    {
+        if (string.IsNullOrWhiteSpace(configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+            return configuration;
+
+        HashSet<string> droppedPrefixes = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var sink in configuration.GetSection("Serilog:WriteTo").GetChildren())
+        {
+            if (string.Equals(sink["Name"], "File", StringComparison.OrdinalIgnoreCase))
+                droppedPrefixes.Add(sink.Path);
+        }
+
+        if (droppedPrefixes.Count == 0)
+            return configuration;
+
+        Dictionary<string, string?> filtered = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in configuration.AsEnumerable())
+        {
+            if (value is null) continue;
+            var drop = false;
+            foreach (var prefix in droppedPrefixes)
+            {
+                if (key.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+                    || (key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                        && key.Length > prefix.Length
+                        && key[prefix.Length] == ':'))
+                {
+                    drop = true;
+                    break;
+                }
+            }
+
+            if (!drop) filtered[key] = value;
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(filtered).Build();
     }
 }
