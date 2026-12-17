@@ -19,6 +19,8 @@
     <ItemGroup>
         <PackageReference Include="GlmSharp-netstandard" />
         <PackageReference Include="Hexa.NET.ImGui" />
+        <PackageReference Include="Hexa.NET.ImGui.Backends.SDL3" />
+        <PackageReference Include="Hexa.NET.SDL3" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
         <PackageReference Include="Silk.NET.Maths" />
@@ -26,7 +28,6 @@
 
 
     <ItemGroup>
-        <ProjectReference Include="..\Client.Common\Client.Common.csproj" />
         <ProjectReference Include="..\Generators\InterceptionTraceGenerator\InterceptionTraceGenerator.csproj" OutputItemType="Analyzer"/>
         <ProjectReference Include="..\Generators\WgslGenerator\WgslGenerator.csproj" OutputItemType="Analyzer"/>
         <ProjectReference Include="..\Common\Common.csproj"/>

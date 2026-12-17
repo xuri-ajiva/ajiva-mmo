@@ -28,7 +28,6 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\Client.Common\Client.Common.csproj" />
         <ProjectReference Include="..\Client.Renderer\Client.Renderer.csproj" />
         <ProjectReference Include="..\Generators\InterceptionTraceGenerator\InterceptionTraceGenerator.csproj" OutputItemType="Analyzer" />
         <ProjectReference Include="..\Common\Common.csproj" />

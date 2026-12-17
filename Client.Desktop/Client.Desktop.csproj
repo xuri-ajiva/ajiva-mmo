@@ -7,14 +7,14 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="RmlUi.Net" />
+        <PackageReference Include="StbImageSharp" />
     </ItemGroup>
 
     <ItemGroup>
         <Compile Include="../Common/GlobalUsings.cs"/>
         <ProjectReference Include="..\Common\Common.csproj"/>
-        <ProjectReference Include="..\Client.Common\Client.Common.csproj"/>
         <ProjectReference Include="..\Client\Client.csproj"/>
         <ProjectReference Include="..\Client.Renderer\Client.Renderer.csproj"/>
-        <ProjectReference Include="..\Client.UI.Desktop\Client.UI.Desktop.csproj"/>
     </ItemGroup>
 </Project>

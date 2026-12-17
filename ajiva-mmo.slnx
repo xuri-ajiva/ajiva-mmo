@@ -23,18 +23,15 @@
     </Folder>
     <Folder Name="/Tests/">
         <Project Path="Client.Renderer.Tests/Client.Renderer.Tests.csproj" />
-        <Project Path="Client.WebGpu.DawnProbe/Client.WebGpu.DawnProbe.csproj" />
         <Project Path="Client.WebGpu.Tests/Client.WebGpu.Tests.csproj" />
         <Project Path="Common.Tests/Common.Tests.csproj" />
         <Project Path="TestRpc/TestRpc.csproj" />
     </Folder>
     <Project Path="ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj" />
     <Project Path="Client.Browser/Client.Browser.csproj" />
-    <Project Path="Client.Common/Client.Common.csproj" />
     <Project Path="Client.Desktop/Client.Desktop.csproj" />
     <Project Path="Client.Editor/Client.Editor.csproj" />
     <Project Path="Client.Renderer/Client.Renderer.csproj" />
-    <Project Path="Client.UI.Desktop/Client.UI.Desktop.csproj" />
     <Project Path="Client.WebGpu/Client.WebGpu.csproj" />
     <Project Path="Client/Client.csproj" />
     <Project Path="ClusterManager\ClusterManager.csproj" />
