@@ -2,7 +2,6 @@
 
     <PropertyGroup>
         <InvariantGlobalization>true</InvariantGlobalization>
-        <PublishAot>true</PublishAot>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <Features>InterceptorsPreview</Features>
         <InterceptorsPreviewNamespaces>$(InterceptorsPreviewNamespaces);Microsoft.AspNetCore.Http.Generated;Server;System.Runtime.CompilerServices;Interception</InterceptorsPreviewNamespaces>
