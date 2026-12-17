@@ -16,6 +16,10 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
 {
     /// <summary>The chunks the client has; see <see cref="Systems.ChunkSystem"/>.</summary>
     public ChunkViewer View { get; } = new();
+
+    /// <summary>Whether it keeps up with them.</summary>
+    public SendBacklog Backlog { get; } = new();
+
     public EntityId PrimaryEntity { get; set; } = EntityId.Invalid;
 
     /// <summary>

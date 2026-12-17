@@ -9,13 +9,10 @@ public interface IRpcOutbound
     void WriteMessage(u16 methodId, scoped ref SerializedMessage message);
 
     /// <summary>
-    /// Keeps calls back until <see cref="Release"/>, so that many small ones go to the transport as one write. For
-    /// short bursts such as a server tick. Does nothing where calls aren't queued.
+    /// Queues calls from an <see cref="RpcCallBuffer{TSystem}"/>, all or none. Many small ones are cheaper this way
+    /// than one by one. Copies them, so the buffer can be cleared afterwards.
     /// </summary>
-    void Hold() { }
-
-    /// <summary>Ends one <see cref="Hold"/>; the last one sends what was kept back. Never throws.</summary>
-    void Release() { }
+    void WriteMessages(ReadOnlySpan<RpcCall> calls);
 }
 
 /// <summary>Owns the per-system Link streams of one connection.</summary>

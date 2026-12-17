@@ -50,6 +50,7 @@ public class LinkReplayTests
         private sealed class Discard : IRpcOutbound
         {
             public void WriteMessage(u16 methodId, scoped ref SerializedMessage message) { }
+            public void WriteMessages(ReadOnlySpan<RpcCall> calls) { }
         }
     }
 
@@ -114,6 +115,8 @@ public class LinkReplayTests
             Bytes = [.. bytes];
             MethodId = methodId;
         }
+
+        public void WriteMessages(ReadOnlySpan<RpcCall> calls) => throw new NotSupportedException();
     }
 
     [Fact]

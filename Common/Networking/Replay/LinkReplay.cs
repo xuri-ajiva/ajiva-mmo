@@ -238,5 +238,14 @@ public sealed class ReplayConnection(i32 index, string label, RpcSystemRegistry 
 
             connection.Replay.AddSent(new ReplayCall(TimeSpan.Zero, connection.Index, systemSignature, methodId, false, payload));
         }
+
+        public void WriteMessages(ReadOnlySpan<RpcCall> calls)
+        {
+            foreach (ref readonly var call in calls)
+            {
+                connection.Replay.AddSent(new ReplayCall(TimeSpan.Zero, connection.Index, systemSignature, call.MethodId,
+                    false, call.Payload.ToArray()));
+            }
+        }
     }
 }

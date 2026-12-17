@@ -78,5 +78,8 @@ public sealed class LinkMulticast<TSystem> where TSystem : IRpcSystem
         public void PollContinuously(IRpcContext context) => throw new NotSupportedException("A multicast receives nothing.");
 
         public void WriteMessage(u16 methodId, scoped ref SerializedMessage message) => owner.Write(methodId, ref message);
+
+        public void WriteMessages(ReadOnlySpan<RpcCall> calls)
+            => throw new NotSupportedException("A multicast sends calls made on its proxy.");
     }
 }

@@ -8,8 +8,8 @@ namespace Server.Visibility;
 
 /// <summary>One chunk for the players that have the same version of it.</summary>
 /// <param name="Seen">That version, or <see cref="ChunkUpdate.NothingSeen"/>.</param>
-/// <param name="First">Where its viewers start; see <see cref="ChunkVisibility.Viewers"/>.</param>
-public readonly record struct ChunkDelivery(ChunkCoord Coord, SpatialChunk Chunk, u32 Seen, i32 First, i32 Count);
+/// <param name="Viewers">How many players get it.</param>
+public readonly record struct ChunkDelivery(ChunkCoord Coord, SpatialChunk Chunk, u32 Seen, i32 Viewers);
 
 /// <summary>
 /// Decides which player gets which chunk in a tick. Who can see what is worked out from scratch every time, from
@@ -26,7 +26,8 @@ public sealed class ChunkVisibility
     private const i32 RegionShift = 3;
 
     private readonly Action<i32> _findDue;
-    private readonly Action<i32> _sortViewers;
+    private readonly Action<i32> _sortRequests;
+    private readonly Action<i32> _findDeliveries;
 
     private readonly Dictionary<ChunkCoord, i32> _regionOf = [];
     private readonly List<i32> _regionStarts = [];
@@ -41,26 +42,31 @@ public sealed class ChunkVisibility
 
     private u32 _version;
 
-    /// <summary>Per chunk its viewers as <c>seen &lt;&lt; 32 | viewer</c>, so sorting puts equal versions together.</summary>
-    private u64[] _requests = [];
+    /// <summary>Per chunk the versions its viewers have, sorted to find the different ones.</summary>
+    private u32[] _requests = [];
 
     /// <summary>Where each chunk's part of <see cref="_requests"/> starts, and one more for the end.</summary>
     private i32[] _requestStarts = [];
 
     private readonly List<ChunkDelivery> _deliveries = [];
 
+    /// <summary>The first of each chunk's <see cref="_deliveries"/>.</summary>
+    private i32[] _firstDelivery = [];
+
     public ChunkVisibility()
     {
         _findDue = FindDue;
-        _sortViewers = chunk => _requests.AsSpan(_requestStarts[chunk].._requestStarts[chunk + 1]).Sort();
+        _sortRequests = chunk => _requests.AsSpan(_requestStarts[chunk].._requestStarts[chunk + 1]).Sort();
+        _findDeliveries = FindDeliveries;
     }
 
     /// <summary>The last plan.</summary>
     public IReadOnlyList<ChunkDelivery> Deliveries => _deliveries;
 
     /// <summary>
-    /// Fills <see cref="Deliveries"/> and each viewer's <see cref="ChunkViewer.Unloaded"/>, and notes in
-    /// <see cref="ChunkViewer.Seen"/> that the viewers have what is planned: the caller must send all of it.
+    /// Fills <see cref="Deliveries"/> and each viewer's <see cref="ChunkViewer.Deliveries"/> and
+    /// <see cref="ChunkViewer.Unloaded"/>, and notes in <see cref="ChunkViewer.Seen"/> that the viewers have what is
+    /// planned: the caller must send all of it.
     /// </summary>
     /// <param name="grid">Must not change until the plan is sent.</param>
     /// <param name="version">The version the grid covers; see <see cref="NServerEcs.UpdateGrid"/>.</param>
@@ -73,15 +79,11 @@ public sealed class ChunkVisibility
         IndexChunks(grid);
         LoopThreads.Shared.For(viewers.Count, _findDue);
         GroupByChunk();
-        LoopThreads.Shared.For(_chunkCount, _sortViewers);
+        LoopThreads.Shared.For(_chunkCount, _sortRequests);
         CollectDeliveries();
+        LoopThreads.Shared.For(viewers.Count, _findDeliveries);
         _viewers = [];
     }
-
-    /// <summary>Who gets a delivery; <see cref="Viewer"/> turns an entry into the index of a planned viewer.</summary>
-    public ReadOnlySpan<u64> Viewers(in ChunkDelivery delivery) => _requests.AsSpan(delivery.First, delivery.Count);
-
-    public static i32 Viewer(u64 entry) => (i32)(u32)entry;
 
     /// <summary>Orders the chunks by region.</summary>
     private void IndexChunks(SpacialGrid grid)
@@ -190,27 +192,41 @@ public sealed class ChunkVisibility
             foreach (var (chunk, _) in viewer.Due) ends[chunk]++;
         }
 
-        if (_requests.Length < count) _requests = new u64[count * 2];
+        if (_requests.Length < count) _requests = new u32[count * 2];
         CountsToEnds(ends);
-        for (var index = 0; index < _viewers.Count; index++)
+        foreach (var viewer in _viewers)
         {
-            foreach (var (chunk, seen) in _viewers[index].Due) _requests[--ends[chunk]] = (u64)seen << 32 | (u32)index;
+            foreach (var (chunk, seen) in viewer.Due) _requests[--ends[chunk]] = seen;
         }
     }
 
     private void CollectDeliveries()
     {
+        if (_firstDelivery.Length < _chunkCount) _firstDelivery = new i32[_chunks.Length];
         for (var chunk = 0; chunk < _chunkCount; chunk++)
         {
-            var end = _requestStarts[chunk + 1];
-            for (var first = _requestStarts[chunk]; first < end;)
+            _firstDelivery[chunk] = _deliveries.Count;
+            var versions = _requests.AsSpan(_requestStarts[chunk].._requestStarts[chunk + 1]);
+            while (!versions.IsEmpty)
             {
-                var seen = (u32)(_requests[first] >> 32);
-                var next = first + 1;
-                while (next < end && (u32)(_requests[next] >> 32) == seen) next++;
-                _deliveries.Add(new ChunkDelivery(_chunks[chunk].Coord, _chunks[chunk].Chunk, seen, first, next - first));
-                first = next;
+                var same = versions.IndexOfAnyExcept(versions[0]);
+                if (same < 0) same = versions.Length;
+                _deliveries.Add(new ChunkDelivery(_chunks[chunk].Coord, _chunks[chunk].Chunk, versions[0], same));
+                versions = versions[same..];
             }
+        }
+    }
+
+    private void FindDeliveries(i32 index)
+    {
+        var viewer = _viewers[index];
+        viewer.Deliveries.Clear();
+        foreach (var (chunk, seen) in viewer.Due)
+        {
+            // Few, as most viewers of a chunk have the same version.
+            var delivery = _firstDelivery[chunk];
+            while (_deliveries[delivery].Seen != seen) delivery++;
+            viewer.Deliveries.Add(delivery);
         }
     }
 }

@@ -37,8 +37,12 @@ public class ChunkSystem(
     // Of the current tick; only touched under the world lock.
     private readonly List<ConnectionContext> _players = [];
     private readonly List<ChunkViewer> _viewers = [];
-    private readonly List<IRpcOutbound> _held = [];
-    private i32 _nextDelivery;
+
+    /// <summary>The serialized <see cref="ChunkVisibility.Deliveries"/>.</summary>
+    private RpcCall?[] _calls = [];
+
+    /// <summary>The next delivery or player that a thread takes.</summary>
+    private i32 _next;
 
     public Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
@@ -50,22 +54,29 @@ public class ChunkSystem(
     public void Tick(UpdateInfo info)
     {
         using var update = Instrumentation.Trace(ActivityKind.Server);
+        var tickSeconds = info.DeltaTime;
 
         using (Instrumentation.NamedTrace("SpatialPartitioning"))
             world.DoLocked(() => _gridVersion = world.UpdateGrid());
 
         using (Instrumentation.NamedTrace("ChunkUpdates"))
-            world.DoLocked(SendChunks);
+            world.DoLocked(() => SendChunks(tickSeconds));
     }
 
-    private void SendChunks()
+    private void SendChunks(f32 tickSeconds)
     {
         _players.Clear();
         _viewers.Clear();
+        var behind = 0;
         foreach (var player in _networkSystem._connectionContexts.Values)
         {
             // It gets everything it missed once it has caught up.
-            if (player.Connection.IsSendCongested) continue;
+            if (player.Backlog.IsTooMuch(player.Connection.SendBufferedBytes, tickSeconds))
+            {
+                behind++;
+                continue;
+            }
+
             player.View.Chunk = world.Grid.GetChunkCoord(player.Position.Value, player.Position.Level);
             _players.Add(player);
             _viewers.Add(player.View);
@@ -74,85 +85,47 @@ public class ChunkSystem(
         using (Instrumentation.NamedTrace("PlanChunks"))
             _visibility.Plan(world.Grid, _viewers, _gridVersion);
 
-        HoldStreams();
-        try
-        {
-            using var send = Instrumentation.NamedTrace("SendChunks");
-            foreach (var player in _players) SendUnloads(player);
-            _nextDelivery = 0;
-            LoopThreads.Shared.For(_senders.Length, SendDeliveries);
-        }
-        finally
-        {
-            using var flush = Instrumentation.NamedTrace("FlushStreams");
-            foreach (var stream in _held) stream.Release();
-        }
+        if (_calls.Length < _visibility.Deliveries.Count) _calls = new RpcCall?[_visibility.Deliveries.Count * 2];
+        foreach (var sender in _senders) sender.Reset();
+        _next = 0;
+        using (Instrumentation.NamedTrace("SerializeChunks"))
+            LoopThreads.Shared.For(_senders.Length, SerializeDeliveries);
+        _next = 0;
+        using (Instrumentation.NamedTrace("SendChunks"))
+            LoopThreads.Shared.For(_senders.Length, SendToPlayers);
 
         i64 sent = 0, bytes = 0;
         foreach (var sender in _senders)
         {
             sent += sender.Sent;
             bytes += sender.SentBytes;
-            foreach (var (target, chunk, error) in sender.Failures)
+            foreach (var (chunk, error) in sender.Unsendable) logger.LogError(error, "Could not serialize chunk {Chunk}", chunk);
+            foreach (var (player, error) in sender.Failures)
             {
-                if (_networkSystem._connectionContexts.TryGetValue((LinkServerConnection)target, out var player) &&
-                    HandleSendFailure(player, error))
-                    continue;
-                logger.LogError(error, "Could not send chunk {Chunk} to {Client}", chunk, target);
+                if (!HandleSendFailure(player, error)) logger.LogError(error, "Could not send chunks to {Client}", player);
             }
         }
 
-        metrics.ChunkUpdatesSent(sent, bytes);
+        metrics.ChunkUpdatesSent(sent, bytes, behind);
     }
 
-    /// <summary>A player gets a hundred or more small calls per tick, which are cheaper to transport as one write.</summary>
-    private void HoldStreams()
-    {
-        _held.Clear();
-        foreach (var player in _players)
-        {
-            try
-            {
-                var stream = player.Connection.StreamHandler.GetStreamFor<IWorldStream>();
-                stream.Hold();
-                _held.Add(stream);
-            }
-            catch (RpcException e) when (HandleSendFailure(player, e))
-            {
-            }
-        }
-    }
-
-    /// <summary>Takes deliveries until none are left. A chunk's calls to one player can't overtake each other: there is one per tick.</summary>
+    /// <summary>Takes deliveries until none are left.</summary>
     [ExcludeFromInterception]
-    private void SendDeliveries(i32 index)
+    private void SerializeDeliveries(i32 index)
     {
         var sender = _senders[index];
-        sender.Reset();
         var deliveries = _visibility.Deliveries;
-        while (Interlocked.Increment(ref _nextDelivery) - 1 is var next && next < deliveries.Count)
-        {
-            var delivery = deliveries[next];
-            sender.Targets.Clear();
-            foreach (var viewer in _visibility.Viewers(delivery))
-                sender.Targets.Add(_players[ChunkVisibility.Viewer(viewer)].Connection);
-            sender.Send(config.Id, delivery);
-        }
+        while (Interlocked.Increment(ref _next) - 1 is var next && next < deliveries.Count)
+            _calls[next] = sender.Serialize(config.Id, deliveries[next]);
     }
 
-    private void SendUnloads(ConnectionContext player)
+    /// <summary>Takes players until none are left.</summary>
+    [ExcludeFromInterception]
+    private void SendToPlayers(i32 index)
     {
-        foreach (var coord in player.View.Unloaded)
-        {
-            try
-            {
-                player.World.ChunkUnload(coord);
-            }
-            catch (RpcException e) when (HandleSendFailure(player, e))
-            {
-                return;
-            }
-        }
+        var sender = _senders[index];
+        while (Interlocked.Increment(ref _next) - 1 is var next && next < _players.Count)
+            sender.SendTo(_players[next], _calls);
     }
 
     /// <summary>The player left: its entity leaves its chunk, which the players that see it are told like any change.</summary>

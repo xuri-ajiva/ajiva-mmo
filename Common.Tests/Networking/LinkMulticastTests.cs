@@ -31,40 +31,43 @@ public sealed class LinkMulticastTests
     }
 
     [Fact]
-    public async Task HeldCallsArriveInOrderOnceTheLastHoldIsReleased()
+    public async Task BufferedCallsReachEveryConnectionInOrder()
     {
         using var timeout = LinkTestPeer.TestDeadline();
-        await using var pairs = await Pairs.ConnectAsync(1, _pong, timeout.Token);
-        var multicast = pairs.Multicast();
-        var stream = pairs.Servers[0].StreamHandler.GetStreamFor<ILatencyClient>();
+        await using var pairs = await Pairs.ConnectAsync(3, _pong, timeout.Token);
+        var buffer = pairs.Buffer();
 
-        stream.Hold();
-        stream.Hold();
-        for (var i = 0; i < 5000; i++) multicast.Proxy.Pong(i);
-        stream.Release();
-        await Task.Delay(50, timeout.Token);
-        Assert.False(pairs.Received[0].Reader.TryRead(out _));
-        stream.Release();
-        multicast.Proxy.Pong(5000);
+        // The second round reuses the memory while the first may still be on its way.
+        for (var round = 0; round < 2; round++)
+        {
+            buffer.Clear();
+            var calls = new List<RpcCall>();
+            for (var i = 0; i < 5000; i++)
+            {
+                buffer.Proxy.Pong(round * 5000 + i);
+                calls.Add(buffer.Last);
+            }
 
-        for (var i = 0; i <= 5000; i++) Assert.Equal(i, await pairs.Received[0].Reader.ReadAsync(timeout.Token));
+            Parallel.ForEach(pairs.Servers,
+                server => server.StreamHandler.GetStreamFor<ILatencyClient>().WriteMessages([.. calls]));
+        }
+
+        foreach (var received in pairs.Received)
+            for (var i = 0; i < 10_000; i++) Assert.Equal(i, await received.Reader.ReadAsync(timeout.Token));
     }
 
     [Fact]
-    public async Task AStreamThatClosesWhileHeldCanBeReleased()
+    public async Task AClosedConnectionTakesNoBufferedCalls()
     {
         using var timeout = LinkTestPeer.TestDeadline();
         await using var pairs = await Pairs.ConnectAsync(1, _pong, timeout.Token);
-        var multicast = pairs.Multicast();
+        var buffer = pairs.Buffer();
+        buffer.Proxy.Pong(1);
         var stream = pairs.Servers[0].StreamHandler.GetStreamFor<ILatencyClient>();
-
-        stream.Hold();
-        multicast.Proxy.Pong(1);
         await pairs.Servers[0].Link.CloseAsync().WaitAsync(timeout.Token);
-        stream.Release();
 
-        multicast.Proxy.Pong(2);
-        Assert.IsType<RpcConnectionClosedException>(Assert.Single(multicast.Failures).Error);
+        Assert.Throws<RpcConnectionClosedException>(() => stream.WriteMessages([buffer.Last]));
+        Assert.Equal(0, pairs.Servers[0].Link.SendBufferedBytes);
     }
 
     [Fact]
@@ -156,6 +159,8 @@ public sealed class LinkMulticastTests
             multicast.Targets.AddRange(Servers);
             return multicast;
         }
+
+        public RpcCallBuffer<ILatencyClient> Buffer() => new(_serverRegistry);
 
         public async ValueTask DisposeAsync()
             => await Task.WhenAll(_clients.Concat(Servers).Select(peer => peer.Link.CloseAsync()));

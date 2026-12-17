@@ -110,12 +110,15 @@ public sealed class VisibilityTests
             foreach (var player in served)
                 foreach (var coord in player.View.Unloaded) Assert.True(player.Chunks.Remove(coord));
             var update = new ChunkUpdate();
-            foreach (var delivery in visibility.Deliveries)
+            var receivers = served.SelectMany(player => player.View.Deliveries, (player, delivery) => (player, delivery))
+                .ToLookup(entry => entry.delivery, entry => entry.player);
+            for (var index = 0; index < visibility.Deliveries.Count; index++)
             {
                 deliveries++;
+                var delivery = visibility.Deliveries[index];
                 update.Build(world, Info, delivery.Coord, delivery.Chunk, delivery.Seen);
-                foreach (var viewer in visibility.Viewers(delivery))
-                    served[ChunkVisibility.Viewer(viewer)].Receive(delivery, update);
+                Assert.Equal(delivery.Viewers, receivers[index].Count());
+                foreach (var player in receivers[index]) player.Receive(delivery, update);
             }
         }
 
@@ -179,7 +182,7 @@ public sealed class VisibilityTests
             far.Touch(world.Version);
             visibility.Plan(grid, viewers, world.CloseVersion());
             if (visibility.Deliveries.Count == 0) continue;
-            Assert.Equal(viewers.Length, Assert.Single(visibility.Deliveries).Count);
+            Assert.Equal(viewers.Length, Assert.Single(visibility.Deliveries).Viewers);
             sent++;
         }
 

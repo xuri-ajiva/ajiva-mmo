@@ -100,6 +100,18 @@ public sealed class LinkRecorder : IAsyncDisposable
         Interlocked.Increment(ref _calls);
     }
 
+    internal void RecordSent(i32 connection, string systemSignature, in RpcCall call)
+    {
+        lock (_lock)
+        {
+            if (_disposed) return;
+            WriteCallHeader(connection, systemSignature, Sent, call.MethodId, call.Payload.Length);
+            _writer.Write(call.Payload.Span);
+        }
+
+        Interlocked.Increment(ref _calls);
+    }
+
     /// <summary>Call under <see cref="_lock"/>.</summary>
     private void WriteCallHeader(i32 connection, string systemSignature, u8 direction, u16 methodId, i32 length)
     {
@@ -153,6 +165,9 @@ internal sealed class RecordingOutbound(IRpcOutbound inner, LinkRecordingTarget 
         target.Recorder.RecordSent(target.Connection, systemSignature, methodId, ref message);
     }
 
-    public void Hold() => inner.Hold();
-    public void Release() => inner.Release();
+    public void WriteMessages(ReadOnlySpan<RpcCall> calls)
+    {
+        inner.WriteMessages(calls);
+        foreach (ref readonly var call in calls) target.Recorder.RecordSent(target.Connection, systemSignature, call);
+    }
 }

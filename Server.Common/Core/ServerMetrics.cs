@@ -35,6 +35,7 @@ public sealed class ServerMetrics
     private readonly Histogram<f64> _worldLockWait;
     private readonly Counter<i64> _chunkUpdates;
     private readonly Counter<i64> _chunkUpdateBytes;
+    private readonly Counter<i64> _playersBehind;
     private readonly Counter<i64> _transactions;
     private readonly Histogram<i64> _transactionLateTicks;
     private i64 _players;
@@ -53,7 +54,9 @@ public sealed class ServerMetrics
         _chunkUpdates = meter.CreateCounter<i64>("server.chunk_updates", "{call}",
             "Chunk update calls sent to players, one per player and dirty chunk.");
         _chunkUpdateBytes = meter.CreateCounter<i64>("server.chunk_update.bytes", "By",
-            "Entity data in the chunk updates sent, before serialization and framing.");
+            "Payload of the chunk updates sent, before framing.");
+        _playersBehind = meter.CreateCounter<i64>("server.players_behind", "{player}",
+            "Players left out of a tick's chunk updates because too much was still queued for them.");
         _transactions = meter.CreateCounter<i64>("server.transactions", "{transaction}",
             "Transaction steps by outcome.");
         _transactionLateTicks = meter.CreateHistogram<i64>("server.transaction.late_ticks", "{tick}",
@@ -76,9 +79,11 @@ public sealed class ServerMetrics
         Volatile.Write(ref _entities, entities);
     }
 
-    /// <param name="bytes">Entity data of all <paramref name="calls"/> together.</param>
-    public void ChunkUpdatesSent(i64 calls, i64 bytes)
+    /// <param name="bytes">Payload of all <paramref name="calls"/> together.</param>
+    /// <param name="playersBehind">Players that were left out.</param>
+    public void ChunkUpdatesSent(i64 calls, i64 bytes, i64 playersBehind)
     {
+        if (playersBehind > 0) _playersBehind.Add(playersBehind);
         if (calls == 0) return;
         _chunkUpdates.Add(calls);
         _chunkUpdateBytes.Add(bytes);

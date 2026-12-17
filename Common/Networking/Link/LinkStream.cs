@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipelines;
 using Common.Networking.Rpc;
 using Interception;
@@ -58,7 +59,10 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// </summary>
     private const i32 MinReadSize = 512;
 
+    private static readonly LinkSegmentPool Segments = new(SegmentSize);
+
     private static readonly PipeOptions InboundPipeOptions = new(
+        pool: Segments,
         pauseWriterThreshold: InboundPauseThreshold,
         resumeWriterThreshold: InboundPauseThreshold / 2,
         minimumSegmentSize: SegmentSize,
@@ -66,6 +70,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
 
     /// <summary>No pause threshold: FlushAsync always completes synchronously, so senders are never blocked.</summary>
     private static readonly PipeOptions OutboundPipeOptions = new(
+        pool: Segments,
         pauseWriterThreshold: 0,
         resumeWriterThreshold: 0,
         minimumSegmentSize: SegmentSize,
@@ -82,10 +87,6 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     private readonly Lock _writeLock = new();
     private readonly Task _writerTask = Task.CompletedTask, _readerTask = Task.CompletedTask;
     private volatile bool _closed;
-
-    /// <summary>Open <see cref="Hold"/>s; guarded by <see cref="_writeLock"/>.</summary>
-    private i32 _holds;
-
     private i32 _disposed;
 
     /// <param name="onTerminated">
@@ -142,36 +143,137 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// </summary>
     public void WriteMessage(u16 methodId, scoped ref SerializedMessage message)
     {
-        if (_outbound is null) throw new InvalidOperationException("Stream is read-only.");
-        if (methodId is 0 or > u8.MaxValue)
-            throw new ArgumentOutOfRangeException(nameof(methodId), methodId, "Method ids are 1 to 255 on the wire.");
-
-        var length = message.Length;
-        if (length > (u64)_maxPayloadBytes)
-            throw new RpcException($"RPC payload of {length} bytes exceeds the {_maxPayloadBytes} byte limit.");
-
+        CheckCall(methodId, message.Length);
         var trace = RpcTraceContext.Current;
-        var bodyLength = (trace is null ? 0 : RpcTraceContext.Size) + (i64)length;
-        var frameBytes = MessageHeader.Size + bodyLength;
-        var overflow = false;
+        var frameBytes = FrameBytes(trace, (i64)message.Length);
+        bool fits;
         using (_writeLock.EnterScope())
         {
-            ThrowIfClosed();
-            if (_sendBuffer.Add(frameBytes) > _sendBuffer.Limit)
+            fits = TryReserve(frameBytes);
+            if (fits)
             {
-                _sendBuffer.Add(-frameBytes);
-                _closed = true;
-                overflow = true;
-            }
-            else
-            {
-                WriteFrame((u8)methodId, trace, ref message, bodyLength);
+                try
+                {
+                    var writer = _outbound!.Writer;
+                    WriteHeader(writer, methodId, trace, (i64)message.Length);
+                    foreach (var memory in message) writer.Write(memory.Span);
+                    Flush(writer);
+                }
+                catch (Exception e)
+                {
+                    throw CloseAfterFailedWrite(frameBytes, e);
+                }
+
                 Counters?.Count(methodId, frameBytes);
             }
         }
 
-        if (!overflow) return;
+        if (!fits) ThrowSendBufferFull();
+    }
 
+    /// <inheritdoc/>
+    /// <remarks>Throws and traces like <see cref="WriteMessage"/>.</remarks>
+    public void WriteMessages(ReadOnlySpan<RpcCall> calls)
+    {
+        if (calls.IsEmpty) return;
+        var trace = RpcTraceContext.Current;
+        var bytes = 0L;
+        foreach (ref readonly var call in calls)
+        {
+            CheckCall(call.MethodId, (u64)call.Payload.Length);
+            bytes += FrameBytes(trace, call.Payload.Length);
+        }
+
+        bool fits;
+        using (_writeLock.EnterScope())
+        {
+            fits = TryReserve(bytes);
+            if (fits)
+            {
+                try
+                {
+                    var writer = _outbound!.Writer;
+                    foreach (ref readonly var call in calls)
+                    {
+                        WriteHeader(writer, call.MethodId, trace, call.Payload.Length);
+                        writer.Write(call.Payload.Span);
+                    }
+
+                    Flush(writer);
+                }
+                catch (Exception e)
+                {
+                    throw CloseAfterFailedWrite(bytes, e);
+                }
+
+                if (Counters is { } counters)
+                {
+                    foreach (ref readonly var call in calls)
+                        counters.Count(call.MethodId, FrameBytes(trace, call.Payload.Length));
+                }
+            }
+        }
+
+        if (!fits) ThrowSendBufferFull();
+    }
+
+    private void CheckCall(u16 methodId, u64 length)
+    {
+        if (_outbound is null) throw new InvalidOperationException("Stream is read-only.");
+        if (methodId is 0 or > u8.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(methodId), methodId, "Method ids are 1 to 255 on the wire.");
+        if (length > (u64)_maxPayloadBytes)
+            throw new RpcException($"RPC payload of {length} bytes exceeds the {_maxPayloadBytes} byte limit.");
+    }
+
+    private static i64 FrameBytes(RpcTraceContext? trace, i64 length) =>
+        MessageHeader.Size + (trace is null ? 0 : RpcTraceContext.Size) + length;
+
+    /// <summary>Counts bytes into the send buffer. If they don't fit, the stream is closed. Call under the write lock.</summary>
+    private bool TryReserve(i64 bytes)
+    {
+        ThrowIfClosed();
+        if (_sendBuffer.Add(bytes) <= _sendBuffer.Limit) return true;
+        _sendBuffer.Add(-bytes);
+        _closed = true;
+        return false;
+    }
+
+    private static void WriteHeader(PipeWriter writer, u16 methodId, RpcTraceContext? trace, i64 length)
+    {
+        if (trace is not { } context)
+        {
+            MessageHeader.Write(writer, (u8)methodId, MessageFlags.None, (u32)length);
+            return;
+        }
+
+        MessageHeader.Write(writer, (u8)methodId, MessageFlags.TraceContext, (u32)(RpcTraceContext.Size + length));
+        context.Write(writer.GetSpan(RpcTraceContext.Size));
+        writer.Advance(RpcTraceContext.Size);
+    }
+
+    /// <summary>Hands what was written to the pump, and throws if that has stopped.</summary>
+    private static void Flush(PipeWriter writer)
+    {
+        // Without a pause threshold this completes synchronously; it only wakes the pump.
+        var flush = writer.FlushAsync();
+        if (!flush.IsCompleted)
+            _ = flush.AsTask(); // not expected; observe it rather than leave the pipe's awaitable pending
+        else if (flush.Result.IsCompleted)
+            throw new InvalidOperationException("The pump has stopped.");
+    }
+
+    private RpcConnectionClosedException CloseAfterFailedWrite(i64 reserved, Exception e)
+    {
+        _sendBuffer.Add(-reserved);
+        _closed = true;
+        return new RpcConnectionClosedException($"Stream {Id} was closed while sending.", e);
+    }
+
+    /// <summary>Call outside the write lock: the handler closes the connection.</summary>
+    [DoesNotReturn]
+    private void ThrowSendBufferFull()
+    {
         try
         {
             _onSendBufferFull?.Invoke(this);
@@ -183,70 +285,6 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
 
         throw new RpcConnectionClosedException(
             $"Send buffer limit of {_sendBuffer.Limit} bytes exceeded on stream {Id}: the peer is not reading fast enough. The connection is being closed.");
-    }
-
-    private void WriteFrame(u8 methodId, RpcTraceContext? trace, scoped ref SerializedMessage message, i64 bodyLength)
-    {
-        var frameBytes = MessageHeader.Size + bodyLength;
-        try
-        {
-            var writer = _outbound!.Writer;
-            MessageHeader.Write(writer, methodId, trace is null ? MessageFlags.None : MessageFlags.TraceContext,
-                (u32)bodyLength);
-            if (trace is { } context)
-            {
-                context.Write(writer.GetSpan(RpcTraceContext.Size));
-                writer.Advance(RpcTraceContext.Size);
-            }
-
-            foreach (var memory in message)
-                writer.Write(memory.Span);
-
-            if (_holds == 0 && !Flush(writer))
-            {
-                _sendBuffer.Add(-frameBytes);
-                _closed = true;
-                throw new RpcConnectionClosedException($"Stream {Id} was closed while sending.");
-            }
-        }
-        catch (Exception e) when (e is not RpcException)
-        {
-            _sendBuffer.Add(-frameBytes);
-            _closed = true;
-            throw new RpcConnectionClosedException($"Stream {Id} was closed while sending.", e);
-        }
-    }
-
-    /// <summary>Hands what was written to the pump. False if that has stopped.</summary>
-    private static bool Flush(PipeWriter writer)
-    {
-        // Without a pause threshold this completes synchronously; it only wakes the pump.
-        var flush = writer.FlushAsync();
-        if (flush.IsCompleted) return !flush.Result.IsCompleted;
-        _ = flush.AsTask(); // not expected; observe it rather than leave the pipe's awaitable pending
-        return true;
-    }
-
-    public void Hold()
-    {
-        using var scope = _writeLock.EnterScope();
-        _holds++;
-    }
-
-    public void Release()
-    {
-        using var scope = _writeLock.EnterScope();
-        if (--_holds > 0 || _closed || _outbound is null) return;
-        try
-        {
-            if (!Flush(_outbound.Writer)) _closed = true;
-        }
-        catch (Exception e)
-        {
-            // Writers learn it from their next call, like from any other failure of the pump.
-            _closed = true;
-            _logger.LogDebug(e, "Could not flush stream {StreamId}", Id);
-        }
     }
 
     /// <summary>Stops accepting writes; already buffered data is still sent, then the stream is finished.</summary>
