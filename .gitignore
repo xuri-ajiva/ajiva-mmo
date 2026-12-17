@@ -21,6 +21,7 @@ ultra_*.json.gz
 
 docs/
 Client/favicon.ico
+Client/exports/
 .vscode
 .claude
 .mcp.json
