@@ -132,7 +132,9 @@ disconnectBtn.addEventListener('click', () => {
     hudCommands.disconnect = true;
 });
 
+// A Debug build asks for .NET debugging, which makes the interpreter about ten times slower. ?debug turns it on.
 const { setModuleImports, runMain } = await dotnet
+    .withDebugging(params.has('debug') ? -1 : 0)
     .withApplicationArgumentsFromQuery()
     .create();
 
