@@ -17,6 +17,7 @@ using Common.Assets;
 using Common.Ecs;
 using Common.SpacialPartitioning;
 using Common.Systems;
+using MemoryPack;
 using Serilog;
 using Serilog.Extensions.Logging;
 using Server.Common.Assets;
@@ -32,8 +33,40 @@ internal static class ShotCommand
 {
     private const string Usage =
         "usage: shot <file>.shot.json --store <folder> [--out <folder>]\n" +
-        "       shot --list --store <folder>   (the levels in the store)\n" +
+        "       shot --list --store <folder>   (the levels in the store and their extent in metres)\n" +
         "out:   where the PNGs go, next to the shot file by default";
+
+    /// <summary>The world-space box around every mesh instance of a level, for placing cameras.</summary>
+    private static (Vector3 Min, Vector3 Max) WorldBounds(IBlobStore blobs, AssetEntry level)
+    {
+        var blob = level.Blobs.First(AssetResources.IsRenderBlob);
+        using var stream = blobs.OpenRead(blob.Hash)
+                           ?? throw new InvalidDataException($"The store has no blob for level {level.Name}.");
+        var scene = MemoryPackSerializer.Deserialize<StaticScene>(ReadAll(stream))
+                    ?? throw new InvalidDataException($"Level {level.Name} is empty.");
+        var meshes = scene.Meshes.ToDictionary(m => m.Mesh);
+        var (min, max) = (new Vector3(float.PositiveInfinity), new Vector3(float.NegativeInfinity));
+        foreach (var instance in scene.Instances)
+        {
+            var bounds = meshes[instance.Mesh];
+            for (var corner = 0; corner < 8; corner++)
+            {
+                var local = new Vector3((corner & 1) == 0 ? bounds.Min.X : bounds.Max.X,
+                    (corner & 2) == 0 ? bounds.Min.Y : bounds.Max.Y, (corner & 4) == 0 ? bounds.Min.Z : bounds.Max.Z);
+                var world = Vector3.Transform(local, instance.Transform);
+                (min, max) = (Vector3.Min(min, world), Vector3.Max(max, world));
+            }
+        }
+
+        return (min, max);
+
+        static byte[] ReadAll(Stream stream)
+        {
+            using var memory = new MemoryStream();
+            stream.CopyTo(memory);
+            return memory.ToArray();
+        }
+    }
 
     /// <summary>How long a level may take to load before the shot gives up.</summary>
     private static readonly TimeSpan LoadTimeout = TimeSpan.FromMinutes(3);
@@ -64,7 +97,12 @@ internal static class ShotCommand
         if (options.List)
         {
             foreach (var entry in store.Latest?.Entries.Where(e => e.Type == AssetType.Level) ?? [])
-                Console.WriteLine(entry.Name);
+            {
+                var (min, max) = WorldBounds(store.Blobs, entry);
+                Console.WriteLine(FormattableString.Invariant(
+                    $"{entry.Name}  x {min.X:F1}..{max.X:F1}  y {min.Y:F1}..{max.Y:F1}  z {min.Z:F1}..{max.Z:F1}"));
+            }
+
             return 0;
         }
 

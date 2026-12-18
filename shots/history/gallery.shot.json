@@ -1,0 +1,11 @@
+{
+  // Fixed cameras for docs/rendering-history: keep them as they are, so every sheet shows the same views.
+  "level": "gallery",
+  "cameras": [
+    { "name": "gallery-overview", "position": [0, 5, 10], "yaw": -90, "pitch": -25 },
+    { "name": "gallery-side", "position": [3, 4, 6], "yaw": -110, "pitch": -20 }
+  ],
+  "entities": [
+    { "position": [0, 1, -2], "rotation": [30, 0, 0] }
+  ]
+}

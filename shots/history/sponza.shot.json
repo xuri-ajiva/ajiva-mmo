@@ -1,0 +1,8 @@
+{
+  // Fixed cameras for docs/rendering-history: keep them as they are, so every sheet shows the same views.
+  "level": "sponza",
+  "cameras": [
+    { "name": "sponza-hall", "position": [0, 3.5, -12], "yaw": 90, "pitch": -8 },
+    { "name": "sponza-arcade", "position": [-6, 7, -10], "yaw": 55, "pitch": -25 }
+  ]
+}
