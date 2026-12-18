@@ -24,6 +24,9 @@ public sealed class GpuTimer : IDisposable
     private readonly string[] _labels = new string[MaxMarks];
     private u32 _count;
 
+    // A copy to the CPU on its way: the readback buffer's mapping and the labels of the spans it holds.
+    private (Task<MapAsyncStatus> Map, string[] Labels)? _pending;
+
     public GpuTimer(Device device)
     {
         _device = device;
@@ -78,8 +81,22 @@ public sealed class GpuTimer : IDisposable
     /// <remarks>Call after the frame's last mark and before the next <see cref="Begin"/>.</remarks>
     public async Task<(string Label, double Milliseconds)[]> ReadAsync(Queue queue, CancellationToken token = default)
     {
+        if (_pending is { } earlier) await earlier.Map.WaitAsync(token);
+        TryTakeSpans();
+        if (!RequestSpans(queue)) return [];
+        await _pending!.Value.Map.WaitAsync(token);
+        return TryTakeSpans() ?? throw new InvalidOperationException("The timestamp read-back finished without spans.");
+    }
+
+    /// <summary>
+    /// Starts copying the frame's spans to the CPU, for <see cref="TryTakeSpans"/> to pick up in a later frame, without
+    /// waiting. Returns false, and copies nothing, while an earlier copy is still on its way or the frame has no span.
+    /// </summary>
+    /// <remarks>Call after the frame's last mark and before the next <see cref="Begin"/>.</remarks>
+    public bool RequestSpans(Queue queue)
+    {
         var count = _count;
-        if (count < 2) return [];
+        if (_pending is not null || count < 2) return false;
 
         using (var commands = _device.CreateCommandEncoder(new CommandEncoderDescriptor { Label = "GpuTimer Read" }))
         {
@@ -88,18 +105,29 @@ public sealed class GpuTimer : IDisposable
             queue.Submit([commands.Finish()]);
         }
 
-        var status = await _readback.MapAsync(MapMode.Read).WaitAsync(token);
+        _pending = (_readback.MapAsync(MapMode.Read), _labels[..(int)count]);
+        return true;
+    }
+
+    /// <summary>The spans of the last <see cref="RequestSpans"/> once they reached the CPU, else null.</summary>
+    public (string Label, double Milliseconds)[]? TryTakeSpans()
+    {
+        if (_pending is not { Map.IsCompleted: true } pending) return null;
+        _pending = null;
+
+        var status = pending.Map.Result;
         if (status != MapAsyncStatus.Success)
             throw new InvalidOperationException($"Mapping the timestamp buffer failed with {status}.");
 
-        var spans = new (string, double)[count - 1];
+        var labels = pending.Labels;
+        var spans = new (string, double)[labels.Length - 1];
         try
         {
-            _readback.GetConstMappedRange<u64>(0, count, ticks =>
+            _readback.GetConstMappedRange<u64>(0, (u32)labels.Length, ticks =>
             {
                 // Timestamps count nanoseconds. A span can come out negative when the GPU reorders work; clamp it.
-                for (var i = 1; i < count; i++)
-                    spans[i - 1] = (_labels[i], Math.Max(0, (i64)(ticks[i] - ticks[i - 1])) / 1e6);
+                for (var i = 1; i < labels.Length; i++)
+                    spans[i - 1] = (labels[i], Math.Max(0, (i64)(ticks[i] - ticks[i - 1])) / 1e6);
             });
         }
         finally

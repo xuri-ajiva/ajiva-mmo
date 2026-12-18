@@ -1,0 +1,272 @@
+using System.Numerics;
+using Client.Renderer;
+using Client.Renderer.Profiling;
+using Client.Renderer.Renderers;
+using Client.Renderer.Resources;
+using Hexa.NET.ImGui;
+using WebGpuSharp;
+
+namespace Client.Editor.EditorLayers.Widgets;
+
+/// <summary>
+/// One window for the renderer's techniques, in the order the frame runs them: each section has its switch, its
+/// parameters and its GPU time, so a change can be judged on screen and in milliseconds at once. GPU times need the
+/// device's timestamp queries (requested as an optional feature by the editor) and are measured only while the window
+/// is open.
+/// </summary>
+public sealed class RenderSettingsWidgets(
+    Instanced3dDeferredRenderer renderer,
+    ResourceManager loader,
+    ILogger<RenderSettingsWidgets> logger) : IEditorWidget, IDisposable
+{
+    private static readonly Vector4 Muted = new(.6f, .6f, .6f, 1f);
+
+    // How much each new reading moves a displayed time; low enough that the numbers can be read.
+    private const double Smoothing = 0.1;
+
+    private readonly Dictionary<string, double> _milliseconds = [];
+    private bool _windowOpen = true;
+    private bool _measure = true;
+    private GpuTimer? _timer;
+
+    public void Render()
+    {
+        UpdateTimer(_windowOpen && _measure);
+        if (!_windowOpen) return;
+
+        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
+        if (ImGui.Begin("Render Settings", ref _windowOpen))
+        {
+            RenderMeasurement();
+            ImGui.Separator();
+            RenderForwardPlus();
+            RenderAmbient();
+            RenderIndirectLight();
+            RenderTransparency();
+            RenderGizmos();
+            RenderColorGrading();
+            RenderAllPasses();
+        }
+
+        ImGui.End();
+    }
+
+    public void RenderMenu()
+    {
+        if (ImGui.BeginMenu("Rendering"))
+        {
+            ImGui.MenuItem("Render Settings", string.Empty, ref _windowOpen);
+            ImGui.EndMenu();
+        }
+    }
+
+    private void RenderMeasurement()
+    {
+        var supported = loader.Gpu.Device.HasFeature(FeatureName.TimestampQuery);
+        ImGui.BeginDisabled(!supported);
+        ImGui.Checkbox("Measure GPU time", ref _measure);
+        ImGui.EndDisabled();
+        if (!supported)
+        {
+            ImGui.SameLine();
+            ImGui.TextColored(Muted, "(the device has no timestamp queries)");
+            return;
+        }
+
+        if (_timer is null || _milliseconds.Count == 0) return;
+        ImGui.SameLine();
+        ImGui.Text($"Frame {_milliseconds.Values.Sum():F2} ms");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("GPU time from the first pass to the compositor, smoothed. A span also counts time the GPU " +
+                             "waited for the next submission, so the debug build reads high.");
+    }
+
+    private void RenderForwardPlus()
+    {
+        var forwardPlus = renderer.RenderPath == RenderPath.ForwardPlus;
+        var time = forwardPlus
+            ? Time(RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit)
+            : Time(RenderPassNames.GBuffer, RenderPassNames.DeferredLighting);
+        if (!Section(forwardPlus ? "Forward+" : "Deferred", "path", time)) return;
+
+        if (ImGui.Checkbox("Forward+ (off: deferred)", ref forwardPlus))
+            renderer.RenderPath = forwardPlus ? RenderPath.ForwardPlus : RenderPath.Deferred;
+        ImGui.TextColored(Muted, forwardPlus
+            ? "Clustered lights (16x9x24), depth and normal prepass, 4x MSAA, alpha to coverage, specular AA."
+            : "G-buffer, then one full-screen lighting pass; kept for comparison.");
+        PassTimes(RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit,
+            RenderPassNames.GBuffer, RenderPassNames.DeferredLighting);
+    }
+
+    private void RenderAmbient()
+    {
+        if (!Section("Ambient light", "ambient", null)) return;
+
+        var ambient = renderer.AmbientColor;
+        if (ImGui.ColorEdit3("Color", ref ambient, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr))
+            renderer.AmbientColor = Vector3.Max(ambient, Vector3.Zero);
+        ImGui.TextColored(Muted, "Linear light from every direction, until image-based lighting replaces it.");
+    }
+
+    private void RenderIndirectLight()
+    {
+        var settings = renderer.IndirectLighting;
+        var available = renderer.RenderPath == RenderPath.ForwardPlus;
+        var time = settings.Enabled && available ? Time(RenderPassNames.IndirectLight) : null;
+        var title = settings.Enabled && available ? "Indirect light" : "Indirect light (off)";
+        if (!Section(title, "indirect", time)) return;
+
+        ImGui.BeginDisabled(!available);
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled", ref enabled)) settings = settings with { Enabled = enabled };
+        var radius = settings.Radius;
+        if (ImGui.DragFloat("Radius (m)", ref radius, 0.05f, 0.1f, 10f)) settings = settings with { Radius = radius };
+        Tooltip("How far from a pixel occluders and light sources are searched.");
+        var thickness = settings.Thickness;
+        if (ImGui.DragFloat("Thickness (m)", ref thickness, 0.01f, 0.01f, 5f))
+            settings = settings with { Thickness = thickness };
+        Tooltip("How deep every visible surface is assumed to be; light passes behind that. Larger darkens more.");
+        var slices = (i32)settings.SliceCount;
+        if (ImGui.SliderInt("Slices", ref slices, 1, 4)) settings = settings with { SliceCount = (u32)slices };
+        var steps = (i32)settings.StepCount;
+        if (ImGui.SliderInt("Steps", ref steps, 1, 16)) settings = settings with { StepCount = (u32)steps };
+        Tooltip("Depth samples per direction and side. Cost grows with slices times steps.");
+        ImGui.EndDisabled();
+
+        if (!ReferenceEquals(settings, renderer.IndirectLighting)) renderer.IndirectLighting = settings;
+        ImGui.TextColored(Muted, available
+            ? "Visibility bitmask: ambient occlusion and one bounce of light from the last frame, half resolution."
+            : "Forward+ only.");
+    }
+
+    private void RenderTransparency()
+    {
+        if (!Section("Transparency", "transparent", Time(RenderPassNames.Transparent))) return;
+        ImGui.TextColored(Muted, "Weighted blended order-independent transparency, unlit. No settings yet.");
+    }
+
+    private void RenderGizmos()
+    {
+        if (!Section("Gizmos", "gizmos", Time(RenderPassNames.Gizmos))) return;
+        ImGui.DragFloat("Line width (px)", ref renderer.GizmoUniform.GizmoPixelSize, 0.1f, 0, 100);
+    }
+
+    private void RenderColorGrading()
+    {
+        if (!Section("Color grading", "grading", Time(RenderPassNames.Compositor))) return;
+
+        var grading = renderer.ColorGrading;
+        var exposure = grading.Exposure;
+        if (ImGui.DragFloat("Exposure", ref exposure, 0.01f, 0.01f, 16f))
+            renderer.ColorGrading = grading with { Exposure = exposure };
+        foreach (var toneMapper in Enum.GetValues<ToneMapper>())
+        {
+            if (toneMapper != ToneMapper.Clamp) ImGui.SameLine();
+            if (ImGui.RadioButton(toneMapper.ToString(), renderer.ColorGrading.ToneMapper == toneMapper))
+                renderer.ColorGrading = renderer.ColorGrading with { ToneMapper = toneMapper };
+        }
+    }
+
+    private void RenderAllPasses()
+    {
+        if (_timer is null || !ImGui.CollapsingHeader("All passes###passes")) return;
+        if (!ImGui.BeginTable("##passes", 2, ImGuiTableFlags.RowBg | ImGuiTableFlags.SizingStretchProp)) return;
+
+        foreach (var (label, milliseconds) in _milliseconds)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.Text(label);
+            ImGui.TableNextColumn();
+            ImGui.Text($"{milliseconds:F2} ms");
+        }
+
+        ImGui.EndTable();
+    }
+
+    /// <summary>A collapsible section whose header shows its GPU time; returns whether it is open.</summary>
+    /// <param name="id">Keeps the section open or closed while its title and time change.</param>
+    private static bool Section(string title, string id, double? milliseconds) =>
+        ImGui.CollapsingHeader(milliseconds is { } ms ? $"{title}   {ms:F2} ms###{id}" : $"{title}###{id}",
+            ImGuiTreeNodeFlags.DefaultOpen);
+
+    private void PassTimes(params ReadOnlySpan<string> passes)
+    {
+        foreach (var pass in passes)
+            if (_milliseconds.TryGetValue(pass, out var milliseconds))
+                ImGui.TextColored(Muted, $"  {pass}: {milliseconds:F2} ms");
+    }
+
+    /// <summary>The summed smoothed time of the passes measured last, or null when none of them was.</summary>
+    private double? Time(params ReadOnlySpan<string> passes)
+    {
+        double? sum = null;
+        foreach (var pass in passes)
+            if (_milliseconds.TryGetValue(pass, out var milliseconds))
+                sum = (sum ?? 0) + milliseconds;
+        return sum;
+    }
+
+    private static void Tooltip(string text)
+    {
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip(text);
+    }
+
+    /// <summary>
+    /// Hands the renderer a timer while measuring, takes in the spans that reached the CPU and asks for the next ones.
+    /// The renderer has finished its marks by the time widgets render, and starts the next frame's only after.
+    /// </summary>
+    private void UpdateTimer(bool measure)
+    {
+        measure &= loader.Gpu.Device.HasFeature(FeatureName.TimestampQuery);
+        if (!measure)
+        {
+            StopTimer();
+            return;
+        }
+
+        if (_timer is null)
+        {
+            _timer = new GpuTimer(loader.Gpu.Device);
+            renderer.GpuTimer = _timer;
+        }
+
+        try
+        {
+            if (_timer.TryTakeSpans() is { } spans) Accumulate(spans);
+        }
+        catch (InvalidOperationException e)
+        {
+            logger.LogError(e, "Reading GPU times failed; measuring stops");
+            _measure = false;
+            StopTimer();
+            return;
+        }
+
+        _timer.RequestSpans(loader.Gpu.Queue);
+    }
+
+    private void Accumulate((string Label, double Milliseconds)[] spans)
+    {
+        // Passes that no longer run (a technique switched off) drop out instead of showing their last time.
+        foreach (var label in _milliseconds.Keys.ToArray())
+            if (!spans.Any(span => span.Label == label))
+                _milliseconds.Remove(label);
+
+        foreach (var (label, milliseconds) in spans)
+            _milliseconds[label] = _milliseconds.TryGetValue(label, out var previous)
+                ? previous + (milliseconds - previous) * Smoothing
+                : milliseconds;
+    }
+
+    private void StopTimer()
+    {
+        if (_timer is null) return;
+        if (ReferenceEquals(renderer.GpuTimer, _timer)) renderer.GpuTimer = null;
+        _timer.Dispose();
+        _timer = null;
+        _milliseconds.Clear();
+    }
+
+    public void Dispose() => StopTimer();
+}

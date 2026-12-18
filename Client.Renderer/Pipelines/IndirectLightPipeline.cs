@@ -22,9 +22,6 @@ public sealed class IndirectLightPipeline : IDisposable
 {
     public const TextureFormat ResultFormat = TextureFormat.RGBA16Float;
 
-    private const u32 SliceCount = 2;
-    private const u32 StepCount = 8;
-
     private readonly ResourceManager _loader;
     private readonly GBuffer _gBuffer;
     private readonly IVisibilityBitmaskShader _bitmaskShader;
@@ -146,8 +143,8 @@ public sealed class IndirectLightPipeline : IDisposable
             ProjectionScale = MathF.Abs(projection.M22) * height * 0.5f,
             // Keeps the samples of pixels close to the camera from spreading over the whole screen.
             MaxRadiusPixels = height * 0.25f,
-            SliceCount = SliceCount,
-            StepCount = StepCount,
+            SliceCount = Math.Max(settings.SliceCount, 1),
+            StepCount = Math.Max(settings.StepCount, 1),
         };
         queue.WriteBuffer(_bitmaskUniforms.Buffer, _bitmaskUniforms.OffsetBytes,
             new ReadOnlySpan<VisibilityBitmaskShader.BitmaskUniforms>(ref bitmask));

@@ -38,7 +38,8 @@ public sealed class GpuContext : IDisposable
 
     /// <summary>
     /// Creates the instance, picks an adapter for <see cref="GpuOptions.Backend"/> and requests a device with the
-    /// adapter's full limits and <paramref name="requiredFeatures"/>.
+    /// adapter's full limits, <paramref name="requiredFeatures"/>, and those of <see cref="GpuOptions.OptionalFeatures"/>
+    /// the adapter has.
     /// </summary>
     /// <exception cref="GpuUnavailableException">No adapter matches, or it lacks a required feature.</exception>
     public static async Task<GpuContext> CreateAsync(GpuOptions options, ILogger<GpuContext> logger,
@@ -98,7 +99,12 @@ public sealed class GpuContext : IDisposable
 
             var limits = adapter.GetLimits()
                 ?? throw new GpuUnavailableException("The adapter did not report its limits.");
-            FeatureName[] features = [.. requiredFeatures];
+            FeatureName[] features =
+            [
+                .. requiredFeatures,
+                .. options.OptionalFeatures.Where(feature =>
+                    !requiredFeatures.Contains(feature) && adapter.HasFeature(feature)),
+            ];
             context.Device = await adapter.RequestDeviceAsync(new DeviceDescriptor
                 {
                     Label = "MainDevice",

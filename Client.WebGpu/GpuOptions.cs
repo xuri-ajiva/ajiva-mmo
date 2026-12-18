@@ -15,6 +15,12 @@ public sealed record class GpuOptions
 
     public PowerPreference PowerPreference { get; init; } = PowerPreference.HighPerformance;
 
+    /// <summary>
+    /// Device features requested only when the adapter has them, for tools that work without (timestamp queries for
+    /// the editor's GPU times). Callers check <see cref="Device.HasFeature"/> before using one.
+    /// </summary>
+    public IReadOnlyList<FeatureName> OptionalFeatures { get; init; } = [];
+
     /// <summary>Dawn toggle names to enable on the instance and device.</summary>
     public IReadOnlyList<string> EnabledToggles { get; init; } = [];
 

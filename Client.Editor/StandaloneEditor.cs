@@ -7,6 +7,7 @@ using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
 using Client.Editor.Shots;
 using Client.LayerSystem;
+using Client.WebGpu;
 using Client.Wgsl;
 using Common;
 using Common.Assets;
@@ -17,6 +18,7 @@ using Server.Common.Assets.Cooking;
 using Server.Common.Rpc;
 using Serilog.Expressions;
 using Serilog.Settings.Configuration;
+using WebGpuSharp;
 
 // Subcommands and their options are matched by hand. Once there are more than a few, or they share options, move to a
 // command-line library (System.CommandLine) instead of growing this list.
@@ -34,6 +36,11 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 });
 
 builder.Configuration
+    // Defaults the files below can override: GPU times for the render settings window, not rounded by Dawn.
+    .AddInMemoryCollection([
+        new($"{GpuOptions.SectionName}:OptionalFeatures:0", nameof(FeatureName.TimestampQuery)),
+        new($"{GpuOptions.SectionName}:DisabledToggles:0", "timestamp_quantization"),
+    ])
     .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
     .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true)
     .AddEnvironmentVariables()
@@ -63,6 +70,7 @@ var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfigur
 builder.Services.AddScoped<EditorLayer>();
 builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();
 builder.Services.AddScoped<IEditorWidget, EntityWidgets>();
+builder.Services.AddScoped<IEditorWidget, RenderSettingsWidgets>();
 if (clientConfiguration.ShadersFromSource)
     builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
 builder.Services.AddScoped<IEditorWidget, AssetWidgets>();

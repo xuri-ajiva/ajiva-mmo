@@ -6,4 +6,11 @@ namespace Client.Renderer;
 /// <param name="Thickness">
 /// How deep every visible surface is assumed to be, in metres; light passes behind that.
 /// </param>
-public sealed record IndirectLighting(bool Enabled = true, f32 Radius = 1.5f, f32 Thickness = 0.5f);
+/// <param name="SliceCount">Directions searched per pixel; cost grows with slices times steps.</param>
+/// <param name="StepCount">Depth samples per direction and side.</param>
+public sealed record IndirectLighting(
+    bool Enabled = true,
+    f32 Radius = 1.5f,
+    f32 Thickness = 0.5f,
+    u32 SliceCount = 2,
+    u32 StepCount = 8);

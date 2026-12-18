@@ -70,8 +70,11 @@ public class Instanced3dDeferredRenderer(
     /// </summary>
     public GpuTimer? GpuTimer { get; set; }
 
-    // PROTOTYPE: one constant ambient light from every direction, until image-based lighting replaces it.
-    private static readonly Vector3 AmbientColor = new(0.2f);
+    /// <summary>
+    /// Linear light arriving from every direction alike; read every frame.
+    /// PROTOTYPE: until image-based lighting replaces it.
+    /// </summary>
+    public Vector3 AmbientColor { get; set; } = new(0.2f);
 
     public void Initiallize()
     {
@@ -203,13 +206,13 @@ public class Instanced3dDeferredRenderer(
         else
         {
             DrawOpaqueMeshes(target.Queue);
-            GpuTimer?.Mark(target.Queue, "G-buffer");
+            GpuTimer?.Mark(target.Queue, RenderPassNames.GBuffer);
         }
 
         DrawTransparentMeshes(target.Queue, sceneViewport);
-        GpuTimer?.Mark(target.Queue, "Transparent (WBOIT)");
+        GpuTimer?.Mark(target.Queue, RenderPassNames.Transparent);
         DrawGizmos(target.Queue, sceneViewport);
-        GpuTimer?.Mark(target.Queue, "Gizmos");
+        GpuTimer?.Mark(target.Queue, RenderPassNames.Gizmos);
     }
 
 
@@ -290,7 +293,7 @@ public class Instanced3dDeferredRenderer(
     {
         _forwardPipeline!.CullLights(queue, _camera.ViewMatrix, _camera.ProjectionMatrix, _camera.Position,
             info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Buffer, _sceneLights.LightCount);
-        GpuTimer?.Mark(queue, "Light culling");
+        GpuTimer?.Mark(queue, RenderPassNames.LightCulling);
 
         using (var commands = CreateEncoder("PBR_ForwardPlus_Prepass_Encoder"))
         {
@@ -299,11 +302,11 @@ public class Instanced3dDeferredRenderer(
             commands.FinishAndSubmit(queue);
         }
 
-        GpuTimer?.Mark(queue, "Forward+ prepass");
+        GpuTimer?.Mark(queue, RenderPassNames.ForwardPrepass);
 
         if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _camera.ViewMatrix, _camera.ProjectionMatrix,
                 out var indirectLight)) return;
-        GpuTimer?.Mark(queue, IndirectLighting.Enabled ? "Indirect light (bitmask)" : "Indirect light (off)");
+        GpuTimer?.Mark(queue, IndirectLighting.Enabled ? RenderPassNames.IndirectLight : RenderPassNames.IndirectLightOff);
 
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
         {
@@ -312,7 +315,7 @@ public class Instanced3dDeferredRenderer(
             commands.FinishAndSubmit(queue);
         }
 
-        GpuTimer?.Mark(queue, "Forward+ lit (4x MSAA)");
+        GpuTimer?.Mark(queue, RenderPassNames.ForwardLit);
     }
 
     private void DrawForwardMeshes(RenderPassEncoder pass, bool prepass)
@@ -455,12 +458,12 @@ public class Instanced3dDeferredRenderer(
         if (RenderPath == RenderPath.Deferred)
         {
             ApplyDeferredLighting(queue, invViewProjection, invView);
-            GpuTimer?.Mark(queue, "Deferred lighting");
+            GpuTimer?.Mark(queue, RenderPassNames.DeferredLighting);
         }
 
         _compositorPipeline.Apply(queue, ColorGrading, emissive.View, colorOutput.View, accum.View, reveal.View,
             overlay.View);
-        GpuTimer?.Mark(queue, "Compositor");
+        GpuTimer?.Mark(queue, RenderPassNames.Compositor);
 
         return colorOutput;
     }

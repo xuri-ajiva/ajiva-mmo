@@ -167,31 +167,6 @@ public class EntityWidgets(
                 ImGui.Text("No object under mouse");
             }
 
-            ImGui.DragFloat("GizmoSie", ref renderer.GizmoUniform.GizmoPixelSize, 1, 0, 100);
-
-            var forwardPlus = renderer.RenderPath == RenderPath.ForwardPlus;
-            if (ImGui.Checkbox("Forward+", ref forwardPlus))
-                renderer.RenderPath = forwardPlus ? RenderPath.ForwardPlus : RenderPath.Deferred;
-            var indirect = renderer.IndirectLighting;
-            var indirectEnabled = indirect.Enabled;
-            if (ImGui.Checkbox("Indirect light (Forward+)", ref indirectEnabled))
-                renderer.IndirectLighting = indirect with { Enabled = indirectEnabled };
-            var indirectRadius = indirect.Radius;
-            if (ImGui.DragFloat("Indirect radius", ref indirectRadius, 0.05f, 0.1f, 10f))
-                renderer.IndirectLighting = renderer.IndirectLighting with { Radius = indirectRadius };
-            var indirectThickness = indirect.Thickness;
-            if (ImGui.DragFloat("Indirect thickness", ref indirectThickness, 0.01f, 0.01f, 5f))
-                renderer.IndirectLighting = renderer.IndirectLighting with { Thickness = indirectThickness };
-            var exposure = renderer.ColorGrading.Exposure;
-            if (ImGui.DragFloat("Exposure", ref exposure, 0.01f, 0.01f, 16f))
-                renderer.ColorGrading = renderer.ColorGrading with { Exposure = exposure };
-            foreach (var toneMapper in Enum.GetValues<ToneMapper>())
-            {
-                if (toneMapper != ToneMapper.Clamp) ImGui.SameLine();
-                if (ImGui.RadioButton(toneMapper.ToString(), renderer.ColorGrading.ToneMapper == toneMapper))
-                    renderer.ColorGrading = renderer.ColorGrading with { ToneMapper = toneMapper };
-            }
-
             if (_selectedObjectId != 0 && _selectedObjectId <= dynamicInstances.OpaqueMeshes.Count)
             {
                 var y = ImGui.GetCursorPosY();
