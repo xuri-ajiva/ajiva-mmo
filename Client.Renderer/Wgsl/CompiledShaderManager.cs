@@ -11,6 +11,10 @@ public sealed class CompiledShaderManager : IShaderManager
     [
         new ClusterLightCullingShader(),
         new CompositorShader(),
+        new InstanceCullShader(),
+        new MeshletCullShader(),
+        new DrawArgumentsShader(),
+        new MeshletIndexShader(),
         new DeferredShader(),
         new GizmoShader(),
         new ImGuiShader(),

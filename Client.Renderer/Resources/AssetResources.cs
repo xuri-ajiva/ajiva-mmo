@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Client.WebGpu;
 using Client.Wgsl;
@@ -44,7 +45,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     /// <summary>Accepts the blobs this renderer draws: render blobs, and of meshes only the G-buffer layout's variant.</summary>
     public static bool IsRenderBlob(AssetBlob blob) =>
         (blob.Channel & AssetChannels.Render) != 0 &&
-        (blob.Variant == 0 || blob.Variant == PbrGBufferShader.AttributesLayout.Hash);
+        (blob.Variant == 0 || blob.Variant == SceneVertex.Layout.Hash);
 
     public async Task<AjivaTexture> TextureAsync(AssetEntry entry, CancellationToken token = default)
     {
@@ -237,7 +238,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     private async Task<Cached<PbrMesh>> UploadMeshAsync(AssetEntry entry,
         AssetBlob blob, CancellationToken token)
     {
-        var layout = PbrGBufferShader.AttributesLayout;
+        var layout = SceneVertex.Layout;
         if (!Source.Blobs.Contains(blob.Hash))
             await Source.FetchAsync([blob.Hash], token);
         using var bytes = PooledBlob.Read(Source.Blobs, blob);
@@ -245,26 +246,29 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
         if (header.LayoutHash != layout.Hash || header.Stride != layout.Stride)
             throw new InvalidDataException($"Mesh {entry.Name} was cooked for another vertex layout.");
 
-        var gpuBytes = header.VertexBytes + header.IndexBytes;
-        var mesh = await uploads.Upload(entry.Name, gpuBytes, () => CreateMesh(entry.Name, header, bytes), token);
+        var meshlets = BuildMeshlets(header, bytes);
+        var gpuBytes = header.VertexBytes + (u64)(meshlets.Vertices.Length + meshlets.Triangles.Length) * sizeof(u32) +
+                       (u64)meshlets.Meshlets.Length * (u64)Unsafe.SizeOf<MeshletCullShader.Meshlet>();
+        var mesh = await uploads.Upload(entry.Name, gpuBytes,
+            () => loader.CreatePbrMesh(entry.Name, Vertices(header, bytes), meshlets), token);
         return new Cached<PbrMesh>(entry.Id, mesh, gpuBytes);
     }
 
-    private PbrMesh CreateMesh(string name, MeshBlobHeader header, PooledBlob bytes)
+    private static ReadOnlySpan<SceneVertex> Vertices(MeshBlobHeader header, PooledBlob bytes) =>
+        MemoryMarshal.Cast<u8, SceneVertex>(bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
+
+    private static MeshletMesh BuildMeshlets(MeshBlobHeader header, PooledBlob bytes)
     {
-        var vertices = MemoryMarshal.Cast<u8, PbrGBufferShader.Attributes>(
-            bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
         var indexBytes = bytes.Span.Slice((i32)header.IndexOffset, (i32)header.IndexBytes);
         if (header.IndexFormat != IndexFormat.Uint16)
-            return loader.CreatePbrMesh(name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes));
+            return MeshletBuilder.Build(Vertices(header, bytes), MemoryMarshal.Cast<u8, u32>(indexBytes));
 
-        // The shared index buffer has one format, so 16-bit indices widen.
         var narrow = MemoryMarshal.Cast<u8, u16>(indexBytes);
         var rented = ArrayPool<u32>.Shared.Rent(narrow.Length);
         try
         {
             for (var i = 0; i < narrow.Length; i++) rented[i] = narrow[i];
-            return loader.CreatePbrMesh(name, vertices, rented.AsSpan(0, narrow.Length));
+            return MeshletBuilder.Build(Vertices(header, bytes), rented.AsSpan(0, narrow.Length));
         }
         finally
         {
@@ -274,7 +278,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 
     private static AssetBlob MeshBlob(AssetEntry entry)
     {
-        var layout = PbrGBufferShader.AttributesLayout;
+        var layout = SceneVertex.Layout;
         var blob = entry.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Render) != 0 && blob.Variant == layout.Hash);
         return blob.Hash != default
             ? blob

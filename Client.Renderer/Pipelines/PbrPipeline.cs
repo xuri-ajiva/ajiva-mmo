@@ -1,5 +1,5 @@
-﻿using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
+using Client.Renderer.Culling;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
@@ -19,8 +19,7 @@ public class PbrPipeline : IDisposable
 
     private readonly RenderPipeline _gBufferPipeline;
     private readonly RenderPipeline _gBufferDoubleSidedPipeline; // Same, without back-face culling
-    private RenderPipeline? _boundGBufferPipeline; // What the current G-buffer pass has set
-    private MaterialTextureSet? _boundTextures;
+    private readonly Func<MeshletBucket, RenderPipeline> _gBufferPipelineFor;
     private readonly RenderPipeline _deferredLightingPipeline;
     private readonly BindGroupLayout _gBufferSceneLayout; // Group 0 (GBuffer Pass)
     private readonly BindGroupLayout _gBufferMaterialLayout; // Group 1 (GBuffer Pass - Scene buffers)
@@ -31,7 +30,10 @@ public class PbrPipeline : IDisposable
     private readonly MaterialTextureSets _textureSets;
 
     /// <summary>Group 1, and the buffers it was made on: those are replaced when they grow.</summary>
-    private (Buffer Materials, Buffer Instances, BindGroup BindGroup)? _sceneData;
+    private (SceneDataBuffers Buffers, BindGroup BindGroup)? _sceneData;
+
+    private readonly record struct SceneDataBuffers(Buffer Materials, Buffer Instances, Buffer VisibleMeshlets,
+        Buffer MeshletVertices, Buffer Vertices);
 
     private readonly AjivaBuffer<PbrGBufferShader.SceneUniform> _gBufferSceneUniformBuffer;
     private readonly AjivaBuffer<PbrDeferredLightingShader.SceneUniforms> _deferredSceneUniformBuffer;
@@ -57,6 +59,7 @@ public class PbrPipeline : IDisposable
         _deferredShader = deferredShader;
         _gBufferPipeline = gBufferPipeline;
         _gBufferDoubleSidedPipeline = gBufferDoubleSidedPipeline;
+        _gBufferPipelineFor = bucket => bucket.DoubleSided ? gBufferDoubleSidedPipeline : gBufferPipeline;
         _deferredLightingPipeline = deferredLightingPipeline;
         _gBufferSceneLayout = gBufferSceneLayout;
         _gBufferMaterialLayout = gBufferMaterialLayout;
@@ -123,7 +126,6 @@ public class PbrPipeline : IDisposable
             {
                 Module = gBufferModule,
                 EntryPoint = gBufferShader.VertexEntryPoint,
-                Buffers = gBufferShader.GetVertexBufferLayout(VertexStepMode.Vertex),
             },
             Primitive = new PrimitiveState
             {
@@ -240,29 +242,49 @@ public class PbrPipeline : IDisposable
         draw.Textures = _textureSets.Acquire(views);
     }
 
-    /// <summary>Binds what every opaque draw shares: the scene buffers (group 1), vertices and indices.</summary>
-    internal void BindScene(RenderPassEncoder pass)
+    /// <summary>
+    /// Binds what every opaque draw shares: the scene buffers with the meshlets <paramref name="view"/> sees (group 1)
+    /// and their indices. The view must have been culled, and nothing culled since.
+    /// </summary>
+    internal void BindScene(RenderPassEncoder pass, MeshletView view)
     {
         var scene = _loader.SceneBuffers;
-        var (materials, instances) = (scene.Materials.Buffer, scene.Instances.Buffer);
-        if (_sceneData is not { } data || data.Materials != materials || data.Instances != instances)
+        var buffers = new SceneDataBuffers(scene.Materials.Buffer, scene.Instances.Buffer, view.Visible,
+            scene.MeshletVertices.Buffer, scene.Vertices.Buffer);
+        if (_sceneData is not { } data || data.Buffers != buffers)
         {
             if (_sceneData is { } stale) _loader.Retire(stale.BindGroup);
-            _sceneData = data = (materials, instances, _gBufferShader.CreateBindGroup1(_loader.Gpu.Device,
-                _gBufferMaterialLayout, materials, instances));
+            _sceneData = data = (buffers, _gBufferShader.CreateBindGroup1(_loader.Gpu.Device, _gBufferMaterialLayout,
+                buffers.Materials, buffers.Instances, buffers.VisibleMeshlets, buffers.MeshletVertices, buffers.Vertices));
         }
 
         pass.SetBindGroup(1, data.BindGroup);
-        pass.SetVertexBuffer(0, scene.Vertices.Buffer);
-        pass.SetIndexBuffer(scene.Indices.Buffer, IndexFormat.Uint32);
+        pass.SetIndexBuffer(view.Indices, IndexFormat.Uint32);
     }
 
-    /// <summary>Issues the draw; <see cref="BindScene"/> and whatever the pipeline needs must be bound.</summary>
-    internal static void DrawInstances(RenderPassEncoder pass, PbrInstancedMeshBuffer draw)
+    /// <summary>
+    /// Draws what <paramref name="view"/> sees, a draw per bucket. Group 0 must be bound; this binds the others.
+    /// </summary>
+    /// <param name="pipelineFor">The pipeline for a bucket; all of them share group 0 and the scene's layouts.</param>
+    internal void DrawView(RenderPassEncoder pass, MeshletView view, Func<MeshletBucket, RenderPipeline> pipelineFor)
     {
-        var range = draw.Mesh.Range;
-        pass.DrawIndexed(range.IndexCount, (u32)draw.InstanceInfos.Length, range.FirstIndex, (i32)range.FirstVertex,
-            draw.FirstInstance);
+        if (!view.Drawable) return;
+        BindScene(pass, view);
+        RenderPipeline? boundPipeline = null;
+        MaterialTextureSet? boundTextures = null;
+        var buckets = view.Draws.Buckets;
+        for (var i = 0; i < buckets.Length; i++)
+        {
+            var pipeline = pipelineFor(buckets[i]);
+            if (!ReferenceEquals(pipeline, boundPipeline)) pass.SetPipeline(boundPipeline = pipeline);
+            if (buckets[i].Textures is { } textures && !ReferenceEquals(textures, boundTextures))
+            {
+                pass.SetBindGroup(2, textures.BindGroup);
+                boundTextures = textures;
+            }
+
+            view.Draw(pass, i);
+        }
     }
 
     /// <summary>Begins the G-buffer pass, or returns false while the G-buffer has no size.</summary>
@@ -307,37 +329,12 @@ public class PbrPipeline : IDisposable
         };
     }
 
-    internal void ConfigureGBufferPass(RenderPassEncoder pass)
+    /// <summary>Draws what <paramref name="view"/> sees into the G-buffer pass.</summary>
+    internal void DrawGBuffer(RenderPassEncoder pass, MeshletView view)
     {
-        pass.SetPipeline(_gBufferPipeline);
-        _boundGBufferPipeline = _gBufferPipeline;
-        _boundTextures = null;
         pass.SetBindGroup(0, _gBufferSceneBindGroup);
-        BindScene(pass);
+        DrawView(pass, view, _gBufferPipelineFor);
     }
-
-    public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance)
-    {
-        if (instance.InstanceInfos.Length == 0) return;
-
-        // Both pipelines share one layout, so the bound groups stay valid across the switch.
-        var pipeline = instance.DoubleSided ? _gBufferDoubleSidedPipeline : _gBufferPipeline;
-        if (!ReferenceEquals(pipeline, _boundGBufferPipeline))
-        {
-            pass.SetPipeline(pipeline);
-            _boundGBufferPipeline = pipeline;
-        }
-
-        if (!ReferenceEquals(instance.Textures, _boundTextures))
-        {
-            pass.SetBindGroup(2, instance.Textures!.BindGroup);
-            _boundTextures = instance.Textures;
-        }
-
-        DrawInstances(pass, instance);
-    }
-
-
 
     public void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount, PassTimestampWrites? timestamps)
     {

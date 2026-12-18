@@ -1,4 +1,4 @@
-using Client.Wgsl;
+using Client.Renderer.Resources;
 using Common.Assets;
 using Server.Common.Assets.Cooking;
 
@@ -75,7 +75,7 @@ internal static class SourceCook
     }
 
     private static ModelCookOptions ModelOptions(SourceCookInput input, string key) => new(key,
-        PbrGBufferShader.AttributesLayout, input.Scale,
+        SceneVertex.Layout, input.Scale,
         new TextureCookOptions(input.Bc7UberLevel, MaxResolution: input.MaxTextureResolution),
         TreatWarningsAsErrors: input.Strict);
 

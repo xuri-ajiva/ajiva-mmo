@@ -40,12 +40,22 @@ public partial class PbrGBufferShader
         u32 objectId
     );
 
-    public partial struct Attributes(
-        vec3 position,
-        vec2 tex0Coord,
-        vec2 tex1Coord,
-        vec3 normal,
-        vec4 tangent
+    /// <summary>The layout of <see cref="Client.Renderer.Resources.SceneVertex"/>; floats, because WGSL aligns vectors.</summary>
+    public partial struct Vertex(
+        f32 positionX,
+        f32 positionY,
+        f32 positionZ,
+        f32 tex0CoordX,
+        f32 tex0CoordY,
+        f32 tex1CoordX,
+        f32 tex1CoordY,
+        f32 normalX,
+        f32 normalY,
+        f32 normalZ,
+        f32 tangentX,
+        f32 tangentY,
+        f32 tangentZ,
+        f32 tangentW
     );
 
     public partial struct Instance(
@@ -88,6 +98,28 @@ public partial class PbrGBufferShader
         Instance[] items
     );
 
+    /// <summary>The layout of <see cref="MeshletCullShader.VisibleMeshlet"/>.</summary>
+    public partial struct VisibleMeshlet(
+        u32 instance,
+        u32 firstVertex,
+        u32 firstTriangle,
+        u32 triangleCount,
+        u32 bucket,
+        u32 triangleInBucket
+    );
+
+    public partial struct VisibleMeshletsBuffer(
+        VisibleMeshlet[] items
+    );
+
+    public partial struct MeshletVerticesBuffer(
+        u32[] items
+    );
+
+    public partial struct VerticesBuffer(
+        Vertex[] items
+    );
+
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
         vec4 worldPosition,
@@ -119,6 +151,15 @@ public partial class PbrGBufferShader
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private InstancesBuffer instances;
 
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private VisibleMeshletsBuffer visibleMeshlets;
+
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private MeshletVerticesBuffer meshletVertices;
+
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private VerticesBuffer vertices;
+
     [Group(2), BindingMode(BindingType.Filtering)]
     private readonly sampler uSampler = null!;
 
@@ -146,12 +187,15 @@ public partial class PbrGBufferShader
     }
 
     [VertexShader]
-    public Varyings vs_main(Attributes a, [Builtin("instance_index")] u32 index)
+    public Varyings vs_main([Builtin("vertex_index")] u32 index)
     {
-        var i = instances.Items[index];
+        // See MeshletIndexShader for what an index holds.
+        var meshlet = visibleMeshlets.Items[index >> 8];
+        var i = instances.Items[meshlet.Instance];
+        var a = vertices.Items[meshletVertices.Items[meshlet.FirstVertex + (index & 255u)]];
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
 
-        var worldPos = instanceTransform * vec4(a.Position, 1.0f);
+        var worldPos = instanceTransform * vec4(a.PositionX, a.PositionY, a.PositionZ, 1.0f);
         var clipPos = ubScene.Projection * ubScene.View * worldPos;
 
         // Normal/Tangent transform (inverse transpose of upper 3x3 of model matrix)
@@ -159,16 +203,16 @@ public partial class PbrGBufferShader
         var normalMatrix = mat3x3f(vec4(instanceTransform[0]).xyz, vec4(instanceTransform[1]).xyz,
             vec4(instanceTransform[2]).xyz);
 
-        var worldN = normalize(normalMatrix * a.Normal);
-        var worldT = normalize(normalMatrix * a.Tangent.xyz);
+        var worldN = normalize(normalMatrix * vec3(a.NormalX, a.NormalY, a.NormalZ));
+        var worldT = normalize(normalMatrix * vec3(a.TangentX, a.TangentY, a.TangentZ));
         // Calculate bitangent using cross product and tangent handedness (a.Tangent.w)
-        var worldB = normalize(cross(worldN, worldT) * a.Tangent.w);
+        var worldB = normalize(cross(worldN, worldT) * a.TangentW);
 
         return new Varyings(
             clipPos,
             worldPos,
-            a.Tex0Coord,
-            a.Tex1Coord,
+            vec2(a.Tex0CoordX, a.Tex0CoordY),
+            vec2(a.Tex1CoordX, a.Tex1CoordY),
             worldN,
             worldT,
             worldB,

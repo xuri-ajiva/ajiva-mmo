@@ -51,6 +51,8 @@ public class Instanced3dDeferredRenderer(
     private ForwardPlusPipeline? _forwardPipeline;
     private IndirectLightPipeline? _indirectLightPipeline;
     private SunShadowPipeline? _sunShadowPipeline;
+    private MeshletPipeline? _meshletPipeline;
+    private MeshletView? _cameraView;
     private readonly ViewDrawList _cameraDraws = new();
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
@@ -70,7 +72,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
     public SunShadows SunShadows { get; set; } = new();
 
-    /// <summary>Opaque draws the Forward+ camera passes made in the last frame, and those outside the view.</summary>
+    /// <summary>Opaque draws the camera's view kept in the last frame, and those outside it.</summary>
     public (i32 Drawn, i32 Culled) CameraDraws => (_cameraDraws.Draws.Count, _cameraDraws.Culled);
 
     /// <summary>What each shadow cascade did in the last frame; empty while shadows are off.</summary>
@@ -131,7 +133,7 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     [MemberNotNull(nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
-        nameof(_indirectLightPipeline), nameof(_sunShadowPipeline))]
+        nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView))]
     private void CreatePipelines()
     {
         var wboitAccum = _shaderManager.GetCurrentShader<IWboitAccumShader>();
@@ -146,6 +148,20 @@ public class Instanced3dDeferredRenderer(
         var visibilityBitmask = _shaderManager.GetCurrentShader<IVisibilityBitmaskShader>();
         var indirectDenoise = _shaderManager.GetCurrentShader<IIndirectDenoiseShader>();
         var shadowDepth = _shaderManager.GetCurrentShader<IShadowDepthShader>();
+
+        var instanceCull = _shaderManager.GetCurrentShader<IInstanceCullShader>();
+        var meshletCull = _shaderManager.GetCurrentShader<IMeshletCullShader>();
+        var drawArguments = _shaderManager.GetCurrentShader<IDrawArgumentsShader>();
+        var meshletIndex = _shaderManager.GetCurrentShader<IMeshletIndexShader>();
+
+        _cameraView ??= new MeshletView(_loader, "Camera");
+        var meshletsChanged = false;
+        if (_meshletPipeline?.IsUpToDate(instanceCull, meshletCull, drawArguments, meshletIndex) != true)
+        {
+            _meshletPipeline?.Dispose();
+            _meshletPipeline = new MeshletPipeline(_loader, instanceCull, meshletCull, drawArguments, meshletIndex);
+            meshletsChanged = true;
+        }
 
         var materialLayoutsChanged = false;
         if (_pbrPipeline?.IsUpToDate(pbrGBuffer, pbrDeferred) != true)
@@ -162,11 +178,10 @@ public class Instanced3dDeferredRenderer(
                 _sceneGBuffer!);
         }
 
-        if (materialLayoutsChanged || _sunShadowPipeline?.IsUpToDate(shadowDepth) != true)
+        if (materialLayoutsChanged || meshletsChanged || _sunShadowPipeline?.IsUpToDate(shadowDepth) != true)
         {
             _sunShadowPipeline?.Dispose();
-            _sunShadowPipeline = new SunShadowPipeline(_loader, shadowDepth, _pbrPipeline,
-                pbrForward.GetVertexBufferLayout(VertexStepMode.Vertex));
+            _sunShadowPipeline = new SunShadowPipeline(_loader, shadowDepth, _pbrPipeline, _meshletPipeline);
         }
 
         if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectDenoise) != true)
@@ -312,13 +327,12 @@ public class Instanced3dDeferredRenderer(
             GpuTimer?.Pass(RenderPassNames.LightCulling));
         DrawSunShadows(queue);
 
-        _cameraDraws.Build(_camera.ViewProjectionMatrix, _camera.Position, _sceneRenderCollection!.OpaqueMeshes,
-            _scene.DrawPendingMeshes, DynamicInstances.OpaqueMeshes);
         using (var commands = CreateEncoder("PBR_ForwardPlus_Prepass_Encoder"))
         {
+            CullCameraMeshlets(commands, queue);
             if (!_forwardPipeline.TryBeginPrepass(commands, GpuTimer?.Pass(RenderPassNames.ForwardPrepass),
                     out var prepass)) return;
-            using (prepass) DrawForwardMeshes(prepass, prepass: true);
+            using (prepass) _forwardPipeline.Draw(prepass, _cameraView!, prepass: true);
             commands.FinishAndSubmit(queue);
         }
 
@@ -330,7 +344,7 @@ public class Instanced3dDeferredRenderer(
             if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!,
                     GpuTimer?.Pass(RenderPassNames.ForwardLit), out var litPass))
                 return;
-            using (litPass) DrawForwardMeshes(litPass, prepass: false);
+            using (litPass) _forwardPipeline.Draw(litPass, _cameraView!, prepass: false);
             commands.FinishAndSubmit(queue);
         }
     }
@@ -356,15 +370,7 @@ public class Instanced3dDeferredRenderer(
         using var commands = CreateEncoder("SunShadow_Encoder");
         for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
         {
-            if (!shadows.TryBeginStaticPass(commands, cascade, GpuTimer, out var pass)) continue;
-            using (pass)
-            {
-                foreach (var meshBuffer in staticMeshes)
-                {
-                    if (meshBuffer.MeshPending && !drawPending) continue;
-                    shadows.DrawMesh(pass, cascade, meshBuffer);
-                }
-            }
+            shadows.DrawStatic(commands, queue, cascade, staticMeshes, drawPending, GpuTimer);
         }
 
         if (DynamicInstances.OpaqueMeshes.Count == 0)
@@ -375,40 +381,32 @@ public class Instanced3dDeferredRenderer(
         {
             for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
             {
-                using var pass = shadows.BeginDynamicPass(commands, cascade, GpuTimer);
-                foreach (var meshBuffer in DynamicInstances.OpaqueMeshes) shadows.DrawMesh(pass, cascade, meshBuffer);
+                shadows.DrawDynamic(commands, queue, cascade, DynamicInstances.OpaqueMeshes, GpuTimer);
             }
         }
 
         commands.FinishAndSubmit(queue);
     }
 
-    /// <summary>Draws this frame's <see cref="_cameraDraws"/> into a Forward+ pass.</summary>
-    private void DrawForwardMeshes(RenderPassEncoder pass, bool prepass)
+    /// <summary>Records the culling of what <see cref="_cameraView"/> draws this frame.</summary>
+    private void CullCameraMeshlets(CommandEncoder commands, Queue queue)
     {
-        foreach (var meshBuffer in _cameraDraws.Draws) _forwardPipeline!.DrawMesh(pass, meshBuffer, prepass);
+        _cameraDraws.Build(_camera.ViewProjectionMatrix, _camera.Position, _sceneRenderCollection!.OpaqueMeshes,
+            _scene.DrawPendingMeshes, DynamicInstances.OpaqueMeshes);
+        var draws = _cameraView!.Draws;
+        draws.Clear();
+        foreach (var draw in _cameraDraws.Draws) draws.Add(draw, opaqueTextures: true);
+        _meshletPipeline!.Cull(commands, queue, _cameraView, new Frustum(_camera.ViewProjectionMatrix),
+            new Vector4(_camera.Position, 1),
+            draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
     }
 
     private void DrawOpaqueMeshes(Queue queue)
     {
         using var commands = CreateEncoder("PBR_GBuffer_Encoder");
+        CullCameraMeshlets(commands, queue);
         if (!_pbrPipeline!.TryBeginGBufferPass(commands, GpuTimer?.Pass(RenderPassNames.GBuffer), out var pass)) return;
-        using (pass)
-        {
-            _pbrPipeline.ConfigureGBufferPass(pass);
-
-            var drawPending = _scene.DrawPendingMeshes;
-            foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
-            {
-                if (meshBuffer.MeshPending && !drawPending) continue;
-                _pbrPipeline.DrawMesh(pass, meshBuffer);
-            }
-
-            foreach (var meshBuffer1 in DynamicInstances.OpaqueMeshes)
-            {
-                _pbrPipeline.DrawMesh(pass, meshBuffer1);
-            }
-        }
+        using (pass) _pbrPipeline.DrawGBuffer(pass, _cameraView!);
 
         commands.FinishAndSubmit(queue);
     }
@@ -544,6 +542,8 @@ public class Instanced3dDeferredRenderer(
 
         DynamicInstances.Dispose();
 
+        _cameraView?.Dispose();
+        _meshletPipeline?.Dispose();
         _compositorPipeline?.Dispose();
         _pbrPipeline?.Dispose();
         _forwardPipeline?.Dispose();
@@ -557,6 +557,8 @@ public class Instanced3dDeferredRenderer(
 
         _sceneGBuffer = null;
         _finalSceneTexture = null;
+        _cameraView = null;
+        _meshletPipeline = null;
         _compositorPipeline = null;
         _pbrPipeline = null;
         _forwardPipeline = null;

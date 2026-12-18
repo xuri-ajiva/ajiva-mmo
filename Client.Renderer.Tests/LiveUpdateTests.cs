@@ -87,7 +87,7 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         var session = new CookSession(_source.Blobs);
         new ModelCooker(session, new SourceFiles(_folder), null, NullLogger.Instance).Cook(
             Path.Combine(_folder, "model.obj"),
-            new ModelCookOptions("test", PbrGBufferShader.AttributesLayout, 1, new TextureCookOptions(0)));
+            new ModelCookOptions("test", SceneVertex.Layout, 1, new TextureCookOptions(0)));
         _source.Publish(session);
     }
 

@@ -1,32 +1,32 @@
-using Client.Wgsl;
+using System.Numerics;
 
 namespace Client.Renderer.Resources;
 
-/// <summary>Where a mesh lies in <see cref="SceneBuffers"/>.</summary>
-public readonly record struct GeometryRange(u32 FirstVertex, u32 VertexCount, u32 FirstIndex, u32 IndexCount);
+/// <summary>Where a mesh lies in <see cref="SceneBuffers"/>, and a sphere around it in object space.</summary>
+public readonly record struct MeshGeometry(GeometryRange Vertices, GeometryRange MeshletVertices, GeometryRange Triangles,
+    GeometryRange Meshlets, Vector3 Center, f32 Radius);
 
-/// <summary>A mesh's range in <see cref="SceneBuffers"/>, freed with its last handle.</summary>
-public sealed class PbrMeshData(ResourceManager loader, string label, GeometryRange range)
+/// <summary>A run of elements in one of the <see cref="SceneBuffers"/>.</summary>
+public readonly record struct GeometryRange(u32 First, u32 Count);
+
+/// <summary>A mesh's ranges in <see cref="SceneBuffers"/>, freed with its last handle.</summary>
+public sealed class PbrMeshData(ResourceManager loader, string label, MeshGeometry geometry)
     : GpuResource<PbrMeshData>(loader, label)
 {
-    public GeometryRange Range { get; } = range;
+    public MeshGeometry Geometry { get; } = geometry;
 
-    protected override void Destroy()
-    {
-        Loader.SceneBuffers.Vertices.Free(Range.FirstVertex, Range.VertexCount);
-        Loader.SceneBuffers.Indices.Free(Range.FirstIndex, Range.IndexCount);
-    }
+    protected override void Destroy() => Loader.SceneBuffers.Free(Geometry);
 
-    /// <summary>Another mesh on the same range, which doesn't keep it alive.</summary>
+    /// <summary>Another mesh on the same ranges, which doesn't keep them alive.</summary>
     public PbrMeshData Clone(string? label) =>
-        new(Loader, $"CopyOf::{Label}::as::{label}", Range) { _clone = true };
+        new(Loader, $"CopyOf::{Label}::as::{label}", Geometry) { _clone = true };
 }
 
 /// <summary>A handle to an opaque mesh, drawn from <see cref="SceneBuffers"/>.</summary>
 public sealed class PbrMesh(PbrMeshData data) : GpuResourceHandle<PbrMeshData>(data)
 {
     public bool IsDisposed => Data.IsDisposed;
-    public GeometryRange Range => Data.Range;
+    public MeshGeometry Geometry => Data.Geometry;
 
     /// <summary>Another handle to the same mesh; the caller disposes it.</summary>
     public PbrMesh Reference() => new(Data);

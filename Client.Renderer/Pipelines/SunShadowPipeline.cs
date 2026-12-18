@@ -1,4 +1,5 @@
 using System.Numerics;
+using Client.Renderer.Culling;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Profiling;
 using Client.Renderer.Resources;
@@ -37,6 +38,7 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly ResourceManager _loader;
     private readonly IShadowDepthShader _shader;
     private readonly PbrPipeline _materials;
+    private readonly MeshletPipeline _meshlets;
 
     // Opaque materials need neither a fragment shader (which keeps early depth testing) nor textures; masked ones run
     // the alpha test.
@@ -44,8 +46,9 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly RenderPipeline _opaqueDoubleSidedPipeline; // Same, without back-face culling
     private readonly RenderPipeline _maskedPipeline;
     private readonly RenderPipeline _maskedDoubleSidedPipeline;
-    private RenderPipeline? _boundPipeline;
-    private MaterialTextureSet? _boundTextures;
+    private readonly Func<MeshletBucket, RenderPipeline> _pipelineFor;
+    private readonly MeshletView[] _staticViews = new MeshletView[ShadowCascades.MaxCount];
+    private readonly MeshletView[] _dynamicViews = new MeshletView[ShadowCascades.MaxCount];
     private readonly BindGroupLayout _casterLayout;
     private readonly AjivaBuffer<ShadowDepthShader.CasterUniforms>[] _casterUniforms;
     private readonly BindGroup[] _casterBindGroups;
@@ -64,13 +67,14 @@ public sealed class SunShadowPipeline : IDisposable
     private u32 _mapSize;
 
     /// <param name="materials">Supplies the scene buffers and material textures (groups 1 and 2).</param>
-    /// <param name="vertexLayout">The vertex buffer layout of the meshes, as the lit pass uses it.</param>
-    public SunShadowPipeline(ResourceManager loader, IShadowDepthShader shader, PbrPipeline materials,
-        VertexBufferLayout[] vertexLayout)
+    /// <param name="meshlets">Culls the casters of each cascade.</param>
+    internal SunShadowPipeline(ResourceManager loader, IShadowDepthShader shader, PbrPipeline materials,
+        MeshletPipeline meshlets)
     {
         _loader = loader;
         _shader = shader;
         _materials = materials;
+        _meshlets = meshlets;
         var device = loader.Gpu.Device;
 
         _casterLayout = shader.CreateBindGroupLayout0(device);
@@ -88,11 +92,20 @@ public sealed class SunShadowPipeline : IDisposable
         _maskedPipeline = CreatePipeline("SunShadow_Masked", maskedLayout, CullMode.Back, alphaTest: true);
         _maskedDoubleSidedPipeline =
             CreatePipeline("SunShadow_Masked_DoubleSided", maskedLayout, CullMode.None, alphaTest: true);
+        _pipelineFor = bucket => (bucket.Masked, bucket.DoubleSided) switch
+        {
+            (false, false) => _opaquePipeline,
+            (false, true) => _opaqueDoubleSidedPipeline,
+            (true, false) => _maskedPipeline,
+            (true, true) => _maskedDoubleSidedPipeline,
+        };
 
         _casterUniforms = new AjivaBuffer<ShadowDepthShader.CasterUniforms>[ShadowCascades.MaxCount];
         _casterBindGroups = new BindGroup[ShadowCascades.MaxCount];
         for (var i = 0; i < ShadowCascades.MaxCount; i++)
         {
+            _staticViews[i] = new MeshletView(loader, $"Sun Shadow Static {i}");
+            _dynamicViews[i] = new MeshletView(loader, $"Sun Shadow Dynamic {i}");
             _casterUniforms[i] = loader.CreateBuffer<ShadowDepthShader.CasterUniforms>(
                 BufferUsage.Uniform | BufferUsage.CopyDst, 1, $"Sun Shadow Caster Uniforms {i}");
             _casterBindGroups[i] = shader.CreateBindGroup0(device, _casterLayout, _casterUniforms[i].Buffer,
@@ -122,7 +135,7 @@ public sealed class SunShadowPipeline : IDisposable
             {
                 Label = label,
                 Layout = layout,
-                Vertex = new VertexState { Module = module, EntryPoint = shader.VertexEntryPoint, Buffers = vertexLayout },
+                Vertex = new VertexState { Module = module, EntryPoint = shader.VertexEntryPoint },
                 Primitive = new PrimitiveState
                 {
                     Topology = PrimitiveTopology.TriangleList,
@@ -235,39 +248,35 @@ public sealed class SunShadowPipeline : IDisposable
     }
 
     /// <summary>
-    /// Begins drawing the static casters of <paramref name="cascade"/> into its cached map, or returns false while
-    /// that map still holds. Draw with <see cref="DrawMesh"/>.
+    /// Draws the static casters of <paramref name="cascade"/> into its cached map, unless that map still holds.
     /// </summary>
-    internal bool TryBeginStaticPass(CommandEncoder commands, i32 cascade, GpuTimer? timer, out RenderPassEncoder pass)
+    internal void DrawStatic(CommandEncoder commands, Queue queue, i32 cascade,
+        IReadOnlyList<PbrInstancedMeshBuffer> casters, bool drawPending, GpuTimer? timer)
     {
-        if (!_stats[cascade].Rendered)
-        {
-            pass = default;
-            return false;
-        }
-
+        if (!_stats[cascade].Rendered) return;
         _staticValid[cascade] = true;
-        pass = BeginPass(commands, _static!.Layers[cascade], LoadOp.Clear, $"SunShadow_Static{cascade}",
+        Cull(commands, queue, cascade, _staticViews[cascade], casters, drawPending, timer);
+        using var pass = BeginPass(commands, _static!.Layers[cascade], LoadOp.Clear, $"SunShadow_Static{cascade}",
             timer?.Pass(RenderPassNames.SunShadows));
-        pass.SetBindGroup(0, _casterBindGroups[cascade]);
-        return true;
+        Draw(pass, cascade, _staticViews[cascade]);
     }
 
     /// <summary>
-    /// Copies the static map of <paramref name="cascade"/> into the live one and begins drawing dynamic casters over
-    /// it; the lit pass then samples the live maps this frame. Call for every cascade or for none.
+    /// Copies the static map of <paramref name="cascade"/> into the live one and draws dynamic casters over it; the lit
+    /// pass then samples the live maps this frame. Call for every cascade or for none.
     /// </summary>
-    internal RenderPassEncoder BeginDynamicPass(CommandEncoder commands, i32 cascade, GpuTimer? timer)
+    internal void DrawDynamic(CommandEncoder commands, Queue queue, i32 cascade,
+        IReadOnlyList<PbrInstancedMeshBuffer> casters, GpuTimer? timer)
     {
         _live ??= new CascadeMaps(_loader, _mapSize, "Sun Shadow Map (live)", TextureUsage.CopyDst);
         _sampleLive = true;
+        Cull(commands, queue, cascade, _dynamicViews[cascade], casters, drawPending: true, timer);
         commands.CopyTextureToTexture(new TexelCopyTextureInfo { Texture = _static!.Texture, Origin = new Origin3D(0, 0, (u32)cascade) },
             new TexelCopyTextureInfo { Texture = _live.Texture, Origin = new Origin3D(0, 0, (u32)cascade) },
             new Extent3D(_mapSize, _mapSize, 1));
-        var pass = BeginPass(commands, _live.Layers[cascade], LoadOp.Load, $"SunShadow_Dynamic{cascade}",
+        using var pass = BeginPass(commands, _live.Layers[cascade], LoadOp.Load, $"SunShadow_Dynamic{cascade}",
             timer?.Pass(RenderPassNames.SunShadows));
-        pass.SetBindGroup(0, _casterBindGroups[cascade]);
-        return pass;
+        Draw(pass, cascade, _dynamicViews[cascade]);
     }
 
     /// <summary>Marks that this frame has no dynamic casters, so the lit pass samples the static maps.</summary>
@@ -291,48 +300,42 @@ public sealed class SunShadowPipeline : IDisposable
                 StencilReadOnly = true,
             },
         });
-        _boundPipeline = null;
-        _boundTextures = null;
-        _materials.BindScene(pass);
         return pass;
     }
 
-    /// <summary>
-    /// Draws one mesh's instances into <paramref name="cascade"/>, whose pass is current, unless its world box misses
-    /// the cascade. Masked materials need their textures current.
-    /// </summary>
-    public void DrawMesh(RenderPassEncoder pass, i32 cascade, PbrInstancedMeshBuffer instance)
+    /// <summary>Lists the casters whose world box the cascade touches and records the culling of their meshlets.</summary>
+    private void Cull(CommandEncoder commands, Queue queue, i32 cascade, MeshletView view,
+        IReadOnlyList<PbrInstancedMeshBuffer> casters, bool drawPending, GpuTimer? timer)
     {
-        if (instance.InstanceInfos.Length == 0) return;
+        view.Draws.Clear();
+        var (draws, culled) = (0, 0);
+        foreach (var caster in casters)
+        {
+            if (caster.MeshPending && !drawPending) continue;
+            if (caster.WorldBounds is var (min, max) && !ShadowCascades.Overlaps(_cascades[cascade], min, max))
+            {
+                culled++;
+                continue;
+            }
+
+            // Opaque casters need no fragment shader, so no textures either.
+            view.Draws.Add(caster, opaqueTextures: false);
+            draws++;
+        }
+
         var stats = _stats[cascade];
-        if (instance.WorldBounds is var (min, max) && !ShadowCascades.Overlaps(_cascades[cascade], min, max))
-        {
-            _stats[cascade] = stats with { Culled = stats.Culled + 1 };
-            return;
-        }
+        _stats[cascade] = stats with { Draws = stats.Draws + draws, Culled = stats.Culled + culled };
 
-        var masked = instance.Material.AlphaMode == 1u /* Mask */;
-        var pipeline = (masked, instance.DoubleSided) switch
-        {
-            (false, false) => _opaquePipeline,
-            (false, true) => _opaqueDoubleSidedPipeline,
-            (true, false) => _maskedPipeline,
-            (true, true) => _maskedDoubleSidedPipeline,
-        };
-        if (!ReferenceEquals(pipeline, _boundPipeline))
-        {
-            pass.SetPipeline(pipeline);
-            _boundPipeline = pipeline;
-        }
+        // Casters between the light and the cascade still cast into it.
+        var frustum = new Frustum(_cascades[cascade].ViewProjection).WithoutNear();
+        _meshlets.Cull(commands, queue, view, frustum, new Vector4(_cascades[cascade].Direction, 0),
+            view.Draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.SunShadows));
+    }
 
-        if (masked && !ReferenceEquals(instance.Textures, _boundTextures))
-        {
-            pass.SetBindGroup(2, instance.Textures!.BindGroup);
-            _boundTextures = instance.Textures;
-        }
-
-        PbrPipeline.DrawInstances(pass, instance);
-        _stats[cascade] = stats with { Draws = stats.Draws + 1 };
+    private void Draw(RenderPassEncoder pass, i32 cascade, MeshletView view)
+    {
+        pass.SetBindGroup(0, _casterBindGroups[cascade]);
+        _materials.DrawView(pass, view, _pipelineFor);
     }
 
     private void EnsureMaps(u32 size)
@@ -354,6 +357,8 @@ public sealed class SunShadowPipeline : IDisposable
     {
         _static?.Dispose();
         _live?.Dispose();
+        foreach (var view in _staticViews) view.Dispose();
+        foreach (var view in _dynamicViews) view.Dispose();
         foreach (var bindGroup in _casterBindGroups) _loader.Retire(bindGroup);
         foreach (var buffer in _casterUniforms) buffer.Dispose();
         _receiverUniforms.Dispose();

@@ -5,6 +5,7 @@ using Client.WebGpu;
 using Client.Wgsl;
 using System.Numerics;
 using Common.Helpers;
+using GlmSharp;
 using Silk.NET.Maths;
 using WebGpuSharp;
 
@@ -71,8 +72,8 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     /// <summary>The built-in meshes' names and GPU sizes, for tools.</summary>
     public IReadOnlyList<(string Name, u64 VertexBytes, u64 IndexBytes)> BuiltInMeshes =>
     [
-        (nameof(DefaultPbrCubeMesh), (u64)DefaultPbrCubeMesh.Range.VertexCount * AjivaBuffer<PbrGBufferShader.Attributes>.SizeOfT,
-            (u64)DefaultPbrCubeMesh.Range.IndexCount * sizeof(u32)),
+        (nameof(DefaultPbrCubeMesh), (u64)DefaultPbrCubeMesh.Geometry.Vertices.Count * SceneVertex.Layout.Stride,
+            (u64)DefaultPbrCubeMesh.Geometry.Triangles.Count * sizeof(u32)),
         (nameof(DefaultTransparentCubeMesh), DefaultTransparentCubeMesh.VertexBuffer.Size,
             DefaultTransparentCubeMesh.Indices.Size),
         (nameof(DefaultGizmoCubeMesh), DefaultGizmoCubeMesh.VertexBuffer.Size, DefaultGizmoCubeMesh.Indices.Size),
@@ -119,7 +120,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         var defaultMetallicRoughnessAo = AjivaTexture.FromData(metallicRoughnessTex);
 
         const i32 cubeVerticesCount = 6 * 4;
-        Span<PbrGBufferShader.Attributes> cubeVerticesPbr = stackalloc PbrGBufferShader.Attributes[cubeVerticesCount];
+        Span<SceneVertex> cubeVerticesPbr = stackalloc SceneVertex[cubeVerticesCount];
         Span<u32> indices = stackalloc u32[6 * 6];
         const f32 tex1Scale = 0;
         ResourceGenerator.GenerateCubeMesh(cubeVerticesPbr, indices, (u, rot, normal, tangent) =>
@@ -131,13 +132,14 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
                 new(tex1Scale, tex1Scale), new(1 - tex1Scale, tex1Scale), new(tex1Scale, 1 - tex1Scale),
                 new(1 - tex1Scale, 1 - tex1Scale)
             ];
-            return new PbrGBufferShader.Attributes
+            var position = Vector3D.Transform(positions[u], rot);
+            return new SceneVertex
             {
-                PositionRef = Vector3D.Transform(positions[u], rot).ToSystem(),
-                Tex0CoordRef = tex0Coords[u],
-                Tex1CoordRef = tex1Coords[u],
-                NormalRef = normal,
-                TangentRef = new Vector4(tangent, 1)
+                Position = new vec3(position.X, position.Y, position.Z),
+                Tex0Coord = new vec2(tex0Coords[u].X, tex0Coords[u].Y),
+                Tex1Coord = new vec2(tex1Coords[u].X, tex1Coords[u].Y),
+                Normal = new vec3(normal.X, normal.Y, normal.Z),
+                Tangent = new vec4(tangent.X, tangent.Y, tangent.Z, 1),
             };
         });
 
@@ -347,22 +349,12 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             new MeshIndices(CreateBuffer(BufferUsage.Index | BufferUsage.CopyDst, indices, $"{label}::IndexBuffer")));
 
     /// <summary>Uploads an opaque mesh into <see cref="SceneBuffers"/>. The caller owns the handle.</summary>
-    public PbrMesh CreatePbrMesh(string label, ReadOnlySpan<PbrGBufferShader.Attributes> vertices,
-        ReadOnlySpan<u32> indices)
-    {
-        var firstVertex = SceneBuffers.Vertices.Allocate(vertices);
-        try
-        {
-            var range = new GeometryRange(firstVertex, (u32)vertices.Length, SceneBuffers.Indices.Allocate(indices),
-                (u32)indices.Length);
-            return new PbrMesh(new PbrMeshData(this, label, range));
-        }
-        catch
-        {
-            SceneBuffers.Vertices.Free(firstVertex, (u32)vertices.Length);
-            throw;
-        }
-    }
+    public PbrMesh CreatePbrMesh(string label, ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<u32> indices) =>
+        CreatePbrMesh(label, vertices, MeshletBuilder.Build(vertices, indices));
+
+    /// <summary>Uploads a mesh cut into meshlets before; <paramref name="meshlets"/> can't be uploaded again.</summary>
+    public PbrMesh CreatePbrMesh(string label, ReadOnlySpan<SceneVertex> vertices, MeshletMesh meshlets) =>
+        new(new PbrMeshData(this, label, SceneBuffers.Upload(vertices, meshlets)));
 
     #endregion
 

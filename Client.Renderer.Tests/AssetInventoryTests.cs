@@ -7,7 +7,7 @@ namespace Client.Renderer.Tests;
 
 public sealed class AssetInventoryTests
 {
-    private static readonly AssetBlob Render = new(AssetChannels.Render, PbrGBufferShader.AttributesLayout.Hash,
+    private static readonly AssetBlob Render = new(AssetChannels.Render, SceneVertex.Layout.Hash,
         BlobHash.Compute([1]), 100);
     private static readonly AssetBlob Collision = new(AssetChannels.Collision, 0, BlobHash.Compute([2]), 20);
     private static readonly AssetBlob Logic = new(AssetChannels.Logic, 0, BlobHash.Compute([3]), 5);

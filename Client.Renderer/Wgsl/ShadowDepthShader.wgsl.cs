@@ -16,8 +16,7 @@ using static BuiltIn;
 /// </summary>
 /// <remarks>
 /// Groups 1 and 2 bind the scene buffers and material textures of <see cref="PbrGBufferShader"/>: the bindings used here
-/// have the same numbers there (materials 0, instances 1; sampler 0, base color 1). The vertex attributes match
-/// <see cref="PbrForwardShader"/>'s, whose vertex buffer layout the pipeline uses.
+/// have the same numbers there (sampler 0, base color 1).
 /// </remarks>
 [GenerateShader]
 public partial class ShadowDepthShader
@@ -40,12 +39,22 @@ public partial class ShadowDepthShader
         u32 objectId
     );
 
-    public partial struct Attributes(
-        vec3 position,
-        vec2 tex0Coord,
-        vec2 tex1Coord,
-        vec3 normal,
-        vec4 tangent
+    /// <summary>The layout of <see cref="Client.Renderer.Resources.SceneVertex"/>; floats, because WGSL aligns vectors.</summary>
+    public partial struct Vertex(
+        f32 positionX,
+        f32 positionY,
+        f32 positionZ,
+        f32 tex0CoordX,
+        f32 tex0CoordY,
+        f32 tex1CoordX,
+        f32 tex1CoordY,
+        f32 normalX,
+        f32 normalY,
+        f32 normalZ,
+        f32 tangentX,
+        f32 tangentY,
+        f32 tangentZ,
+        f32 tangentW
     );
 
     public partial struct Instance(
@@ -69,6 +78,28 @@ public partial class ShadowDepthShader
         Instance[] items
     );
 
+    /// <summary>The layout of <see cref="MeshletCullShader.VisibleMeshlet"/>.</summary>
+    public partial struct VisibleMeshlet(
+        u32 instance,
+        u32 firstVertex,
+        u32 firstTriangle,
+        u32 triangleCount,
+        u32 bucket,
+        u32 triangleInBucket
+    );
+
+    public partial struct VisibleMeshletsBuffer(
+        VisibleMeshlet[] items
+    );
+
+    public partial struct MeshletVerticesBuffer(
+        u32[] items
+    );
+
+    public partial struct VerticesBuffer(
+        Vertex[] items
+    );
+
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
         vec2 texCoord0,
@@ -85,19 +116,31 @@ public partial class ShadowDepthShader
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private InstancesBuffer instances;
 
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private VisibleMeshletsBuffer visibleMeshlets;
+
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private MeshletVerticesBuffer meshletVertices;
+
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private VerticesBuffer vertices;
+
     [Group(2), BindingMode(BindingType.Filtering)]
     private readonly sampler uSampler = null!;
 
     [Group(2)] private readonly texture_2d<f32> uBaseColorTexture = null!;
 
     [VertexShader]
-    public Varyings vs_main(Attributes a, [Builtin("instance_index")] u32 index)
+    public Varyings vs_main([Builtin("vertex_index")] u32 index)
     {
-        var i = instances.Items[index];
+        // See MeshletIndexShader for what an index holds.
+        var meshlet = visibleMeshlets.Items[index >> 8];
+        var i = instances.Items[meshlet.Instance];
+        var a = vertices.Items[meshletVertices.Items[meshlet.FirstVertex + (index & 255u)]];
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
-        var clip = ubCaster.LightViewProjection * instanceTransform * vec4(a.Position, 1.0f);
+        var clip = ubCaster.LightViewProjection * instanceTransform * vec4(a.PositionX, a.PositionY, a.PositionZ, 1.0f);
         // The projection is orthographic (w = 1), so clamping z moves the vertex onto the near plane and nothing else.
-        return new Varyings(vec4(clip.x, clip.y, max(clip.z, 0.0f), clip.w), a.Tex0Coord, a.Tex1Coord,
+        return new Varyings(vec4(clip.x, clip.y, max(clip.z, 0.0f), clip.w), vec2(a.Tex0CoordX, a.Tex0CoordY), vec2(a.Tex1CoordX, a.Tex1CoordY),
             i.MaterialIndex);
     }
 

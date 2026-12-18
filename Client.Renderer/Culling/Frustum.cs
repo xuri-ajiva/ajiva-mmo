@@ -11,6 +11,9 @@ public readonly struct Frustum
     // Each plane is (normal, d) with the inside where dot(normal, p) + d >= 0; not normalized, only signs are used.
     private readonly Vector4 _left, _right, _bottom, _top, _near, _far;
 
+    private Frustum(Vector4 left, Vector4 right, Vector4 bottom, Vector4 top, Vector4 near, Vector4 far) =>
+        (_left, _right, _bottom, _top, _near, _far) = (left, right, bottom, top, near, far);
+
     public Frustum(Matrix4x4 viewProjection)
     {
         var m = viewProjection;
@@ -20,6 +23,19 @@ public readonly struct Frustum
         var w = new Vector4(m.M14, m.M24, m.M34, m.M44);
         (_left, _right, _bottom, _top, _near, _far) = (w + x, w - x, w + y, w - y, z, w - z);
     }
+
+    public const i32 PlaneCount = 6;
+
+    /// <summary>Writes the planes with unit normals, near and far last, for tests that need distances.</summary>
+    public void CopyPlanes(Span<Vector4> planes)
+    {
+        ReadOnlySpan<Vector4> source = [_left, _right, _bottom, _top, _near, _far];
+        for (var i = 0; i < PlaneCount; i++)
+            planes[i] = source[i] / new Vector3(source[i].X, source[i].Y, source[i].Z).Length();
+    }
+
+    /// <summary>The same volume reaching back without end behind its near plane.</summary>
+    public Frustum WithoutNear() => new(_left, _right, _bottom, _top, new Vector4(0, 0, 0, 1), _far);
 
     /// <summary>
     /// Whether the box may be visible. Conservative: a box near a frustum corner can pass while wholly outside, never

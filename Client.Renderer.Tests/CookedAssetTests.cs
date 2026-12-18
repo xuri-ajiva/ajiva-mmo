@@ -69,7 +69,7 @@ public sealed class CookedAssetTests
     public void Only_render_blobs_of_the_gbuffer_layout_are_fetched()
     {
         var hash = BlobHash.Compute([1]);
-        var layout = PbrGBufferShader.AttributesLayout.Hash;
+        var layout = SceneVertex.Layout.Hash;
 
         Assert.True(AssetResources.IsRenderBlob(new AssetBlob(AssetChannels.Render, layout, hash, 1)));
         Assert.True(AssetResources.IsRenderBlob(new AssetBlob(AssetChannels.Render | AssetChannels.Logic, 0, hash, 1)));

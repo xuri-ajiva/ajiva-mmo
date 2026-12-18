@@ -1,6 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Client.Renderer.PbrRenderer;
+using Client.Renderer.Culling;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.WebGpu;
@@ -63,8 +63,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     private readonly RenderPipeline _litDoubleSidedPipeline; // Same, without back-face culling
     private readonly RenderPipeline _prepassPipeline;
     private readonly RenderPipeline _prepassDoubleSidedPipeline;
-    private RenderPipeline? _boundPipeline;
-    private MaterialTextureSet? _boundTextures;
+    private readonly Func<MeshletBucket, RenderPipeline> _litPipelineFor, _prepassPipelineFor;
     private readonly ComputePipeline _cullPipeline;
     private readonly BindGroupLayout _litSceneLayout;
     private readonly BindGroupLayout _prepassSceneLayout;
@@ -129,6 +128,8 @@ public sealed class ForwardPlusPipeline : IDisposable
             prepassTargets, gBuffer.DepthStencilFormat, 1);
         _prepassDoubleSidedPipeline = CreateRenderPipeline("PBR_ForwardPlus_Prepass_DoubleSided", CullMode.None,
             prepassLayout, prepass, prepassTargets, gBuffer.DepthStencilFormat, 1);
+        _litPipelineFor = bucket => bucket.DoubleSided ? _litDoubleSidedPipeline : _litPipeline;
+        _prepassPipelineFor = bucket => bucket.DoubleSided ? _prepassDoubleSidedPipeline : _prepassPipeline;
         _cullPipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
         {
             Label = "ClusterLightCulling",
@@ -156,12 +157,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             {
                 Label = label,
                 Layout = layout,
-                Vertex = new VertexState
-                {
-                    Module = shader.Module,
-                    EntryPoint = shader.Vertex,
-                    Buffers = forwardShader.GetVertexBufferLayout(VertexStepMode.Vertex),
-                },
+                Vertex = new VertexState { Module = shader.Module, EntryPoint = shader.Vertex },
                 Primitive = new PrimitiveState
                 {
                     Topology = PrimitiveTopology.TriangleList,
@@ -274,11 +270,7 @@ public sealed class ForwardPlusPipeline : IDisposable
                 StencilReadOnly = true,
             },
         });
-        pass.SetPipeline(_prepassPipeline);
-        _boundPipeline = _prepassPipeline;
-        _boundTextures = null;
         pass.SetBindGroup(0, _prepassSceneBindGroup);
-        _materials.BindScene(pass);
         return true;
     }
 
@@ -326,42 +318,14 @@ public sealed class ForwardPlusPipeline : IDisposable
                 StencilReadOnly = true,
             },
         });
-        pass.SetPipeline(_litPipeline);
-        _boundPipeline = _litPipeline;
-        _boundTextures = null;
         pass.SetBindGroup(0, _litSceneBindGroup);
-        _materials.BindScene(pass);
         return true;
     }
 
-    /// <summary>Draws one mesh's instances in the current pass; its textures must be current.</summary>
+    /// <summary>Draws what <paramref name="view"/> sees in the current pass.</summary>
     /// <param name="prepass">Whether the pass is the prepass rather than the lit pass.</param>
-    public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance, bool prepass)
-    {
-        if (instance.InstanceInfos.Length == 0) return;
-
-        // Each pair shares one layout, so the bound groups stay valid across the switch.
-        var pipeline = (prepass, instance.DoubleSided) switch
-        {
-            (true, false) => _prepassPipeline,
-            (true, true) => _prepassDoubleSidedPipeline,
-            (false, false) => _litPipeline,
-            (false, true) => _litDoubleSidedPipeline,
-        };
-        if (!ReferenceEquals(pipeline, _boundPipeline))
-        {
-            pass.SetPipeline(pipeline);
-            _boundPipeline = pipeline;
-        }
-
-        if (!ReferenceEquals(instance.Textures, _boundTextures))
-        {
-            pass.SetBindGroup(2, instance.Textures!.BindGroup);
-            _boundTextures = instance.Textures;
-        }
-
-        PbrPipeline.DrawInstances(pass, instance);
-    }
+    internal void Draw(RenderPassEncoder pass, MeshletView view, bool prepass) =>
+        _materials.DrawView(pass, view, prepass ? _prepassPipelineFor : _litPipelineFor);
 
     private (TextureView Color, TextureView Depth) EnsureMultisampledTargets(u32 width, u32 height)
     {
