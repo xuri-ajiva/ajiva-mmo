@@ -148,7 +148,12 @@ public sealed class IndirectLightPipeline : IDisposable
         };
         queue.WriteBuffer(_bitmaskUniforms.Buffer, _bitmaskUniforms.OffsetBytes,
             new ReadOnlySpan<VisibilityBitmaskShader.BitmaskUniforms>(ref bitmask));
-        var denoise = new IndirectDenoiseShader.DenoiseUniforms { InverseProjectionRef = inverseProjection };
+        var denoise = new IndirectDenoiseShader.DenoiseUniforms
+        {
+            InverseProjectionRef = inverseProjection,
+            AoStrength = Math.Max(settings.AoStrength, 0f),
+            IndirectStrength = Math.Max(settings.IndirectStrength, 0f),
+        };
         queue.WriteBuffer(_denoiseUniforms.Buffer, _denoiseUniforms.OffsetBytes,
             new ReadOnlySpan<IndirectDenoiseShader.DenoiseUniforms>(ref denoise));
 

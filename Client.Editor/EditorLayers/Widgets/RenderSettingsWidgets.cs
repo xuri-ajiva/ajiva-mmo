@@ -119,6 +119,14 @@ public sealed class RenderSettingsWidgets(
         ImGui.BeginDisabled(!available);
         var enabled = settings.Enabled;
         if (ImGui.Checkbox("Enabled", ref enabled)) settings = settings with { Enabled = enabled };
+        var aoStrength = settings.AoStrength;
+        if (ImGui.SliderFloat("AO strength", ref aoStrength, 0f, 4f))
+            settings = settings with { AoStrength = aoStrength };
+        Tooltip("0 removes the occlusion, 1 is physically based, higher darkens corners further. Ambient light only.");
+        var indirectStrength = settings.IndirectStrength;
+        if (ImGui.SliderFloat("Indirect strength", ref indirectStrength, 0f, 4f))
+            settings = settings with { IndirectStrength = indirectStrength };
+        Tooltip("Scales the light bounced off nearby surfaces; 1 is physically based.");
         var radius = settings.Radius;
         if (ImGui.DragFloat("Radius (m)", ref radius, 0.05f, 0.1f, 10f)) settings = settings with { Radius = radius };
         Tooltip("How far from a pixel occluders and light sources are searched.");

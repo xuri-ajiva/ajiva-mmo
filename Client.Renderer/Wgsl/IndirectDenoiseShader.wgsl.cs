@@ -14,13 +14,17 @@ using static BuiltIn;
 /// Brings <see cref="VisibilityBitmaskShader"/>'s half-resolution output to full resolution and averages 4x4 of its
 /// texels, the size of its noise pattern, so every slice angle of the pattern ends up in each pixel. Each texel
 /// stands for the top-left pixel of its 2x2 block; texels count less the further that pixel's depth and normal are
-/// from this pixel's, so occlusion doesn't bleed across edges.
+/// from this pixel's, so occlusion doesn't bleed across edges. The strengths are applied after the average.
 /// </summary>
 [GenerateShader]
 public partial class IndirectDenoiseShader
 {
     public partial struct DenoiseUniforms(
-        mat4 inverseProjection
+        mat4 inverseProjection,
+        f32 aoStrength,
+        f32 indirectStrength,
+        u32 padding0,
+        u32 padding1
     );
 
     public partial struct FullscreenVaryings(
@@ -47,6 +51,12 @@ public partial class IndirectDenoiseShader
     {
         var position = ub.InverseProjection * vec4(0.0f, 0.0f, depth, 1.0f);
         return abs(position.z / position.w);
+    }
+
+    /// <summary>WGSL's pow is undefined at 0, so the visibility stays just above it.</summary>
+    private vec4 ApplyStrength(vec4 result)
+    {
+        return vec4(result.rgb * ub.IndirectStrength, pow(max(result.a, 1e-4f), ub.AoStrength));
     }
 
     [FragmentShader]
@@ -89,11 +99,12 @@ public partial class IndirectDenoiseShader
             }
         }
 
-        if (totalWeight <= 1e-4f)
+        var result = textureLoad(uNoisy, min(centreTexel, halfSize - 1), 0);
+        if (totalWeight > 1e-4f)
         {
-            return textureLoad(uNoisy, min(centreTexel, halfSize - 1), 0);
+            result = sum / totalWeight;
         }
 
-        return sum / totalWeight;
+        return ApplyStrength(result);
     }
 }
