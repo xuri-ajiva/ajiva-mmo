@@ -5,6 +5,7 @@ using Client.Editor.Assets;
 using Client.Editor.EditorLayers;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
+using Client.Editor.Shots;
 using Client.LayerSystem;
 using Client.Wgsl;
 using Common;
@@ -17,8 +18,12 @@ using Server.Common.Rpc;
 using Serilog.Expressions;
 using Serilog.Settings.Configuration;
 
+// Subcommands and their options are matched by hand. Once there are more than a few, or they share options, move to a
+// command-line library (System.CommandLine) instead of growing this list.
 if (args is ["cook", .. var cookArgs])
     return await CookCommand.RunAsync(cookArgs);
+if (args is ["shot", .. var shotArgs])
+    return await ShotCommand.RunAsync(shotArgs);
 
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 {

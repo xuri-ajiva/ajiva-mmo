@@ -1,0 +1,328 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Text.Json;
+using Client.Common;
+using Client.Renderer;
+using Client.Renderer.Capture;
+using Client.Renderer.Instancing;
+using Client.Renderer.PbrRenderer;
+using Client.Renderer.Renderers;
+using Client.Renderer.Resources;
+using Client.Renderer.VirtualFramebuffers;
+using Client.WebGpu;
+using Client.Wgsl;
+using Common;
+using Common.Assets;
+using Common.Ecs;
+using Common.SpacialPartitioning;
+using Common.Systems;
+using Serilog;
+using Serilog.Extensions.Logging;
+using Server.Common.Assets;
+using WebGpuSharp;
+
+namespace Client.Editor.Shots;
+
+/// <summary>
+/// Renders views of a level without a window: loads it from a store folder, adds the shot file's entities, and writes
+/// one PNG per camera. For checking rendering changes by looking at the pictures, and later for comparing them.
+/// </summary>
+internal static class ShotCommand
+{
+    private const string Usage =
+        "usage: shot <file>.shot.json --store <folder> [--out <folder>]\n" +
+        "       shot --list --store <folder>   (the levels in the store)\n" +
+        "out:   where the PNGs go, next to the shot file by default";
+
+    /// <summary>How long a level may take to load before the shot gives up.</summary>
+    private static readonly TimeSpan LoadTimeout = TimeSpan.FromMinutes(3);
+
+    public static async Task<i32> RunAsync(string[] args)
+    {
+        using var serilog = new LoggerConfiguration().MinimumLevel.Information().WriteTo.Console().CreateLogger();
+        using var loggers = new SerilogLoggerFactory(serilog);
+        var logger = loggers.CreateLogger("Shot");
+
+        if (!TryParse(args, out var options, out var error))
+        {
+            logger.LogError("{Error}\n{Usage}", error, Usage);
+            return 2;
+        }
+
+        StoreAssetSource store;
+        try
+        {
+            store = new StoreAssetSource(options.Store);
+        }
+        catch (DirectoryNotFoundException e)
+        {
+            logger.LogError("{Error}", e.Message);
+            return 1;
+        }
+
+        if (options.List)
+        {
+            foreach (var entry in store.Latest?.Entries.Where(e => e.Type == AssetType.Level) ?? [])
+                Console.WriteLine(entry.Name);
+            return 0;
+        }
+
+        ShotFile shot;
+        try
+        {
+            shot = ShotFile.Load(options.File!);
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidDataException)
+        {
+            logger.LogError("Can't read {File}: {Error}", options.File, e.Message);
+            return 1;
+        }
+
+        var output = options.Out ?? Path.GetDirectoryName(Path.GetFullPath(options.File!))!;
+        using var host = BuildHost(store, serilog);
+        try
+        {
+            await host.StartAsync();
+        }
+        catch (GpuUnavailableException e)
+        {
+            logger.LogError("No GPU to render with: {Error}", e.Message);
+            return 1;
+        }
+
+        try
+        {
+            var shooter = host.Services.GetRequiredService<Shooter>();
+            return await shooter.RunAsync(shot, output, logger) ? 0 : 1;
+        }
+        finally
+        {
+            await host.StopAsync();
+        }
+    }
+
+    private static IHost BuildHost(StoreAssetSource store, Serilog.ILogger serilog)
+    {
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        builder.Logging.ClearProviders().AddProvider(new SerilogLoggerProvider(serilog));
+        builder.Services.AddMetrics();
+        builder.Services.AddSingleton(new Instrumentation("Client.Editor.Shot", "1.0.0"));
+        builder.Services.AddSingleton<IAssetSource>(store);
+        builder.Services.AddWebGpu(builder.Configuration,
+            [.. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC]);
+        builder.Services.AddService<ResourceManager>();
+        builder.Services.AddSingleton<IShaderManager, CompiledShaderManager>();
+        builder.Services.AddSingleton<Scene>();
+        builder.Services.AddSingleton<NClientEcsWorld>();
+        builder.Services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
+        builder.Services.AddSingleton<FreeCamera>();
+        builder.Services.AddSingleton<ICamera>(provider => provider.GetRequiredService<FreeCamera>());
+        builder.Services.AddSingleton<Instanced3dDeferredRenderer>();
+        builder.Services.AddSingleton<Shooter>();
+        return builder.Build();
+    }
+
+    private sealed record Options(string? File, string Store, string? Out, bool List);
+
+    private static bool TryParse(string[] args, out Options options, out string error)
+    {
+        options = null!;
+        string? file = null, store = null, output = null;
+        var list = false;
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--store" when i + 1 < args.Length:
+                    store = args[++i];
+                    break;
+                case "--out" when i + 1 < args.Length:
+                    output = args[++i];
+                    break;
+                case "--list":
+                    list = true;
+                    break;
+                case var arg when !arg.StartsWith("--") && file is null:
+                    file = arg;
+                    break;
+                default:
+                    error = $"Unexpected argument {args[i]}.";
+                    return false;
+            }
+        }
+
+        if (store is null)
+        {
+            error = "--store is missing.";
+            return false;
+        }
+
+        if (!list && file is null)
+        {
+            error = "The shot file is missing.";
+            return false;
+        }
+
+        options = new Options(file, store, output, list);
+        error = "";
+        return true;
+    }
+
+    /// <summary>Drives frames the way the desktop loop does, on the calling thread.</summary>
+    private sealed class Shooter(
+        GpuContext gpu,
+        GpuUploadQueue uploads,
+        GpuRetireQueue retire,
+        Scene scene,
+        NClientEcsWorld world,
+        FreeCamera camera,
+        Instanced3dDeferredRenderer renderer)
+    {
+        private u64 _frame;
+
+        public async Task<bool> RunAsync(ShotFile shot, string output, Microsoft.Extensions.Logging.ILogger logger)
+        {
+            world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
+            renderer.Initiallize();
+            try
+            {
+                if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return false;
+                foreach (var entity in shot.Entities ?? []) Spawn(entity);
+
+                foreach (var view in shot.Cameras)
+                {
+                    camera.SetPosition(view.PositionVector);
+                    camera.SetLookDirection(view.Yaw, view.Pitch);
+                    if (view.Fov is { } fov) camera.SetFieldOfView(fov);
+                    camera.AspectRatio = shot.Width / (f32)shot.Height;
+                    // Two frames: the first builds the draws of new entities, the second draws them in place.
+                    Frame(shot);
+                    var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
+                    var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
+                    var path = Path.Combine(output, $"{view.Name}.png");
+                    image.SavePng(path);
+                    logger.LogInformation("Wrote {Path}", path);
+                }
+
+                return true;
+            }
+            finally
+            {
+                renderer.Teardown();
+                scene.UnloadLevel();
+                retire.Flush();
+            }
+        }
+
+        private async Task<bool> LoadAsync(string level, ShotFile shot, Microsoft.Extensions.Logging.ILogger logger)
+        {
+            scene.LoadLevel(level);
+            var time = Stopwatch.StartNew();
+            while (time.Elapsed < LoadTimeout)
+            {
+                Frame(shot);
+                switch (scene.AssetLevel)
+                {
+                    case { Phase: LevelLoadPhase.Failed } failed:
+                        logger.LogError("Level {Level} failed to load: {Error}", level, failed.Error);
+                        return false;
+                    case { Phase: LevelLoadPhase.Loaded } when scene.PendingUploads == 0:
+                        logger.LogInformation("Level {Level} loaded in {Seconds:F1} s", level,
+                            time.Elapsed.TotalSeconds);
+                        return true;
+                }
+
+                await Task.Delay(1);
+            }
+
+            logger.LogError("Level {Level} didn't load within {Timeout}", level, LoadTimeout);
+            return false;
+        }
+
+        private void Spawn(ShotEntity spawn)
+        {
+            var entity = world.CreateEntity();
+            world.Position.Set(entity, new Position(spawn.PositionVector));
+            world.Rotation.Set(entity, new Rotation(spawn.RotationQuaternion));
+            world.Scale.Set(entity, new Scale { Value = spawn.ScaleVector });
+            world.Renderable.Set(entity, new Renderable
+            {
+                Mesh = spawn.Mesh is { } mesh ? AssetId.FromKey(mesh) : default,
+                Material = spawn.Material is { } material ? AssetId.FromKey(material) : default,
+            });
+        }
+
+        /// <summary>
+        /// One frame with no time passing, so animated lights stay where they start and every run looks the same.
+        /// </summary>
+        private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot)
+        {
+            var info = new UpdateInfo(++_frame, 0, 0);
+            uploads.RunFrame();
+            renderer.Update(info);
+            camera.Update(info);
+            var color = renderer.Render(info, new RenderTarget(gpu.Queue), shot.Width, shot.Height, false);
+            retire.Flush();
+            return color;
+        }
+    }
+}
+
+/// <summary>What to render: a level, cameras and extra entities. Vectors are arrays of 3 numbers.</summary>
+/// <param name="Level">A level name as <c>shot --list</c> shows it, without <c>/level</c>; none for an empty scene.</param>
+internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
+    u32 Height = 720)
+{
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    /// <exception cref="InvalidDataException">The file is valid JSON but not a usable shot.</exception>
+    public static ShotFile Load(string path)
+    {
+        var shot = JsonSerializer.Deserialize<ShotFile>(File.ReadAllText(path), Json)
+                   ?? throw new InvalidDataException("The file is empty.");
+        if (shot.Cameras is not { Length: > 0 }) throw new InvalidDataException("It has no cameras.");
+        if (shot.Width == 0 || shot.Height == 0) throw new InvalidDataException("Width and height must be above 0.");
+        foreach (var camera in shot.Cameras) _ = camera.PositionVector;
+        foreach (var entity in shot.Entities ?? []) _ = (entity.PositionVector, entity.RotationQuaternion, entity.ScaleVector);
+        return shot;
+    }
+
+    internal static Vector3 ToVector(f32[]? values, Vector3 fallback, string what) => values switch
+    {
+        null => fallback,
+        [var x, var y, var z] => new Vector3(x, y, z),
+        _ => throw new InvalidDataException($"{what} needs 3 numbers, not {values.Length}."),
+    };
+}
+
+/// <param name="Name">The PNG's file name, without extension.</param>
+/// <param name="Yaw">Degrees around the up axis; -90 looks along -Z.</param>
+/// <param name="Pitch">Degrees up from the horizon.</param>
+/// <param name="Fov">Vertical field of view in degrees; the camera's default if missing.</param>
+internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f32 Pitch = 0, f32? Fov = null)
+{
+    public Vector3 PositionVector => ShotFile.ToVector(Position, default, $"Camera {Name}'s position");
+}
+
+/// <param name="Rotation">Yaw, pitch and roll in degrees.</param>
+/// <param name="Mesh">An asset key; the built-in cube if missing.</param>
+/// <param name="Material">An asset key; the default material if missing.</param>
+internal sealed record ShotEntity(f32[] Position, f32[]? Rotation, f32[]? Scale, string? Mesh, string? Material)
+{
+    public Vector3 PositionVector => ShotFile.ToVector(Position, default, "An entity's position");
+    public Vector3 ScaleVector => ShotFile.ToVector(Scale, Vector3.One, "An entity's scale");
+
+    public Quaternion RotationQuaternion
+    {
+        get
+        {
+            var degrees = ShotFile.ToVector(Rotation, default, "An entity's rotation") * (MathF.PI / 180);
+            return Quaternion.CreateFromYawPitchRoll(degrees.X, degrees.Y, degrees.Z);
+        }
+    }
+}
