@@ -14,7 +14,8 @@ namespace Client.Renderer.Pipelines;
 /// <summary>
 /// Forward+ opaque rendering in three steps:
 /// <list type="number">
-/// <item>a prepass, one sample per pixel, writes the G-buffer's depth and ids (<see cref="PbrDepthPrepassShader"/>);
+/// <item>a prepass, one sample per pixel, writes the G-buffer's depth, normals and ids
+/// (<see cref="PbrDepthPrepassShader"/>);
 /// transparency, gizmos and picking test against those, as they do after the deferred G-buffer pass;</item>
 /// <item>a compute pass sorts the lights into view clusters (<see cref="ClusterLightCullingShader"/>);</item>
 /// <item>a multisampled pass with its own depth draws each mesh lit by its cluster's lights
@@ -30,7 +31,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>Screen tiles across, tiles down, and depth slices.</summary>
     public static readonly uvec3 ClusterCounts = new(16, 9, 24);
 
-    /// <summary>Samples per pixel of the lit pass.</summary>
+    /// <summary>Samples per pixel of the lit pass; <c>sampleCount</c> in <see cref="PbrForwardShader"/>.</summary>
     public const u32 SampleCount = 4;
 
     /// <summary>u32 entries per cluster in the light list buffer; <c>clusterStride</c> in both shaders.</summary>
@@ -105,17 +106,21 @@ public sealed class ForwardPlusPipeline : IDisposable
         using var cullModule = cullShader.CreateShaderModule(device);
 
         var litTarget = new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All };
-        var idTarget = new ColorTargetState { Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All };
+        ColorTargetState[] prepassTargets =
+        [
+            new() { Format = gBuffer.WorldNormalFormat, WriteMask = ColorWriteMask.All },
+            new() { Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All },
+        ];
         var lit = (litModule, forwardShader.VertexEntryPoint, forwardShader.FragmentEntryPoint);
         var prepass = (prepassModule, prepassShader.VertexEntryPoint, prepassShader.FragmentEntryPoint);
-        _litPipeline = CreateRenderPipeline("PBR_ForwardPlus", CullMode.Back, litLayout, lit, litTarget,
+        _litPipeline = CreateRenderPipeline("PBR_ForwardPlus", CullMode.Back, litLayout, lit, [litTarget],
             MultisampledDepthFormat, SampleCount);
         _litDoubleSidedPipeline = CreateRenderPipeline("PBR_ForwardPlus_DoubleSided", CullMode.None, litLayout, lit,
-            litTarget, MultisampledDepthFormat, SampleCount);
+            [litTarget], MultisampledDepthFormat, SampleCount);
         _prepassPipeline = CreateRenderPipeline("PBR_ForwardPlus_Prepass", CullMode.Back, prepassLayout, prepass,
-            idTarget, gBuffer.DepthStencilFormat, 1);
+            prepassTargets, gBuffer.DepthStencilFormat, 1);
         _prepassDoubleSidedPipeline = CreateRenderPipeline("PBR_ForwardPlus_Prepass_DoubleSided", CullMode.None,
-            prepassLayout, prepass, idTarget, gBuffer.DepthStencilFormat, 1);
+            prepassLayout, prepass, prepassTargets, gBuffer.DepthStencilFormat, 1);
         _cullPipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
         {
             Label = "ClusterLightCulling",
@@ -137,7 +142,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size);
 
         RenderPipeline CreateRenderPipeline(string label, CullMode cullMode, PipelineLayout layout,
-            (ShaderModule Module, string Vertex, string Fragment) shader, ColorTargetState target,
+            (ShaderModule Module, string Vertex, string Fragment) shader, ColorTargetState[] targets,
             TextureFormat depthFormat, u32 sampleCount) =>
             device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
@@ -168,7 +173,7 @@ public sealed class ForwardPlusPipeline : IDisposable
                 {
                     Module = shader.Module,
                     EntryPoint = shader.Fragment,
-                    Targets = [target],
+                    Targets = targets,
                 },
             });
     }
@@ -232,7 +237,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>Begins the prepass, or returns false while the G-buffer has no size.</summary>
     internal bool TryBeginPrepass(CommandEncoder commands, out RenderPassEncoder pass)
     {
-        if (!_gBuffer.TryGetForwardPassViews(out _, out var objectId, out var depth))
+        if (!_gBuffer.TryGetForwardPassViews(out _, out var normal, out var objectId, out var depth))
         {
             pass = default;
             return false;
@@ -243,6 +248,10 @@ public sealed class ForwardPlusPipeline : IDisposable
             Label = "PBR_ForwardPlus_Prepass",
             ColorAttachments =
             [
+                new RenderPassColorAttachment
+                {
+                    View = normal.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
+                },
                 new RenderPassColorAttachment
                 {
                     View = objectId.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
@@ -270,7 +279,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// </summary>
     internal bool TryBeginLitPass(CommandEncoder commands, out RenderPassEncoder pass)
     {
-        if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _) || _litSceneBindGroup is null)
+        if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _, out _) || _litSceneBindGroup is null)
         {
             pass = default;
             return false;

@@ -13,7 +13,8 @@ using static BuiltIn;
 /// <summary>
 /// Forward+ lit pass, multisampled: evaluates the material and lights it in one go, with only the lights
 /// <see cref="ClusterLightCullingShader"/> found for the pixel's cluster. Writes linear light (emissive included) with
-/// alpha 1, so the resolved alpha is how much of the pixel geometry covers. Ids come from
+/// alpha 1, so the resolved alpha is how much of the pixel geometry covers. Masked materials cover samples in
+/// proportion to their alpha (alpha to coverage) instead of all or none. Ids and normals come from
 /// <see cref="PbrDepthPrepassShader"/>.
 /// </summary>
 /// <remarks>
@@ -97,6 +98,11 @@ public partial class PbrForwardShader
         u32 objectId,
         u32 instanceId,
         vec4 highlightColor
+    );
+
+    public partial struct LitTarget(
+        vec4 color,
+        [Builtin("sample_mask")] u32 coverage
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -236,7 +242,7 @@ public partial class PbrForwardShader
     }
 
     [FragmentShader]
-    public vec4 fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
+    public LitTarget fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
@@ -244,6 +250,7 @@ public partial class PbrForwardShader
         const u32 TEX_EMISSIVE = 8u;
         const u32 TEX_OCCLUSION = 16u;
         const u32 clusterStride = 64u;
+        const u32 sampleCount = 4u; // ForwardPlusPipeline.SampleCount
         var flags = ubMaterial.TextureFlags;
 
         // Derivatives first, while control flow is still uniform.
@@ -259,9 +266,17 @@ public partial class PbrForwardShader
                         textureSample(uBaseColorTexture, uSampler, UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
         }
 
+        // Alpha to coverage, done by hand so the stored alpha stays 1 and keeps meaning coverage after the resolve:
+        // sharpen alpha to about one pixel around the cutoff (Golus, "Anti-aliased Alpha Test"), then cover that share
+        // of the samples.
+        // The mask of the first n samples is 2^n - 1.
+        var coverage = u32(exp2(f32(sampleCount))) - 1u;
         if (ubMaterial.AlphaMode == 1u /* Mask */)
         {
-            if (baseColor.a < ubMaterial.AlphaCutoff)
+            var sharpened = (baseColor.a - ubMaterial.AlphaCutoff) / max(fwidth(baseColor.a), 1e-4f) + 0.5f;
+            var covered = round(clamp(sharpened, 0.0f, 1.0f) * f32(sampleCount));
+            coverage = u32(exp2(covered)) - 1u;
+            if (covered == 0.0f)
             {
                 discard();
             }
@@ -345,6 +360,6 @@ public partial class PbrForwardShader
             color += Shade(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
         }
 
-        return vec4(color, 1.0f);
+        return new LitTarget(vec4(color, 1.0f), coverage);
     }
 }

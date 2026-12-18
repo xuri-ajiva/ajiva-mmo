@@ -79,14 +79,15 @@ public class GBuffer : IDisposable
     }
 
     /// <summary>
-    /// The targets of the Forward+ opaque pass: lit color (the emissive target the deferred lighting adds onto), ids
-    /// and depth.
+    /// The targets of the Forward+ passes: lit color (the emissive target the deferred lighting adds onto), world
+    /// normal, ids and depth.
     /// </summary>
-    public bool TryGetForwardPassViews(out ColorTargetView colorView, out ColorTargetView objectIdView,
-        out DepthStencilTargetView depthStencilView)
+    public bool TryGetForwardPassViews(out ColorTargetView colorView, out ColorTargetView normalView,
+        out ColorTargetView objectIdView, out DepthStencilTargetView depthStencilView)
     {
         var result = true;
         result &= _framebuffer.TryGetColorTarget(3, out colorView);
+        result &= _framebuffer.TryGetColorTarget(1, out normalView);
         result &= _framebuffer.TryGetColorTarget(4, out objectIdView);
         result &= _framebuffer.TryGetDepthTarget(out var depthTarget);
         depthStencilView = depthTarget.GetValueOrDefault();

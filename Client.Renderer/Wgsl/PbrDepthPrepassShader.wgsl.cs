@@ -10,12 +10,13 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Forward+ prepass, one sample per pixel: depth and the ids picking reads, with the alpha test. Transparency, gizmos
-/// and picking test against this depth; the multisampled lit pass keeps its own.
+/// Forward+ prepass, one sample per pixel: depth, the ids picking reads, and the world normal (normal map applied,
+/// encoded as in the G-buffer), with the alpha test. Transparency, gizmos and picking test against this depth; the
+/// multisampled lit pass keeps its own. The normals are for screen-space effects such as ambient occlusion.
 /// </summary>
 /// <remarks>
 /// Groups 1 and 2 bind the material bind groups of <see cref="PbrGBufferShader"/>: the bindings used here have the same
-/// numbers there (material uniform 0; sampler 0, base color 1). Group 0 binds <see cref="PbrForwardShader"/>'s scene
+/// numbers there (material uniform 0; sampler 0, base color 1, normal 2). Group 0 binds <see cref="PbrForwardShader"/>'s scene
 /// uniform buffer, so <see cref="SceneUniform"/> must keep its layout.
 /// </remarks>
 [GenerateShader]
@@ -69,8 +70,16 @@ public partial class PbrDepthPrepassShader
         [Builtin("position")] vec4 position,
         vec2 texCoord0,
         vec2 texCoord1,
+        vec3 worldNormal,
+        vec3 worldTangent,
+        vec3 worldBitangent,
         u32 objectId,
         u32 instanceId
+    );
+
+    public partial struct PrepassTargets(
+        vec4 worldNormal,
+        uvec2 objectAndInstanceId
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -83,32 +92,46 @@ public partial class PbrDepthPrepassShader
     private readonly sampler uSampler = null!;
 
     [Group(2)] private readonly texture_2d<f32> uBaseColorTexture = null!;
+    [Group(2)] private readonly texture_2d<f32> uNormalTexture = null!;
+
+    private static vec2 UvFor(u32 flags, u32 textureBit, vec2 uv0, vec2 uv1)
+    {
+        if ((flags & (textureBit * 256u)) != 0u)
+        {
+            return uv1;
+        }
+
+        return uv0;
+    }
 
     [VertexShader]
     public Varyings vs_main(Attributes a, Instance i, [Builtin("instance_index")] u32 iId)
     {
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
         var clipPos = ubScene.Projection * ubScene.View * instanceTransform * vec4(a.Position, 1.0f);
-        return new Varyings(clipPos, a.Tex0Coord, a.Tex1Coord, ubMaterial.ObjectId, iId);
+
+        // Upper 3x3 of the model matrix; right for rotation and uniform scale only.
+        var normalMatrix = mat3x3f(vec4(instanceTransform[0]).xyz, vec4(instanceTransform[1]).xyz,
+            vec4(instanceTransform[2]).xyz);
+        var worldN = normalize(normalMatrix * a.Normal);
+        var worldT = normalize(normalMatrix * a.Tangent.xyz);
+        var worldB = normalize(cross(worldN, worldT) * a.Tangent.w);
+        return new Varyings(clipPos, a.Tex0Coord, a.Tex1Coord, worldN, worldT, worldB, ubMaterial.ObjectId, iId);
     }
 
     [FragmentShader]
-    public uvec2 fs_main(Varyings v)
+    public PrepassTargets fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
     {
         const u32 TEX_BASECOLOR = 1u;
+        const u32 TEX_NORMAL = 2u;
         var flags = ubMaterial.TextureFlags;
         if (ubMaterial.AlphaMode == 1u /* Mask */)
         {
             var alpha = ubMaterial.BaseColorFactor.a;
             if ((flags & TEX_BASECOLOR) != 0u)
             {
-                var uv = v.TexCoord0;
-                if ((flags & (TEX_BASECOLOR * 256u)) != 0u)
-                {
-                    uv = v.TexCoord1;
-                }
-
-                alpha = alpha * textureSample(uBaseColorTexture, uSampler, uv).a;
+                alpha = alpha *
+                        textureSample(uBaseColorTexture, uSampler, UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1)).a;
             }
 
             if (alpha < ubMaterial.AlphaCutoff)
@@ -117,6 +140,23 @@ public partial class PbrDepthPrepassShader
             }
         }
 
-        return vec2u(v.ObjectId, v.InstanceId);
+        var N = normalize(v.WorldNormal);
+        if ((flags & TEX_NORMAL) != 0u)
+        {
+            // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
+            var xy = textureSample(uNormalTexture, uSampler, UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1)).xy *
+                     2.0f - 1.0f;
+            var z = sqrt(clamp(1.0f - dot(xy, xy), 0.0f, 1.0f));
+            var tbn = mat3x3f(normalize(v.WorldTangent), normalize(v.WorldBitangent), N);
+            N = normalize(tbn * vec3(xy * ubMaterial.NormalScale, z));
+        }
+
+        // Only double-sided materials draw back faces; those face the other way.
+        if (!frontFacing)
+        {
+            N = -N;
+        }
+
+        return new PrepassTargets(vec4(N * 0.5f + 0.5f, 1.0f), vec2u(v.ObjectId, v.InstanceId));
     }
 }
