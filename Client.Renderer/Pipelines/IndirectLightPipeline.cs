@@ -1,4 +1,5 @@
 using System.Numerics;
+using Client.Renderer.Profiling;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.WebGpu;
@@ -99,7 +100,7 @@ public sealed class IndirectLightPipeline : IDisposable
     /// Returns false while the G-buffer has no size.
     /// </summary>
     public bool TryApply(Queue queue, IndirectLighting settings, Matrix4x4 view, Matrix4x4 projection,
-        out TextureView result)
+        GpuTimer? timer, out TextureView result)
     {
         if (!_gBuffer.TryGetForwardPassViews(out var previousColor, out var normal, out _, out var depth))
         {
@@ -121,7 +122,8 @@ public sealed class IndirectLightPipeline : IDisposable
         if (!settings.Enabled)
         {
             // An empty pass that only clears: alpha 1 is full visibility.
-            using (BeginPass(commands, "IndirectLight_Off", _resultView!, new Color(0, 0, 0, 1))) { }
+            using (BeginPass(commands, "IndirectLight_Off", _resultView!, new Color(0, 0, 0, 1),
+                       timer?.Pass(RenderPassNames.IndirectLightOff))) { }
             commands.FinishAndSubmit(queue);
             return true;
         }
@@ -167,14 +169,16 @@ public sealed class IndirectLightPipeline : IDisposable
             _noisyView!, depth.DepthOnlyView, normal.View, ubOffset: _denoiseUniforms.OffsetBytes,
             ubSize: _denoiseUniforms.Size);
 
-        using (var pass = BeginPass(commands, "VisibilityBitmask", _noisyView!, new Color(0, 0, 0, 1)))
+        using (var pass = BeginPass(commands, "VisibilityBitmask", _noisyView!, new Color(0, 0, 0, 1),
+                   timer?.Pass(RenderPassNames.IndirectLight)))
         {
             pass.SetPipeline(_bitmaskPipeline);
             pass.SetBindGroup(0, _bitmaskBindGroup);
             pass.Draw(3, 1, 0, 0);
         }
 
-        using (var pass = BeginPass(commands, "IndirectDenoise", _resultView!, new Color(0, 0, 0, 1)))
+        using (var pass = BeginPass(commands, "IndirectDenoise", _resultView!, new Color(0, 0, 0, 1),
+                   timer?.Pass(RenderPassNames.IndirectLight)))
         {
             pass.SetPipeline(_denoisePipeline);
             pass.SetBindGroup(0, _denoiseBindGroup);
@@ -186,10 +190,11 @@ public sealed class IndirectLightPipeline : IDisposable
     }
 
     private static RenderPassEncoder BeginPass(CommandEncoder commands, string label, TextureView target,
-        Color clear) =>
+        Color clear, PassTimestampWrites? timestamps) =>
         commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = label,
+            TimestampWrites = timestamps,
             ColorAttachments =
             [
                 new RenderPassColorAttachment

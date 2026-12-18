@@ -186,7 +186,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>Writes this frame's camera and light uniforms and sorts the lights into clusters.</summary>
     /// <param name="lights">Holds <paramref name="lightCount"/> <see cref="PbrDeferredLightingShader.LightData"/>.</param>
     public void CullLights(Queue queue, Matrix4x4 view, Matrix4x4 projection, Vector3 cameraPosition, f32 time,
-        Vector3 ambientColor, Extent3D viewport, Buffer lights, u32 lightCount)
+        Vector3 ambientColor, Extent3D viewport, Buffer lights, u32 lightCount, PassTimestampWrites? timestamps)
     {
         var scene = new PbrForwardShader.SceneUniform
         {
@@ -226,7 +226,8 @@ public sealed class ForwardPlusPipeline : IDisposable
 
         using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
             { Label = "ClusterLightCulling" });
-        using (var pass = commands.BeginComputePass(new ComputePassDescriptor { Label = "ClusterLightCulling" }))
+        using (var pass = commands.BeginComputePass(new ComputePassDescriptor
+                   { Label = "ClusterLightCulling", TimestampWrites = timestamps }))
         {
             pass.SetPipeline(_cullPipeline);
             pass.SetBindGroup(0, _cullBindGroup);
@@ -237,7 +238,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     }
 
     /// <summary>Begins the prepass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginPrepass(CommandEncoder commands, out RenderPassEncoder pass)
+    internal bool TryBeginPrepass(CommandEncoder commands, PassTimestampWrites? timestamps, out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetForwardPassViews(out _, out var normal, out var objectId, out var depth))
         {
@@ -248,6 +249,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = "PBR_ForwardPlus_Prepass",
+            TimestampWrites = timestamps,
             ColorAttachments =
             [
                 new RenderPassColorAttachment
@@ -282,7 +284,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
     internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, SunShadowPipeline shadows,
-        out RenderPassEncoder pass)
+        PassTimestampWrites? timestamps, out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _, out _) || _lights is null)
         {
@@ -301,6 +303,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = "PBR_ForwardPlus_Lit",
+            TimestampWrites = timestamps,
             ColorAttachments =
             [
                 new RenderPassColorAttachment

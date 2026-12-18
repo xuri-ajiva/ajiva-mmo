@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Text;
 using System.Text.Json;
@@ -252,7 +253,7 @@ internal static class ShotCommand
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
             renderer.Initiallize();
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
-            var timings = new List<(string Camera, (string Label, double Milliseconds)[] Spans)>();
+            var timings = new List<(string Camera, GpuFrameTimes Times)>();
             try
             {
                 if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return false;
@@ -330,24 +331,24 @@ internal static class ShotCommand
             });
         }
 
-        /// <summary>
-        /// One frame with no time passing, so animated lights stay where they start and every run looks the same.
-        /// </summary>
-        /// <summary>Renders <paramref name="frames"/> frames and returns the median of each span.</summary>
-        private async Task<(string Label, double Milliseconds)[]> TimeAsync(ShotFile shot, GpuTimer timer, u32 frames)
+        /// <summary>Renders <paramref name="frames"/> frames and returns the median of each time.</summary>
+        private async Task<GpuFrameTimes> TimeAsync(ShotFile shot, GpuTimer timer, u32 frames)
         {
             renderer.GpuTimer = timer;
             try
             {
-                var samples = new List<(string Label, double Milliseconds)[]>();
+                var samples = new List<GpuFrameTimes>();
                 for (var i = 0; i < frames; i++)
                 {
                     Frame(shot);
-                    samples.Add(await timer.ReadAsync(gpu.Queue));
+                    samples.Add(await timer.ReadAsync(gpu.Queue) ??
+                                throw new InvalidOperationException("The renderer timed no pass."));
                 }
 
-                return samples[0].Select((span, i) => (span.Label, Median(samples.Select(s => s[i].Milliseconds))))
-                    .ToArray();
+                var labels = samples.SelectMany(s => s.Passes).Select(pass => pass.Label).Distinct();
+                return new GpuFrameTimes(
+                    [.. labels.Select(label => (label, Median(samples.Select(s => PassTime(s, label)))))],
+                    Median(samples.Select(s => s.InPasses)), Median(samples.Select(s => s.Frame)));
             }
             finally
             {
@@ -363,9 +364,12 @@ internal static class ShotCommand
             }
         }
 
-        /// <summary>A markdown table: one row per pass, one column per camera, and the frame total.</summary>
-        private string TimingTable(ShotFile shot,
-            List<(string Camera, (string Label, double Milliseconds)[] Spans)> timings)
+        /// <summary>The time of the passes called <paramref name="label"/>; zero in a frame that ran none.</summary>
+        private static double PassTime(GpuFrameTimes times, string label) =>
+            times.Passes.FirstOrDefault(pass => pass.Label == label).Milliseconds;
+
+        /// <summary>A markdown table: one row per pass, one column per camera, and the whole frame.</summary>
+        private string TimingTable(ShotFile shot, List<(string Camera, GpuFrameTimes Times)> timings)
         {
             var text = new StringBuilder();
             text.AppendLine(FormattableString.Invariant(
@@ -373,14 +377,21 @@ internal static class ShotCommand
             text.AppendLine();
             text.AppendLine($"| Pass | {string.Join(" | ", timings.Select(t => t.Camera))} |");
             text.AppendLine($"| --- |{string.Concat(timings.Select(_ => " ---: |"))}");
-            foreach (var (label, i) in timings[0].Spans.Select((s, i) => (s.Label, i)))
-                text.AppendLine(FormattableString.Invariant(
-                    $"| {label} | {string.Join(" | ", timings.Select(t => $"{t.Spans[i].Milliseconds:F2}"))} |"));
-            text.AppendLine(FormattableString.Invariant(
-                $"| **Frame** | {string.Join(" | ", timings.Select(t => $"**{t.Spans.Sum(s => s.Milliseconds):F2}**"))} |"));
+            foreach (var label in timings.SelectMany(t => t.Times.Passes).Select(pass => pass.Label).Distinct())
+                Row(label, times => PassTime(times, label));
+            Row("**All passes**", times => times.InPasses);
+            Row("Between passes (mostly waiting for the CPU)", times => times.BetweenPasses);
+            Row("Frame", times => times.Frame);
             return text.ToString();
+
+            void Row(string name, Func<GpuFrameTimes, double> time) =>
+                text.AppendLine($"| {name} | {string.Join(" | ", timings.Select(t =>
+                    time(t.Times).ToString("F2", CultureInfo.InvariantCulture)))} |");
         }
 
+        /// <summary>
+        /// One frame with no time passing, so animated lights stay where they start and every run looks the same.
+        /// </summary>
         private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot)
         {
             var info = new UpdateInfo(++_frame, 0, 0);

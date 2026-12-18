@@ -1,5 +1,6 @@
 using System.Numerics;
 using Client.Renderer.PbrRenderer;
+using Client.Renderer.Profiling;
 using Client.Renderer.Resources;
 using Client.Renderer.Shadows;
 using Client.WebGpu;
@@ -234,7 +235,7 @@ public sealed class SunShadowPipeline : IDisposable
     /// Begins drawing the static casters of <paramref name="cascade"/> into its cached map, or returns false while
     /// that map still holds. Draw with <see cref="DrawMesh"/>.
     /// </summary>
-    internal bool TryBeginStaticPass(CommandEncoder commands, i32 cascade, out RenderPassEncoder pass)
+    internal bool TryBeginStaticPass(CommandEncoder commands, i32 cascade, GpuTimer? timer, out RenderPassEncoder pass)
     {
         if (!_stats[cascade].Rendered)
         {
@@ -243,7 +244,8 @@ public sealed class SunShadowPipeline : IDisposable
         }
 
         _staticValid[cascade] = true;
-        pass = BeginPass(commands, _static!.Layers[cascade], LoadOp.Clear, $"SunShadow_Static{cascade}");
+        pass = BeginPass(commands, _static!.Layers[cascade], LoadOp.Clear, $"SunShadow_Static{cascade}",
+            timer?.Pass(RenderPassNames.SunShadows));
         pass.SetBindGroup(0, _casterBindGroups[cascade]);
         return true;
     }
@@ -252,14 +254,15 @@ public sealed class SunShadowPipeline : IDisposable
     /// Copies the static map of <paramref name="cascade"/> into the live one and begins drawing dynamic casters over
     /// it; the lit pass then samples the live maps this frame. Call for every cascade or for none.
     /// </summary>
-    internal RenderPassEncoder BeginDynamicPass(CommandEncoder commands, i32 cascade)
+    internal RenderPassEncoder BeginDynamicPass(CommandEncoder commands, i32 cascade, GpuTimer? timer)
     {
         _live ??= new CascadeMaps(_loader, _mapSize, "Sun Shadow Map (live)", TextureUsage.CopyDst);
         _sampleLive = true;
         commands.CopyTextureToTexture(new TexelCopyTextureInfo { Texture = _static!.Texture, Origin = new Origin3D(0, 0, (u32)cascade) },
             new TexelCopyTextureInfo { Texture = _live.Texture, Origin = new Origin3D(0, 0, (u32)cascade) },
             new Extent3D(_mapSize, _mapSize, 1));
-        var pass = BeginPass(commands, _live.Layers[cascade], LoadOp.Load, $"SunShadow_Dynamic{cascade}");
+        var pass = BeginPass(commands, _live.Layers[cascade], LoadOp.Load, $"SunShadow_Dynamic{cascade}",
+            timer?.Pass(RenderPassNames.SunShadows));
         pass.SetBindGroup(0, _casterBindGroups[cascade]);
         return pass;
     }
@@ -267,11 +270,13 @@ public sealed class SunShadowPipeline : IDisposable
     /// <summary>Marks that this frame has no dynamic casters, so the lit pass samples the static maps.</summary>
     internal void UseStaticMaps() => _sampleLive = false;
 
-    private RenderPassEncoder BeginPass(CommandEncoder commands, TextureView layer, LoadOp load, string label)
+    private RenderPassEncoder BeginPass(CommandEncoder commands, TextureView layer, LoadOp load, string label,
+        PassTimestampWrites? timestamps)
     {
         var pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = label,
+            TimestampWrites = timestamps,
             ColorAttachments = [],
             DepthStencilAttachment = new RenderPassDepthStencilAttachment
             {

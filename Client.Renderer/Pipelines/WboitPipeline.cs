@@ -156,7 +156,7 @@ public class WboitPipeline(
     }
 
     /// <summary>Begins the accumulation pass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginRenderPass(CommandEncoder commands, out RenderPassEncoder pass)
+    internal bool TryBeginRenderPass(CommandEncoder commands, PassTimestampWrites? timestamps, out RenderPassEncoder pass)
     {
         if (!gbuffer.TryGetAlphaBlendViews(out var objectAndInstanceId, out var accum, out var reveal, out var depth))
         {
@@ -167,6 +167,7 @@ public class WboitPipeline(
         pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = "WBOIT Accum Pass",
+            TimestampWrites = timestamps,
             ColorAttachments =
             [
                 new RenderPassColorAttachment

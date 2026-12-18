@@ -263,7 +263,8 @@ public class PbrPipeline : IDisposable
 
 
     /// <summary>Begins the G-buffer pass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginGBufferPass(CommandEncoder commands, out RenderPassEncoder pass)
+    internal bool TryBeginGBufferPass(CommandEncoder commands, PassTimestampWrites? timestamps,
+        out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetPbrGBufferPassViews(out var baseColor, out var normal, out var mrao,
                 out var emissive, out var objectId, out var depthStencil))
@@ -275,6 +276,7 @@ public class PbrPipeline : IDisposable
         pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = "PBR_GBuffer_Pass",
+            TimestampWrites = timestamps,
             ColorAttachments =
             [
                 Clear(baseColor.View, new Color(0, 0, 0, 0)),
@@ -345,7 +347,7 @@ public class PbrPipeline : IDisposable
 
 
 
-    public void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount)
+    public void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount, PassTimestampWrites? timestamps)
     {
         // Get G-Buffer views needed as input for the lighting pass
         if (!_gBuffer.TryGetPbrDeferredInputViews(out var baseColor, out var normal, out var mrao,
@@ -376,6 +378,7 @@ public class PbrPipeline : IDisposable
         using (var pass = commands.BeginRenderPass(new RenderPassDescriptor
                {
                    Label = "PBR_Deferred_Pass",
+                   TimestampWrites = timestamps,
                    ColorAttachments =
                    [
                        new RenderPassColorAttachment { View = emissive.View, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store }

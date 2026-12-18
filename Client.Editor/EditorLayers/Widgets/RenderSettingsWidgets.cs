@@ -27,7 +27,11 @@ public sealed class RenderSettingsWidgets(
     // How much each new reading moves a displayed time; low enough that the numbers can be read.
     private const double Smoothing = 0.1;
 
+    // A pass that no longer runs decays towards zero and drops out below this many milliseconds.
+    private const double Negligible = 0.005;
+
     private readonly Dictionary<string, double> _milliseconds = [];
+    private (double InPasses, double Frame)? _frame;
     private bool _windowOpen = true;
     private bool _measure = true;
     private GpuTimer? _timer;
@@ -77,12 +81,12 @@ public sealed class RenderSettingsWidgets(
             return;
         }
 
-        if (_timer is null || _milliseconds.Count == 0) return;
+        if (_frame is not var (inPasses, frame)) return;
         ImGui.SameLine();
-        ImGui.Text($"Frame {_milliseconds.Values.Sum():F2} ms");
+        ImGui.Text($"Passes {inPasses:F2} ms, frame {frame:F2} ms");
         if (ImGui.IsItemHovered())
-            ImGui.SetTooltip("GPU time from the first pass to the compositor, smoothed. A span also counts time the GPU " +
-                             "waited for the next submission, so the debug build reads high.");
+            ImGui.SetTooltip("GPU time, smoothed. The frame runs from the first pass to the compositor; what it takes " +
+                             "longer than the passes is mostly the GPU waiting for the CPU.");
     }
 
     private void RenderForwardPlus()
@@ -113,7 +117,7 @@ public sealed class RenderSettingsWidgets(
         var available = renderer.RenderPath == RenderPath.ForwardPlus;
         var on = settings.Enabled && available;
         if (!Section(on ? "Sun shadows" : "Sun shadows (off)", "shadows",
-                on ? Time(RenderPassNames.SunShadows) : null)) return;
+                on && _frame is not null ? Time(RenderPassNames.SunShadows) ?? 0 : null)) return;
 
         ImGui.BeginDisabled(!available);
         var enabled = settings.Enabled;
@@ -254,6 +258,15 @@ public sealed class RenderSettingsWidgets(
             ImGui.Text($"{milliseconds:F2} ms");
         }
 
+        if (_frame is var (inPasses, frame))
+        {
+            ImGui.TableNextRow();
+            ImGui.TableNextColumn();
+            ImGui.TextColored(Muted, "Between passes");
+            ImGui.TableNextColumn();
+            ImGui.TextColored(Muted, $"{frame - inPasses:F2} ms");
+        }
+
         ImGui.EndTable();
     }
 
@@ -286,8 +299,8 @@ public sealed class RenderSettingsWidgets(
     }
 
     /// <summary>
-    /// Hands the renderer a timer while measuring, takes in the spans that reached the CPU and asks for the next ones.
-    /// The renderer has finished its marks by the time widgets render, and starts the next frame's only after.
+    /// Hands the renderer a timer while measuring, takes in the times that reached the CPU and asks for the next ones.
+    /// The renderer has submitted its passes by the time widgets render, and starts the next frame's only after.
     /// </summary>
     private void UpdateTimer(bool measure)
     {
@@ -306,7 +319,7 @@ public sealed class RenderSettingsWidgets(
 
         try
         {
-            if (_timer.TryTakeSpans() is { } spans) Accumulate(spans);
+            if (_timer.TryTake() is { } times) Accumulate(times);
         }
         catch (InvalidOperationException e)
         {
@@ -316,20 +329,30 @@ public sealed class RenderSettingsWidgets(
             return;
         }
 
-        _timer.RequestSpans(loader.Gpu.Queue);
+        _timer.Request(loader.Gpu.Queue);
     }
 
-    private void Accumulate((string Label, double Milliseconds)[] spans)
+    private void Accumulate(GpuFrameTimes times)
     {
-        // Passes that no longer run (a technique switched off) drop out instead of showing their last time.
+        // Some passes run only in some frames (cached shadow cascades), so a missing one counts as zero.
         foreach (var label in _milliseconds.Keys.ToArray())
-            if (!spans.Any(span => span.Label == label))
-                _milliseconds.Remove(label);
+        {
+            if (times.Passes.Any(pass => pass.Label == label)) continue;
+            var decayed = Smooth(_milliseconds[label], 0);
+            if (decayed < Negligible) _milliseconds.Remove(label);
+            else _milliseconds[label] = decayed;
+        }
 
-        foreach (var (label, milliseconds) in spans)
+        foreach (var (label, milliseconds) in times.Passes)
             _milliseconds[label] = _milliseconds.TryGetValue(label, out var previous)
-                ? previous + (milliseconds - previous) * Smoothing
+                ? Smooth(previous, milliseconds)
                 : milliseconds;
+
+        _frame = _frame is var (inPasses, frame)
+            ? (Smooth(inPasses, times.InPasses), Smooth(frame, times.Frame))
+            : (times.InPasses, times.Frame);
+
+        static double Smooth(double previous, double next) => previous + (next - previous) * Smoothing;
     }
 
     private void StopTimer()
@@ -339,6 +362,7 @@ public sealed class RenderSettingsWidgets(
         _timer.Dispose();
         _timer = null;
         _milliseconds.Clear();
+        _frame = null;
     }
 
     public void Dispose() => StopTimer();

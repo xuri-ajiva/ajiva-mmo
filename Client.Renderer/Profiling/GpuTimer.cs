@@ -4,113 +4,102 @@ using Buffer = WebGpuSharp.Buffer;
 namespace Client.Renderer.Profiling;
 
 /// <summary>
-/// Measures how long the GPU spends between points of a frame. Each <see cref="Mark"/> submits an empty compute pass
-/// that writes a timestamp when the GPU reaches it, so the span before a mark is the work submitted before it.
+/// Measures how long the GPU spends in each pass of a frame. Every pass writes a timestamp where it begins and where it
+/// ends, see <see cref="Pass"/>.
 /// </summary>
 /// <remarks>
-/// Needs a device with <see cref="FeatureName.TimestampQuery"/>. The GPU may overlap work across a mark, so spans are
-/// a breakdown of the frame, not exact per-pass costs; their sum is the frame. A span also holds any time the GPU sat
-/// idle waiting for the next submission. Dawn rounds timestamps unless its
+/// Needs a device with <see cref="FeatureName.TimestampQuery"/>. A pass reaches the GPU in one submission, so its time
+/// holds no waiting for the CPU; <see cref="GpuFrameTimes.BetweenPasses"/> does. Dawn rounds timestamps unless its
 /// <c>timestamp_quantization</c> toggle is off.
 /// </remarks>
 public sealed class GpuTimer : IDisposable
 {
-    private const u32 MaxMarks = 32;
+    private const u32 MaxPasses = 64;
+    private const u32 MaxTimestamps = MaxPasses * 2;
 
     private readonly Device _device;
     private readonly QuerySet _queries;
     private readonly Buffer _resolved;
     private readonly Buffer _readback;
-    private readonly string[] _labels = new string[MaxMarks];
+    private readonly string[] _labels = new string[MaxPasses];
     private u32 _count;
 
-    // A copy to the CPU on its way: the readback buffer's mapping and the labels of the spans it holds.
+    // A copy to the CPU on its way: the readback buffer's mapping and the labels of the passes it holds.
     private (Task<MapAsyncStatus> Map, string[] Labels)? _pending;
 
     public GpuTimer(Device device)
     {
         _device = device;
         _queries = device.CreateQuerySet(new QuerySetDescriptor
-            { Label = "GpuTimer", Type = QueryType.Timestamp, Count = MaxMarks });
+            { Label = "GpuTimer", Type = QueryType.Timestamp, Count = MaxTimestamps });
         _resolved = device.CreateBuffer(new BufferDescriptor
         {
             Label = "GpuTimer Resolved",
             Usage = BufferUsage.QueryResolve | BufferUsage.CopySrc,
-            Size = MaxMarks * sizeof(u64),
+            Size = MaxTimestamps * sizeof(u64),
         });
         _readback = device.CreateBuffer(new BufferDescriptor
         {
             Label = "GpuTimer Readback",
             Usage = BufferUsage.MapRead | BufferUsage.CopyDst,
-            Size = MaxMarks * sizeof(u64),
+            Size = MaxTimestamps * sizeof(u64),
         });
     }
 
-    /// <summary>Starts a frame: forgets the marks of the last one and writes the first timestamp.</summary>
-    public void Begin(Queue queue)
-    {
-        _count = 0;
-        Mark(queue, "");
-    }
+    /// <summary>Starts a frame: forgets the passes of the last one.</summary>
+    public void Begin() => _count = 0;
 
-    /// <summary>Ends the span that began at the previous mark; <paramref name="label"/> names that span.</summary>
-    /// <remarks>Marks past the 32nd of a frame are dropped.</remarks>
-    public void Mark(Queue queue, string label)
+    /// <summary>
+    /// The timestamps for the next pass of the frame, for its descriptor. Call in submission order, and only for a pass
+    /// that will be submitted this frame. Passes with the same <paramref name="label"/> are reported as one.
+    /// </summary>
+    /// <returns>Null, which leaves the pass untimed, past the 64th pass of a frame.</returns>
+    public PassTimestampWrites? Pass(string label)
     {
-        if (_count == MaxMarks) return;
-        _labels[_count] = label;
-        using var commands = _device.CreateCommandEncoder(new CommandEncoderDescriptor { Label = "GpuTimer Mark" });
-        using (commands.BeginComputePass(new ComputePassDescriptor
-               {
-                   Label = "GpuTimer Mark",
-                   TimestampWrites = new PassTimestampWrites
-                   {
-                       QuerySet = _queries,
-                       BeginningOfPassWriteIndex = _count,
-                       EndOfPassWriteIndex = WebGpuSharp.FFI.WebGPU_FFI.QUERY_SET_INDEX_UNDEFINED,
-                   },
-               }))
+        if (_count == MaxPasses) return null;
+        var index = _count++;
+        _labels[index] = label;
+        return new PassTimestampWrites
         {
-        }
-
-        queue.Submit([commands.Finish()]);
-        _count++;
+            QuerySet = _queries,
+            BeginningOfPassWriteIndex = index * 2,
+            EndOfPassWriteIndex = index * 2 + 1,
+        };
     }
 
-    /// <summary>Waits for the GPU and returns the frame's spans, in milliseconds, in mark order.</summary>
-    /// <remarks>Call after the frame's last mark and before the next <see cref="Begin"/>.</remarks>
-    public async Task<(string Label, double Milliseconds)[]> ReadAsync(Queue queue, CancellationToken token = default)
+    /// <summary>Waits for the GPU and returns the frame's times; null when the frame timed no pass.</summary>
+    /// <remarks>Call after the frame's last submission and before the next <see cref="Begin"/>.</remarks>
+    public async Task<GpuFrameTimes?> ReadAsync(Queue queue, CancellationToken token = default)
     {
         if (_pending is { } earlier) await earlier.Map.WaitAsync(token);
-        TryTakeSpans();
-        if (!RequestSpans(queue)) return [];
+        TryTake();
+        if (!Request(queue)) return null;
         await _pending!.Value.Map.WaitAsync(token);
-        return TryTakeSpans() ?? throw new InvalidOperationException("The timestamp read-back finished without spans.");
+        return TryTake() ?? throw new InvalidOperationException("The timestamp read-back finished without times.");
     }
 
     /// <summary>
-    /// Starts copying the frame's spans to the CPU, for <see cref="TryTakeSpans"/> to pick up in a later frame, without
-    /// waiting. Returns false, and copies nothing, while an earlier copy is still on its way or the frame has no span.
+    /// Starts copying the frame's timestamps to the CPU, for <see cref="TryTake"/> to pick up in a later frame, without
+    /// waiting. Returns false, and copies nothing, while an earlier copy is still on its way or the frame timed no pass.
     /// </summary>
-    /// <remarks>Call after the frame's last mark and before the next <see cref="Begin"/>.</remarks>
-    public bool RequestSpans(Queue queue)
+    /// <remarks>Call after the frame's last submission and before the next <see cref="Begin"/>.</remarks>
+    public bool Request(Queue queue)
     {
-        var count = _count;
-        if (_pending is not null || count < 2) return false;
+        if (_pending is not null || _count == 0) return false;
 
         using (var commands = _device.CreateCommandEncoder(new CommandEncoderDescriptor { Label = "GpuTimer Read" }))
         {
-            commands.ResolveQuerySet(_queries, 0, count, _resolved, 0);
-            commands.CopyBufferToBuffer(_resolved, 0, _readback, 0, count * sizeof(u64));
+            commands.ResolveQuerySet(_queries, 0, _count * 2, _resolved, 0);
+            commands.CopyBufferToBuffer(_resolved, 0, _readback, 0, _count * 2 * sizeof(u64));
             queue.Submit([commands.Finish()]);
         }
 
-        _pending = (_readback.MapAsync(MapMode.Read), _labels[..(int)count]);
+        _pending = (_readback.MapAsync(MapMode.Read), _labels[..(int)_count]);
         return true;
     }
 
-    /// <summary>The spans of the last <see cref="RequestSpans"/> once they reached the CPU, else null.</summary>
-    public (string Label, double Milliseconds)[]? TryTakeSpans()
+    /// <summary>The times of the last <see cref="Request"/> once they reached the CPU, else null.</summary>
+    public GpuFrameTimes? TryTake()
     {
         if (_pending is not { Map.IsCompleted: true } pending) return null;
         _pending = null;
@@ -119,23 +108,18 @@ public sealed class GpuTimer : IDisposable
         if (status != MapAsyncStatus.Success)
             throw new InvalidOperationException($"Mapping the timestamp buffer failed with {status}.");
 
-        var labels = pending.Labels;
-        var spans = new (string, double)[labels.Length - 1];
+        GpuFrameTimes? times = null;
         try
         {
-            _readback.GetConstMappedRange<u64>(0, (u32)labels.Length, ticks =>
-            {
-                // Timestamps count nanoseconds. A span can come out negative when the GPU reorders work; clamp it.
-                for (var i = 1; i < labels.Length; i++)
-                    spans[i - 1] = (labels[i], Math.Max(0, (i64)(ticks[i] - ticks[i - 1])) / 1e6);
-            });
+            _readback.GetConstMappedRange<u64>(0, (u32)pending.Labels.Length * 2,
+                ticks => times = GpuFrameTimes.From(pending.Labels, ticks));
         }
         finally
         {
             _readback.Unmap();
         }
 
-        return spans;
+        return times;
     }
 
     public void Dispose()

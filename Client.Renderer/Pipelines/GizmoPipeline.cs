@@ -106,7 +106,7 @@ public class GizmoPipeline
     }
 
     /// <summary>Begins the overlay pass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginGizmoPass(CommandEncoder commands, out RenderPassEncoder pass)
+    internal bool TryBeginGizmoPass(CommandEncoder commands, PassTimestampWrites? timestamps, out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetOverlayPass(out var baseColor, out var objectId))
         {
@@ -117,6 +117,7 @@ public class GizmoPipeline
         pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = "Gizmo Pass",
+            TimestampWrites = timestamps,
             ColorAttachments =
             [
                 new RenderPassColorAttachment { View = baseColor.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store },

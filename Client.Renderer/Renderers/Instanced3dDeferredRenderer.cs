@@ -78,8 +78,7 @@ public class Instanced3dDeferredRenderer(
         _sunShadowPipeline is { } shadows ? shadows.Stats : default;
 
     /// <summary>
-    /// When set, every frame marks its passes on it (<see cref="GpuTimer.Begin"/> and <see cref="GpuTimer.Mark"/>);
-    /// the caller reads the spans after the frame. The renderer doesn't own it.
+    /// When set, every frame times its passes on it; the caller reads the times after the frame. The renderer doesn't own it.
     /// </summary>
     public GpuTimer? GpuTimer { get; set; }
 
@@ -219,7 +218,7 @@ public class Instanced3dDeferredRenderer(
 
         UpdateScene(target.Queue, DynamicInstances);
 
-        GpuTimer?.Begin(target.Queue);
+        GpuTimer?.Begin();
         if (RenderPath == RenderPath.ForwardPlus)
         {
             DrawForwardPlusOpaque(info, target.Queue, sceneViewport);
@@ -227,13 +226,10 @@ public class Instanced3dDeferredRenderer(
         else
         {
             DrawOpaqueMeshes(target.Queue);
-            GpuTimer?.Mark(target.Queue, RenderPassNames.GBuffer);
         }
 
         DrawTransparentMeshes(target.Queue, sceneViewport);
-        GpuTimer?.Mark(target.Queue, RenderPassNames.Transparent);
         DrawGizmos(target.Queue, sceneViewport);
-        GpuTimer?.Mark(target.Queue, RenderPassNames.Gizmos);
     }
 
 
@@ -313,36 +309,31 @@ public class Instanced3dDeferredRenderer(
     private void DrawForwardPlusOpaque(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
         _forwardPipeline!.CullLights(queue, _camera.ViewMatrix, _camera.ProjectionMatrix, _camera.Position,
-            info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Buffer, _sceneLights.LightCount);
-        GpuTimer?.Mark(queue, RenderPassNames.LightCulling);
-
+            info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Buffer, _sceneLights.LightCount,
+            GpuTimer?.Pass(RenderPassNames.LightCulling));
         DrawSunShadows(queue);
-        GpuTimer?.Mark(queue, RenderPassNames.SunShadows);
 
         _cameraDraws.Build(_camera.ViewProjectionMatrix, _camera.Position, _sceneRenderCollection!.OpaqueMeshes,
             _scene.DrawPendingMeshes, DynamicInstances.OpaqueMeshes);
         using (var commands = CreateEncoder("PBR_ForwardPlus_Prepass_Encoder"))
         {
-            if (!_forwardPipeline.TryBeginPrepass(commands, out var prepass)) return;
+            if (!_forwardPipeline.TryBeginPrepass(commands, GpuTimer?.Pass(RenderPassNames.ForwardPrepass),
+                    out var prepass)) return;
             using (prepass) DrawForwardMeshes(prepass, prepass: true);
             commands.FinishAndSubmit(queue);
         }
 
-        GpuTimer?.Mark(queue, RenderPassNames.ForwardPrepass);
-
         if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _camera.ViewMatrix, _camera.ProjectionMatrix,
-                out var indirectLight)) return;
-        GpuTimer?.Mark(queue, IndirectLighting.Enabled ? RenderPassNames.IndirectLight : RenderPassNames.IndirectLightOff);
+                GpuTimer, out var indirectLight)) return;
 
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
         {
-            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!, out var litPass))
+            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!,
+                    GpuTimer?.Pass(RenderPassNames.ForwardLit), out var litPass))
                 return;
             using (litPass) DrawForwardMeshes(litPass, prepass: false);
             commands.FinishAndSubmit(queue);
         }
-
-        GpuTimer?.Mark(queue, RenderPassNames.ForwardLit);
     }
 
     private void DrawSunShadows(Queue queue)
@@ -366,7 +357,7 @@ public class Instanced3dDeferredRenderer(
         using var commands = CreateEncoder("SunShadow_Encoder");
         for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
         {
-            if (!shadows.TryBeginStaticPass(commands, cascade, out var pass)) continue;
+            if (!shadows.TryBeginStaticPass(commands, cascade, GpuTimer, out var pass)) continue;
             using (pass)
             {
                 foreach (var meshBuffer in staticMeshes)
@@ -386,7 +377,7 @@ public class Instanced3dDeferredRenderer(
         {
             for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
             {
-                using var pass = shadows.BeginDynamicPass(commands, cascade);
+                using var pass = shadows.BeginDynamicPass(commands, cascade, GpuTimer);
                 foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
                 {
                     _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
@@ -411,7 +402,7 @@ public class Instanced3dDeferredRenderer(
     private void DrawOpaqueMeshes(Queue queue)
     {
         using var commands = CreateEncoder("PBR_GBuffer_Encoder");
-        if (!_pbrPipeline!.TryBeginGBufferPass(commands, out var pass)) return;
+        if (!_pbrPipeline!.TryBeginGBufferPass(commands, GpuTimer?.Pass(RenderPassNames.GBuffer), out var pass)) return;
         using (pass)
         {
             _pbrPipeline.ConfigureGBufferPass(pass);
@@ -435,7 +426,8 @@ public class Instanced3dDeferredRenderer(
     private void DrawTransparentMeshes(Queue queue, Extent3D sceneViewport)
     {
         using var commands = CreateEncoder("WBOIT");
-        if (!_transparentPipeline!.TryBeginRenderPass(commands, out var pass)) return;
+        if (!_transparentPipeline!.TryBeginRenderPass(commands, GpuTimer?.Pass(RenderPassNames.Transparent),
+                out var pass)) return;
         using (pass)
         {
             _transparentPipeline.ConfigureRenderPass(pass, sceneViewport);
@@ -457,7 +449,7 @@ public class Instanced3dDeferredRenderer(
     private void DrawGizmos(Queue queue, Extent3D sceneViewport)
     {
         using var commands = CreateEncoder("Gizmo Pass Encoder");
-        if (!_gizmoPipeline!.TryBeginGizmoPass(commands, out var pass)) return;
+        if (!_gizmoPipeline!.TryBeginGizmoPass(commands, GpuTimer?.Pass(RenderPassNames.Gizmos), out var pass)) return;
         using (pass)
         {
             _gizmoPipeline.ConfigureGizmoPass(pass, sceneViewport);
@@ -531,12 +523,10 @@ public class Instanced3dDeferredRenderer(
         if (RenderPath == RenderPath.Deferred)
         {
             ApplyDeferredLighting(queue, invViewProjection, invView);
-            GpuTimer?.Mark(queue, RenderPassNames.DeferredLighting);
         }
 
         _compositorPipeline.Apply(queue, ColorGrading, emissive.View, colorOutput.View, accum.View, reveal.View,
-            overlay.View);
-        GpuTimer?.Mark(queue, RenderPassNames.Compositor);
+            overlay.View, GpuTimer?.Pass(RenderPassNames.Compositor));
 
         return colorOutput;
     }
@@ -553,7 +543,8 @@ public class Instanced3dDeferredRenderer(
             IblIntensity = 1f,
         });
 
-        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Buffer, _sceneLights.LightCount);
+        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Buffer, _sceneLights.LightCount,
+            GpuTimer?.Pass(RenderPassNames.DeferredLighting));
     }
 
     public void Teardown()

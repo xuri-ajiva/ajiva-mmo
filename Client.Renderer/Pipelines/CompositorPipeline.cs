@@ -73,7 +73,7 @@ namespace Client.Renderer.Pipelines
 
         /// <param name="inColor">Lit scene in linear light, premultiplied by coverage.</param>
         public void Apply(Queue queue, ColorGrading grading, TextureView inColor, TextureView output,
-            TextureView inAccum, TextureView inReveal, TextureView inOverlay)
+            TextureView inAccum, TextureView inReveal, TextureView inOverlay, PassTimestampWrites? timestamps)
         {
             if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
 
@@ -99,6 +99,7 @@ namespace Client.Renderer.Pipelines
                        [
                            new RenderPassColorAttachment { View = output, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store }
                        ],
+                       TimestampWrites = timestamps,
                    }))
             {
                 pass.SetPipeline(_pipeline);

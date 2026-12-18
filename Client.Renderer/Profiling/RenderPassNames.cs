@@ -1,6 +1,6 @@
 namespace Client.Renderer.Profiling;
 
-/// <summary>The span labels the renderer marks on its <see cref="GpuTimer"/>; tools group spans by them.</summary>
+/// <summary>The labels the renderer times its passes under on its <see cref="GpuTimer"/>; tools group times by them.</summary>
 public static class RenderPassNames
 {
     public const string GBuffer = "G-buffer";
