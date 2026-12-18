@@ -249,6 +249,7 @@ internal static class ShotCommand
             renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
             if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
             if (shot.IndirectLighting is { } indirectLighting) renderer.IndirectLighting = indirectLighting;
+            if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
             renderer.Initiallize();
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
             var timings = new List<(string Camera, (string Label, double Milliseconds)[] Spans)>();
@@ -401,9 +402,10 @@ internal static class ShotCommand
 /// <param name="IndirectLighting">
 /// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
 /// </param>
+/// <param name="SunShadows">For example <c>{ "cascadeCount": 2 }</c>; the renderer's default when left out.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
     u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
-    IndirectLighting? IndirectLighting = null)
+    IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

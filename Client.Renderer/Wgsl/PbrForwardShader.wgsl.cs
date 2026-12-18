@@ -101,6 +101,27 @@ public partial class PbrForwardShader
         vec4 highlightColor
     );
 
+    /// <summary>
+    /// The sun's cascades from <see cref="Client.Renderer.Shadows.ShadowCascades"/>; the shadow applies only to the
+    /// light at <c>lightIndex</c>. Biases are in texels of the cascade a receiver falls in.
+    /// </summary>
+    public partial struct ShadowUniforms(
+        mat4 cascade0,
+        mat4 cascade1,
+        mat4 cascade2,
+        mat4 cascade3,
+        vec4 splitFar,
+        vec4 texelWorldSize,
+        u32 enabled,
+        u32 lightIndex,
+        u32 cascadeCount,
+        u32 filterRadius,
+        f32 depthBias,
+        f32 normalOffset,
+        f32 blendFraction,
+        f32 inverseMapSize
+    );
+
     public partial struct LitTarget(
         vec4 color,
         [Builtin("sample_mask")] u32 coverage
@@ -117,6 +138,15 @@ public partial class PbrForwardShader
 
     // From IndirectLightPipeline, one texel per pixel: indirect light in rgb, sky visibility in alpha.
     [Group(0)] private readonly texture_2d<f32> uIndirectLight = null!;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private ShadowUniforms ubShadow;
+
+    // One layer per cascade.
+    [Group(0)] private readonly texture_depth_2d_array uShadowMap = null!;
+
+    [Group(0), BindingMode(BindingType.Comparison)]
+    private readonly sampler_comparison uShadowSampler = null!;
 
     [Group(1), BindingMode(BindingType.Uniform)]
     private PbrMaterialUniform ubMaterial;
@@ -245,6 +275,126 @@ public partial class PbrForwardShader
         );
     }
 
+    private mat4 CascadeMatrix(u32 cascade)
+    {
+        if (cascade == 0u)
+        {
+            return ubShadow.Cascade0;
+        }
+
+        if (cascade == 1u)
+        {
+            return ubShadow.Cascade1;
+        }
+
+        if (cascade == 2u)
+        {
+            return ubShadow.Cascade2;
+        }
+
+        return ubShadow.Cascade3;
+    }
+
+    /// <summary>Picks component <paramref name="cascade"/> of a per-cascade vector.</summary>
+    private static f32 ForCascade(vec4 values, u32 cascade)
+    {
+        if (cascade == 0u)
+        {
+            return values.x;
+        }
+
+        if (cascade == 1u)
+        {
+            return values.y;
+        }
+
+        if (cascade == 2u)
+        {
+            return values.z;
+        }
+
+        return values.w;
+    }
+
+    /// <summary>
+    /// The share of light reaching <paramref name="P"/> in one cascade, PCF-filtered. The receiver moves toward the
+    /// light and, the more the light grazes it, along its normal, both in texels of the cascade, against acne.
+    /// </summary>
+    private f32 SampleCascade(u32 cascade, vec3 P, vec3 geometricNormal, vec3 L)
+    {
+        var texel = ForCascade(ubShadow.TexelWorldSize, cascade);
+        var cosine = clamp(dot(geometricNormal, L), 0.0f, 1.0f);
+        var sine = sqrt(1.0f - cosine * cosine);
+        var receiver = P + geometricNormal * (ubShadow.NormalOffset * texel * sine) + L * (ubShadow.DepthBias * texel);
+        // Orthographic, so w is 1.
+        var clip = CascadeMatrix(cascade) * vec4(receiver, 1.0f);
+        var uv = clip.xy * vec2(0.5f, -0.5f) + 0.5f;
+        var depth = min(clip.z, 1.0f);
+
+        var radius = i32(ubShadow.FilterRadius);
+        var sum = 0.0f;
+        for (var y = -radius; y <= radius; y++)
+        {
+            for (var x = -radius; x <= radius; x++)
+            {
+                var offset = vec2f(f32(x), f32(y)) * ubShadow.InverseMapSize;
+                sum += textureSampleCompareLevel(uShadowMap, uShadowSampler, uv + offset, cascade, depth);
+            }
+        }
+
+        var side = f32(2 * radius + 1);
+        return sum / (side * side);
+    }
+
+    /// <summary>
+    /// The share of the sun's light reaching <paramref name="P"/>: from the first cascade whose slice holds the
+    /// view depth, faded into the next cascade (or into full light after the last) over the end of its slice.
+    /// </summary>
+    private f32 SunShadow(vec3 P, vec3 geometricNormal, vec3 L, f32 viewDepth)
+    {
+        var count = ubShadow.CascadeCount;
+        if (ubShadow.Enabled == 0u)
+        {
+            return 1.0f;
+        }
+
+        var cascade = count;
+        for (var c = 0u; c < count; c++)
+        {
+            if (cascade == count && viewDepth < ForCascade(ubShadow.SplitFar, c))
+            {
+                cascade = c;
+            }
+        }
+
+        if (cascade == count)
+        {
+            return 1.0f;
+        }
+
+        var sliceStart = 0.0f;
+        if (cascade > 0u)
+        {
+            sliceStart = ForCascade(ubShadow.SplitFar, cascade - 1u);
+        }
+
+        var sliceEnd = ForCascade(ubShadow.SplitFar, cascade);
+        var shadow = SampleCascade(cascade, P, geometricNormal, L);
+        var fade = (sliceEnd - viewDepth) / max((sliceEnd - sliceStart) * ubShadow.BlendFraction, 1e-4f);
+        if (fade < 1.0f)
+        {
+            var next = 1.0f;
+            if (cascade + 1u < count)
+            {
+                next = SampleCascade(cascade + 1u, P, geometricNormal, L);
+            }
+
+            shadow = mix(next, shadow, clamp(fade, 0.0f, 1.0f));
+        }
+
+        return shadow;
+    }
+
     [FragmentShader]
     public LitTarget fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
     {
@@ -301,6 +451,7 @@ public partial class PbrForwardShader
         if (!frontFacing)
         {
             N = -N;
+            geometricNormal = -geometricNormal;
         }
 
         var metallic = ubMaterial.MetallicFactor;
@@ -342,14 +493,23 @@ public partial class PbrForwardShader
         var indirectLight = textureLoad(uIndirectLight, vec2i(floor(v.Position.xy)), 0);
         var color = emissive + (ubScene.AmbientColor * indirectLight.a + indirectLight.rgb) * baseColor.rgb * ao;
 
+        var viewDepth = -(ubScene.View * vec4(P, 1.0f)).z;
         var start = ClusterOf(v.Position, P) * clusterStride;
         var count = clusterLights.Entries[start];
         for (var k = 0u; k < count; k++)
         {
-            var light = lightsBuffer.Lights[clusterLights.Entries[start + 1u + k]];
+            var lightIndex = clusterLights.Entries[start + 1u + k];
+            var light = lightsBuffer.Lights[lightIndex];
             if (light.Type == 0u)
             {
-                color += Shade(N, V, normalize(-light.Position), light.Color, baseColor.rgb, metallic, roughness);
+                var L = normalize(-light.Position);
+                var shadow = 1.0f;
+                if (lightIndex == ubShadow.LightIndex)
+                {
+                    shadow = SunShadow(P, geometricNormal, L, viewDepth);
+                }
+
+                color += Shade(N, V, L, light.Color * shadow, baseColor.rgb, metallic, roughness);
                 continue;
             }
 

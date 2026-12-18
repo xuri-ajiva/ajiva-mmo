@@ -49,6 +49,7 @@ public class Instanced3dDeferredRenderer(
     private PbrPipeline? _pbrPipeline;
     private ForwardPlusPipeline? _forwardPipeline;
     private IndirectLightPipeline? _indirectLightPipeline;
+    private SunShadowPipeline? _sunShadowPipeline;
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
     private GizmoPipeline? _gizmoPipeline;
@@ -63,6 +64,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>Screen-space ambient occlusion and indirect light, Forward+ only; read every frame.</summary>
     public IndirectLighting IndirectLighting { get; set; } = new();
+
+    /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
+    public SunShadows SunShadows { get; set; } = new();
 
     /// <summary>
     /// When set, every frame marks its passes on it (<see cref="GpuTimer.Begin"/> and <see cref="GpuTimer.Mark"/>);
@@ -119,7 +123,7 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     [MemberNotNull(nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
-        nameof(_indirectLightPipeline))]
+        nameof(_indirectLightPipeline), nameof(_sunShadowPipeline))]
     private void CreatePipelines()
     {
         var wboitAccum = _shaderManager.GetCurrentShader<IWboitAccumShader>();
@@ -133,6 +137,7 @@ public class Instanced3dDeferredRenderer(
         var depthPrepass = _shaderManager.GetCurrentShader<IPbrDepthPrepassShader>();
         var visibilityBitmask = _shaderManager.GetCurrentShader<IVisibilityBitmaskShader>();
         var indirectDenoise = _shaderManager.GetCurrentShader<IIndirectDenoiseShader>();
+        var shadowDepth = _shaderManager.GetCurrentShader<IShadowDepthShader>();
 
         var materialLayoutsChanged = false;
         if (_pbrPipeline?.IsUpToDate(pbrGBuffer, pbrDeferred) != true)
@@ -147,6 +152,13 @@ public class Instanced3dDeferredRenderer(
             _forwardPipeline?.Dispose();
             _forwardPipeline = new ForwardPlusPipeline(_loader, pbrForward, depthPrepass, clusterCulling, _pbrPipeline,
                 _sceneGBuffer!);
+        }
+
+        if (materialLayoutsChanged || _sunShadowPipeline?.IsUpToDate(shadowDepth) != true)
+        {
+            _sunShadowPipeline?.Dispose();
+            _sunShadowPipeline = new SunShadowPipeline(_loader, shadowDepth, _pbrPipeline,
+                pbrForward.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance));
         }
 
         if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectDenoise) != true)
@@ -295,6 +307,9 @@ public class Instanced3dDeferredRenderer(
             info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Buffer, _sceneLights.LightCount);
         GpuTimer?.Mark(queue, RenderPassNames.LightCulling);
 
+        DrawSunShadows(queue);
+        GpuTimer?.Mark(queue, RenderPassNames.SunShadows);
+
         using (var commands = CreateEncoder("PBR_ForwardPlus_Prepass_Encoder"))
         {
             if (!_forwardPipeline.TryBeginPrepass(commands, out var prepass)) return;
@@ -310,12 +325,50 @@ public class Instanced3dDeferredRenderer(
 
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
         {
-            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, out var litPass)) return;
+            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!, out var litPass))
+                return;
             using (litPass) DrawForwardMeshes(litPass, prepass: false);
             commands.FinishAndSubmit(queue);
         }
 
         GpuTimer?.Mark(queue, RenderPassNames.ForwardLit);
+    }
+
+    private void DrawSunShadows(Queue queue)
+    {
+        (u32, Vector3)? sun = null;
+        var lights = _sceneLights.LightData;
+        for (var i = 0; i < lights.Length; i++)
+        {
+            if (lights[i].Type != 0) continue;
+            sun = ((u32)i, new Vector3(lights[i].Position.x, lights[i].Position.y, lights[i].Position.z));
+            break;
+        }
+
+        var shadows = _sunShadowPipeline!;
+        shadows.Prepare(queue, SunShadows, _camera.ViewMatrix, _camera.ProjectionMatrix, sun);
+        if (shadows.CascadeCount == 0) return;
+
+        using var commands = CreateEncoder("SunShadow_Encoder");
+        var drawPending = _scene.DrawPendingMeshes;
+        for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
+        {
+            using var pass = shadows.BeginCascadePass(commands, cascade);
+            foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
+            {
+                if (meshBuffer.MeshPending && !drawPending) continue;
+                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+                shadows.DrawMesh(pass, meshBuffer);
+            }
+
+            foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
+            {
+                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+                shadows.DrawMesh(pass, meshBuffer);
+            }
+        }
+
+        commands.FinishAndSubmit(queue);
     }
 
     private void DrawForwardMeshes(RenderPassEncoder pass, bool prepass)
@@ -494,6 +547,7 @@ public class Instanced3dDeferredRenderer(
         _pbrPipeline?.Dispose();
         _forwardPipeline?.Dispose();
         _indirectLightPipeline?.Dispose();
+        _sunShadowPipeline?.Dispose();
         _samplingPipeline?.Dispose();
         _transparentPipeline?.Dispose();
         _gizmoPipeline?.Dispose();

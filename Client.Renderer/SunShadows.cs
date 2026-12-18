@@ -1,0 +1,25 @@
+namespace Client.Renderer;
+
+/// <summary>Cascaded shadow maps for the first directional light, Forward+ only.</summary>
+/// <param name="CascadeCount">1 to <see cref="Shadows.ShadowCascades.MaxCount"/>; each is one more shadow-map render.</param>
+/// <param name="MaxDistance">How far from the camera shadows reach, in metres; they fade out before it.</param>
+/// <param name="SplitLambda">
+/// Where the cascades split: 0 spaces them evenly, 1 logarithmically (more resolution close to the camera).
+/// </param>
+/// <param name="MapSize">Texels per side of each cascade's map.</param>
+/// <param name="DepthBias">How far receivers move toward the light before the test, in texels of their cascade.</param>
+/// <param name="NormalOffset">
+/// How far receivers move along their normal before the test, in texels, scaled by how steeply the light grazes them.
+/// </param>
+/// <param name="FilterRadius">PCF radius in texels: (2r+1)² filtered taps; 0 is a single hardware-filtered tap.</param>
+/// <param name="BlendFraction">The share of each cascade, at its far end, that fades into the next one.</param>
+public sealed record SunShadows(
+    bool Enabled = true,
+    u32 CascadeCount = 4,
+    f32 MaxDistance = 80f,
+    f32 SplitLambda = 0.75f,
+    u32 MapSize = 2048,
+    f32 DepthBias = 1f,
+    f32 NormalOffset = 1.5f,
+    u32 FilterRadius = 1,
+    f32 BlendFraction = 0.15f);

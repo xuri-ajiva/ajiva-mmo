@@ -18,6 +18,7 @@ namespace Client.Renderer.Pipelines;
 /// (<see cref="PbrDepthPrepassShader"/>);
 /// transparency, gizmos and picking test against those, as they do after the deferred G-buffer pass;</item>
 /// <item>a compute pass sorts the lights into view clusters (<see cref="ClusterLightCullingShader"/>);</item>
+/// <item>the caller renders the sun's shadow cascades (<see cref="SunShadowPipeline"/>);</item>
 /// <item>between these and the lit pass, the caller computes ambient occlusion and indirect light from the prepass
 /// (<see cref="IndirectLightPipeline"/>);</item>
 /// <item>a multisampled pass with its own depth draws each mesh lit by its cluster's lights
@@ -279,7 +280,9 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// has no size or <see cref="CullLights"/> hasn't run.
     /// </summary>
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
-    internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, out RenderPassEncoder pass)
+    /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
+    internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, SunShadowPipeline shadows,
+        out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _, out _) || _lights is null)
         {
@@ -289,8 +292,10 @@ public sealed class ForwardPlusPipeline : IDisposable
 
         if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
         _litSceneBindGroup = _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
-            _lights, _clusterLights, indirectLight, ubSceneOffset: _sceneUniforms.OffsetBytes,
-            ubSceneSize: _sceneUniforms.Size, lightsBufferSize: _lightsSize, clusterLightsSize: ClusterLightsBytes);
+            _lights, _clusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
+            shadows.ShadowSampler, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
+            lightsBufferSize: _lightsSize, clusterLightsSize: ClusterLightsBytes,
+            ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size);
 
         var (colorView, depthView) = EnsureMultisampledTargets(color.Tex.GetWidth(), color.Tex.GetHeight());
         pass = commands.BeginRenderPass(new RenderPassDescriptor

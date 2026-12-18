@@ -2,6 +2,7 @@ using System.Numerics;
 using Client.Renderer;
 using Client.Renderer.Profiling;
 using Client.Renderer.Renderers;
+using Client.Renderer.Shadows;
 using Client.Renderer.Resources;
 using Hexa.NET.ImGui;
 using WebGpuSharp;
@@ -20,6 +21,8 @@ public sealed class RenderSettingsWidgets(
     ILogger<RenderSettingsWidgets> logger) : IEditorWidget, IDisposable
 {
     private static readonly Vector4 Muted = new(.6f, .6f, .6f, 1f);
+    private static readonly u32[] MapSizes = [1024, 2048, 4096];
+    private static readonly string[] MapSizeLabels = ["1024", "2048", "4096"];
 
     // How much each new reading moves a displayed time; low enough that the numbers can be read.
     private const double Smoothing = 0.1;
@@ -40,6 +43,7 @@ public sealed class RenderSettingsWidgets(
             RenderMeasurement();
             ImGui.Separator();
             RenderForwardPlus();
+            RenderSunShadows();
             RenderAmbient();
             RenderIndirectLight();
             RenderTransparency();
@@ -96,6 +100,52 @@ public sealed class RenderSettingsWidgets(
             : "G-buffer, then one full-screen lighting pass; kept for comparison.");
         PassTimes(RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit,
             RenderPassNames.GBuffer, RenderPassNames.DeferredLighting);
+    }
+
+    private void RenderSunShadows()
+    {
+        var settings = renderer.SunShadows;
+        var available = renderer.RenderPath == RenderPath.ForwardPlus;
+        var on = settings.Enabled && available;
+        if (!Section(on ? "Sun shadows" : "Sun shadows (off)", "shadows",
+                on ? Time(RenderPassNames.SunShadows) : null)) return;
+
+        ImGui.BeginDisabled(!available);
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled##shadows", ref enabled)) settings = settings with { Enabled = enabled };
+        var cascades = (i32)settings.CascadeCount;
+        if (ImGui.SliderInt("Cascades", ref cascades, 1, ShadowCascades.MaxCount))
+            settings = settings with { CascadeCount = (u32)cascades };
+        Tooltip("Each cascade draws the scene once more.");
+        var distance = settings.MaxDistance;
+        if (ImGui.DragFloat("Distance (m)", ref distance, 0.5f, 5f, 500f))
+            settings = settings with { MaxDistance = distance };
+        var lambda = settings.SplitLambda;
+        if (ImGui.SliderFloat("Split", ref lambda, 0f, 1f))
+            settings = settings with { SplitLambda = lambda };
+        Tooltip("0 spaces the cascades evenly, 1 logarithmically (sharper close to the camera).");
+        var sizeIndex = Array.IndexOf(MapSizes, settings.MapSize);
+        if (ImGui.Combo("Map size", ref sizeIndex, MapSizeLabels, MapSizeLabels.Length))
+            settings = settings with { MapSize = MapSizes[sizeIndex] };
+        var depthBias = settings.DepthBias;
+        if (ImGui.DragFloat("Depth bias (texels)", ref depthBias, 0.05f, 0f, 10f))
+            settings = settings with { DepthBias = depthBias };
+        var normalOffset = settings.NormalOffset;
+        if (ImGui.DragFloat("Normal offset (texels)", ref normalOffset, 0.05f, 0f, 10f))
+            settings = settings with { NormalOffset = normalOffset };
+        Tooltip("Raise both if lit surfaces show stripes (acne); lower them if shadows come loose from their casters.");
+        var filter = (i32)settings.FilterRadius;
+        if (ImGui.SliderInt("Filter radius (texels)", ref filter, 0, 4))
+            settings = settings with { FilterRadius = (u32)filter };
+        var blend = settings.BlendFraction;
+        if (ImGui.SliderFloat("Cascade blend", ref blend, 0f, 0.5f))
+            settings = settings with { BlendFraction = blend };
+        ImGui.EndDisabled();
+
+        if (!ReferenceEquals(settings, renderer.SunShadows)) renderer.SunShadows = settings;
+        ImGui.TextColored(Muted, available
+            ? "Stable cascaded shadow maps for the first directional light, PCF filtered."
+            : "Forward+ only.");
     }
 
     private void RenderAmbient()
