@@ -1137,6 +1137,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
              index++)
         {
             var argument = node.ArgumentList.Arguments[index];
+            if (argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword)) Write("&");
             Visit(argument.Expression);
             if (index < node.ArgumentList.Arguments.Count - 1)
                 Write(", ");

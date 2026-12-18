@@ -36,7 +36,6 @@ public partial class BuiltIn
     public partial class ptr<T1>;
     public partial class ptr<T1,T2>;
     public partial class ptr<T1,T2,T3>;
-    public partial class atomic<T1>;
     public partial class read_write;
     public partial class storage;
     public partial class workgroup;   
@@ -62,8 +61,25 @@ public partial class BuiltIn
     public static u32 u32<T>(T x) => default!;
     public static i32 i32<T>(T x) => default!;
     public static void discard() {}
-    public static u32 arrayLength<T>(T[] array) => (u32)array.Length;
+
+    public static T atomicLoad<T>(ref atomic<T> target) => default!;
+    public static void atomicStore<T>(ref atomic<T> target, T value) {}
+
+    /// <summary>Like the other atomic operations, returns the value from before it.</summary>
+    public static T atomicAdd<T>(ref atomic<T> target, T value) => default!;
+    public static T atomicSub<T>(ref atomic<T> target, T value) => default!;
+    public static T atomicMax<T>(ref atomic<T> target, T value) => default!;
+    public static T atomicMin<T>(ref atomic<T> target, T value) => default!;
+    public static T atomicAnd<T>(ref atomic<T> target, T value) => default!;
+    public static T atomicOr<T>(ref atomic<T> target, T value) => default!;
+    public static T atomicExchange<T>(ref atomic<T> target, T value) => default!;
+
+    public static u32 arrayLength<T>(ref T[] array) => (u32)array.Length;
 }
+
+/// <summary>Only as the element of a storage buffer's array; pass elements to the atomic functions by <c>ref</c>.</summary>
+/// <remarks>Outside <see cref="BuiltIn"/> because generated shader structs name it.</remarks>
+public struct atomic<T>;
 
 public static class StrExt
 {
