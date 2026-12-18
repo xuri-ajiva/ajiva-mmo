@@ -89,7 +89,10 @@ public partial class InstanceCullShader
         Chunk[] items
     );
 
-    /// <summary>Chunks, meshlets in view, two unused, then the triangles in view of each bucket.</summary>
+    /// <summary>
+    /// Chunks, meshlets listed, the listed meshlets and triangles that earlier phases have drawn, then the triangles of
+    /// each bucket listed since.
+    /// </summary>
     public partial struct Counts(
         atomic<u32>[] items
     );
@@ -117,16 +120,21 @@ public partial class InstanceCullShader
     [Group(0), BindingMode(BindingType.Storage)]
     private DispatchArguments chunkDispatch;
 
-    /// <summary>Whether a sphere in object space may be in view. A scaled sphere is tested at its largest scale.</summary>
-    private bool SphereInView(mat4 transform, vec3 center, f32 radius)
+    /// <summary>The centre (xyz) and radius (w) of an object-space sphere in the world, at its largest scale.</summary>
+    private vec4 WorldSphere(mat4 transform, vec3 center, f32 radius)
     {
-        var c = vec4((transform * vec4(center, 1.0f)).xyz, 1.0f);
         var scaleX = length(vec4(transform[0]).xyz);
         var scaleY = length(vec4(transform[1]).xyz);
         var scaleZ = length(vec4(transform[2]).xyz);
+        return vec4((transform * vec4(center, 1.0f)).xyz, radius * max(max(scaleX, scaleY), scaleZ));
+    }
+
+    private bool InView(vec4 sphere)
+    {
+        var c = vec4(sphere.xyz, 1.0f);
         var nearest = min(min(min(dot(ubView.Plane0, c), dot(ubView.Plane1, c)),
             min(dot(ubView.Plane2, c), dot(ubView.Plane3, c))), min(dot(ubView.Plane4, c), dot(ubView.Plane5, c)));
-        return nearest >= -radius * max(max(scaleX, scaleY), scaleZ);
+        return nearest >= -sphere.w;
     }
 
     [ComputeShader]
@@ -143,8 +151,8 @@ public partial class InstanceCullShader
             {
                 var instance = batch.FirstInstance + local;
                 var i = instances.Items[instance];
-                if (SphereInView(new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3), batch.Center,
-                        batch.Radius))
+                var transform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
+                if (InView(WorldSphere(transform, batch.Center, batch.Radius)))
                 {
                     var chunkCount = (batch.MeshletCount + chunkSize - 1u) / chunkSize;
                     var first = atomicAdd(ref counts.Items[0], chunkCount);

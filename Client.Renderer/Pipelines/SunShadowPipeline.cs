@@ -328,14 +328,14 @@ public sealed class SunShadowPipeline : IDisposable
 
         // Casters between the light and the cascade still cast into it.
         var frustum = new Frustum(_cascades[cascade].ViewProjection).WithoutNear();
-        _meshlets.Cull(commands, queue, view, frustum, new Vector4(_cascades[cascade].Direction, 0),
+        _meshlets.Cull(commands, queue, view, frustum, new Vector4(_cascades[cascade].Direction, 0), null,
             view.Draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.SunShadows));
     }
 
     private void Draw(RenderPassEncoder pass, i32 cascade, MeshletView view)
     {
         pass.SetBindGroup(0, _casterBindGroups[cascade]);
-        _materials.DrawView(pass, view, _pipelineFor);
+        _materials.DrawView(pass, view, MeshletPhases.Early, _pipelineFor);
     }
 
     private void EnsureMaps(u32 size)

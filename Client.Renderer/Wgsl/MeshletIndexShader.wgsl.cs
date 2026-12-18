@@ -10,8 +10,8 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Last step before drawing a view's meshlets: writes the triangles of each one in view into its bucket's run of the
-/// index buffer, one workgroup per meshlet and one thread per triangle.
+/// Last step before drawing a view's meshlets: writes the triangles of each one listed since the last time into its
+/// bucket's run of the index buffer, one workgroup per meshlet and one thread per triangle.
 /// </summary>
 /// <remarks>
 /// An index holds the meshlet's place in the visible list in its upper 24 bits and the vertex's place in the meshlet in
@@ -66,14 +66,15 @@ public partial class MeshletIndexShader
     public void main([Builtin("workgroup_id")] uvec3 group, [Builtin("local_invocation_index")] u32 local)
     {
         const u32 rowLength = 256u;
+        const u32 firstDraw = 8u;
         const u32 drawArgumentCount = 5u;
-        var slot = group.y * rowLength + group.x;
-        if (slot < min(arguments.Items[3], arrayLength(ref visibleMeshlets.Items)))
+        var slot = arguments.Items[3] + group.y * rowLength + group.x;
+        if (slot < arguments.Items[4])
         {
             var meshlet = visibleMeshlets.Items[slot];
             if (local < meshlet.TriangleCount)
             {
-                var draw = (meshlet.Bucket + 1u) * drawArgumentCount;
+                var draw = firstDraw + meshlet.Bucket * drawArgumentCount;
                 var offset = (meshlet.TriangleInBucket + local) * 3u;
                 if (offset < arguments.Items[draw])
                 {

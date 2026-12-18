@@ -10,8 +10,8 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Third step of drawing a view's meshlets: gives every bucket the run of the index buffer its triangles need, as the
-/// arguments of one indexed draw each, and sizes the dispatch of <see cref="MeshletIndexShader"/>.
+/// Gives every bucket the run of the index buffer that the triangles listed since the last run of this shader need, as
+/// the arguments of one indexed draw each, and sizes the dispatch of <see cref="MeshletIndexShader"/>.
 /// </summary>
 /// <remarks>A single thread: a view has few buckets, and each run starts where the one before ends.</remarks>
 [GenerateShader]
@@ -44,8 +44,9 @@ public partial class DrawArgumentsShader
     );
 
     /// <summary>
-    /// Three dispatch arguments, the meshlets in view, the triangles in view, then five indexed draw arguments per
-    /// bucket. Triangles in view may exceed what was drawn when the buffers are too small.
+    /// Three dispatch arguments, the first and the end of this phase's meshlets in the visible list, the triangles of
+    /// all phases so far, two unused, then five indexed draw arguments per bucket. The triangles may be more than were
+    /// drawn when the buffers are too small.
     /// </summary>
     public partial struct Arguments(
         u32[] items
@@ -54,7 +55,7 @@ public partial class DrawArgumentsShader
     [Group(0), BindingMode(BindingType.Uniform)]
     private ViewUniforms ubView;
 
-    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
+    [Group(0), BindingMode(BindingType.Storage)]
     private Counts counts;
 
     [Group(0), BindingMode(BindingType.Storage)]
@@ -66,19 +67,23 @@ public partial class DrawArgumentsShader
     {
         const u32 rowLength = 256u;
         const u32 firstBucketCount = 4u;
+        const u32 firstDraw = 8u;
         const u32 drawArgumentCount = 5u;
-        var meshlets = counts.Items[1];
+        var firstMeshlet = counts.Items[2];
+        var endMeshlet = min(counts.Items[1], ubView.MeshletCapacity);
         arguments.Items[0] = rowLength;
-        arguments.Items[1] = (min(meshlets, ubView.MeshletCapacity) + rowLength - 1u) / rowLength;
+        arguments.Items[1] = (endMeshlet - firstMeshlet + rowLength - 1u) / rowLength;
         arguments.Items[2] = 1u;
-        arguments.Items[3] = meshlets;
+        arguments.Items[3] = firstMeshlet;
+        arguments.Items[4] = endMeshlet;
 
-        var triangles = 0u;
+        var triangles = counts.Items[3];
         for (var bucket = 0u; bucket < ubView.BucketCount; bucket++)
         {
             var first = min(triangles, ubView.TriangleCapacity);
             triangles += counts.Items[firstBucketCount + bucket];
-            var draw = (bucket + 1u) * drawArgumentCount;
+            counts.Items[firstBucketCount + bucket] = 0u;
+            var draw = firstDraw + bucket * drawArgumentCount;
             arguments.Items[draw] = (min(triangles, ubView.TriangleCapacity) - first) * 3u;
             arguments.Items[draw + 1u] = 1u;
             arguments.Items[draw + 2u] = first * 3u;
@@ -86,6 +91,8 @@ public partial class DrawArgumentsShader
             arguments.Items[draw + 4u] = 0u;
         }
 
-        arguments.Items[4] = triangles;
+        arguments.Items[5] = triangles;
+        counts.Items[2] = endMeshlet;
+        counts.Items[3] = triangles;
     }
 }

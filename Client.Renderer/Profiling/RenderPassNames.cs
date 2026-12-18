@@ -4,6 +4,7 @@ namespace Client.Renderer.Profiling;
 public static class RenderPassNames
 {
     public const string GeometryCulling = "Geometry culling";
+    public const string DepthPyramid = "Depth pyramid";
     public const string GBuffer = "G-buffer";
     public const string DeferredLighting = "Deferred lighting";
     public const string LightCulling = "Light culling";

@@ -11,7 +11,8 @@ using static BuiltIn;
 
 /// <summary>
 /// Second step of drawing a view's meshlets: lists those of each chunk from <see cref="InstanceCullShader"/> that are
-/// in view and don't show only their back, and counts their triangles per bucket.
+/// in view and don't show only their back, and counts their triangles per bucket. Those last frame's depth hides are
+/// set aside for <see cref="HiddenMeshletShader"/>, which looks again once this frame has a depth.
 /// </summary>
 [GenerateShader]
 public partial class MeshletCullShader
@@ -96,6 +97,36 @@ public partial class MeshletCullShader
         VisibleMeshlet[] items
     );
 
+    /// <summary>A meshlet in the frustum that last frame's depth hides, for <see cref="HiddenMeshletShader"/>.</summary>
+    public partial struct HiddenMeshlet(
+        u32 instance,
+        u32 meshlet,
+        // The top bit marks double-sided materials.
+        u32 bucket
+    );
+
+    public partial struct HiddenMeshletsBuffer(
+        HiddenMeshlet[] items
+    );
+
+    /// <summary>Indirect dispatch arguments, then the number of hidden meshlets.</summary>
+    public partial struct HiddenDispatch(
+        atomic<u32>[] items
+    );
+
+    /// <summary>The camera a depth pyramid was made with, see <see cref="DepthPyramidReduceShader"/>.</summary>
+    public partial struct Occluders(
+        mat4 view,
+        // x_ndc = scale.x * x_view / -z_view, the same for y; depth_ndc = depthOffset + depthFactor / -z_view.
+        vec2 projectionScale,
+        f32 depthOffset,
+        f32 depthFactor,
+        // Of the finest level, in texels; 0 when there is no pyramid and nothing counts as hidden.
+        vec2 pyramidSize,
+        // Of a pixel, as a share of the screen.
+        vec2 pixelSize
+    );
+
     /// <summary>See <see cref="InstanceCullShader.Counts"/>.</summary>
     public partial struct Counts(
         atomic<u32>[] items
@@ -119,16 +150,75 @@ public partial class MeshletCullShader
     [Group(0), BindingMode(BindingType.Storage)]
     private Counts counts;
 
-    /// <summary>Whether a sphere in object space may be in view. A scaled sphere is tested at its largest scale.</summary>
-    private bool SphereInView(mat4 transform, vec3 center, f32 radius)
+    [Group(0), BindingMode(BindingType.Storage)]
+    private HiddenMeshletsBuffer hiddenMeshlets;
+
+    [Group(0), BindingMode(BindingType.Storage)]
+    private HiddenDispatch hiddenDispatch;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private Occluders ubOccluders;
+
+    [Group(0)] private readonly texture_2d<f32> uDepthPyramid = null!;
+
+    /// <summary>The centre (xyz) and radius (w) of an object-space sphere in the world, at its largest scale.</summary>
+    private vec4 WorldSphere(mat4 transform, vec3 center, f32 radius)
     {
-        var c = vec4((transform * vec4(center, 1.0f)).xyz, 1.0f);
         var scaleX = length(vec4(transform[0]).xyz);
         var scaleY = length(vec4(transform[1]).xyz);
         var scaleZ = length(vec4(transform[2]).xyz);
+        return vec4((transform * vec4(center, 1.0f)).xyz, radius * max(max(scaleX, scaleY), scaleZ));
+    }
+
+    private bool InView(vec4 sphere)
+    {
+        var c = vec4(sphere.xyz, 1.0f);
         var nearest = min(min(min(dot(ubView.Plane0, c), dot(ubView.Plane1, c)),
             min(dot(ubView.Plane2, c), dot(ubView.Plane3, c))), min(dot(ubView.Plane4, c), dot(ubView.Plane5, c)));
-        return nearest >= -radius * max(max(scaleX, scaleY), scaleZ);
+        return nearest >= -sphere.w;
+    }
+
+    /// <summary>
+    /// Whether everything in the sphere's box on screen is nearer than the sphere's nearest point. A level is picked
+    /// where the box touches no more than two texels along each axis. A pixel around the box is included, because
+    /// edges drawn with more samples than the pyramid reach past what it saw.
+    /// </summary>
+    private bool IsHidden(vec4 sphere)
+    {
+        var center = (ubOccluders.View * vec4(sphere.xyz, 1.0f)).xyz;
+        var distance = -center.z;
+        var radius = sphere.w;
+        if (ubOccluders.PyramidSize.x == 0.0f || distance - radius <= 0.01f)
+        {
+            return false;
+        }
+
+        // The sphere's outline on the x and y axes (Mara and McGuire, "2D Polyhedral Bounds of a Clipped,
+        // Perspective-Projected 3D Sphere").
+        var tangentSqr = distance * distance - radius * radius;
+        var vx = sqrt(center.x * center.x + tangentSqr);
+        var vy = sqrt(center.y * center.y + tangentSqr);
+        var left = (vx * center.x - distance * radius) / (vx * distance + center.x * radius);
+        var right = (vx * center.x + distance * radius) / (vx * distance - center.x * radius);
+        var bottom = (vy * center.y - distance * radius) / (vy * distance + center.y * radius);
+        var top = (vy * center.y + distance * radius) / (vy * distance - center.y * radius);
+        var scale = ubOccluders.ProjectionScale * 0.5f;
+        var low = vec2(0.5f + left * scale.x, 0.5f - top * scale.y) - ubOccluders.PixelSize;
+        var high = vec2(0.5f + right * scale.x, 0.5f - bottom * scale.y) + ubOccluders.PixelSize;
+        var first = clamp(low, vec2(0.0f), vec2(1.0f)) * ubOccluders.PyramidSize;
+        var last = clamp(high, vec2(0.0f), vec2(1.0f)) * ubOccluders.PyramidSize;
+
+        var levels = textureNumLevels(uDepthPyramid);
+        var extent = max(max(last.x - first.x, last.y - first.y), 1.0f);
+        var level = min(u32(ceil(log2(extent))), levels - 1u);
+        var texels = exp2(f32(level));
+        var end = textureDimensions(uDepthPyramid, level) - 1u;
+        var a = min(vec2u(first / texels), end);
+        var b = min(vec2u(last / texels), end);
+        var farthest = max(
+            max(textureLoad(uDepthPyramid, a, level).r, textureLoad(uDepthPyramid, b, level).r),
+            max(textureLoad(uDepthPyramid, vec2u(a.x, b.y), level).r, textureLoad(uDepthPyramid, vec2u(b.x, a.y), level).r));
+        return ubOccluders.DepthOffset + ubOccluders.DepthFactor / (distance - radius) > farthest;
     }
 
     /// <summary>
@@ -174,16 +264,29 @@ public partial class MeshletCullShader
                 var meshlet = meshlets.Items[chunk.FirstMeshlet + local];
                 var i = instances.Items[chunk.Instance];
                 var transform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
-                if (SphereInView(transform, meshlet.Center, meshlet.Radius) &&
-                    ((chunk.Bucket & doubleSided) != 0u || !ShowsOnlyBack(transform, meshlet)))
+                var sphere = WorldSphere(transform, meshlet.Center, meshlet.Radius);
+                if (InView(sphere) && ((chunk.Bucket & doubleSided) != 0u || !ShowsOnlyBack(transform, meshlet)))
                 {
-                    var slot = atomicAdd(ref counts.Items[1], 1u);
-                    if (slot < ubView.MeshletCapacity)
+                    if (IsHidden(sphere))
                     {
-                        var bucket = chunk.Bucket & (doubleSided - 1u);
-                        var triangle = atomicAdd(ref counts.Items[firstBucketCount + bucket], meshlet.TriangleCount);
-                        visibleMeshlets.Items[slot] = new VisibleMeshlet(chunk.Instance, meshlet.FirstVertex,
-                            meshlet.FirstTriangle, meshlet.TriangleCount, bucket, triangle);
+                        var place = atomicAdd(ref hiddenDispatch.Items[3], 1u);
+                        if (place < arrayLength(ref hiddenMeshlets.Items))
+                        {
+                            hiddenMeshlets.Items[place] = new HiddenMeshlet(chunk.Instance, chunk.FirstMeshlet + local,
+                                chunk.Bucket);
+                            atomicMax(ref hiddenDispatch.Items[1], place / (rowLength * 64u) + 1u);
+                        }
+                    }
+                    else
+                    {
+                        var slot = atomicAdd(ref counts.Items[1], 1u);
+                        if (slot < ubView.MeshletCapacity)
+                        {
+                            var bucket = chunk.Bucket & (doubleSided - 1u);
+                            var triangle = atomicAdd(ref counts.Items[firstBucketCount + bucket], meshlet.TriangleCount);
+                            visibleMeshlets.Items[slot] = new VisibleMeshlet(chunk.Instance, meshlet.FirstVertex,
+                                meshlet.FirstTriangle, meshlet.TriangleCount, bucket, triangle);
+                        }
                     }
                 }
             }

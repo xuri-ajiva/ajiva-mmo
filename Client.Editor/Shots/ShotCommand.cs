@@ -9,6 +9,7 @@ using Client.Renderer;
 using Client.Renderer.Capture;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
+using Client.Renderer.Culling;
 using Client.Renderer.Profiling;
 using Client.Renderer.Renderers;
 using Client.Renderer.Resources;
@@ -251,9 +252,10 @@ internal static class ShotCommand
             if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
             if (shot.IndirectLighting is { } indirectLighting) renderer.IndirectLighting = indirectLighting;
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
+            renderer.OcclusionCulling = shot.OcclusionCulling;
             renderer.Initiallize();
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
-            var timings = new List<(string Camera, GpuFrameTimes Times)>();
+            var timings = new List<CameraTiming>();
             try
             {
                 if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return false;
@@ -273,7 +275,7 @@ internal static class ShotCommand
                     var path = Path.Combine(output, $"{view.Name}.png");
                     image.SavePng(path);
                     logger.LogInformation("Wrote {Path}", path);
-                    if (timer is not null) timings.Add((view.Name, await TimeAsync(shot, timer, timedFrames)));
+                    if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, timer, timedFrames), renderer.CameraMeshlets ?? default));
                 }
 
                 if (timer is not null)
@@ -334,7 +336,7 @@ internal static class ShotCommand
         /// <summary>Renders <paramref name="frames"/> frames and returns the median of each time.</summary>
         private async Task<GpuFrameTimes> TimeAsync(ShotFile shot, GpuTimer timer, u32 frames)
         {
-            renderer.GpuTimer = timer;
+            (renderer.GpuTimer, renderer.CountMeshlets) = (timer, true);
             try
             {
                 var samples = new List<GpuFrameTimes>();
@@ -368,8 +370,11 @@ internal static class ShotCommand
         private static double PassTime(GpuFrameTimes times, string label) =>
             times.Passes.FirstOrDefault(pass => pass.Label == label).Milliseconds;
 
-        /// <summary>A markdown table: one row per pass, one column per camera, and the whole frame.</summary>
-        private string TimingTable(ShotFile shot, List<(string Camera, GpuFrameTimes Times)> timings)
+        /// <param name="Meshlets">What the camera drew.</param>
+        private sealed record CameraTiming(string Camera, GpuFrameTimes Times, MeshletCounts Meshlets);
+
+        /// <summary>A markdown table: one row per pass, one column per camera, the whole frame and what was drawn.</summary>
+        private string TimingTable(ShotFile shot, List<CameraTiming> timings)
         {
             var text = new StringBuilder();
             text.AppendLine(FormattableString.Invariant(
@@ -382,6 +387,8 @@ internal static class ShotCommand
             Row("**All passes**", times => times.InPasses);
             Row("Between passes (mostly waiting for the CPU)", times => times.BetweenPasses);
             Row("Frame", times => times.Frame);
+            text.AppendLine($"| Triangles drawn, of all | {string.Join(" | ", timings.Select(t =>
+                string.Create(CultureInfo.InvariantCulture, $"{t.Meshlets.Triangles:N0} of {t.Meshlets.AllTriangles:N0}")))} |");
             return text.ToString();
 
             void Row(string name, Func<GpuFrameTimes, double> time) =>
@@ -414,9 +421,10 @@ internal static class ShotCommand
 /// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
 /// </param>
 /// <param name="SunShadows">For example <c>{ "cascadeCount": 2 }</c>; the renderer's default when left out.</param>
+/// <param name="OcclusionCulling">False draws what is hidden too, to see what that costs; the picture stays the same.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
     u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
-    IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null)
+    IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

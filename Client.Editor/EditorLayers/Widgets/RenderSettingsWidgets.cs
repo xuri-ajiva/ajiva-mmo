@@ -39,6 +39,7 @@ public sealed class RenderSettingsWidgets(
     public void Render()
     {
         UpdateTimer(_windowOpen && _measure);
+        renderer.CountMeshlets = _windowOpen;
         if (!_windowOpen) return;
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
@@ -46,6 +47,7 @@ public sealed class RenderSettingsWidgets(
         {
             RenderMeasurement();
             ImGui.Separator();
+            RenderGeometry();
             RenderForwardPlus();
             RenderSunShadows();
             RenderAmbient();
@@ -104,11 +106,21 @@ public sealed class RenderSettingsWidgets(
             : "G-buffer, then one full-screen lighting pass; kept for comparison.");
         PassTimes(RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit,
             RenderPassNames.GBuffer, RenderPassNames.DeferredLighting);
-        if (forwardPlus)
-        {
-            var (drawn, culled) = renderer.CameraDraws;
-            ImGui.TextColored(Muted, $"  Opaque draws: {drawn}, {culled} outside the view");
-        }
+    }
+
+    private void RenderGeometry()
+    {
+        if (!Section("Geometry", "geometry", Time(RenderPassNames.GeometryCulling, RenderPassNames.DepthPyramid))) return;
+
+        var occlusion = renderer.OcclusionCulling;
+        if (ImGui.Checkbox("Occlusion culling", ref occlusion)) renderer.OcclusionCulling = occlusion;
+        Tooltip("Leaves out what is hidden behind something nearer. The picture is the same either way.");
+        PassTimes(RenderPassNames.GeometryCulling, RenderPassNames.DepthPyramid);
+        var (kept, culled) = renderer.CameraDraws;
+        ImGui.TextColored(Muted, $"  Meshes: {kept}, {culled} outside the view");
+        if (renderer.CameraMeshlets is not { } counts) return;
+        ImGui.TextColored(Muted, $"  Meshlets: {counts.Meshlets:N0} of {counts.AllMeshlets:N0}");
+        ImGui.TextColored(Muted, $"  Triangles: {counts.Triangles:N0} of {counts.AllTriangles:N0}");
     }
 
     private void RenderSunShadows()

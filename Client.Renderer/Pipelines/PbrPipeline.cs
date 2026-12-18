@@ -266,7 +266,8 @@ public class PbrPipeline : IDisposable
     /// Draws what <paramref name="view"/> sees, a draw per bucket. Group 0 must be bound; this binds the others.
     /// </summary>
     /// <param name="pipelineFor">The pipeline for a bucket; all of them share group 0 and the scene's layouts.</param>
-    internal void DrawView(RenderPassEncoder pass, MeshletView view, Func<MeshletBucket, RenderPipeline> pipelineFor)
+    internal void DrawView(RenderPassEncoder pass, MeshletView view, MeshletPhases phases,
+        Func<MeshletBucket, RenderPipeline> pipelineFor)
     {
         if (!view.Drawable) return;
         BindScene(pass, view);
@@ -283,12 +284,13 @@ public class PbrPipeline : IDisposable
                 boundTextures = textures;
             }
 
-            view.Draw(pass, i);
+            view.Draw(pass, i, phases);
         }
     }
 
-    /// <summary>Begins the G-buffer pass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginGBufferPass(CommandEncoder commands, PassTimestampWrites? timestamps,
+    /// <summary>Begins a G-buffer pass, or returns false while the G-buffer has no size.</summary>
+    /// <param name="load">Whether to draw over what is there instead of clearing.</param>
+    internal bool TryBeginGBufferPass(CommandEncoder commands, bool load, PassTimestampWrites? timestamps,
         out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetPbrGBufferPassViews(out var baseColor, out var normal, out var mrao,
@@ -313,7 +315,7 @@ public class PbrPipeline : IDisposable
             DepthStencilAttachment = new RenderPassDepthStencilAttachment
             {
                 View = depthStencil.View,
-                DepthLoadOp = LoadOp.Clear,
+                DepthLoadOp = load ? LoadOp.Load : LoadOp.Clear,
                 DepthStoreOp = StoreOp.Store,
                 DepthClearValue = 1.0f,
                 DepthReadOnly = false,
@@ -323,17 +325,17 @@ public class PbrPipeline : IDisposable
         });
         return true;
 
-        static RenderPassColorAttachment Clear(TextureView view, Color clearValue) => new()
+        RenderPassColorAttachment Clear(TextureView view, Color clearValue) => new()
         {
-            View = view, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = clearValue
+            View = view, LoadOp = load ? LoadOp.Load : LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = clearValue
         };
     }
 
     /// <summary>Draws what <paramref name="view"/> sees into the G-buffer pass.</summary>
-    internal void DrawGBuffer(RenderPassEncoder pass, MeshletView view)
+    internal void DrawGBuffer(RenderPassEncoder pass, MeshletView view, MeshletPhases phases)
     {
         pass.SetBindGroup(0, _gBufferSceneBindGroup);
-        DrawView(pass, view, _gBufferPipelineFor);
+        DrawView(pass, view, phases, _gBufferPipelineFor);
     }
 
     public void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount, PassTimestampWrites? timestamps)

@@ -60,6 +60,60 @@ public sealed class MeshletPipelineTests
         Assert.Equal(indices.Length / 3, drawn.Count);
     }
 
+    [Fact]
+    public async Task Hidden_meshlets_wait_for_the_second_phase_and_return_when_they_come_into_view()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        var (vertices, indices) = MeshletBuilderTests.Sphere(24);
+        using var sphere = Draw(gpu.Loader, vertices, indices, doubleSided: true, new Vector3(0, 0, -10));
+        var all = (uint)indices.Length / 3;
+        using var pipeline = new MeshletPipeline(gpu.Loader, MeshletShaders.From(new CompiledShaderManager()));
+        using var view = new MeshletView(gpu.Loader, "Test");
+        view.Draws.Add(sphere, opaqueTextures: false);
+        using var depth = gpu.Device.CreateTexture(new TextureDescriptor
+        {
+            Size = new Extent3D(100, 60, 1), Format = TextureFormat.Depth32Float, MipLevelCount = 1, SampleCount = 1,
+            Dimension = TextureDimension.D2, Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
+        });
+        using var depthView = depth.CreateView();
+
+        // There is no depth from before, so everything is drawn first; a wall at 5 m then covers the screen.
+        Assert.Equal((all, 0u), await FrameAsync(wallAt: 5));
+        // The wall of the frame before hides the sphere, and it is still there.
+        Assert.Equal((0u, 0u), await FrameAsync(wallAt: 5));
+        // It is gone now: the second look finds the sphere.
+        Assert.Equal((0u, all), await FrameAsync(wallAt: null));
+        // Nothing hid it last frame; what does now only counts from the next frame on.
+        Assert.Equal((all, 0u), await FrameAsync(wallAt: 5));
+        Assert.Equal((0u, 0u), await FrameAsync(wallAt: 5));
+        // A wall just behind the sphere doesn't hide it.
+        Assert.Equal((0u, all), await FrameAsync(wallAt: 11.5f));
+        Assert.Equal((all, 0u), await FrameAsync(wallAt: 11.5f));
+
+        // The triangles of the early and late draws, with the depth buffer as if a wall were drawn in between.
+        async Task<(uint Early, uint Late)> FrameAsync(float? wallAt)
+        {
+            var wall = wallAt is { } distance ? Vector4.Transform(new Vector4(0, 0, -distance, 1), ViewProjection) : Vector4.One;
+            using (var commands = gpu.Device.CreateCommandEncoder())
+            {
+                pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), (100, 60), null);
+                commands.BeginRenderPass(new RenderPassDescriptor
+                {
+                    ColorAttachments = [],
+                    DepthStencilAttachment = new RenderPassDepthStencilAttachment
+                    {
+                        View = depthView, DepthLoadOp = LoadOp.Clear, DepthStoreOp = StoreOp.Store,
+                        DepthClearValue = wall.Z / wall.W, StencilReadOnly = true,
+                    },
+                }).Dispose();
+                pipeline.CullHidden(commands, gpu.Queue, view, depthView, Matrix4x4.Identity, ViewProjection, null);
+                commands.FinishAndSubmit(gpu.Queue);
+            }
+
+            return ((await gpu.ReadAsync<uint>(view.Arguments))[8] / 3, (await gpu.ReadAsync<uint>(view.LateArguments))[8] / 3);
+        }
+    }
+
     private static PbrInstancedMeshBuffer Draw(ResourceManager loader, SceneVertex[] vertices, uint[] indices,
         bool doubleSided, params Vector3[] positions)
     {
@@ -89,13 +143,12 @@ public sealed class MeshletPipelineTests
     private static async Task<List<List<(uint Instance, (uint, uint, uint) Corners)>>> CullAsync(TestGpu gpu,
         params PbrInstancedMeshBuffer[] draws)
     {
-        using var pipeline = new MeshletPipeline(gpu.Loader, new InstanceCullShader(), new MeshletCullShader(),
-            new DrawArgumentsShader(), new MeshletIndexShader(), readable: true);
+        using var pipeline = new MeshletPipeline(gpu.Loader, MeshletShaders.From(new CompiledShaderManager()), readable: true);
         using var view = new MeshletView(gpu.Loader, "Test");
         foreach (var draw in draws) view.Draws.Add(draw, opaqueTextures: false);
         using (var commands = gpu.Device.CreateCommandEncoder())
         {
-            pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), null);
+            pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), null, null);
             commands.FinishAndSubmit(gpu.Queue);
         }
 
@@ -107,7 +160,7 @@ public sealed class MeshletPipelineTests
         var buckets = new List<List<(uint, (uint, uint, uint))>>();
         for (var bucket = 0; bucket < view.Draws.Buckets.Length; bucket++)
         {
-            var draw = arguments.AsSpan(5 * (bucket + 1), 5).ToArray();
+            var draw = arguments.AsSpan(8 + 5 * bucket, 5).ToArray();
             Assert.Equal([1u, 0u, 0u], [draw[1], draw[3], draw[4]]);
             var firstVertex = draws.First(d => d.DoubleSided == view.Draws.Buckets[bucket].DoubleSided).Mesh.Geometry.Vertices.First;
             buckets.Add(

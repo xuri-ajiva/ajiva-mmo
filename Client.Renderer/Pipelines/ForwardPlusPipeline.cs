@@ -236,9 +236,12 @@ public sealed class ForwardPlusPipeline : IDisposable
         commands.FinishAndSubmit(queue);
     }
 
-    /// <summary>Begins the prepass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginPrepass(CommandEncoder commands, PassTimestampWrites? timestamps, out RenderPassEncoder pass)
+    /// <summary>Begins a prepass, or returns false while the G-buffer has no size.</summary>
+    /// <param name="load">Whether to draw over what is there instead of clearing.</param>
+    internal bool TryBeginPrepass(CommandEncoder commands, bool load, PassTimestampWrites? timestamps,
+        out RenderPassEncoder pass)
     {
+        var loadOp = load ? LoadOp.Load : LoadOp.Clear;
         if (!_gBuffer.TryGetForwardPassViews(out _, out var normal, out var objectId, out var depth))
         {
             pass = default;
@@ -253,17 +256,17 @@ public sealed class ForwardPlusPipeline : IDisposable
             [
                 new RenderPassColorAttachment
                 {
-                    View = normal.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
+                    View = normal.View, LoadOp = loadOp, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
                 },
                 new RenderPassColorAttachment
                 {
-                    View = objectId.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
+                    View = objectId.View, LoadOp = loadOp, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
                 },
             ],
             DepthStencilAttachment = new RenderPassDepthStencilAttachment
             {
                 View = depth.View,
-                DepthLoadOp = LoadOp.Clear,
+                DepthLoadOp = loadOp,
                 DepthStoreOp = StoreOp.Store,
                 DepthClearValue = 1.0f,
                 // The depth format has no stencil aspect, so the stencil load and store ops stay undefined.
@@ -324,8 +327,8 @@ public sealed class ForwardPlusPipeline : IDisposable
 
     /// <summary>Draws what <paramref name="view"/> sees in the current pass.</summary>
     /// <param name="prepass">Whether the pass is the prepass rather than the lit pass.</param>
-    internal void Draw(RenderPassEncoder pass, MeshletView view, bool prepass) =>
-        _materials.DrawView(pass, view, prepass ? _prepassPipelineFor : _litPipelineFor);
+    internal void Draw(RenderPassEncoder pass, MeshletView view, MeshletPhases phases, bool prepass) =>
+        _materials.DrawView(pass, view, phases, prepass ? _prepassPipelineFor : _litPipelineFor);
 
     private (TextureView Color, TextureView Depth) EnsureMultisampledTargets(u32 width, u32 height)
     {

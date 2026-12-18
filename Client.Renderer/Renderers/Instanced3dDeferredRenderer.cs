@@ -53,6 +53,7 @@ public class Instanced3dDeferredRenderer(
     private SunShadowPipeline? _sunShadowPipeline;
     private MeshletPipeline? _meshletPipeline;
     private MeshletView? _cameraView;
+    private MeshletCounter? _cameraCounter;
     private readonly ViewDrawList _cameraDraws = new();
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
@@ -66,6 +67,9 @@ public class Instanced3dDeferredRenderer(
     /// <summary>How opaque meshes are lit; read every frame.</summary>
     public RenderPath RenderPath { get; set; } = RenderPath.ForwardPlus;
 
+    /// <summary>Leaves out opaque meshlets hidden behind nearer ones; read every frame.</summary>
+    public bool OcclusionCulling { get; set; } = true;
+
     /// <summary>Screen-space ambient occlusion and indirect light, Forward+ only; read every frame.</summary>
     public IndirectLighting IndirectLighting { get; set; } = new();
 
@@ -74,6 +78,12 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>Opaque draws the camera's view kept in the last frame, and those outside it.</summary>
     public (i32 Drawn, i32 Culled) CameraDraws => (_cameraDraws.Draws.Count, _cameraDraws.Culled);
+
+    /// <summary>Whether to count what the camera's view draws, for <see cref="CameraMeshlets"/>.</summary>
+    public bool CountMeshlets { get; set; }
+
+    /// <summary>What the camera's view drew a few frames ago; null unless <see cref="CountMeshlets"/> is on.</summary>
+    public MeshletCounts? CameraMeshlets => CountMeshlets ? _cameraCounter?.Latest : null;
 
     /// <summary>What each shadow cascade did in the last frame; empty while shadows are off.</summary>
     public ReadOnlySpan<ShadowCascadeStats> SunShadowStats =>
@@ -149,17 +159,14 @@ public class Instanced3dDeferredRenderer(
         var indirectDenoise = _shaderManager.GetCurrentShader<IIndirectDenoiseShader>();
         var shadowDepth = _shaderManager.GetCurrentShader<IShadowDepthShader>();
 
-        var instanceCull = _shaderManager.GetCurrentShader<IInstanceCullShader>();
-        var meshletCull = _shaderManager.GetCurrentShader<IMeshletCullShader>();
-        var drawArguments = _shaderManager.GetCurrentShader<IDrawArgumentsShader>();
-        var meshletIndex = _shaderManager.GetCurrentShader<IMeshletIndexShader>();
+        var meshletShaders = MeshletShaders.From(_shaderManager);
 
         _cameraView ??= new MeshletView(_loader, "Camera");
         var meshletsChanged = false;
-        if (_meshletPipeline?.IsUpToDate(instanceCull, meshletCull, drawArguments, meshletIndex) != true)
+        if (_meshletPipeline?.IsUpToDate(meshletShaders) != true)
         {
             _meshletPipeline?.Dispose();
-            _meshletPipeline = new MeshletPipeline(_loader, instanceCull, meshletCull, drawArguments, meshletIndex);
+            _meshletPipeline = new MeshletPipeline(_loader, meshletShaders);
             meshletsChanged = true;
         }
 
@@ -240,8 +247,10 @@ public class Instanced3dDeferredRenderer(
         }
         else
         {
-            DrawOpaqueMeshes(target.Queue);
+            DrawOpaqueMeshes(target.Queue, sceneViewport);
         }
+
+        if (CountMeshlets) (_cameraCounter ??= new MeshletCounter(_loader)).Update(target.Queue, _cameraView!);
 
         DrawTransparentMeshes(target.Queue, sceneViewport);
         DrawGizmos(target.Queue, sceneViewport);
@@ -329,10 +338,16 @@ public class Instanced3dDeferredRenderer(
 
         using (var commands = CreateEncoder("PBR_ForwardPlus_Prepass_Encoder"))
         {
-            CullCameraMeshlets(commands, queue);
-            if (!_forwardPipeline.TryBeginPrepass(commands, GpuTimer?.Pass(RenderPassNames.ForwardPrepass),
-                    out var prepass)) return;
-            using (prepass) _forwardPipeline.Draw(prepass, _cameraView!, prepass: true);
+            CullCameraMeshlets(commands, queue, sceneViewport);
+            if (!_forwardPipeline.TryBeginPrepass(commands, load: false,
+                    GpuTimer?.Pass(RenderPassNames.ForwardPrepass), out var prepass)) return;
+            using (prepass) _forwardPipeline.Draw(prepass, _cameraView!, MeshletPhases.Early, prepass: true);
+            if (TryCullHiddenMeshlets(commands, queue) && _forwardPipeline.TryBeginPrepass(commands, load: true,
+                    GpuTimer?.Pass(RenderPassNames.ForwardPrepass), out var late))
+            {
+                using (late) _forwardPipeline.Draw(late, _cameraView!, MeshletPhases.Late, prepass: true);
+            }
+
             commands.FinishAndSubmit(queue);
         }
 
@@ -344,7 +359,7 @@ public class Instanced3dDeferredRenderer(
             if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!,
                     GpuTimer?.Pass(RenderPassNames.ForwardLit), out var litPass))
                 return;
-            using (litPass) _forwardPipeline.Draw(litPass, _cameraView!, prepass: false);
+            using (litPass) _forwardPipeline.Draw(litPass, _cameraView!, MeshletPhases.All, prepass: false);
             commands.FinishAndSubmit(queue);
         }
     }
@@ -389,7 +404,7 @@ public class Instanced3dDeferredRenderer(
     }
 
     /// <summary>Records the culling of what <see cref="_cameraView"/> draws this frame.</summary>
-    private void CullCameraMeshlets(CommandEncoder commands, Queue queue)
+    private void CullCameraMeshlets(CommandEncoder commands, Queue queue, Extent3D sceneViewport)
     {
         _cameraDraws.Build(_camera.ViewProjectionMatrix, _camera.Position, _sceneRenderCollection!.OpaqueMeshes,
             _scene.DrawPendingMeshes, DynamicInstances.OpaqueMeshes);
@@ -397,16 +412,36 @@ public class Instanced3dDeferredRenderer(
         draws.Clear();
         foreach (var draw in _cameraDraws.Draws) draws.Add(draw, opaqueTextures: true);
         _meshletPipeline!.Cull(commands, queue, _cameraView, new Frustum(_camera.ViewProjectionMatrix),
-            new Vector4(_camera.Position, 1),
+            new Vector4(_camera.Position, 1), OcclusionCulling ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
     }
 
-    private void DrawOpaqueMeshes(Queue queue)
+    /// <summary>
+    /// Records the second look at what the early draws may have hidden, or returns false when occlusion culling is off
+    /// or nothing is drawn.
+    /// </summary>
+    private bool TryCullHiddenMeshlets(CommandEncoder commands, Queue queue)
+    {
+        if (!OcclusionCulling || !_cameraView!.Drawable ||
+            !_sceneGBuffer!.TryGetForwardPassViews(out _, out _, out _, out var depth)) return false;
+        _meshletPipeline!.CullHidden(commands, queue, _cameraView, depth.DepthOnlyView, _camera.ViewMatrix,
+            _camera.ProjectionMatrix, GpuTimer);
+        return true;
+    }
+
+    private void DrawOpaqueMeshes(Queue queue, Extent3D sceneViewport)
     {
         using var commands = CreateEncoder("PBR_GBuffer_Encoder");
-        CullCameraMeshlets(commands, queue);
-        if (!_pbrPipeline!.TryBeginGBufferPass(commands, GpuTimer?.Pass(RenderPassNames.GBuffer), out var pass)) return;
-        using (pass) _pbrPipeline.DrawGBuffer(pass, _cameraView!);
+        CullCameraMeshlets(commands, queue, sceneViewport);
+        if (!_pbrPipeline!.TryBeginGBufferPass(commands, load: false, GpuTimer?.Pass(RenderPassNames.GBuffer),
+                out var pass)) return;
+        using (pass) _pbrPipeline.DrawGBuffer(pass, _cameraView!, MeshletPhases.Early);
+        if (TryCullHiddenMeshlets(commands, queue) && _pbrPipeline.TryBeginGBufferPass(commands, load: true,
+                GpuTimer?.Pass(RenderPassNames.GBuffer), out var late))
+        {
+            using (late) _pbrPipeline.DrawGBuffer(late, _cameraView!, MeshletPhases.Late);
+        }
+
 
         commands.FinishAndSubmit(queue);
     }
@@ -542,6 +577,7 @@ public class Instanced3dDeferredRenderer(
 
         DynamicInstances.Dispose();
 
+        _cameraCounter?.Dispose();
         _cameraView?.Dispose();
         _meshletPipeline?.Dispose();
         _compositorPipeline?.Dispose();
@@ -557,6 +593,7 @@ public class Instanced3dDeferredRenderer(
 
         _sceneGBuffer = null;
         _finalSceneTexture = null;
+        _cameraCounter = null;
         _cameraView = null;
         _meshletPipeline = null;
         _compositorPipeline = null;
