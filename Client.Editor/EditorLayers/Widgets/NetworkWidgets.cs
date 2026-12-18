@@ -39,7 +39,9 @@ public class NetworkWidgets(
 
     public void Render()
     {
-        if (_networkInfoEnabled && ImGui.Begin("Network Entities", ref _networkInfoEnabled))
+        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
+        var showNetworkInfo = _networkInfoEnabled;
+        if (showNetworkInfo && ImGui.Begin("Network Entities", ref _networkInfoEnabled))
         {
             ImGui.Text($"RenderVersion: {world.Renderable.Revision}");
             ImGui.SameLine();
@@ -95,9 +97,11 @@ public class NetworkWidgets(
             }
         }
 
-        ImGui.End();
+        if (showNetworkInfo) ImGui.End();
 
-        if (_managementInfoEnabled && ImGui.Begin("Network Management", ref _managementInfoEnabled))
+        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
+        var showManagementInfo = _managementInfoEnabled;
+        if (showManagementInfo && ImGui.Begin("Network Management", ref _managementInfoEnabled))
         {
             ImGui.Text($"Cluster State: {managementClient.ClusterState}");
             ImGui.Text($"Connected Servers: {managementClient.Servers.Count}:");
@@ -153,7 +157,7 @@ public class NetworkWidgets(
                 managementClient.TraceClusterTick();
         }
 
-        ImGui.End();
+        if (showManagementInfo) ImGui.End();
     }
 
     private readonly Vector4[] _colors =

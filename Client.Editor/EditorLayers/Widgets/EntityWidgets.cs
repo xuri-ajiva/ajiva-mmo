@@ -31,7 +31,9 @@ public class EntityWidgets(
     public void Render()
     {
         using var tracer = Instrumentation.Instance?.StartActivity(ActivityKind.Internal);
-        if (_entityInspectorEnabled && ImGui.Begin("Entity Inspector", ref _entityInspectorEnabled))
+        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
+        var showEntityInspector = _entityInspectorEnabled;
+        if (showEntityInspector && ImGui.Begin("Entity Inspector", ref _entityInspectorEnabled))
         {
             if (gizmoEntityId is null)
             {
@@ -101,9 +103,11 @@ public class EntityWidgets(
             }
         }
 
-        ImGui.End();
+        if (showEntityInspector) ImGui.End();
 
-        if (_controlsEnabled && ImGui.Begin("Controls", ref _controlsEnabled))
+        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
+        var showControls = _controlsEnabled;
+        if (showControls && ImGui.Begin("Controls", ref _controlsEnabled))
         {
             ImGui.InputFloat("SmoothingFrames", ref renderBuilder.SmoothingFrames, 0.1f, 1f);
             ImGui.Checkbox("Chunk colors", ref renderBuilder.ChunkColors);
@@ -241,7 +245,7 @@ public class EntityWidgets(
             }
         }
 
-        ImGui.End();
+        if (showControls) ImGui.End();
     }
 
     public void RenderMenu()
