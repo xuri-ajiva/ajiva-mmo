@@ -1,0 +1,250 @@
+using System.Numerics;
+using Client.Renderer.Resources;
+using Client.Renderer.VirtualFramebuffers;
+using Client.WebGpu;
+using Client.Wgsl;
+using GlmSharp;
+using WebGpuSharp;
+
+namespace Client.Renderer.Pipelines;
+
+/// <summary>
+/// Screen-space ambient occlusion and indirect light between the Forward+ prepass and the lit pass: a visibility
+/// bitmask pass at half resolution (<see cref="VisibilityBitmaskShader"/>) over the prepass depth and normals, then a
+/// denoise that brings it back to full resolution (<see cref="IndirectDenoiseShader"/>). Indirect light comes from the
+/// previous frame's lit color, which is still in the G-buffer's lit-color target until the lit pass resolves over it.
+/// </summary>
+/// <remarks>
+/// The result holds indirect light in rgb and sky visibility in alpha, at the G-buffer's size. Because each frame's
+/// indirect light reads the frame before, light bounces once more every frame.
+/// </remarks>
+public sealed class IndirectLightPipeline : IDisposable
+{
+    public const TextureFormat ResultFormat = TextureFormat.RGBA16Float;
+
+    private const u32 SliceCount = 2;
+    private const u32 StepCount = 8;
+
+    private readonly ResourceManager _loader;
+    private readonly GBuffer _gBuffer;
+    private readonly IVisibilityBitmaskShader _bitmaskShader;
+    private readonly IIndirectDenoiseShader _denoiseShader;
+
+    private readonly RenderPipeline _bitmaskPipeline;
+    private readonly RenderPipeline _denoisePipeline;
+    private readonly BindGroupLayout _bitmaskLayout;
+    private readonly BindGroupLayout _denoiseLayout;
+    private readonly AjivaBuffer<VisibilityBitmaskShader.BitmaskUniforms> _bitmaskUniforms;
+    private readonly AjivaBuffer<IndirectDenoiseShader.DenoiseUniforms> _denoiseUniforms;
+
+    private BindGroup? _bitmaskBindGroup;
+    private BindGroup? _denoiseBindGroup;
+    private Texture? _noisy;
+    private TextureView? _noisyView;
+    private Texture? _result;
+    private TextureView? _resultView;
+    private (u32 Width, u32 Height) _size;
+
+    // Last frame's view * projection, for reprojecting samples into the previous lit color.
+    private Matrix4x4? _previousViewProjection;
+
+    public IndirectLightPipeline(ResourceManager loader, IVisibilityBitmaskShader bitmaskShader,
+        IIndirectDenoiseShader denoiseShader, GBuffer gBuffer)
+    {
+        _loader = loader;
+        _gBuffer = gBuffer;
+        _bitmaskShader = bitmaskShader;
+        _denoiseShader = denoiseShader;
+        var device = loader.Gpu.Device;
+
+        _bitmaskLayout = bitmaskShader.CreateBindGroupLayout0(device);
+        _denoiseLayout = denoiseShader.CreateBindGroupLayout0(device);
+        using var bitmaskPipelineLayout = bitmaskShader.CreatePipelineLayout(device, _bitmaskLayout);
+        using var denoisePipelineLayout = denoiseShader.CreatePipelineLayout(device, _denoiseLayout);
+        using var bitmaskModule = bitmaskShader.CreateShaderModule(device);
+        using var denoiseModule = denoiseShader.CreateShaderModule(device);
+
+        _bitmaskPipeline = CreateFullscreenPipeline("VisibilityBitmask", bitmaskPipelineLayout, bitmaskModule,
+            bitmaskShader.VertexEntryPoint, bitmaskShader.FragmentEntryPoint);
+        _denoisePipeline = CreateFullscreenPipeline("IndirectDenoise", denoisePipelineLayout, denoiseModule,
+            denoiseShader.VertexEntryPoint, denoiseShader.FragmentEntryPoint);
+
+        _bitmaskUniforms = loader.CreateBuffer<VisibilityBitmaskShader.BitmaskUniforms>(
+            BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Visibility Bitmask Uniforms");
+        _denoiseUniforms = loader.CreateBuffer<IndirectDenoiseShader.DenoiseUniforms>(
+            BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Indirect Denoise Uniforms");
+
+        RenderPipeline CreateFullscreenPipeline(string label, PipelineLayout layout, ShaderModule module,
+            string vertexEntryPoint, string fragmentEntryPoint) =>
+            device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+            {
+                Label = label,
+                Layout = layout,
+                Vertex = new VertexState { Module = module, EntryPoint = vertexEntryPoint },
+                Primitive = new PrimitiveState
+                {
+                    Topology = PrimitiveTopology.TriangleList,
+                    FrontFace = FrontFace.CCW,
+                    CullMode = CullMode.Back,
+                },
+                Fragment = new FragmentState
+                {
+                    Module = module,
+                    EntryPoint = fragmentEntryPoint,
+                    Targets = [new ColorTargetState { Format = ResultFormat, WriteMask = ColorWriteMask.All }],
+                },
+            });
+    }
+
+    /// <summary>
+    /// Computes this frame's indirect light and visibility, or, when <paramref name="settings"/> turns it off, fills
+    /// the result with full visibility and no light. Must run after the prepass and before the lit pass.
+    /// Returns false while the G-buffer has no size.
+    /// </summary>
+    public bool TryApply(Queue queue, IndirectLighting settings, Matrix4x4 view, Matrix4x4 projection,
+        out TextureView result)
+    {
+        if (!_gBuffer.TryGetForwardPassViews(out var previousColor, out var normal, out _, out var depth))
+        {
+            result = null!;
+            return false;
+        }
+
+        var width = previousColor.Tex.GetWidth();
+        var height = previousColor.Tex.GetHeight();
+        EnsureTargets(width, height);
+        result = _resultView!;
+
+        var viewProjection = view * projection;
+        var previousViewProjection = _previousViewProjection ?? viewProjection;
+        _previousViewProjection = viewProjection;
+
+        using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
+            { Label = "IndirectLight" });
+        if (!settings.Enabled)
+        {
+            // An empty pass that only clears: alpha 1 is full visibility.
+            using (BeginPass(commands, "IndirectLight_Off", _resultView!, new Color(0, 0, 0, 1))) { }
+            commands.FinishAndSubmit(queue);
+            return true;
+        }
+
+        if (!Matrix4x4.Invert(projection, out var inverseProjection) || !Matrix4x4.Invert(view, out var inverseView))
+        {
+            throw new InvalidOperationException("The camera's view or projection matrix can't be inverted.");
+        }
+
+        var bitmask = new VisibilityBitmaskShader.BitmaskUniforms
+        {
+            ViewRef = view,
+            InverseProjectionRef = inverseProjection,
+            // System.Numerics multiplies row vectors, so this reads left to right: to world, then last frame's clip.
+            ViewToPreviousClipRef = inverseView * previousViewProjection,
+            ViewportSize = new vec2(width, height),
+            Radius = settings.Radius,
+            Thickness = settings.Thickness,
+            ProjectionScale = MathF.Abs(projection.M22) * height * 0.5f,
+            // Keeps the samples of pixels close to the camera from spreading over the whole screen.
+            MaxRadiusPixels = height * 0.25f,
+            SliceCount = SliceCount,
+            StepCount = StepCount,
+        };
+        queue.WriteBuffer(_bitmaskUniforms.Buffer, _bitmaskUniforms.OffsetBytes,
+            new ReadOnlySpan<VisibilityBitmaskShader.BitmaskUniforms>(ref bitmask));
+        var denoise = new IndirectDenoiseShader.DenoiseUniforms { InverseProjectionRef = inverseProjection };
+        queue.WriteBuffer(_denoiseUniforms.Buffer, _denoiseUniforms.OffsetBytes,
+            new ReadOnlySpan<IndirectDenoiseShader.DenoiseUniforms>(ref denoise));
+
+        var device = _loader.Gpu.Device;
+        if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
+        if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
+        _bitmaskBindGroup = _bitmaskShader.CreateBindGroup0(device, _bitmaskLayout, _bitmaskUniforms.Buffer,
+            depth.DepthOnlyView, normal.View, previousColor.View, ubOffset: _bitmaskUniforms.OffsetBytes,
+            ubSize: _bitmaskUniforms.Size);
+        _denoiseBindGroup = _denoiseShader.CreateBindGroup0(device, _denoiseLayout, _denoiseUniforms.Buffer,
+            _noisyView!, depth.DepthOnlyView, normal.View, ubOffset: _denoiseUniforms.OffsetBytes,
+            ubSize: _denoiseUniforms.Size);
+
+        using (var pass = BeginPass(commands, "VisibilityBitmask", _noisyView!, new Color(0, 0, 0, 1)))
+        {
+            pass.SetPipeline(_bitmaskPipeline);
+            pass.SetBindGroup(0, _bitmaskBindGroup);
+            pass.Draw(3, 1, 0, 0);
+        }
+
+        using (var pass = BeginPass(commands, "IndirectDenoise", _resultView!, new Color(0, 0, 0, 1)))
+        {
+            pass.SetPipeline(_denoisePipeline);
+            pass.SetBindGroup(0, _denoiseBindGroup);
+            pass.Draw(3, 1, 0, 0);
+        }
+
+        commands.FinishAndSubmit(queue);
+        return true;
+    }
+
+    private static RenderPassEncoder BeginPass(CommandEncoder commands, string label, TextureView target,
+        Color clear) =>
+        commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = label,
+            ColorAttachments =
+            [
+                new RenderPassColorAttachment
+                {
+                    View = target, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = clear,
+                },
+            ],
+        });
+
+    private void EnsureTargets(u32 width, u32 height)
+    {
+        if (_resultView is not null && _size == (width, height)) return;
+
+        ReleaseTargets();
+        var device = _loader.Gpu.Device;
+        _noisy = device.CreateTexture(Descriptor("Indirect Light Noisy", (width + 1) / 2, (height + 1) / 2));
+        _result = device.CreateTexture(Descriptor("Indirect Light", width, height));
+        _noisyView = _noisy.CreateView();
+        _resultView = _result.CreateView();
+        _size = (width, height);
+        // The previous frame's color had another size; reprojecting into it would be wrong for one frame anyway.
+        _previousViewProjection = null;
+
+        static TextureDescriptor Descriptor(string label, u32 width, u32 height) => new()
+        {
+            Label = label,
+            Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
+            Dimension = TextureDimension.D2,
+            Size = new Extent3D(width, height, 1),
+            Format = ResultFormat,
+            MipLevelCount = 1,
+            SampleCount = 1,
+        };
+    }
+
+    private void ReleaseTargets()
+    {
+        if (_noisyView is not null) _loader.Retire(_noisyView);
+        if (_resultView is not null) _loader.Retire(_resultView);
+        if (_noisy is not null) _loader.Retire(_noisy);
+        if (_result is not null) _loader.Retire(_result);
+        (_noisy, _noisyView, _result, _resultView) = (null, null, null, null);
+    }
+
+    public bool IsUpToDate(IVisibilityBitmaskShader bitmaskShader, IIndirectDenoiseShader denoiseShader) =>
+        _bitmaskShader == bitmaskShader && _denoiseShader == denoiseShader;
+
+    public void Dispose()
+    {
+        ReleaseTargets();
+        if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
+        if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
+        _loader.Retire(_bitmaskPipeline);
+        _loader.Retire(_denoisePipeline);
+        _loader.Retire(_bitmaskLayout);
+        _loader.Retire(_denoiseLayout);
+        _bitmaskUniforms.Dispose();
+        _denoiseUniforms.Dispose();
+    }
+}

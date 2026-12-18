@@ -18,6 +18,8 @@ namespace Client.Renderer.Pipelines;
 /// (<see cref="PbrDepthPrepassShader"/>);
 /// transparency, gizmos and picking test against those, as they do after the deferred G-buffer pass;</item>
 /// <item>a compute pass sorts the lights into view clusters (<see cref="ClusterLightCullingShader"/>);</item>
+/// <item>between these and the lit pass, the caller computes ambient occlusion and indirect light from the prepass
+/// (<see cref="IndirectLightPipeline"/>);</item>
 /// <item>a multisampled pass with its own depth draws each mesh lit by its cluster's lights
 /// (<see cref="PbrForwardShader"/>) and resolves into the G-buffer's lit-color target.</item>
 /// </list>
@@ -72,6 +74,8 @@ public sealed class ForwardPlusPipeline : IDisposable
 
     private BindGroup? _litSceneBindGroup;
     private BindGroup? _cullBindGroup;
+    private Buffer? _lights;
+    private u64 _lightsSize;
 
     // The lit pass's own multisampled color and depth; both are thrown away after the color is resolved.
     private Texture? _msaaColor;
@@ -213,11 +217,8 @@ public sealed class ForwardPlusPipeline : IDisposable
             new ReadOnlySpan<ClusterLightCullingShader.CullUniforms>(ref cull));
 
         var lightsSize = (u64)Marshal.SizeOf<PbrDeferredLightingShader.LightData>() * lightCount;
-        if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
+        (_lights, _lightsSize) = (lights, lightsSize);
         if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
-        _litSceneBindGroup = _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
-            lights, _clusterLights, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
-            lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes);
         _cullBindGroup = _cullShader.CreateBindGroup0(_loader.Gpu.Device, _cullLayout, _cullUniforms.Buffer, lights,
             _clusterLights, ubCullOffset: _cullUniforms.OffsetBytes, ubCullSize: _cullUniforms.Size,
             lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes);
@@ -277,13 +278,19 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// Begins the multisampled lit pass, which resolves into the lit-color target, or returns false while the G-buffer
     /// has no size or <see cref="CullLights"/> hasn't run.
     /// </summary>
-    internal bool TryBeginLitPass(CommandEncoder commands, out RenderPassEncoder pass)
+    /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
+    internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, out RenderPassEncoder pass)
     {
-        if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _, out _) || _litSceneBindGroup is null)
+        if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _, out _) || _lights is null)
         {
             pass = default;
             return false;
         }
+
+        if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
+        _litSceneBindGroup = _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
+            _lights, _clusterLights, indirectLight, ubSceneOffset: _sceneUniforms.OffsetBytes,
+            ubSceneSize: _sceneUniforms.Size, lightsBufferSize: _lightsSize, clusterLightsSize: ClusterLightsBytes);
 
         var (colorView, depthView) = EnsureMultisampledTargets(color.Tex.GetWidth(), color.Tex.GetHeight());
         pass = commands.BeginRenderPass(new RenderPassDescriptor

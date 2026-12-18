@@ -18,6 +18,8 @@ public sealed class CompiledShaderManager : IShaderManager
         new PbrDeferredLightingShader(),
         new PbrForwardShader(),
         new PbrDepthPrepassShader(),
+        new VisibilityBitmaskShader(),
+        new IndirectDenoiseShader(),
         new PbrGBufferShader(),
         new RmlShader(),
         new TempleShader(),

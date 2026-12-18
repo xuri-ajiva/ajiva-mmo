@@ -48,6 +48,7 @@ public class Instanced3dDeferredRenderer(
     private CompositorPipeline? _compositorPipeline;
     private PbrPipeline? _pbrPipeline;
     private ForwardPlusPipeline? _forwardPipeline;
+    private IndirectLightPipeline? _indirectLightPipeline;
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
     private GizmoPipeline? _gizmoPipeline;
@@ -59,6 +60,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How opaque meshes are lit; read every frame.</summary>
     public RenderPath RenderPath { get; set; } = RenderPath.ForwardPlus;
+
+    /// <summary>Screen-space ambient occlusion and indirect light, Forward+ only; read every frame.</summary>
+    public IndirectLighting IndirectLighting { get; set; } = new();
 
     /// <summary>
     /// When set, every frame marks its passes on it (<see cref="GpuTimer.Begin"/> and <see cref="GpuTimer.Mark"/>);
@@ -111,7 +115,8 @@ public class Instanced3dDeferredRenderer(
 
     [TraceInterception]
     [MemberNotNull(nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
-        nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline))]
+        nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
+        nameof(_indirectLightPipeline))]
     private void CreatePipelines()
     {
         var wboitAccum = _shaderManager.GetCurrentShader<IWboitAccumShader>();
@@ -123,6 +128,8 @@ public class Instanced3dDeferredRenderer(
         var pbrForward = _shaderManager.GetCurrentShader<IPbrForwardShader>();
         var clusterCulling = _shaderManager.GetCurrentShader<IClusterLightCullingShader>();
         var depthPrepass = _shaderManager.GetCurrentShader<IPbrDepthPrepassShader>();
+        var visibilityBitmask = _shaderManager.GetCurrentShader<IVisibilityBitmaskShader>();
+        var indirectDenoise = _shaderManager.GetCurrentShader<IIndirectDenoiseShader>();
 
         var materialLayoutsChanged = false;
         if (_pbrPipeline?.IsUpToDate(pbrGBuffer, pbrDeferred) != true)
@@ -136,6 +143,13 @@ public class Instanced3dDeferredRenderer(
         {
             _forwardPipeline?.Dispose();
             _forwardPipeline = new ForwardPlusPipeline(_loader, pbrForward, depthPrepass, clusterCulling, _pbrPipeline,
+                _sceneGBuffer!);
+        }
+
+        if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectDenoise) != true)
+        {
+            _indirectLightPipeline?.Dispose();
+            _indirectLightPipeline = new IndirectLightPipeline(_loader, visibilityBitmask, indirectDenoise,
                 _sceneGBuffer!);
         }
 
@@ -287,9 +301,13 @@ public class Instanced3dDeferredRenderer(
 
         GpuTimer?.Mark(queue, "Forward+ prepass");
 
+        if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _camera.ViewMatrix, _camera.ProjectionMatrix,
+                out var indirectLight)) return;
+        GpuTimer?.Mark(queue, IndirectLighting.Enabled ? "Indirect light (bitmask)" : "Indirect light (off)");
+
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
         {
-            if (!_forwardPipeline.TryBeginLitPass(commands, out var litPass)) return;
+            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, out var litPass)) return;
             using (litPass) DrawForwardMeshes(litPass, prepass: false);
             commands.FinishAndSubmit(queue);
         }
@@ -472,6 +490,7 @@ public class Instanced3dDeferredRenderer(
         _compositorPipeline?.Dispose();
         _pbrPipeline?.Dispose();
         _forwardPipeline?.Dispose();
+        _indirectLightPipeline?.Dispose();
         _samplingPipeline?.Dispose();
         _transparentPipeline?.Dispose();
         _gizmoPipeline?.Dispose();

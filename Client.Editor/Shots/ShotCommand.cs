@@ -237,6 +237,8 @@ internal static class ShotCommand
         FreeCamera camera,
         Instanced3dDeferredRenderer renderer)
     {
+        private const int SettleFrames = 8;
+
         private u64 _frame;
 
         /// <param name="timedFrames">Frames to time per camera after its picture; 0 for none.</param>
@@ -246,6 +248,7 @@ internal static class ShotCommand
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
             renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
             if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
+            if (shot.IndirectLighting is { } indirectLighting) renderer.IndirectLighting = indirectLighting;
             renderer.Initiallize();
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
             var timings = new List<(string Camera, (string Label, double Milliseconds)[] Spans)>();
@@ -260,8 +263,9 @@ internal static class ShotCommand
                     camera.SetLookDirection(view.Yaw, view.Pitch);
                     if (view.Fov is { } fov) camera.SetFieldOfView(fov);
                     camera.AspectRatio = shot.Width / (f32)shot.Height;
-                    // Two frames: the first builds the draws of new entities, the second draws them in place.
-                    Frame(shot);
+                    // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
+                    // bounces once more each frame and needs a few to replace the previous camera's light.
+                    for (var i = 1; i < SettleFrames; i++) Frame(shot);
                     var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
                     var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
                     var path = Path.Combine(output, $"{view.Name}.png");
@@ -394,8 +398,12 @@ internal static class ShotCommand
 /// <param name="Exposure">Multiplies the scene light before tone mapping.</param>
 /// <param name="ToneMapper"><c>PbrNeutral</c>, <c>AgX</c> or <c>Clamp</c>.</param>
 /// <param name="RenderPath"><c>Deferred</c> or <c>ForwardPlus</c>; the renderer's default when left out.</param>
+/// <param name="IndirectLighting">
+/// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
+/// </param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
-    u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null)
+    u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
+    IndirectLighting? IndirectLighting = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

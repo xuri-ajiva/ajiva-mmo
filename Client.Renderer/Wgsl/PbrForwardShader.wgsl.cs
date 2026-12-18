@@ -15,7 +15,8 @@ using static BuiltIn;
 /// <see cref="ClusterLightCullingShader"/> found for the pixel's cluster. Writes linear light (emissive included) with
 /// alpha 1, so the resolved alpha is how much of the pixel geometry covers. Masked materials cover samples in
 /// proportion to their alpha (alpha to coverage) instead of all or none. Ids and normals come from
-/// <see cref="PbrDepthPrepassShader"/>.
+/// <see cref="PbrDepthPrepassShader"/>, ambient occlusion and indirect light from
+/// <see cref="VisibilityBitmaskShader"/>.
 /// </summary>
 /// <remarks>
 /// Groups 1 and 2 must stay identical to <see cref="PbrGBufferShader"/>'s: the pipeline is built with that shader's
@@ -113,6 +114,9 @@ public partial class PbrForwardShader
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private ClusterLights clusterLights;
+
+    // From IndirectLightPipeline, one texel per pixel: indirect light in rgb, sky visibility in alpha.
+    [Group(0)] private readonly texture_2d<f32> uIndirectLight = null!;
 
     [Group(1), BindingMode(BindingType.Uniform)]
     private PbrMaterialUniform ubMaterial;
@@ -333,8 +337,10 @@ public partial class PbrForwardShader
 
         var P = v.WorldPosition.xyz;
         var V = normalize(ubScene.CameraPosition - P);
-        // PROTOTYPE: one constant ambient light from every direction. A real version samples image-based lighting.
-        var color = emissive + ubScene.AmbientColor * baseColor.rgb * ao;
+        // PROTOTYPE: one constant ambient light from every direction, through the sky share the bitmask pass found.
+        // A real version samples image-based lighting there.
+        var indirectLight = textureLoad(uIndirectLight, vec2i(floor(v.Position.xy)), 0);
+        var color = emissive + (ubScene.AmbientColor * indirectLight.a + indirectLight.rgb) * baseColor.rgb * ao;
 
         var start = ClusterOf(v.Position, P) * clusterStride;
         var count = clusterLights.Entries[start];
