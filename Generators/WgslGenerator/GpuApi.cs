@@ -111,6 +111,9 @@ internal sealed class WebGpuSharpApi : GpuApi
                 $"HasDynamicOffset = {entry.Name}HasDynamicOffset, MinBindingSize = {MinSize(entry)} }} }}",
             BindingType.Filtering or BindingType.NonFiltering or BindingType.Comparison =>
                 head + $"Sampler = new {Ns}SamplerBindingLayout {{ Type = {Ns}SamplerBindingType.{entry.BindingType} }} }}",
+            BindingType.StorageTexture =>
+                head + $"StorageTexture = new {Ns}StorageTextureBindingLayout {{ Access = {Ns}StorageTextureAccess.WriteOnly, " +
+                $"Format = {Ns}TextureFormat.{entry.TextureFormat}, ViewDimension = {ViewDimension(entry.TypeName)} }} }}",
             _ =>
                 head + $"Texture = new {Ns}TextureBindingLayout {{ SampleType = {Ns}TextureSampleType.{entry.TextureFormat}, " +
                 $"ViewDimension = {entry.Name}ViewDimension, Multisampled = {entry.Name}Multisampled }} }}",
@@ -118,10 +121,11 @@ internal sealed class WebGpuSharpApi : GpuApi
     }
 
     /// <summary>
-    /// WebGPU rejects writable storage buffers visible to the vertex stage, so those stay fragment and compute only.
+    /// WebGPU rejects writable storage visible to the vertex stage, so that stays fragment and compute only.
     /// Everything else is visible to every stage, which keeps one layout usable by any pipeline of the shader.
     /// </summary>
-    private static string Visibility(BindingEntryInfo entry) => entry.BindingType == BindingType.Storage
+    private static string Visibility(BindingEntryInfo entry) =>
+        entry.BindingType is BindingType.Storage or BindingType.StorageTexture
         ? $"{Ns}ShaderStage.Fragment | {Ns}ShaderStage.Compute"
         : $"{Ns}ShaderStage.Vertex | {Ns}ShaderStage.Fragment | {Ns}ShaderStage.Compute";
 

@@ -22,6 +22,16 @@ public partial class BuiltIn
     public partial class texture_storage_2d_array<T>;
     public partial class texture_storage_3d<T>;
 
+    /// <param name="F">A texel format, one of the marker types below.</param>
+    /// <param name="A">How the shader uses it; only <see cref="write"/> so far, which compute and fragment shaders may.</param>
+    public partial class texture_storage_2d<F, A>;
+    public partial class r32float;
+    public partial class r32uint;
+    public partial class rgba8unorm;
+    public partial class rgba16float;
+    public partial class rgba32float;
+    public partial class write;
+
     public partial class texture_depth_2d;
     public partial class texture_depth_2d_array;
     public partial class texture_depth_cube;
@@ -61,6 +71,13 @@ public partial class BuiltIn
     public static u32 u32<T>(T x) => default!;
     public static i32 i32<T>(T x) => default!;
     public static void discard() {}
+
+    public static void textureStore<F>(texture_storage_2d<F, write> t, uvec2 coords, vec4 value) {}
+    public static uvec2 textureDimensions<F>(texture_storage_2d<F, write> t) => default!;
+
+    public static uvec2 textureDimensions<T>(texture_2d<T> t) => default!;
+    public static uvec2 textureDimensions<T>(texture_2d<T> t, u32 level) => default!;
+    public static u32 textureNumLevels<T>(texture_2d<T> t) => default!;
 
     public static T atomicLoad<T>(ref atomic<T> target) => default!;
     public static void atomicStore<T>(ref atomic<T> target, T value) {}

@@ -440,7 +440,7 @@ public class WgslShaderGenerator : IIncrementalGenerator
                         .WithType(ParseTypeName(api.Sampler)));
                     break;
 
-                case BindingType.Texture:
+                case BindingType.Texture or BindingType.StorageTexture:
                     parameters.Add(Parameter(Identifier($"{entry.Name}View"))
                         .WithType(ParseTypeName(api.TextureView)));
                     break;

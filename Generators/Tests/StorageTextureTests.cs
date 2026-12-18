@@ -1,0 +1,57 @@
+using Xunit;
+
+namespace WgslGenerator.Tests;
+
+public sealed class StorageTextureTests
+{
+    private const string ShaderFile = "StorageTextureProbeShader.g.cs";
+
+    private const string Shader = """
+                                  using Generators;
+                                  using GlmSharp;
+
+                                  namespace Client.Wgsl;
+
+                                  using static BuiltIn;
+
+                                  [GenerateShader]
+                                  public partial class StorageTextureProbeShader
+                                  {
+                                      [Group(0)] private readonly texture_2d<f32> source = null!;
+                                      [Group(0)] private readonly texture_2d<f32> sampled = null!;
+                                      [Group(0)] private readonly sampler uSampler = null!;
+                                      [Group(0)] private readonly texture_storage_2d<r32float, write> result = null!;
+
+                                      [ComputeShader]
+                                      [WorkgroupSize(8, 8)]
+                                      public void main([Builtin("global_invocation_id")] uvec3 id)
+                                      {
+                                          var half = textureSampleLevel(sampled, uSampler, vec2(0.5f), 0.0f);
+                                          textureStore(result, id.xy, textureLoad(source, id.xy, 0) + half);
+                                      }
+                                  }
+                                  """;
+
+    [Fact]
+    public void Write_only_storage_textures_are_declared_and_bound()
+    {
+        var run = ShaderHarness.Run("WebGpuSharp", Shader);
+        var shader = System.Activator.CreateInstance(run.Load().GetType("Client.Wgsl.StorageTextureProbeShader")!)!;
+        var wgsl = (string)shader.GetType().GetProperty("ShaderSource")!.GetValue(shader)!;
+
+        Assert.Contains("var result: texture_storage_2d<r32float, write>;", wgsl);
+        var generated = run.Generated(ShaderFile);
+        Assert.Contains("StorageTextureAccess.WriteOnly, Format = global::WebGpuSharp.TextureFormat.R32Float", generated);
+        Assert.Contains("TextureView resultView", generated);
+    }
+
+    [Fact]
+    public void Float_textures_without_a_sampler_are_bound_unfilterable()
+    {
+        var run = ShaderHarness.Run("WebGpuSharp", Shader);
+        run.AssertClean();
+        var generated = run.Generated(ShaderFile);
+        Assert.Matches(@"Binding = 0,[^}]*TextureSampleType\.UnfilterableFloat", generated);
+        Assert.Matches(@"Binding = 1,[^}]*TextureSampleType\.Float\b", generated);
+    }
+}

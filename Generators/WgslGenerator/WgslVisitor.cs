@@ -94,6 +94,9 @@ public enum BindingType
 
     // for texture
     Texture,
+
+    // WriteOnly
+    StorageTexture,
 }
 
 public enum AttributeType
@@ -622,7 +625,15 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         var bindingType = BindingType.Undefined;
 
         string? textureFormat = null;
-        if (typeName.Contains("texture_"))
+        if (node.Declaration.Type is GenericNameSyntax
+            {
+                Identifier.Text: "texture_storage_2d",
+                TypeArgumentList.Arguments: [IdentifierNameSyntax { Identifier.Text: var texel }, IdentifierNameSyntax { Identifier.Text: "write" }]
+            } && StorageFormat(texel) is { } storageFormat)
+        {
+            (bindingType, textureFormat) = (BindingType.StorageTexture, storageFormat);
+        }
+        else if (typeName.Contains("texture_"))
         {
             bindingType = BindingType.Texture;
 
@@ -643,7 +654,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                     var fullTypeName = typeSymbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
                     textureFormat = fullTypeName switch
                     {
-                        "System.Single" or "f32" or "float" => "Float",
+                        "System.Single" or "f32" or "float" => FloatSampleType(fieldName),
                         "System.UInt32" or "u32" or "uint" => "Uint",
                         "System.Int32" or "i32" or "int" => "Sint",
                         _ => textureFormat
@@ -655,7 +666,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
                     var typeString = typeSyntax.ToString();
                     textureFormat = typeString switch
                     {
-                        "f32" or "float" => "Float",
+                        "f32" or "float" => FloatSampleType(fieldName),
                         "u32" or "uint" => "Uint",
                         "i32" or "int" => "Sint",
                         _ => textureFormat
@@ -769,6 +780,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             case BindingType.NonFiltering:
             case BindingType.Comparison:
             case BindingType.Texture:
+            case BindingType.StorageTexture:
                 Write("var ");
                 break;
             default:
@@ -779,6 +791,32 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         WriteLine(
             $"{node.Declaration.Variables.First().Identifier.Text}: {_typemapper.Map(node.Declaration.Type)};");
     }
+
+    /// <summary>
+    /// The sample type a float texture is bound with. One the shader only loads texels from is bound as unfilterable,
+    /// which also takes the 32-bit float formats that samplers can't filter.
+    /// </summary>
+    private string FloatSampleType(string fieldName)
+    {
+        var uses = _classDeclarationSyntax.DescendantNodes().OfType<ArgumentSyntax>()
+            .Where(argument => argument.Expression is IdentifierNameSyntax { Identifier.Text: var name } && name == fieldName)
+            .Select(argument => (argument.Parent?.Parent as InvocationExpressionSyntax)?.Expression.ToString())
+            .ToList();
+        return uses.Count > 0 && uses.All(function => function is "textureLoad" or "textureDimensions" or "textureNumLevels")
+            ? "UnfilterableFloat"
+            : "Float";
+    }
+
+    /// <summary>The WebGPU texture format of a WGSL texel format; null for one BuiltIn doesn't declare.</summary>
+    private static string? StorageFormat(string texel) => texel switch
+    {
+        "r32float" => "R32Float",
+        "r32uint" => "R32Uint",
+        "rgba8unorm" => "RGBA8Unorm",
+        "rgba16float" => "RGBA16Float",
+        "rgba32float" => "RGBA32Float",
+        _ => null,
+    };
 
     private static bool IsRuntimeSized(FieldDeclarationSyntax field, string typeName) =>
         field.Parent is TypeDeclarationSyntax shader &&

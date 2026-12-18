@@ -84,6 +84,7 @@ public class TypeMapper
         "texture_storage_3d", "texture_depth_2d", "texture_depth_2d_array", "texture_depth_cube",
         "texture_depth_cube_array", "texture_depth_multisampled_2d", "texture_external", "sampler",
         "sampler_comparison", "ptr", "atomic", "read_write", "storage", "workgroup",
+        "r32float", "r32uint", "rgba8unorm", "rgba16float", "rgba32float", "write",
 
         "__frexp_result_f32", "__frexp_result_f16", "__frexp_result_abstract", "__frexp_result_vecN_f32",
         "__frexp_result_vecN_f16", "__frexp_result_vecN_abstract", "__modf_result_f32", "__modf_result_f16",
