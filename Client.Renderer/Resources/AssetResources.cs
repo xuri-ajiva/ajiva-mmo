@@ -185,7 +185,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 
     private AjivaTexture CreateTexture(string name, TextureBlobHeader header, PooledBlob bytes)
     {
-        var (storage, view) = CookedTexture.Formats(header.Format);
+        var (storage, display) = CookedTexture.Formats(header.Format);
         var texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
         {
             Label = name,
@@ -195,7 +195,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             Format = storage,
             MipLevelCount = header.MipCount,
             SampleCount = 1,
-            ViewFormats = storage == view ? [] : [view],
+            ViewFormats = storage == display ? [] : [display],
         });
         TextureView textureView;
         try
@@ -214,7 +214,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             textureView = texture.CreateView(new TextureViewDescriptor
             {
                 Label = $"{name} - View",
-                Format = view,
+                Format = storage,
                 Dimension = TextureViewDimension.D2,
                 Aspect = TextureAspect.All,
                 BaseMipLevel = 0,
@@ -322,11 +322,11 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 public static class CookedTexture
 {
     /// <summary>
-    /// The format the texture is stored in, and the one it is sampled through. The renderer lights in gamma space
-    /// today (no linear-to-sRGB output step), like every texture it loaded before the asset system, so sRGB
-    /// textures are sampled through their UNORM view. Once the output step exists, sample the sRGB format.
+    /// The format the texture is stored and sampled in, and the one to show it in UI with. Shaders sample sRGB
+    /// textures through their sRGB format and get linear values. ImGui draws in screen colors, so it shows them
+    /// through the UNORM twin, which hands over the stored screen values unchanged.
     /// </summary>
-    public static (TextureFormat Storage, TextureFormat View) Formats(TextureBlobFormat format) => format switch
+    public static (TextureFormat Storage, TextureFormat Display) Formats(TextureBlobFormat format) => format switch
     {
         TextureBlobFormat.Rgba8Unorm => (TextureFormat.RGBA8Unorm, TextureFormat.RGBA8Unorm),
         TextureBlobFormat.Rgba8UnormSrgb => (TextureFormat.RGBA8UnormSrgb, TextureFormat.RGBA8Unorm),

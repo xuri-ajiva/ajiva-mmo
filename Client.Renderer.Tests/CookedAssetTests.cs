@@ -24,10 +24,12 @@ public sealed class CookedAssetTests
     }
 
     [Fact]
-    public void Srgb_textures_are_stored_as_srgb_and_sampled_through_their_unorm_view()
+    public void Srgb_textures_are_stored_as_srgb_and_shown_in_ui_through_their_unorm_twin()
     {
         Assert.Equal((TextureFormat.BC7RGBAUnormSrgb, TextureFormat.BC7RGBAUnorm),
             CookedTexture.Formats(TextureBlobFormat.Bc7RgbaUnormSrgb));
+        Assert.Equal((TextureFormat.RGBA8UnormSrgb, TextureFormat.RGBA8Unorm),
+            CookedTexture.Formats(TextureBlobFormat.Rgba8UnormSrgb));
         Assert.Equal((TextureFormat.BC5RGUnorm, TextureFormat.BC5RGUnorm),
             CookedTexture.Formats(TextureBlobFormat.Bc5RgUnorm));
     }

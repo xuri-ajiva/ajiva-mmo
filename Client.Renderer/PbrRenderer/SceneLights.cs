@@ -11,7 +11,7 @@ internal class SceneLights
 
     private f32 _time;
 
-    private readonly LightData[] _lightData = new LightData[10];
+    private readonly LightData[] _lightData = new LightData[9];
 
     public SceneLights() => Update();
 
@@ -93,9 +93,6 @@ internal class SceneLights
             Light(x: 7.5f, y: 0, z: -6, col: (1, 1, 1), intensity: 2, radius: 10),
             Light(x: -7.5f, y: 0, z: 6, col: (1, 1, 1), intensity: 2, radius: 10),
             Light(x: 7.5f, y: 0, z: 6, col: (1, 1, 1), intensity: 2, radius: 10),
-
-            // ambient light
-            Light(x: 0, y: 0, z: 0, col: (1, 0.3f, 0), intensity: 200f, radius: 100f),
         ];
 
         lights.CopyTo(_lightData);

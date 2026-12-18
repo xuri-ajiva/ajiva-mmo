@@ -239,17 +239,10 @@ public partial class PbrDeferredLightingShader
             Lo += radiance;
         } // End light loop
 
-        // --- Ambient / Image-Based Lighting (IBL) ---
-        // Simple constant ambient modulated by AO
-        // Using a very low ambient value as placeholder
-        var ambient = new vec3(0.03f) * baseColor * ao;
-        // TODO: Replace with proper IBL sampling
-        Lo += ambient;
-        
-        // --- Final Output ---
-        // Apply tone mapping / gamma correction if needed (often done in a final post-process pass)
-        // Lo = pow(Lo, new vec3(1.0f/2.2f)); // Simple gamma correction example
+        // PROTOTYPE: one constant ambient light from every direction. A real version samples image-based lighting.
+        Lo += ubScene.AmbientColor * baseColor * ao;
 
-        return new vec4(Lo, 1.0f); // Output final color (XYZ) and Alpha=1.0
+        // Linear scene light; the compositor tone maps it.
+        return new vec4(Lo, 1.0f);
     }
 }

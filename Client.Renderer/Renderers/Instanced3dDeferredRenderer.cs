@@ -52,6 +52,9 @@ public class Instanced3dDeferredRenderer(
     private bool _enabled = true;
     internal GizmoShader.SceneUniform GizmoUniform = new() { GizmoPixelSize = 5f };
 
+    /// <summary>How the lit scene is turned into screen colors; read every frame.</summary>
+    public ColorGrading ColorGrading { get; set; } = new();
+
     public void Initiallize()
     {
         _camera.Attach();
@@ -60,21 +63,25 @@ public class Instanced3dDeferredRenderer(
         _sceneGBuffer = GBuffer.Create(
             _loader,
             // PBR Formats
-            baseColorAlphaFormat: TextureFormat.BGRA8Unorm, // Index 0
+            // Stored as sRGB so dark base colors keep their precision; reads give linear values.
+            baseColorAlphaFormat: TextureFormat.BGRA8UnormSrgb, // Index 0
             worldNormalFormat: TextureFormat.RGB10A2Unorm, // Index 1
             metallicRoughnessAoFormat: TextureFormat.RGBA8Unorm, // Index 2
             emissiveFormat: TextureFormat.RGBA16Float, // Index 3 // R11G11B10Float
             // Other Formats
             objectAndInstanceIdFormat: TextureFormat.RG32Uint, // Index 4
             accumFormat: TextureFormat.RGBA16Float, // Index 5: blendable and filterable without optional features
-            revealFormat: TextureFormat.R8Unorm, // Index 7
+            revealFormat: TextureFormat.R8Unorm, // Index 6
+            // Gizmo lines in screen colors, put over the scene after tone mapping.
+            overlayFormat: TextureFormat.BGRA8Unorm, // Index 7
             // Depth/Stencil
             depthStencilFormat: TextureFormat.Depth32Float, // Or Depth24PlusStencil8
             label: "SceneGBuffer_PBR"
         );
 
-        _finalSceneTexture =
-            RenderTexture.Create(_loader, _sceneGBuffer.BaseColorAlphaFormat, label: "FinalSceneTexture");
+        // Holds sRGB-encoded values in a UNORM texture, so the browser can copy it to its canvas and ImGui can show it
+        // without either decoding it again.
+        _finalSceneTexture = RenderTexture.Create(_loader, TextureFormat.BGRA8Unorm, label: "FinalSceneTexture");
 
         _logger.LogDebug("Creating Model Buffers");
 
@@ -109,7 +116,7 @@ public class Instanced3dDeferredRenderer(
         if (_compositorPipeline?.IsUpToDate(compositor) != true)
         {
             _compositorPipeline?.Dispose();
-            _compositorPipeline = CompositorPipeline.Create(_loader, compositor, _sceneGBuffer!.BaseColorAlphaFormat);
+            _compositorPipeline = CompositorPipeline.Create(_loader, compositor, _finalSceneTexture!.ColorFormat);
         }
 
         if (_samplingPipeline?.IsUpToDate(objectSamplingShader) != true)
@@ -359,13 +366,13 @@ public class Instanced3dDeferredRenderer(
             InverseViewRef = invView,
             CameraPositionWorldRef = _camera.Position,
             LightCount = _sceneLights.LightCount,
-            AmbientColorRef = new Vector3(0.1f, 0.1f, 0.1f),
+            AmbientColorRef = new Vector3(0.2f, 0.2f, 0.2f),
             IblIntensity = 1f,
         });
 
         _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Buffer, _sceneLights.LightCount);
 
-        _compositorPipeline.Apply(queue, emissive.View, depth.DepthOnlyView, colorOutput.View, accum.View,
+        _compositorPipeline.Apply(queue, ColorGrading, emissive.View, depth.DepthOnlyView, colorOutput.View, accum.View,
             reveal.View, overlay.View);
 
         return colorOutput;

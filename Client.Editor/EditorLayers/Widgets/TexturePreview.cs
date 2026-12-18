@@ -9,7 +9,7 @@ using WebGpuSharp;
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
-/// Shows one cooked texture, sampled the way the renderer samples it. Holds its GPU resource until <see cref="Clear"/>;
+/// Shows one cooked texture with the colors it was stored with. Holds its GPU resource until <see cref="Clear"/>;
 /// a texture the scene draws is shared, not uploaded again. Render thread only.
 /// </summary>
 internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDisposable
@@ -20,8 +20,8 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
     private CancellationTokenSource _cancel = new();
     private Task<AjivaTexture>? _load;
 
-    /// <summary>A view of <see cref="_mip"/> alone; null while all mips are shown.</summary>
-    private TextureView? _mipView;
+    /// <summary>The view shown: all mips, or <see cref="_mip"/> alone, in the display format.</summary>
+    private TextureView? _view;
 
     private i32 _mip = AutomaticMip;
 
@@ -41,6 +41,9 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
         }
 
         var texture = _load.Result;
+        if (_view is null)
+            ShowMip(texture, header);
+
         ImGui.SetNextItemWidth(160);
         var label = _mip == AutomaticMip
             ? "automatic"
@@ -52,27 +55,26 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
         unsafe
         {
             // The grey behind it shows through where the texture is transparent.
-            ImGui.ImageWithBg(new ImTextureRef(texId: (_mipView ?? texture.View).ImGuiId),
+            ImGui.ImageWithBg(new ImTextureRef(texId: _view!.ImGuiId),
                 new Vector2(header.Width, header.Height) * fit, Vector2.Zero, Vector2.One, new Vector4(.35f, .35f, .35f, 1));
         }
     }
 
     private void ShowMip(AjivaTexture texture, TextureBlobHeader header)
     {
-        _mipView?.Dispose();
-        _mipView = _mip == AutomaticMip
-            ? null
-            : texture.Texture.CreateView(new TextureViewDescriptor
-            {
-                Label = $"{texture.Name} - Preview mip {_mip}",
-                Format = CookedTexture.Formats(header.Format).View,
-                Dimension = TextureViewDimension.D2,
-                Aspect = TextureAspect.All,
-                BaseMipLevel = (u32)_mip,
-                MipLevelCount = 1,
-                BaseArrayLayer = 0,
-                ArrayLayerCount = 1,
-            });
+        _view?.Dispose();
+        var allMips = _mip == AutomaticMip;
+        _view = texture.Texture.CreateView(new TextureViewDescriptor
+        {
+            Label = allMips ? $"{texture.Name} - Preview" : $"{texture.Name} - Preview mip {_mip}",
+            Format = CookedTexture.Formats(header.Format).Display,
+            Dimension = TextureViewDimension.D2,
+            Aspect = TextureAspect.All,
+            BaseMipLevel = allMips ? 0 : (u32)_mip,
+            MipLevelCount = allMips ? header.MipCount : 1,
+            BaseArrayLayer = 0,
+            ArrayLayerCount = 1,
+        });
     }
 
     /// <summary>Lets go of the texture; its GPU memory is released unless something else uses it.</summary>
@@ -81,8 +83,8 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
         if (_load is not { } load) return;
         _load = null;
         _mip = AutomaticMip;
-        _mipView?.Dispose();
-        _mipView = null;
+        _view?.Dispose();
+        _view = null;
         _cancel.Cancel();
         _cancel.Dispose();
         _cancel = new CancellationTokenSource();

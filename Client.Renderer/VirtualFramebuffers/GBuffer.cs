@@ -29,8 +29,8 @@ public class GBuffer : IDisposable
 
     public static GBuffer Create(ResourceManager loader, TextureFormat baseColorAlphaFormat, TextureFormat worldNormalFormat,
         TextureFormat metallicRoughnessAoFormat, TextureFormat emissiveFormat, TextureFormat objectAndInstanceIdFormat,
-        TextureFormat accumFormat, TextureFormat revealFormat, TextureFormat depthStencilFormat,
-        u32 width = 0, u32 height = 0,
+        TextureFormat accumFormat, TextureFormat revealFormat, TextureFormat overlayFormat,
+        TextureFormat depthStencilFormat, u32 width = 0, u32 height = 0,
         string? label = "GBuffer") // Default label
     {
         // Define the attachments for the VirtualFramebuffer according to the new layout
@@ -43,7 +43,7 @@ public class GBuffer : IDisposable
             ("Shared_ObjectAndInstanceId", objectAndInstanceIdFormat), // Index 4
             ("WBOIT_Accum", accumFormat), // Index 5
             ("WBOIT_Reveal", revealFormat), // Index 6
-            ("overlay_color_pass", baseColorAlphaFormat) // 7
+            ("overlay_color_pass", overlayFormat) // 7
         };
 
         var framebuffer = new VirtualFramebuffer(loader, attachments, depthStencilFormat, width, height, label);

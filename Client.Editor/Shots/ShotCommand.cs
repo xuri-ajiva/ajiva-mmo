@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Client.Common;
 using Client.Renderer;
 using Client.Renderer.Capture;
@@ -183,6 +184,7 @@ internal static class ShotCommand
         public async Task<bool> RunAsync(ShotFile shot, string output, Microsoft.Extensions.Logging.ILogger logger)
         {
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
+            renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
             renderer.Initiallize();
             try
             {
@@ -270,14 +272,17 @@ internal static class ShotCommand
 
 /// <summary>What to render: a level, cameras and extra entities. Vectors are arrays of 3 numbers.</summary>
 /// <param name="Level">A level name as <c>shot --list</c> shows it, without <c>/level</c>; none for an empty scene.</param>
+/// <param name="Exposure">Multiplies the scene light before tone mapping.</param>
+/// <param name="ToneMapper"><c>PbrNeutral</c>, <c>AgX</c> or <c>Clamp</c>.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
-    u32 Height = 720)
+    u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+        Converters = { new JsonStringEnumConverter<ToneMapper>() },
     };
 
     /// <exception cref="InvalidDataException">The file is valid JSON but not a usable shot.</exception>

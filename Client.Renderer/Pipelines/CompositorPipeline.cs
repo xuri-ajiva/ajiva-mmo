@@ -71,14 +71,15 @@ namespace Client.Renderer.Pipelines
             return new CompositorPipeline(loader, pipeline, textureBindGroupLayout, uniformBuffer, shader);
         }
 
-        public void Apply(Queue queue, TextureView inColor, TextureView inDepth, TextureView output,
-            TextureView inAccum, TextureView inReveal, TextureView inOverlay)
+        public void Apply(Queue queue, ColorGrading grading, TextureView inColor, TextureView inDepth,
+            TextureView output, TextureView inAccum, TextureView inReveal, TextureView inOverlay)
         {
             if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
 
             var uniforms = new Uniforms
             {
-                Gamma = 1
+                Exposure = grading.Exposure,
+                ToneMapper = (u32)grading.ToneMapper,
             };
 
             queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));
