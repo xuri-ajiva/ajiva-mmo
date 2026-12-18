@@ -140,7 +140,17 @@ public sealed class RenderSettingsWidgets(
         var blend = settings.BlendFraction;
         if (ImGui.SliderFloat("Cascade blend", ref blend, 0f, 0.5f))
             settings = settings with { BlendFraction = blend };
+        var margin = settings.CacheMargin;
+        if (ImGui.SliderFloat("Cache margin", ref margin, 0f, 0.5f))
+            settings = settings with { CacheMargin = margin };
+        Tooltip("Extra size per cascade: how far the camera can move before a cascade's cached map is redrawn.");
         ImGui.EndDisabled();
+
+        var stats = renderer.SunShadowStats;
+        for (var i = 0; i < stats.Length; i++)
+            ImGui.TextColored(Muted, stats[i].Rendered || stats[i].Draws > 0
+                ? $"  Cascade {i}: {stats[i].Draws} draws, {stats[i].Culled} culled{(stats[i].Rendered ? "" : " (static cached)")}"
+                : $"  Cascade {i}: cached");
 
         if (!ReferenceEquals(settings, renderer.SunShadows)) renderer.SunShadows = settings;
         ImGui.TextColored(Muted, available

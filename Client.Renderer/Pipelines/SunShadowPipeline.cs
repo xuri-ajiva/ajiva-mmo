@@ -5,19 +5,30 @@ using Client.Renderer.Shadows;
 using Client.WebGpu;
 using Client.Wgsl;
 using GlmSharp;
+using Interception;
 using WebGpuSharp;
 
 namespace Client.Renderer.Pipelines;
 
+/// <summary>What one shadow cascade did in the last frame.</summary>
+/// <param name="Rendered">Whether its static casters were drawn again; false while its cached map still held.</param>
+/// <param name="Draws">Draws made into it, static and dynamic.</param>
+/// <param name="Culled">Draws skipped because their world box missed it.</param>
+public readonly record struct ShadowCascadeStats(bool Rendered, i32 Draws, i32 Culled);
+
 /// <summary>
-/// Renders the sun's shadow cascades (<see cref="ShadowCascades"/>, <see cref="ShadowDepthShader"/>) into one depth
-/// texture array, a layer per cascade, and holds what the Forward+ lit pass needs to sample them: the receiver
-/// uniforms, the array view and a comparison sampler.
+/// Renders the sun's shadow cascades (<see cref="ShadowCascades"/>, <see cref="ShadowDepthShader"/>), a layer per
+/// cascade, and holds what the Forward+ lit pass needs to sample them: the receiver uniforms, the array view and a
+/// comparison sampler.
 /// </summary>
 /// <remarks>
-/// The map keeps its size and the uniforms stay bound while shadows are off; the lit pass then reads
-/// <c>enabled = 0</c> and never samples it.
+/// Static casters are cached: a cascade's static map is drawn again only when the cascade moved (it stays put while
+/// its slice fits its padded box, see <see cref="ShadowCascades.Update"/>), the map was resized, or the static scene
+/// changed (<see cref="StaticSignature"/>). Dynamic casters, when a frame has any, go on a live copy of the static maps,
+/// which the lit pass then samples. While shadows are off the uniforms stay bound and say so, and the lit pass never
+/// samples the maps.
 /// </remarks>
+[ExcludeFromInterception] // The draw loop is hot: no per-call instrumentation.
 public sealed class SunShadowPipeline : IDisposable
 {
     public const TextureFormat DepthFormat = TextureFormat.Depth32Float;
@@ -25,7 +36,8 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly ResourceManager _loader;
     private readonly IShadowDepthShader _shader;
 
-    // Opaque materials need no fragment shader, which keeps early depth testing; masked ones run the alpha test.
+    // Opaque materials need neither a fragment shader (which keeps early depth testing) nor material bind groups;
+    // masked ones run the alpha test.
     private readonly RenderPipeline _opaquePipeline;
     private readonly RenderPipeline _opaqueDoubleSidedPipeline; // Same, without back-face culling
     private readonly RenderPipeline _maskedPipeline;
@@ -35,11 +47,17 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly AjivaBuffer<ShadowDepthShader.CasterUniforms>[] _casterUniforms;
     private readonly BindGroup[] _casterBindGroups;
     private readonly AjivaBuffer<PbrForwardShader.ShadowUniforms> _receiverUniforms;
-    private readonly ShadowCascade[] _cascades = new ShadowCascade[ShadowCascades.MaxCount];
 
-    private Texture? _map;
-    private TextureView? _mapView;
-    private readonly TextureView?[] _layerViews = new TextureView?[ShadowCascades.MaxCount];
+    private readonly ShadowCascade[] _cascades = new ShadowCascade[ShadowCascades.MaxCount];
+    private readonly ShadowCascadeStats[] _stats = new ShadowCascadeStats[ShadowCascades.MaxCount];
+    private readonly bool[] _placed = new bool[ShadowCascades.MaxCount];
+    // Whether each static layer holds the static casters for its cascade's current placement.
+    private readonly bool[] _staticValid = new bool[ShadowCascades.MaxCount];
+    private i32 _staticSignature;
+
+    private CascadeMaps? _static;
+    private CascadeMaps? _live;
+    private bool _sampleLive;
     private u32 _mapSize;
 
     /// <param name="materials">Supplies the material and texture group layouts (groups 1 and 2).</param>
@@ -52,13 +70,20 @@ public sealed class SunShadowPipeline : IDisposable
         var device = loader.Gpu.Device;
 
         _casterLayout = shader.CreateBindGroupLayout0(device);
-        using var layout =
+        using var maskedLayout =
             shader.CreatePipelineLayout(device, _casterLayout, materials.MaterialLayout, materials.TextureLayout);
+        using var opaqueLayout = device.CreatePipelineLayout(new PipelineLayoutDescriptor
+        {
+            Label = "SunShadow_Opaque_Layout",
+            BindGroupLayouts = [_casterLayout],
+        });
         using var module = shader.CreateShaderModule(device);
-        _opaquePipeline = CreatePipeline("SunShadow", CullMode.Back, alphaTest: false);
-        _opaqueDoubleSidedPipeline = CreatePipeline("SunShadow_DoubleSided", CullMode.None, alphaTest: false);
-        _maskedPipeline = CreatePipeline("SunShadow_Masked", CullMode.Back, alphaTest: true);
-        _maskedDoubleSidedPipeline = CreatePipeline("SunShadow_Masked_DoubleSided", CullMode.None, alphaTest: true);
+        _opaquePipeline = CreatePipeline("SunShadow", opaqueLayout, CullMode.Back, alphaTest: false);
+        _opaqueDoubleSidedPipeline =
+            CreatePipeline("SunShadow_DoubleSided", opaqueLayout, CullMode.None, alphaTest: false);
+        _maskedPipeline = CreatePipeline("SunShadow_Masked", maskedLayout, CullMode.Back, alphaTest: true);
+        _maskedDoubleSidedPipeline =
+            CreatePipeline("SunShadow_Masked_DoubleSided", maskedLayout, CullMode.None, alphaTest: true);
 
         _casterUniforms = new AjivaBuffer<ShadowDepthShader.CasterUniforms>[ShadowCascades.MaxCount];
         _casterBindGroups = new BindGroup[ShadowCascades.MaxCount];
@@ -86,9 +111,9 @@ public sealed class SunShadowPipeline : IDisposable
             LodMaxClamp = 1,
             Compare = CompareFunction.LessEqual,
         }) ?? throw new InvalidOperationException("Dawn could not create the shadow sampler.");
-        EnsureMap(new SunShadows().MapSize);
+        EnsureMaps(new SunShadows().MapSize);
 
-        RenderPipeline CreatePipeline(string label, CullMode cullMode, bool alphaTest) =>
+        RenderPipeline CreatePipeline(string label, PipelineLayout layout, CullMode cullMode, bool alphaTest) =>
             device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
                 Label = label,
@@ -115,33 +140,65 @@ public sealed class SunShadowPipeline : IDisposable
             });
     }
 
-    /// <summary>Cascades to render this frame; 0 while shadows are off.</summary>
+    /// <summary>Cascades in use this frame; 0 while shadows are off.</summary>
     public i32 CascadeCount { get; private set; }
+
+    public ReadOnlySpan<ShadowCascadeStats> Stats => _stats.AsSpan(0, CascadeCount);
 
     /// <summary>The receiver uniforms the lit pass binds as <c>ubShadow</c>.</summary>
     public AjivaBuffer<PbrForwardShader.ShadowUniforms> ReceiverUniforms => _receiverUniforms;
 
-    /// <summary>All cascades as one array view, for the lit pass.</summary>
-    public TextureView MapView => _mapView!;
+    /// <summary>All cascades as one array view, for the lit pass: the live maps when this frame had dynamic casters.</summary>
+    public TextureView MapView => (_sampleLive ? _live! : _static!).ArrayView;
 
     public Sampler ShadowSampler { get; }
 
     /// <summary>
-    /// Fits the cascades to the camera and writes the caster and receiver uniforms. With shadows off, or without a
-    /// light to follow, only the receiver uniforms are written, saying so.
+    /// A cheap fingerprint of the static casters: which draws there are and anything that changes what they cast
+    /// (their mesh, bind groups, instances). A different value redraws every cached cascade.
+    /// </summary>
+    public static i32 StaticSignature(IReadOnlyList<PbrInstancedMeshBuffer> meshes, bool drawPending)
+    {
+        var hash = new HashCode();
+        hash.Add(meshes);
+        hash.Add(drawPending);
+        foreach (var mesh in meshes)
+        {
+            hash.Add(mesh.Mesh.Data);
+            hash.Add(mesh.MeshPending);
+            hash.Add(mesh.DoubleSided);
+            hash.Add(mesh.TextureBindGroupHash);
+            hash.Add(mesh.MaterialBindGroupHash);
+            hash.Add(mesh.InstanceInfos.Length);
+            hash.Add(mesh.InstanceBuffer.Version);
+        }
+
+        return hash.ToHashCode();
+    }
+
+    /// <summary>
+    /// Fits the cascades to the camera, writes the uniforms and decides which cached cascades must be drawn again.
+    /// With shadows off, or without a light to follow, only the receiver uniforms are written, saying so.
     /// </summary>
     /// <param name="light">The directional light the shadows follow: its index in the lights buffer and the direction
     /// its light travels; none to turn shadows off.</param>
+    /// <param name="staticSignature">This frame's <see cref="StaticSignature"/>.</param>
     public void Prepare(Queue queue, SunShadows settings, Matrix4x4 view, Matrix4x4 projection,
-        (u32 Index, Vector3 Direction)? light)
+        (u32 Index, Vector3 Direction)? light, i32 staticSignature)
     {
-        EnsureMap(Math.Clamp(settings.MapSize, 256u, 8192u));
+        EnsureMaps(Math.Clamp(settings.MapSize, 256u, 8192u));
         CascadeCount = settings.Enabled && light is not null
-            ? ShadowCascades.Compute(view, projection, light.Value.Direction, settings, _cascades)
+            ? ShadowCascades.Update(view, projection, light.Value.Direction, settings, _cascades, _placed)
             : 0;
+        if (staticSignature != _staticSignature)
+        {
+            Array.Clear(_staticValid);
+            _staticSignature = staticSignature;
+        }
 
         for (var i = 0; i < CascadeCount; i++)
         {
+            _stats[i] = new ShadowCascadeStats(_placed[i] || !_staticValid[i], 0, 0);
             var caster = new ShadowDepthShader.CasterUniforms { LightViewProjectionRef = _cascades[i].ViewProjection };
             queue.WriteBuffer(_casterUniforms[i].Buffer, _casterUniforms[i].OffsetBytes,
                 new ReadOnlySpan<ShadowDepthShader.CasterUniforms>(ref caster));
@@ -173,38 +230,83 @@ public sealed class SunShadowPipeline : IDisposable
         ShadowCascade Cascade(i32 i) => i < CascadeCount ? _cascades[i] : last;
     }
 
-    /// <summary>Begins the depth pass of one cascade; draw the casters with <see cref="DrawMesh"/>.</summary>
-    internal RenderPassEncoder BeginCascadePass(CommandEncoder commands, i32 cascade)
+    /// <summary>
+    /// Begins drawing the static casters of <paramref name="cascade"/> into its cached map, or returns false while
+    /// that map still holds. Draw with <see cref="DrawMesh"/>.
+    /// </summary>
+    internal bool TryBeginStaticPass(CommandEncoder commands, i32 cascade, out RenderPassEncoder pass)
+    {
+        if (!_stats[cascade].Rendered)
+        {
+            pass = default;
+            return false;
+        }
+
+        _staticValid[cascade] = true;
+        pass = BeginPass(commands, _static!.Layers[cascade], LoadOp.Clear, $"SunShadow_Static{cascade}");
+        pass.SetBindGroup(0, _casterBindGroups[cascade]);
+        return true;
+    }
+
+    /// <summary>
+    /// Copies the static map of <paramref name="cascade"/> into the live one and begins drawing dynamic casters over
+    /// it; the lit pass then samples the live maps this frame. Call for every cascade or for none.
+    /// </summary>
+    internal RenderPassEncoder BeginDynamicPass(CommandEncoder commands, i32 cascade)
+    {
+        _live ??= new CascadeMaps(_loader, _mapSize, "Sun Shadow Map (live)", TextureUsage.CopyDst);
+        _sampleLive = true;
+        commands.CopyTextureToTexture(new TexelCopyTextureInfo { Texture = _static!.Texture, Origin = new Origin3D(0, 0, (u32)cascade) },
+            new TexelCopyTextureInfo { Texture = _live.Texture, Origin = new Origin3D(0, 0, (u32)cascade) },
+            new Extent3D(_mapSize, _mapSize, 1));
+        var pass = BeginPass(commands, _live.Layers[cascade], LoadOp.Load, $"SunShadow_Dynamic{cascade}");
+        pass.SetBindGroup(0, _casterBindGroups[cascade]);
+        return pass;
+    }
+
+    /// <summary>Marks that this frame has no dynamic casters, so the lit pass samples the static maps.</summary>
+    internal void UseStaticMaps() => _sampleLive = false;
+
+    private RenderPassEncoder BeginPass(CommandEncoder commands, TextureView layer, LoadOp load, string label)
     {
         var pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
-            Label = $"SunShadow_Cascade{cascade}",
+            Label = label,
             ColorAttachments = [],
             DepthStencilAttachment = new RenderPassDepthStencilAttachment
             {
-                View = _layerViews[cascade]!,
-                DepthLoadOp = LoadOp.Clear,
+                View = layer,
+                DepthLoadOp = load,
                 DepthStoreOp = StoreOp.Store,
                 DepthClearValue = 1.0f,
                 // The depth format has no stencil aspect, so the stencil load and store ops stay undefined.
                 StencilReadOnly = true,
             },
         });
-        pass.SetPipeline(_opaquePipeline);
-        _boundPipeline = _opaquePipeline;
-        pass.SetBindGroup(0, _casterBindGroups[cascade]);
+        _boundPipeline = null;
         return pass;
     }
 
-    /// <summary>Draws one mesh's instances into the current cascade; its material bind groups must be current.</summary>
-    public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance)
+    /// <summary>
+    /// Draws one mesh's instances into <paramref name="cascade"/>, whose pass is current, unless its world box misses
+    /// the cascade. Masked materials need their material bind groups current.
+    /// </summary>
+    public void DrawMesh(RenderPassEncoder pass, i32 cascade, PbrInstancedMeshBuffer instance)
     {
         if (instance.InstanceInfos.Length == 0) return;
+        var stats = _stats[cascade];
+        if (instance.WorldBounds is var (min, max) && !ShadowCascades.Overlaps(_cascades[cascade], min, max))
+        {
+            _stats[cascade] = stats with { Culled = stats.Culled + 1 };
+            return;
+        }
 
         var (vertexBuffer, indexBuffer, instanceBuffer, textureBindGroup, materialBindGroup, instances) = instance;
-        if (textureBindGroup is null || materialBindGroup is null || instanceBuffer is null) return;
+        if (instanceBuffer is null) return;
 
-        var pipeline = (instance.MaterialUniform.AlphaMode == 1u /* Mask */, instance.DoubleSided) switch
+        var masked = instance.MaterialUniform.AlphaMode == 1u /* Mask */;
+        if (masked && (textureBindGroup is null || materialBindGroup is null)) return;
+        var pipeline = (masked, instance.DoubleSided) switch
         {
             (false, false) => _opaquePipeline,
             (false, true) => _opaqueDoubleSidedPipeline,
@@ -217,73 +319,38 @@ public sealed class SunShadowPipeline : IDisposable
             _boundPipeline = pipeline;
         }
 
-        pass.SetBindGroup(1, materialBindGroup);
-        pass.SetBindGroup(2, textureBindGroup);
+        if (masked)
+        {
+            pass.SetBindGroup(1, materialBindGroup);
+            pass.SetBindGroup(2, textureBindGroup);
+        }
+
         pass.SetVertexBuffer(0, vertexBuffer.Buffer, vertexBuffer.OffsetBytes, vertexBuffer.Size);
         pass.SetVertexBuffer(1, instanceBuffer.Buffer, instanceBuffer.OffsetBytes, instanceBuffer.Size);
         indexBuffer.Bind(pass);
         pass.DrawIndexed(indexBuffer.Count, (u32)instances.Count, 0, 0, 0);
+        _stats[cascade] = stats with { Draws = stats.Draws + 1 };
     }
 
-    private void EnsureMap(u32 size)
+    private void EnsureMaps(u32 size)
     {
-        if (_map is not null && _mapSize == size) return;
+        if (_static is not null && _mapSize == size) return;
 
-        ReleaseMap();
-        _map = _loader.Gpu.Device.CreateTexture(new TextureDescriptor
-        {
-            Label = "Sun Shadow Map",
-            Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
-            Dimension = TextureDimension.D2,
-            Size = new Extent3D(size, size, ShadowCascades.MaxCount),
-            Format = DepthFormat,
-            MipLevelCount = 1,
-            SampleCount = 1,
-        });
-        _mapView = _map.CreateView(new TextureViewDescriptor
-        {
-            Label = "Sun Shadow Map - Cascades",
-            Format = DepthFormat,
-            Dimension = TextureViewDimension.D2Array,
-            Aspect = TextureAspect.All,
-            BaseMipLevel = 0,
-            MipLevelCount = 1,
-            BaseArrayLayer = 0,
-            ArrayLayerCount = ShadowCascades.MaxCount,
-        });
-        for (var i = 0; i < ShadowCascades.MaxCount; i++)
-        {
-            _layerViews[i] = _map.CreateView(new TextureViewDescriptor
-            {
-                Label = $"Sun Shadow Map - Cascade {i}",
-                Format = DepthFormat,
-                Dimension = TextureViewDimension.D2,
-                Aspect = TextureAspect.All,
-                BaseMipLevel = 0,
-                MipLevelCount = 1,
-                BaseArrayLayer = (u32)i,
-                ArrayLayerCount = 1,
-            });
-        }
-
+        _static?.Dispose();
+        _live?.Dispose();
+        _live = null;
+        _sampleLive = false;
+        _static = new CascadeMaps(_loader, size, "Sun Shadow Map", TextureUsage.CopySrc);
         _mapSize = size;
-    }
-
-    private void ReleaseMap()
-    {
-        foreach (var view in _layerViews)
-            if (view is not null) _loader.Retire(view);
-        Array.Clear(_layerViews);
-        if (_mapView is not null) _loader.Retire(_mapView);
-        if (_map is not null) _loader.Retire(_map);
-        (_map, _mapView) = (null, null);
+        Array.Clear(_staticValid);
     }
 
     public bool IsUpToDate(IShadowDepthShader shader) => _shader == shader;
 
     public void Dispose()
     {
-        ReleaseMap();
+        _static?.Dispose();
+        _live?.Dispose();
         foreach (var bindGroup in _casterBindGroups) _loader.Retire(bindGroup);
         foreach (var buffer in _casterUniforms) buffer.Dispose();
         _receiverUniforms.Dispose();
@@ -293,5 +360,54 @@ public sealed class SunShadowPipeline : IDisposable
         _loader.Retire(_maskedPipeline);
         _loader.Retire(_maskedDoubleSidedPipeline);
         _loader.Retire(_casterLayout);
+    }
+
+    /// <summary>A depth texture array with a layer per cascade, its array view and a view per layer.</summary>
+    private sealed class CascadeMaps : IDisposable
+    {
+        private readonly ResourceManager _loader;
+
+        public CascadeMaps(ResourceManager loader, u32 size, string label, TextureUsage extraUsage)
+        {
+            _loader = loader;
+            Texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
+            {
+                Label = label,
+                Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding | extraUsage,
+                Dimension = TextureDimension.D2,
+                Size = new Extent3D(size, size, ShadowCascades.MaxCount),
+                Format = DepthFormat,
+                MipLevelCount = 1,
+                SampleCount = 1,
+            });
+            ArrayView = Texture.CreateView(View($"{label} - Cascades", TextureViewDimension.D2Array, 0,
+                ShadowCascades.MaxCount));
+            Layers = new TextureView[ShadowCascades.MaxCount];
+            for (var i = 0; i < Layers.Length; i++)
+                Layers[i] = Texture.CreateView(View($"{label} - Cascade {i}", TextureViewDimension.D2, (u32)i, 1));
+
+            static TextureViewDescriptor View(string label, TextureViewDimension dimension, u32 layer, u32 count) => new()
+            {
+                Label = label,
+                Format = DepthFormat,
+                Dimension = dimension,
+                Aspect = TextureAspect.All,
+                BaseMipLevel = 0,
+                MipLevelCount = 1,
+                BaseArrayLayer = layer,
+                ArrayLayerCount = count,
+            };
+        }
+
+        public Texture Texture { get; }
+        public TextureView ArrayView { get; }
+        public TextureView[] Layers { get; }
+
+        public void Dispose()
+        {
+            foreach (var layer in Layers) _loader.Retire(layer);
+            _loader.Retire(ArrayView);
+            _loader.Retire(Texture);
+        }
     }
 }

@@ -13,6 +13,10 @@ namespace Client.Renderer;
 /// </param>
 /// <param name="FilterRadius">PCF radius in texels: (2r+1)² filtered taps; 0 is a single hardware-filtered tap.</param>
 /// <param name="BlendFraction">The share of each cascade, at its far end, that fades into the next one.</param>
+/// <param name="CacheMargin">
+/// How much larger than its slice each cascade is, as a share of its radius: the camera can move that far before the
+/// cascade moves and its cached map is drawn again, at the price of that much resolution.
+/// </param>
 public sealed record SunShadows(
     bool Enabled = true,
     u32 CascadeCount = 4,
@@ -22,4 +26,5 @@ public sealed record SunShadows(
     f32 DepthBias = 1f,
     f32 NormalOffset = 1.5f,
     u32 FilterRadius = 1,
-    f32 BlendFraction = 0.15f);
+    f32 BlendFraction = 0.15f,
+    f32 CacheMargin = 0.1f);

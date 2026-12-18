@@ -13,13 +13,20 @@ public sealed class ShadowCascadesTests
     private static Matrix4x4 View(Vector3 position, float yaw) =>
         Matrix4x4.CreateLookAt(position, position + new Vector3(MathF.Cos(yaw), -0.2f, MathF.Sin(yaw)), Vector3.UnitY);
 
+    private static int Compute(Matrix4x4 view, Matrix4x4 projection, Vector3 light, SunShadows settings,
+        Span<ShadowCascade> cascades)
+    {
+        Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
+        return ShadowCascades.Update(view, projection, light, settings, cascades, placed);
+    }
+
     [Fact]
     public void Splits_grow_and_end_at_the_shadow_distance()
     {
         var settings = new SunShadows(MaxDistance: 80);
         Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
 
-        var count = ShadowCascades.Compute(View(Vector3.Zero, 0.3f), Projection, Sun, settings, cascades);
+        var count = Compute(View(Vector3.Zero, 0.3f), Projection, Sun, settings, cascades);
 
         Assert.Equal(4, count);
         for (var i = 1; i < count; i++)
@@ -40,7 +47,7 @@ public sealed class ShadowCascadesTests
         var view = View(new Vector3(3, 2, -7), yaw);
         Assert.True(Matrix4x4.Invert(view, out var inverseView));
         Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
-        var count = ShadowCascades.Compute(view, Projection, Sun, new SunShadows(SplitLambda: lambda), cascades);
+        var count = Compute(view, Projection, Sun, new SunShadows(SplitLambda: lambda), cascades);
 
         var near = ShadowCascades.SplitNear;
         for (var i = 0; i < count; i++)
@@ -66,8 +73,8 @@ public sealed class ShadowCascadesTests
         var settings = new SunShadows(MapSize: mapSize);
         Span<ShadowCascade> before = stackalloc ShadowCascade[ShadowCascades.MaxCount];
         Span<ShadowCascade> after = stackalloc ShadowCascade[ShadowCascades.MaxCount];
-        var count = ShadowCascades.Compute(View(new Vector3(1, 2, 3), 0.7f), Projection, Sun, settings, before);
-        ShadowCascades.Compute(View(new Vector3(1.013f, 2.004f, 2.991f), 0.7f), Projection, Sun, settings, after);
+        var count = Compute(View(new Vector3(1, 2, 3), 0.7f), Projection, Sun, settings, before);
+        Compute(View(new Vector3(1.013f, 2.004f, 2.991f), 0.7f), Projection, Sun, settings, after);
 
         var point = new Vector3(4, 0, 9);
         for (var i = 0; i < count; i++)
@@ -86,12 +93,92 @@ public sealed class ShadowCascadesTests
     }
 
     [Fact]
+    public void Boxes_cast_into_a_cascade_only_where_they_overlap_it()
+    {
+        var view = View(Vector3.Zero, 0f);
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        Compute(view, Projection, Sun, new SunShadows(), cascades);
+        var near = cascades[0];
+        // In front of the camera, inside the first slice.
+        var ahead = new Vector3(2, -0.4f, 0);
+        var half = new Vector3(0.2f);
+
+        Assert.True(ShadowCascades.Overlaps(near, ahead - half, ahead + half));
+        // Far to the side of the first cascade.
+        Assert.False(ShadowCascades.Overlaps(near, ahead - half + new Vector3(0, 0, 50), ahead + half + new Vector3(0, 0, 50)));
+        // Straight up toward the sun, far outside the cascade's depth range: still a caster.
+        var towardSun = ahead - Sun * 200;
+        Assert.True(ShadowCascades.Overlaps(near, towardSun - half, towardSun + half));
+        // Straight down away from the sun, beyond the far end: can't shadow anything in it.
+        var belowAll = ahead + Sun * 200;
+        Assert.False(ShadowCascades.Overlaps(near, belowAll - half, belowAll + half));
+    }
+
+    [Fact]
+    public void Cascades_stay_put_for_small_moves_and_still_hold_the_view()
+    {
+        var settings = new SunShadows();
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
+        var count = ShadowCascades.Update(View(new Vector3(1, 2, 3), 0.7f), Projection, Sun, settings, cascades, placed);
+        for (var i = 0; i < count; i++) Assert.True(placed[i]);
+        var first = cascades.ToArray();
+
+        // A few centimetres: well inside every cascade's margin.
+        var moved = View(new Vector3(1.05f, 2, 3.04f), 0.7f);
+        ShadowCascades.Update(moved, Projection, Sun, settings, cascades, placed);
+
+        for (var i = 0; i < count; i++)
+        {
+            Assert.False(placed[i]);
+            Assert.Equal(first[i].ViewProjection, cascades[i].ViewProjection);
+        }
+
+        AssertHoldsSlices(moved, cascades[..count]);
+    }
+
+    [Fact]
+    public void Cascades_move_once_the_camera_leaves_their_margin()
+    {
+        var settings = new SunShadows();
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
+        var count = ShadowCascades.Update(View(Vector3.Zero, 0.7f), Projection, Sun, settings, cascades, placed);
+
+        var far = View(new Vector3(30, 0, -20), 0.7f);
+        ShadowCascades.Update(far, Projection, Sun, settings, cascades, placed);
+
+        for (var i = 0; i < count; i++) Assert.True(placed[i]);
+        AssertHoldsSlices(far, cascades[..count]);
+    }
+
+    private static void AssertHoldsSlices(Matrix4x4 view, ReadOnlySpan<ShadowCascade> cascades)
+    {
+        Assert.True(Matrix4x4.Invert(view, out var inverseView));
+        var near = ShadowCascades.SplitNear;
+        foreach (var cascade in cascades)
+        {
+            foreach (var depth in (ReadOnlySpan<float>)[near, cascade.SplitFar])
+            foreach (var (sx, sy) in (ReadOnlySpan<(float, float)>)[(-1, -1), (-1, 1), (1, -1), (1, 1)])
+            {
+                var viewCorner = new Vector3(sx * depth / Projection.M11, sy * depth / Projection.M22, -depth);
+                var clip = Vector4.Transform(Vector3.Transform(viewCorner, inverseView), cascade.ViewProjection);
+                Assert.InRange(clip.X, -1f, 1f);
+                Assert.InRange(clip.Y, -1f, 1f);
+                Assert.InRange(clip.Z, -1e-4f, 1f + 1e-4f);
+            }
+
+            near = cascade.SplitFar;
+        }
+    }
+
+    [Fact]
     public void Turning_the_camera_keeps_the_cascade_sizes()
     {
         Span<ShadowCascade> a = stackalloc ShadowCascade[ShadowCascades.MaxCount];
         Span<ShadowCascade> b = stackalloc ShadowCascade[ShadowCascades.MaxCount];
-        var count = ShadowCascades.Compute(View(Vector3.Zero, 0f), Projection, Sun, new SunShadows(), a);
-        ShadowCascades.Compute(View(Vector3.Zero, 2f), Projection, Sun, new SunShadows(), b);
+        var count = Compute(View(Vector3.Zero, 0f), Projection, Sun, new SunShadows(), a);
+        Compute(View(Vector3.Zero, 2f), Projection, Sun, new SunShadows(), b);
 
         for (var i = 0; i < count; i++) Assert.Equal(a[i].TexelWorldSize, b[i].TexelWorldSize, 1e-6f);
     }

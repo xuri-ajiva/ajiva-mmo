@@ -68,6 +68,10 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
     public SunShadows SunShadows { get; set; } = new();
 
+    /// <summary>What each shadow cascade did in the last frame; empty while shadows are off.</summary>
+    public ReadOnlySpan<ShadowCascadeStats> SunShadowStats =>
+        _sunShadowPipeline is { } shadows ? shadows.Stats : default;
+
     /// <summary>
     /// When set, every frame marks its passes on it (<see cref="GpuTimer.Begin"/> and <see cref="GpuTimer.Mark"/>);
     /// the caller reads the spans after the frame. The renderer doesn't own it.
@@ -346,25 +350,41 @@ public class Instanced3dDeferredRenderer(
         }
 
         var shadows = _sunShadowPipeline!;
-        shadows.Prepare(queue, SunShadows, _camera.ViewMatrix, _camera.ProjectionMatrix, sun);
+        var staticMeshes = _sceneRenderCollection!.OpaqueMeshes;
+        var drawPending = _scene.DrawPendingMeshes;
+        shadows.Prepare(queue, SunShadows, _camera.ViewMatrix, _camera.ProjectionMatrix, sun,
+            SunShadowPipeline.StaticSignature(staticMeshes, drawPending));
         if (shadows.CascadeCount == 0) return;
 
         using var commands = CreateEncoder("SunShadow_Encoder");
-        var drawPending = _scene.DrawPendingMeshes;
         for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
         {
-            using var pass = shadows.BeginCascadePass(commands, cascade);
-            foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
+            if (!shadows.TryBeginStaticPass(commands, cascade, out var pass)) continue;
+            using (pass)
             {
-                if (meshBuffer.MeshPending && !drawPending) continue;
-                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
-                shadows.DrawMesh(pass, meshBuffer);
+                foreach (var meshBuffer in staticMeshes)
+                {
+                    if (meshBuffer.MeshPending && !drawPending) continue;
+                    _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+                    shadows.DrawMesh(pass, cascade, meshBuffer);
+                }
             }
+        }
 
-            foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
+        if (DynamicInstances.OpaqueMeshes.Count == 0)
+        {
+            shadows.UseStaticMaps();
+        }
+        else
+        {
+            for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
             {
-                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
-                shadows.DrawMesh(pass, meshBuffer);
+                using var pass = shadows.BeginDynamicPass(commands, cascade);
+                foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
+                {
+                    _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+                    shadows.DrawMesh(pass, cascade, meshBuffer);
+                }
             }
         }
 

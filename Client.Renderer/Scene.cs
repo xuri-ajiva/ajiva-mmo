@@ -394,6 +394,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         Dictionary<AssetId, u32> materialIndex = [];
         Dictionary<AssetId, List<(PbrInstancedMeshBuffer, Matrix4x4[])>> meshUsers = [];
         var bounds = level.Meshes.ToDictionary(mesh => mesh.Mesh, mesh => PlaceholderBox(mesh.Min, mesh.Max));
+        var meshBounds = level.Meshes.ToDictionary(mesh => mesh.Mesh, mesh => (mesh.Min, mesh.Max));
         Dictionary<AssetId, List<(PbrInstancedMeshBuffer, TextureSlot)>> textureUsers = [];
         List<PbrInstancedMeshBuffer> buffers = [];
         try
@@ -434,6 +435,8 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                     buffer._instanceInfos.Add(instance);
                 }
 
+                buffer.WorldBounds = WorldBox(meshBounds[meshId], transforms);
+
                 void AddTexture(TextureRef texture, TextureSlot slot)
                 {
                     if (!texture.IsEmpty) Users(textureUsers, texture.Texture).Add((buffer, slot));
@@ -450,6 +453,24 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
         static List<T> Users<T>(Dictionary<AssetId, List<T>> users, AssetId id) =>
             users.TryGetValue(id, out var list) ? list : users[id] = [];
+    }
+
+    /// <summary>The world-space box around a model-space box placed at every transform.</summary>
+    private static (Vector3 Min, Vector3 Max) WorldBox((Vector3 Min, Vector3 Max) model, Matrix4x4[] transforms)
+    {
+        var (min, max) = (new Vector3(float.PositiveInfinity), new Vector3(float.NegativeInfinity));
+        foreach (var transform in transforms)
+        {
+            for (var corner = 0; corner < 8; corner++)
+            {
+                var local = new Vector3((corner & 1) == 0 ? model.Min.X : model.Max.X,
+                    (corner & 2) == 0 ? model.Min.Y : model.Max.Y, (corner & 4) == 0 ? model.Min.Z : model.Max.Z);
+                var world = Vector3.Transform(local, transform);
+                (min, max) = (Vector3.Min(min, world), Vector3.Max(max, world));
+            }
+        }
+
+        return (min, max);
     }
 
     /// <summary>

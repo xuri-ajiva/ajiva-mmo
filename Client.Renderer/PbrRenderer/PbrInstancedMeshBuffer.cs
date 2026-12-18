@@ -1,4 +1,5 @@
-﻿using Client.Renderer.Resources;
+﻿using System.Numerics;
+using Client.Renderer.Resources;
 using Client.Wgsl;
 using WebGpuSharp;
 
@@ -25,6 +26,12 @@ public class PbrInstancedMeshBuffer(
 
     /// <summary><see cref="AdvancedInstancedMeshBuffer{TAttributes,TInstance,TModelUniform}.Mesh"/> is a placeholder until its asset uploads.</summary>
     public bool MeshPending;
+
+    /// <summary>
+    /// A world-space box around every instance, for culling whole draws; null when unknown, and the draw is never
+    /// culled. Whoever moves the instances must update or clear it.
+    /// </summary>
+    public (Vector3 Min, Vector3 Max)? WorldBounds;
 
     // values
     public AjivaTexture? BaseColorTexture;
