@@ -31,7 +31,7 @@ public partial class ClientGameLogic
 
     /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkUpdate"/>.</summary>
     public void HandleChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
-        ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components)
+        ReadOnlySpan<ChunkCoord> movedTo, ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components)
     {
         using var sync = World.Sync.EnterScope();
         if (!GridCheck()) return;
@@ -46,10 +46,15 @@ public partial class ClientGameLogic
                 RemoveChunkEntity(chunk, local);
         }
 
-        foreach (var id in moved)
+        if (movedTo.Length != moved.Length)
+            _logger.LogError("Chunk {ChunkCoord} names {Targets} new chunks for {Moved} moved entities", coord,
+                movedTo.Length, moved.Length);
+        for (var i = 0; i < moved.Length; i++)
         {
-            if (_networkToEcs.TryGetValue(id, out var local))
-                RemoveChunkEntity(chunk, local, moved: true);
+            if (!_networkToEcs.TryGetValue(moved[i], out var local)) continue;
+            // A chunk this client doesn't have will never add it: it left the view.
+            var stays = i < movedTo.Length && Grid.HasChunk(movedTo[i]);
+            RemoveChunkEntity(chunk, local, moved: stays);
         }
 
         foreach (var id in added)

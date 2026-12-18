@@ -31,9 +31,9 @@ public sealed class MovedEntityTests
     public void A_moved_entity_stays_itself_until_its_new_chunk_arrives()
     {
         var local = OnlyEntity();
-        _logic.HandleChunkUpdate(From, [], [Entity], [], []);
+        _logic.HandleChunkUpdate(From, [], [Entity], [To], [], []);
         Run(0.8f);
-        _logic.HandleChunkUpdate(To, [], [], [Entity], []);
+        _logic.HandleChunkUpdate(To, [], [], [], [Entity], []);
         Run(3);
         Assert.Equal(local, OnlyEntity());
     }
@@ -41,24 +41,42 @@ public sealed class MovedEntityTests
     [Fact]
     public void A_moved_entity_stays_if_its_new_chunk_came_first()
     {
-        _logic.HandleChunkUpdate(To, [], [], [Entity], []);
-        _logic.HandleChunkUpdate(From, [], [Entity], [], []);
+        _logic.HandleChunkUpdate(To, [], [], [], [Entity], []);
+        _logic.HandleChunkUpdate(From, [], [Entity], [To], [], []);
         Run(3);
         Assert.Equal(1, _logic.EntityCount);
     }
 
     [Fact]
-    public void A_moved_entity_goes_if_no_chunk_adds_it()
+    public void A_moved_entity_waits_long_for_a_chunk_this_client_has()
     {
-        _logic.HandleChunkUpdate(From, [], [Entity], [], []);
-        Run(1.2f);
+        _logic.HandleChunkUpdate(From, [], [Entity], [To], [], []);
+        Run(2.5f);
+        _logic.HandleChunkUpdate(To, [], [], [], [Entity], []);
+        Run(3);
+        Assert.Equal(1, _logic.EntityCount);
+    }
+
+    [Fact]
+    public void A_moved_entity_goes_if_its_chunk_never_adds_it()
+    {
+        _logic.HandleChunkUpdate(From, [], [Entity], [To], [], []);
+        Run(3.2f);
+        Assert.Equal(0, _logic.EntityCount);
+    }
+
+    [Fact]
+    public void An_entity_that_moved_out_of_view_goes_at_once()
+    {
+        _logic.HandleChunkUpdate(From, [], [Entity], [new ChunkCoord(40, 0, 0, 0)], [], []);
+        Run(0.1f);
         Assert.Equal(0, _logic.EntityCount);
     }
 
     [Fact]
     public void A_removed_entity_goes_at_once()
     {
-        _logic.HandleChunkUpdate(From, [Entity], [], [], []);
+        _logic.HandleChunkUpdate(From, [Entity], [], [], [], []);
         Run(0.1f);
         Assert.Equal(0, _logic.EntityCount);
     }

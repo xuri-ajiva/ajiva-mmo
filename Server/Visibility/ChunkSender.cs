@@ -20,6 +20,7 @@ public sealed class ChunkSender(NServerEcs world, RpcSystemRegistry registry)
     private readonly List<NetEntId> _moved = [];
     private readonly List<NetEntId> _added = [];
     private readonly List<RpcCall> _calls = [];
+    private readonly Func<EntityId, ChunkCoord> _chunkOf = entity => world.Spacial.Get(entity).CurrentChunk;
 
     /// <summary>Chunk updates queued since <see cref="Reset"/>.</summary>
     public i64 Sent { get; private set; }
@@ -59,14 +60,14 @@ public sealed class ChunkSender(NServerEcs world, RpcSystemRegistry registry)
 
     private RpcCall SerializeCall(ServerId server, in ChunkDelivery delivery)
     {
-        _update.Build(world, world.Grid.GridInfo, delivery.Coord, delivery.Chunk, delivery.Seen);
+        _update.Build(world, world.Grid.GridInfo, delivery.Coord, delivery.Chunk, delivery.Seen, _chunkOf);
         var added = Name(_update.Added, _added, server);
         var components = CollectionsMarshal.AsSpan(_update.Components);
         if (delivery.Seen == ChunkUpdate.NothingSeen) _buffer.Proxy.ChunkLoad(delivery.Coord, added, components);
         else
         {
             _buffer.Proxy.ChunkUpdate(delivery.Coord, Name(_update.Removed, _removed, server),
-                Name(_update.Moved, _moved, server), added, components);
+                Name(_update.Moved, _moved, server), CollectionsMarshal.AsSpan(_update.MovedTo), added, components);
         }
 
         return _buffer.Last;

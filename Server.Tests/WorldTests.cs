@@ -201,12 +201,15 @@ public sealed class WorldTests
                 calls.Add((coord, chunk, seen, new ChunkUpdate()));
             }
 
-            Parallel.ForEach(calls, call => call.Update.Build(server, server.Grid.GridInfo, call.Coord, call.Chunk, call.Seen));
+            Func<EntityId, ChunkCoord> chunkOf = id => server.Spacial.Get(id).CurrentChunk;
+            Parallel.ForEach(calls, call => call.Update.Build(server, server.Grid.GridInfo, call.Coord, call.Chunk, call.Seen, chunkOf));
             foreach (var (coord, _, seen, update) in calls)
             {
                 if (seen == ChunkUpdate.NothingSeen) Chunks[coord] = [];
                 var members = Chunks[coord];
                 foreach (var entity in update.Removed.Concat(update.Moved)) Assert.True(members.Remove(Entities[entity]));
+                for (var i = 0; i < update.Moved.Count; i++)
+                    Assert.Contains(update.Moved[i], server.Grid.GetChunkData(update.MovedTo[i]).Entities.ToArray());
                 foreach (var entity in update.Added)
                 {
                     if (!Entities.TryGetValue(entity, out var local)) Entities[entity] = local = World.CreateEntity();

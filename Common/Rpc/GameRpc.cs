@@ -40,7 +40,7 @@ public interface ILatencyClient : IRpcSystem
 /// <see cref="WireFrame"/>. Their members are the chunk's, in the order they joined, so both ends keep that order. The
 /// contract therefore doesn't name any component, and a server can send ones it loaded after the client connected.
 /// </remarks>
-[RpcSystem("game.world", 4)]
+[RpcSystem("game.world", 5)]
 public interface IWorldStream : IRpcSystem
 {
     /// <summary>
@@ -57,10 +57,14 @@ public interface IWorldStream : IRpcSystem
     /// <param name="removed">Entities that no longer exist.</param>
     /// <param name="moved">
     /// Entities that are in another chunk now. Chunks are sent at different paces, so the one that adds them may have
-    /// come before or may take a moment, or never come if it is out of range.
+    /// come before or may take a moment.
+    /// </param>
+    /// <param name="movedTo">
+    /// The chunk each of <paramref name="moved"/> is in now. If the client doesn't have that chunk, the entity left its
+    /// view.
     /// </param>
     void ChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
-        ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components);
+        ReadOnlySpan<ChunkCoord> movedTo, ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components);
 
     /// <summary>The client stops seeing <paramref name="coord"/>.</summary>
     void ChunkUnload(ChunkCoord coord);

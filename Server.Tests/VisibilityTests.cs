@@ -62,6 +62,7 @@ public sealed class VisibilityTests
         Player[] players = [.. Enumerable.Range(0, 60).Select(_ => new Player { View = { Chunk = RandomChunk() } })];
         var visibility = new ChunkVisibility();
         var deliveries = 0;
+        Func<EntityId, ChunkCoord> chunkOf = id => grid.GetChunkCoord(positions.Get(id).Value, 0);
 
         for (var round = 0; round < 300; round++)
         {
@@ -116,7 +117,7 @@ public sealed class VisibilityTests
             {
                 deliveries++;
                 var delivery = visibility.Deliveries[index];
-                update.Build(world, Info, delivery.Coord, delivery.Chunk, delivery.Seen);
+                update.Build(world, Info, delivery.Coord, delivery.Chunk, delivery.Seen, chunkOf);
                 Assert.Equal(delivery.Viewers, receivers[index].Count());
                 foreach (var player in receivers[index]) player.Receive(delivery, update);
             }

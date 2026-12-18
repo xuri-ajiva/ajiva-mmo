@@ -54,10 +54,10 @@ public partial class ClientGameLogic : IDisposable
     private u64 _lastTick;
 
     /// <summary>
-    /// How long an entity that moved to another chunk stays while that chunk hasn't arrived, in seconds. Longer than
-    /// servers take between two updates of a far chunk.
+    /// How long an entity that moved to a chunk this client has waits for that chunk to add it, in seconds. Runs out
+    /// when it moved on to a chunk out of view before that chunk's next update.
     /// </summary>
-    private const f64 MovedEntityPatience = 1;
+    private const f64 MovedEntityPatience = 3;
 
     private f64 _time;
 
