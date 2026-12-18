@@ -32,6 +32,9 @@ internal abstract class GpuApi
     public abstract string VertexStepMode { get; }
     public abstract string TextureViewDimension { get; }
 
+    /// <summary>The binding size that means everything from the offset to the end of the buffer.</summary>
+    public abstract string WholeSize { get; }
+
     /// <summary>A view dimension from the WGSL texture type name, as an expression.</summary>
     public abstract string ViewDimension(string wgslTypeName);
 
@@ -59,11 +62,13 @@ internal abstract class GpuApi
     /// <summary>The body expression of CreateShaderModule, using <c>device</c>, <c>label</c> and the source constant.</summary>
     public abstract string CreateShaderModule(string shaderSource, ShaderEntryInfo entryPoints);
 
+    /// <summary>The smallest buffer the layout accepts; 0 (checked per draw) for a runtime-sized array.</summary>
     protected static string MinSize(BindingEntryInfo entry) =>
-        $"{entry.Name}MinSize ?? (ulong)Marshal.SizeOf<{entry.TypeName}>()";
+        $"{entry.Name}MinSize ?? " + (entry.IsRuntimeSized ? "0" : $"(ulong)Marshal.SizeOf<{entry.TypeName}>()");
 
-    protected static string Size(BindingEntryInfo entry) =>
-        $"{entry.Name}Size ?? (ulong)Marshal.SizeOf<{entry.TypeName}>()";
+    /// <summary>The bytes to bind; the rest of the buffer for a runtime-sized array.</summary>
+    protected string Size(BindingEntryInfo entry) =>
+        $"{entry.Name}Size ?? " + (entry.IsRuntimeSized ? WholeSize : $"(ulong)Marshal.SizeOf<{entry.TypeName}>()");
 
     protected static string Join(IEnumerable<string> items) => string.Join(",\r\n", items);
 }
@@ -86,6 +91,7 @@ internal sealed class WebGpuSharpApi : GpuApi
     public override string VertexBufferLayout => Ns + "VertexBufferLayout";
     public override string VertexStepMode => Ns + "VertexStepMode";
     public override string TextureViewDimension => Ns + "TextureViewDimension";
+    public override string WholeSize => Ns + "FFI.WebGPU_FFI.WHOLE_SIZE";
 
     public override string ViewDimension(string wgslTypeName) => $"{TextureViewDimension}." + (
         wgslTypeName.Contains("3d") ? "D3"

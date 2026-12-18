@@ -40,6 +40,10 @@ public class BindingEntryInfo
     public string TypeName { get; set; } = string.Empty;
     public string? TextureFormat { get; set; }
     public BindingType BindingType { get; set; }
+
+    /// <summary>The buffer's struct ends in a runtime-sized array, so its C# size says nothing about the buffer.</summary>
+    public bool IsRuntimeSized { get; set; }
+
     public ShaderStage Visibility { get; set; } = ShaderStage.Fragment | ShaderStage.Vertex;
 }
 
@@ -732,7 +736,8 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             Name = fieldName,
             TypeName = typeName,
             BindingType = bindingType,
-            TextureFormat = textureFormat
+            TextureFormat = textureFormat,
+            IsRuntimeSized = IsRuntimeSized(node, typeName),
         };
         if (!seenBindingId)
         {
@@ -774,6 +779,12 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         WriteLine(
             $"{node.Declaration.Variables.First().Identifier.Text}: {_typemapper.Map(node.Declaration.Type)};");
     }
+
+    private static bool IsRuntimeSized(FieldDeclarationSyntax field, string typeName) =>
+        field.Parent is TypeDeclarationSyntax shader &&
+        shader.Members.OfType<StructDeclarationSyntax>()
+            .Any(type => type.Identifier.Text == typeName &&
+                         type.ParameterList?.Parameters.LastOrDefault()?.Type is ArrayTypeSyntax);
 
     public override void VisitAttribute(AttributeSyntax node) => VisitAttributeTyped(node, GetAttributeType(node));
 
