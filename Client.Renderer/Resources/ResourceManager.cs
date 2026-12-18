@@ -49,6 +49,9 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     /// <inheritdoc cref="GpuRetireQueue.Retire(Texture)"/>
     public void Retire(Texture texture) => retireQueue.Retire(texture);
 
+    /// <summary>The geometry, instances and materials of every opaque mesh draw; available from <c>StartingAsync</c> on.</summary>
+    public SceneBuffers SceneBuffers { get; private set; } = null!;
+
     #region Textures
 
     private List<IAjivaVersionedObject> _internal = [];
@@ -57,7 +60,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     internal AjivaTexture DefaultRoughness = null!;
     internal AjivaTexture DefaultMetallicRoughnessAo = null!;
     internal AjivaTexture DefaultEmissive = null!;
-    internal AjivaMesh<PbrGBufferShader.Attributes> DefaultPbrCubeMesh = null!;
+    internal PbrMesh DefaultPbrCubeMesh = null!;
     internal AjivaMesh<WboitAccumShader.Attributes> DefaultTransparentCubeMesh = null!;
     internal AjivaMesh<GizmoShader.Attributes> DefaultGizmoCubeMesh = null!;
 
@@ -68,7 +71,8 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     /// <summary>The built-in meshes' names and GPU sizes, for tools.</summary>
     public IReadOnlyList<(string Name, u64 VertexBytes, u64 IndexBytes)> BuiltInMeshes =>
     [
-        (nameof(DefaultPbrCubeMesh), DefaultPbrCubeMesh.VertexBuffer.Size, DefaultPbrCubeMesh.Indices.Size),
+        (nameof(DefaultPbrCubeMesh), (u64)DefaultPbrCubeMesh.Range.VertexCount * AjivaBuffer<PbrGBufferShader.Attributes>.SizeOfT,
+            (u64)DefaultPbrCubeMesh.Range.IndexCount * sizeof(u32)),
         (nameof(DefaultTransparentCubeMesh), DefaultTransparentCubeMesh.VertexBuffer.Size,
             DefaultTransparentCubeMesh.Indices.Size),
         (nameof(DefaultGizmoCubeMesh), DefaultGizmoCubeMesh.VertexBuffer.Size, DefaultGizmoCubeMesh.Indices.Size),
@@ -76,6 +80,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
 
     private Task InitDefaultResources()
     {
+        SceneBuffers = new SceneBuffers(this);
         var extent3D = new Extent3D(64, 64, 1);
         var tex = CreateTexture(TextureUsage.TextureBinding, "DefaultTexture", 1, extent3D,
             TextureFormat.RGBA8Unorm, TextureAspect.All);
@@ -145,8 +150,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             cubeVerticesWboit[i] = new WboitAccumShader.Attributes(a.Position, a.Tex0Coord);
         }
 
-        var defaultPbrCubeMesh = new AjivaMesh<PbrGBufferShader.Attributes>(
-            CreateMesh(nameof(DefaultPbrCubeMesh), cubeVerticesPbr, indices));
+        var defaultPbrCubeMesh = CreatePbrMesh(nameof(DefaultPbrCubeMesh), cubeVerticesPbr, indices);
         var defaultTransparentCubeMesh = new AjivaMesh<WboitAccumShader.Attributes>(
             CreateMesh(nameof(DefaultTransparentCubeMesh), cubeVerticesWboit, indices));
         var defaultGizmoCubeMesh = new AjivaMesh<GizmoShader.Attributes>(
@@ -342,10 +346,23 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         new(this, label, CreateBuffer(BufferUsage.Vertex | BufferUsage.CopyDst, modelVertices, $"{label}::VertexBuffer"),
             new MeshIndices(CreateBuffer(BufferUsage.Index | BufferUsage.CopyDst, indices, $"{label}::IndexBuffer")));
 
-    public MeshData<T> CreateMesh<T>(string label, ReadOnlySpan<T> modelVertices, ReadOnlySpan<u16> indices)
-        where T : unmanaged =>
-        new(this, label, CreateBuffer(BufferUsage.Vertex | BufferUsage.CopyDst, modelVertices, $"{label}::VertexBuffer"),
-            new MeshIndices(CreateBuffer(BufferUsage.Index | BufferUsage.CopyDst, indices, $"{label}::IndexBuffer")));
+    /// <summary>Uploads an opaque mesh into <see cref="SceneBuffers"/>. The caller owns the handle.</summary>
+    public PbrMesh CreatePbrMesh(string label, ReadOnlySpan<PbrGBufferShader.Attributes> vertices,
+        ReadOnlySpan<u32> indices)
+    {
+        var firstVertex = SceneBuffers.Vertices.Allocate(vertices);
+        try
+        {
+            var range = new GeometryRange(firstVertex, (u32)vertices.Length, SceneBuffers.Indices.Allocate(indices),
+                (u32)indices.Length);
+            return new PbrMesh(new PbrMeshData(this, label, range));
+        }
+        catch
+        {
+            SceneBuffers.Vertices.Free(firstVertex, (u32)vertices.Length);
+            throw;
+        }
+    }
 
     #endregion
 
@@ -369,6 +386,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             texture.Dispose();
         }
 
+        SceneBuffers.Dispose();
         return Task.CompletedTask;
     }
 

@@ -166,7 +166,7 @@ public class Instanced3dDeferredRenderer(
         {
             _sunShadowPipeline?.Dispose();
             _sunShadowPipeline = new SunShadowPipeline(_loader, shadowDepth, _pbrPipeline,
-                pbrForward.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance));
+                pbrForward.GetVertexBufferLayout(VertexStepMode.Vertex));
         }
 
         if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectDenoise) != true)
@@ -263,11 +263,7 @@ public class Instanced3dDeferredRenderer(
         if (_sceneRenderCollection != _scene.RenderableInstances || _sceneRenderCollection == null)
         {
             _sceneRenderCollection = _scene.RenderableInstances;
-            foreach (var buffer in _scene.RenderableInstances.OpaqueMeshes)
-            {
-                buffer.CreateAndWriteBuffers(target.Queue, _loader);
-                _pbrPipeline.RecreateMaterialBindGroup(buffer);
-            }
+            foreach (var buffer in _scene.RenderableInstances.OpaqueMeshes) buffer.Write();
 
             foreach (var buffer in _scene.RenderableInstances.TransparentMeshes)
             {
@@ -288,9 +284,12 @@ public class Instanced3dDeferredRenderer(
     {
         foreach (var buffer in dynamicInstances.OpaqueMeshes)
         {
-            buffer.CreateAndWriteBuffers(queue, _loader);
-            _pbrPipeline!.RecreateMaterialBindGroup(buffer);
+            buffer.Write();
+            _pbrPipeline!.UpdateTextures(buffer);
         }
+
+        // Static textures arrive while the level streams.
+        foreach (var buffer in _sceneRenderCollection!.OpaqueMeshes) _pbrPipeline!.UpdateTextures(buffer);
 
         foreach (var buffer in dynamicInstances.TransparentMeshes)
         {
@@ -363,7 +362,6 @@ public class Instanced3dDeferredRenderer(
                 foreach (var meshBuffer in staticMeshes)
                 {
                     if (meshBuffer.MeshPending && !drawPending) continue;
-                    _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
                     shadows.DrawMesh(pass, cascade, meshBuffer);
                 }
             }
@@ -378,11 +376,7 @@ public class Instanced3dDeferredRenderer(
             for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
             {
                 using var pass = shadows.BeginDynamicPass(commands, cascade, GpuTimer);
-                foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
-                {
-                    _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
-                    shadows.DrawMesh(pass, cascade, meshBuffer);
-                }
+                foreach (var meshBuffer in DynamicInstances.OpaqueMeshes) shadows.DrawMesh(pass, cascade, meshBuffer);
             }
         }
 
@@ -392,11 +386,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Draws this frame's <see cref="_cameraDraws"/> into a Forward+ pass.</summary>
     private void DrawForwardMeshes(RenderPassEncoder pass, bool prepass)
     {
-        foreach (var meshBuffer in _cameraDraws.Draws)
-        {
-            _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
-            _forwardPipeline!.DrawMesh(pass, meshBuffer, prepass);
-        }
+        foreach (var meshBuffer in _cameraDraws.Draws) _forwardPipeline!.DrawMesh(pass, meshBuffer, prepass);
     }
 
     private void DrawOpaqueMeshes(Queue queue)

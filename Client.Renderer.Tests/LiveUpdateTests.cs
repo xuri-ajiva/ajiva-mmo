@@ -110,7 +110,7 @@ public sealed class LiveUpdateTests : IAsyncLifetime
     }
 
     private float[] DrawnRed() => [.. _scene.RenderableInstances.OpaqueMeshes
-        .Select(draw => draw.MaterialUniform.BaseColorFactorRef.X).Order()];
+        .Select(draw => draw.Material.BaseColorFactorRef.X).Order()];
 
     private bool LevelIsAt(ulong revision) =>
         _scene.AssetLevel is { Phase: LevelLoadPhase.Loaded } level && level.Revision == revision && _scene.PendingUploads == 0;
@@ -187,7 +187,7 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         float RedOf(AssetId material)
         {
             using var draw = looks.CreateDraw((mesh, material));
-            return draw.MaterialUniform.BaseColorFactorRef.X;
+            return draw.Material.BaseColorFactorRef.X;
         }
     }
 

@@ -45,8 +45,8 @@ public sealed class InstancedMeshBufferTests
             using var simple = new SimpleInstancedMeshBBuffer<uint, PbrGBufferShader.Instance>(
                 CreateMesh(loader), CreateInstanceBuffer(loader), instances);
             using var advanced = new AdvancedInstancedMeshBuffer<uint, PbrGBufferShader.Instance,
-                PbrGBufferShader.PbrMaterialUniform>(CreateMesh(loader), default,
-                loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1),
+                PbrGBufferShader.PbrMaterial>(CreateMesh(loader), default,
+                loader.CreateBuffer<PbrGBufferShader.PbrMaterial>(BufferUsage.Uniform | BufferUsage.CopyDst, 1),
                 CreateInstanceBuffer(loader), instances);
 
             simple.CreateAndWriteBuffers(queue, loader);

@@ -26,8 +26,8 @@ namespace Client.Renderer.Pipelines;
 /// </list>
 /// </summary>
 /// <remarks>
-/// Material bind groups come from <see cref="PbrPipeline.RecreateMaterialBindGroup"/>; both render pipelines are built
-/// with the same group layouts, so they bind here unchanged.
+/// Material texture groups come from <see cref="PbrPipeline.UpdateTextures"/>; both render pipelines are built with the
+/// same group layouts, so they bind here unchanged.
 /// </remarks>
 public sealed class ForwardPlusPipeline : IDisposable
 {
@@ -54,6 +54,7 @@ public sealed class ForwardPlusPipeline : IDisposable
 
     private readonly ResourceManager _loader;
     private readonly GBuffer _gBuffer;
+    private readonly PbrPipeline _materials;
     private readonly IPbrForwardShader _forwardShader;
     private readonly IPbrDepthPrepassShader _prepassShader;
     private readonly IClusterLightCullingShader _cullShader;
@@ -63,6 +64,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     private readonly RenderPipeline _prepassPipeline;
     private readonly RenderPipeline _prepassDoubleSidedPipeline;
     private RenderPipeline? _boundPipeline;
+    private MaterialTextureSet? _boundTextures;
     private readonly ComputePipeline _cullPipeline;
     private readonly BindGroupLayout _litSceneLayout;
     private readonly BindGroupLayout _prepassSceneLayout;
@@ -85,13 +87,14 @@ public sealed class ForwardPlusPipeline : IDisposable
     private TextureView? _msaaDepthView;
     private (u32 Width, u32 Height) _msaaSize;
 
-    /// <param name="materials">Supplies the material and texture group layouts (groups 1 and 2).</param>
+    /// <param name="materials">Supplies the scene buffers and material textures (groups 1 and 2).</param>
     public ForwardPlusPipeline(ResourceManager loader, IPbrForwardShader forwardShader,
         IPbrDepthPrepassShader prepassShader, IClusterLightCullingShader cullShader, PbrPipeline materials,
         GBuffer gBuffer)
     {
         _loader = loader;
         _gBuffer = gBuffer;
+        _materials = materials;
         _forwardShader = forwardShader;
         _prepassShader = prepassShader;
         _cullShader = cullShader;
@@ -101,9 +104,9 @@ public sealed class ForwardPlusPipeline : IDisposable
         _prepassSceneLayout = prepassShader.CreateBindGroupLayout0(device);
         _cullLayout = cullShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0);
         using var litLayout =
-            forwardShader.CreatePipelineLayout(device, _litSceneLayout, materials.MaterialLayout, materials.TextureLayout);
+            forwardShader.CreatePipelineLayout(device, _litSceneLayout, materials.SceneDataLayout, materials.TextureLayout);
         using var prepassLayout = prepassShader.CreatePipelineLayout(device, _prepassSceneLayout,
-            materials.MaterialLayout, materials.TextureLayout);
+            materials.SceneDataLayout, materials.TextureLayout);
         using var cullPipelineLayout = cullShader.CreatePipelineLayout(device, _cullLayout);
 
         using var litModule = forwardShader.CreateShaderModule(device);
@@ -157,7 +160,7 @@ public sealed class ForwardPlusPipeline : IDisposable
                 {
                     Module = shader.Module,
                     EntryPoint = shader.Vertex,
-                    Buffers = forwardShader.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance),
+                    Buffers = forwardShader.GetVertexBufferLayout(VertexStepMode.Vertex),
                 },
                 Primitive = new PrimitiveState
                 {
@@ -273,7 +276,9 @@ public sealed class ForwardPlusPipeline : IDisposable
         });
         pass.SetPipeline(_prepassPipeline);
         _boundPipeline = _prepassPipeline;
+        _boundTextures = null;
         pass.SetBindGroup(0, _prepassSceneBindGroup);
+        _materials.BindScene(pass);
         return true;
     }
 
@@ -323,22 +328,17 @@ public sealed class ForwardPlusPipeline : IDisposable
         });
         pass.SetPipeline(_litPipeline);
         _boundPipeline = _litPipeline;
+        _boundTextures = null;
         pass.SetBindGroup(0, _litSceneBindGroup);
+        _materials.BindScene(pass);
         return true;
     }
 
-    /// <summary>Draws one mesh's instances in the current pass; its material bind groups must be current.</summary>
+    /// <summary>Draws one mesh's instances in the current pass; its textures must be current.</summary>
     /// <param name="prepass">Whether the pass is the prepass rather than the lit pass.</param>
     public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance, bool prepass)
     {
         if (instance.InstanceInfos.Length == 0) return;
-
-        var (vertexBuffer, indexBuffer, instanceBuffer, textureBindGroup, materialBindGroup, instances) = instance;
-        if (textureBindGroup is null || materialBindGroup is null || instanceBuffer is null)
-        {
-            _loader.Logger.LogWarning("Mesh has no material bind groups or instance buffer; skipped.");
-            return;
-        }
 
         // Each pair shares one layout, so the bound groups stay valid across the switch.
         var pipeline = (prepass, instance.DoubleSided) switch
@@ -354,12 +354,13 @@ public sealed class ForwardPlusPipeline : IDisposable
             _boundPipeline = pipeline;
         }
 
-        pass.SetBindGroup(1, materialBindGroup);
-        pass.SetBindGroup(2, textureBindGroup);
-        pass.SetVertexBuffer(0, vertexBuffer.Buffer, vertexBuffer.OffsetBytes, vertexBuffer.Size);
-        pass.SetVertexBuffer(1, instanceBuffer.Buffer, instanceBuffer.OffsetBytes, instanceBuffer.Size);
-        indexBuffer.Bind(pass);
-        pass.DrawIndexed(indexBuffer.Count, (u32)instances.Count, 0, 0, 0);
+        if (!ReferenceEquals(instance.Textures, _boundTextures))
+        {
+            pass.SetBindGroup(2, instance.Textures!.BindGroup);
+            _boundTextures = instance.Textures;
+        }
+
+        PbrPipeline.DrawInstances(pass, instance);
     }
 
     private (TextureView Color, TextureView Depth) EnsureMultisampledTargets(u32 width, u32 height)

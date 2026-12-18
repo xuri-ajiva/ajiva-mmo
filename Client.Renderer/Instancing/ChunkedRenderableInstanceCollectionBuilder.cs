@@ -105,15 +105,8 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             max = Math.Max(max, index);
             if (index < target.OpaqueMeshes.Count) continue;
 
-            var dynamicMesh = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh,
-                PbrMaterials.Placeholder(),
-                _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(
-                    BufferUsage.Uniform | BufferUsage.CopyDst, 1,
-                    label: $"{nameof(ChunkedRenderableInstanceCollectionBuilder)}::ModelUniformBuffer"),
-                _loader.CreateBuffer<PbrGBufferShader.Instance>(
-                    BufferUsage.Vertex | BufferUsage.CopyDst, 1,
-                    $"{nameof(ChunkedRenderableInstanceCollectionBuilder)}::InstanceBuffer")
-            );
+            var dynamicMesh = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(),
+                PbrMaterials.Placeholder());
             target.OpaqueMeshes.Add(dynamicMesh);
         }
 

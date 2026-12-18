@@ -60,7 +60,7 @@ public sealed class ViewDrawList
                 distance = Vector3.DistanceSquared(cameraPosition, Vector3.Clamp(cameraPosition, min, max));
             }
 
-            _sorted[count++] = (draw.MaterialUniform.AlphaMode == 1u /* Mask */, distance, draw);
+            _sorted[count++] = (draw.Material.AlphaMode == 1u /* Mask */, distance, draw);
             return true;
         }
     }

@@ -411,11 +411,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 var label = entries[meshId].Name;
                 var uniform = PbrMaterials.ToUniform(material, materialIndex[materialId], (u32)buffers.Count + 1);
                 uniform.TextureFlags &= ~TextureBits;
-                var buffer = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Clone(label), uniform,
-                    _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
-                        label: $"{label}::ModelUniformBuffer"),
-                    _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
-                        $"{label}::InstanceBuffer"));
+                var buffer = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Clone(label), uniform);
                 buffers.Add(buffer);
                 buffer.DoubleSided = material.DoubleSided;
                 buffer.MeshPending = true;
@@ -494,14 +490,14 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
             loads.Add(SwapInAsync(assets.MeshAsync(entries[meshId], token), mesh =>
             {
                 SetMesh(users, mesh);
-                foreach (var (buffer, _) in users) buffer.CreateAndWriteBuffers(_loader.Gpu.Queue, _loader);
+                foreach (var (buffer, _) in users) buffer.Write();
             }, token));
 
         foreach (var (textureId, users) in level.TextureUsers)
             loads.Add(SwapInAsync(assets.TextureAsync(entries[textureId], token), texture =>
             {
                 SetTexture(users, texture);
-                foreach (var buffer in users.Select(user => user.Buffer).Distinct()) buffer.WriteUniform(_loader.Gpu.Queue);
+                foreach (var buffer in users.Select(user => user.Buffer).Distinct()) buffer.WriteMaterial();
             }, token));
 
         try
@@ -549,7 +545,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
     /// <summary>Puts the uploaded mesh in place of the placeholder; the caller writes the buffers.</summary>
     private static void SetMesh(List<(PbrInstancedMeshBuffer Buffer, Matrix4x4[] Transforms)> users,
-        AjivaMesh<PbrGBufferShader.Attributes> mesh)
+        PbrMesh mesh)
     {
         foreach (var (buffer, transforms) in users)
         {
@@ -569,7 +565,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
     private static void SetTexture(PbrInstancedMeshBuffer buffer, TextureSlot slot, AjivaTexture texture)
     {
-        ref var flags = ref buffer.MaterialUniform.TextureFlags;
+        ref var flags = ref buffer.Material.TextureFlags;
         switch (slot)
         {
             case TextureSlot.BaseColor:
@@ -620,25 +616,16 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         }
 
         var floorMat = PbrMaterials.Placeholder();
-        var cubeMat = new PbrGBufferShader.PbrMaterialUniform(
+        var cubeMat = new PbrGBufferShader.PbrMaterial(
             baseColorFactor: new vec4(0.85f, 0.85f, 0.9f, 1.0f), metallicFactor: 0.9f, roughnessFactor: 0.2f,
             occlusionStrength: 1, objectId: 12, materialId: 3, emissiveFactor: new vec3(0), normalScale: 1,
             textureFlags: 0, alphaCutoff: 0.5f, alphaMode: 0);
         return
         [
-            CreateCubeBuffer(floorMat, "ProceduralFloor", floor),
-            CreateCubeBuffer(cubeMat, "ProceduralCubes", cubes),
+            new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), floorMat, floor),
+            new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), cubeMat, cubes),
         ];
     }
-
-    private PbrInstancedMeshBuffer CreateCubeBuffer(PbrGBufferShader.PbrMaterialUniform material, string label,
-        params PbrGBufferShader.Instance[] instances) =>
-        new(_loader.DefaultPbrCubeMesh, material,
-            _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
-                label: $"{label}::ModelUniformBuffer"),
-            _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
-                $"{label}::InstanceBuffer"),
-            instances);
 
     public OitInstancedMeshBuffer[] CreateTransparentCubes()
     {

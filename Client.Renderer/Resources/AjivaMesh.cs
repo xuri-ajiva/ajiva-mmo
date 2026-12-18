@@ -1,5 +1,4 @@
 using WebGpuSharp;
-using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.Renderer.Resources;
 
@@ -26,37 +25,16 @@ public class MeshData<TAttributes>(
     }
 }
 
-/// <summary>A mesh's index buffer: 16-bit indices when every vertex fits, 32-bit otherwise.</summary>
-public sealed class MeshIndices : IDisposable
+/// <summary>A mesh's own 32-bit index buffer.</summary>
+public sealed class MeshIndices(AjivaBuffer<u32> indices) : IDisposable
 {
-    private readonly AjivaBuffer<u16>? _narrow;
-    private readonly AjivaBuffer<u32>? _wide;
+    public u32 Count => (u32)indices.Count;
+    public u64 Size => indices.Size;
 
-    public MeshIndices(AjivaBuffer<u16> indices)
-    {
-        _narrow = indices;
-        Format = IndexFormat.Uint16;
-    }
+    public void Bind(RenderPassEncoder pass) =>
+        pass.SetIndexBuffer(indices.Buffer, IndexFormat.Uint32, indices.OffsetBytes, indices.Size);
 
-    public MeshIndices(AjivaBuffer<u32> indices)
-    {
-        _wide = indices;
-        Format = IndexFormat.Uint32;
-    }
-
-    public IndexFormat Format { get; }
-    public u32 Count => (u32)(_narrow?.Count ?? _wide!.Count);
-    public Buffer Buffer => _narrow?.Buffer ?? _wide!.Buffer;
-    public u64 OffsetBytes => _narrow?.OffsetBytes ?? _wide!.OffsetBytes;
-    public u64 Size => _narrow?.Size ?? _wide!.Size;
-
-    public void Bind(RenderPassEncoder pass) => pass.SetIndexBuffer(Buffer, Format, OffsetBytes, Size);
-
-    public void Dispose()
-    {
-        _narrow?.Dispose();
-        _wide?.Dispose();
-    }
+    public void Dispose() => indices.Dispose();
 }
 
 public class AjivaMesh<TAttributes>(MeshData<TAttributes> data)

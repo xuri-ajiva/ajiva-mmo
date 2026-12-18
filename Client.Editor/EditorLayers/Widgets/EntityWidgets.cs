@@ -197,7 +197,7 @@ public class EntityWidgets(
                     }
                 }
 
-                //ImGui.Text(selectedBuffer.MaterialUniform.ToString());
+                //ImGui.Text(selectedBuffer.Material.ToString());
 
                 if (_selectedInstanceId < selectedBuffer.InstanceInfos.Length)
                 {

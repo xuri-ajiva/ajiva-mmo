@@ -15,8 +15,8 @@ using static BuiltIn;
 /// cascade's depth range only holds what it covers.
 /// </summary>
 /// <remarks>
-/// Groups 1 and 2 bind the material bind groups of <see cref="PbrGBufferShader"/>: the bindings used here have the same
-/// numbers there (material uniform 0; sampler 0, base color 1). The vertex and instance attributes match
+/// Groups 1 and 2 bind the scene buffers and material textures of <see cref="PbrGBufferShader"/>: the bindings used here
+/// have the same numbers there (materials 0, instances 1; sampler 0, base color 1). The vertex attributes match
 /// <see cref="PbrForwardShader"/>'s, whose vertex buffer layout the pipeline uses.
 /// </remarks>
 [GenerateShader]
@@ -26,7 +26,7 @@ public partial class ShadowDepthShader
         mat4 lightViewProjection
     );
 
-    public partial struct PbrMaterialUniform(
+    public partial struct PbrMaterial(
         vec4 baseColorFactor,
         f32 metallicFactor,
         f32 roughnessFactor,
@@ -53,20 +53,37 @@ public partial class ShadowDepthShader
         vec4 transform1,
         vec4 transform2,
         vec4 transform3,
-        vec4 highlightColor
+        vec4 highlightColor,
+        u32 materialIndex,
+        // Its place among the instances of its draw, for picking.
+        u32 indexInDraw,
+        u32 padding0,
+        u32 padding1
+    );
+
+    public partial struct MaterialsBuffer(
+        PbrMaterial[] items
+    );
+
+    public partial struct InstancesBuffer(
+        Instance[] items
     );
 
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
         vec2 texCoord0,
-        vec2 texCoord1
+        vec2 texCoord1,
+        u32 materialIndex
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private CasterUniforms ubCaster;
 
-    [Group(1), BindingMode(BindingType.Uniform)]
-    private PbrMaterialUniform ubMaterial;
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private MaterialsBuffer materials;
+
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private InstancesBuffer instances;
 
     [Group(2), BindingMode(BindingType.Filtering)]
     private readonly sampler uSampler = null!;
@@ -74,34 +91,38 @@ public partial class ShadowDepthShader
     [Group(2)] private readonly texture_2d<f32> uBaseColorTexture = null!;
 
     [VertexShader]
-    public Varyings vs_main(Attributes a, Instance i)
+    public Varyings vs_main(Attributes a, [Builtin("instance_index")] u32 index)
     {
+        var i = instances.Items[index];
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
         var clip = ubCaster.LightViewProjection * instanceTransform * vec4(a.Position, 1.0f);
         // The projection is orthographic (w = 1), so clamping z moves the vertex onto the near plane and nothing else.
-        return new Varyings(vec4(clip.x, clip.y, max(clip.z, 0.0f), clip.w), a.Tex0Coord, a.Tex1Coord);
+        return new Varyings(vec4(clip.x, clip.y, max(clip.z, 0.0f), clip.w), a.Tex0Coord, a.Tex1Coord,
+            i.MaterialIndex);
     }
 
     [FragmentShader]
     public void fs_main(Varyings v)
     {
         const u32 TEX_BASECOLOR = 1u;
-        if (ubMaterial.AlphaMode == 1u /* Mask */)
+        var material = materials.Items[v.MaterialIndex];
+        var uv = v.TexCoord0;
+        if ((material.TextureFlags & (TEX_BASECOLOR * 256u)) != 0u)
         {
-            var flags = ubMaterial.TextureFlags;
-            var alpha = ubMaterial.BaseColorFactor.a;
-            if ((flags & TEX_BASECOLOR) != 0u)
-            {
-                var uv = v.TexCoord0;
-                if ((flags & (TEX_BASECOLOR * 256u)) != 0u)
-                {
-                    uv = v.TexCoord1;
-                }
+            uv = v.TexCoord1;
+        }
 
-                alpha = alpha * textureSample(uBaseColorTexture, uSampler, uv).a;
+        // Sampled before any branch on the material: WGSL allows derivatives only where control flow is uniform.
+        var texel = textureSample(uBaseColorTexture, uSampler, uv);
+        if (material.AlphaMode == 1u /* Mask */)
+        {
+            var alpha = material.BaseColorFactor.a;
+            if ((material.TextureFlags & TEX_BASECOLOR) != 0u)
+            {
+                alpha = alpha * texel.a;
             }
 
-            if (alpha < ubMaterial.AlphaCutoff)
+            if (alpha < material.AlphaCutoff)
             {
                 discard();
             }

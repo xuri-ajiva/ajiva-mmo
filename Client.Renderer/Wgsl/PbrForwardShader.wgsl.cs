@@ -39,7 +39,7 @@ public partial class PbrForwardShader
         u32 padding0
     );
 
-    public partial struct PbrMaterialUniform(
+    public partial struct PbrMaterial(
         vec4 baseColorFactor,
         f32 metallicFactor,
         f32 roughnessFactor,
@@ -66,7 +66,20 @@ public partial class PbrForwardShader
         vec4 transform1,
         vec4 transform2,
         vec4 transform3,
-        vec4 highlightColor
+        vec4 highlightColor,
+        u32 materialIndex,
+        // Its place among the instances of its draw, for picking.
+        u32 indexInDraw,
+        u32 padding0,
+        u32 padding1
+    );
+
+    public partial struct MaterialsBuffer(
+        PbrMaterial[] items
+    );
+
+    public partial struct InstancesBuffer(
+        Instance[] items
     );
 
     /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
@@ -95,7 +108,7 @@ public partial class PbrForwardShader
         vec3 worldNormal,
         vec3 worldTangent,
         vec3 worldBitangent,
-        u32 materialId,
+        u32 materialIndex,
         u32 objectId,
         u32 instanceId,
         vec4 highlightColor
@@ -148,8 +161,11 @@ public partial class PbrForwardShader
     [Group(0), BindingMode(BindingType.Comparison)]
     private readonly sampler_comparison uShadowSampler = null!;
 
-    [Group(1), BindingMode(BindingType.Uniform)]
-    private PbrMaterialUniform ubMaterial;
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private MaterialsBuffer materials;
+
+    [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
+    private InstancesBuffer instances;
 
     [Group(2), BindingMode(BindingType.Filtering)]
     private readonly sampler uSampler = null!;
@@ -245,8 +261,9 @@ public partial class PbrForwardShader
     }
 
     [VertexShader]
-    public Varyings vs_main(Attributes a, Instance i, [Builtin("instance_index")] u32 iId)
+    public Varyings vs_main(Attributes a, [Builtin("instance_index")] u32 index)
     {
+        var i = instances.Items[index];
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
 
         var worldPos = instanceTransform * vec4(a.Position, 1.0f);
@@ -268,9 +285,9 @@ public partial class PbrForwardShader
             worldN,
             worldT,
             worldB,
-            ubMaterial.MaterialId,
-            ubMaterial.ObjectId,
-            iId,
+            i.MaterialIndex,
+            materials.Items[i.MaterialIndex].ObjectId,
+            i.IndexInDraw,
             i.HighlightColor
         );
     }
@@ -405,7 +422,8 @@ public partial class PbrForwardShader
         const u32 TEX_OCCLUSION = 16u;
         const u32 clusterStride = 64u;
         const u32 sampleCount = 4u; // ForwardPlusPipeline.SampleCount
-        var flags = ubMaterial.TextureFlags;
+        var material = materials.Items[v.MaterialIndex];
+        var flags = material.TextureFlags;
 
         // Derivatives first, while control flow is still uniform.
         var geometricNormal = normalize(v.WorldNormal);
@@ -413,21 +431,35 @@ public partial class PbrForwardShader
         var dNdy = dpdy(geometricNormal);
         var normalVariance = dot(dNdx, dNdx) + dot(dNdy, dNdy);
 
-        var baseColor = ubMaterial.BaseColorFactor;
+        // Sampled before any branch: WGSL allows derivatives only where control flow is uniform, which a material read
+        // through a varying is not. Slots without a texture hold a small default.
+        var baseColorTexel = textureSample(uBaseColorTexture, uSampler,
+            UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
+        var normalTexel = textureSample(uNormalTexture, uSampler,
+            UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1));
+        var metallicRoughnessTexel = textureSample(uMetallicRoughnessTexture, uSampler,
+            UvFor(flags, TEX_METALLIC_ROUGHNESS, v.TexCoord0, v.TexCoord1));
+        var emissiveTexel = textureSample(uEmissiveTexture, uSampler,
+            UvFor(flags, TEX_EMISSIVE, v.TexCoord0, v.TexCoord1));
+        var occlusionTexel = textureSample(uOcclusionTexture, uSampler,
+            UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
+
+        var baseColor = material.BaseColorFactor;
         if (HasTexture(flags, TEX_BASECOLOR))
         {
-            baseColor = baseColor *
-                        textureSample(uBaseColorTexture, uSampler, UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
+            baseColor = baseColor * baseColorTexel;
         }
+
+        var alphaWidth = fwidth(baseColor.a);
 
         // Alpha to coverage, done by hand so the stored alpha stays 1 and keeps meaning coverage after the resolve:
         // sharpen alpha to about one pixel around the cutoff (Golus, "Anti-aliased Alpha Test"), then cover that share
         // of the samples.
         // The mask of the first n samples is 2^n - 1.
         var coverage = u32(exp2(f32(sampleCount))) - 1u;
-        if (ubMaterial.AlphaMode == 1u /* Mask */)
+        if (material.AlphaMode == 1u /* Mask */)
         {
-            var sharpened = (baseColor.a - ubMaterial.AlphaCutoff) / max(fwidth(baseColor.a), 1e-4f) + 0.5f;
+            var sharpened = (baseColor.a - material.AlphaCutoff) / max(alphaWidth, 1e-4f) + 0.5f;
             var covered = round(clamp(sharpened, 0.0f, 1.0f) * f32(sampleCount));
             coverage = u32(exp2(covered)) - 1u;
             if (covered == 0.0f)
@@ -440,11 +472,10 @@ public partial class PbrForwardShader
         if (HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
-            var xy = textureSample(uNormalTexture, uSampler, UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1)).xy *
-                     2.0f - 1.0f;
+            var xy = normalTexel.xy * 2.0f - 1.0f;
             var z = sqrt(clamp(1.0f - dot(xy, xy), 0.0f, 1.0f));
             var tbn = mat3x3f(normalize(v.WorldTangent), normalize(v.WorldBitangent), N);
-            N = normalize(tbn * vec3(xy * ubMaterial.NormalScale, z));
+            N = normalize(tbn * vec3(xy * material.NormalScale, z));
         }
 
         // Only double-sided materials draw back faces; those face the other way.
@@ -454,33 +485,28 @@ public partial class PbrForwardShader
             geometricNormal = -geometricNormal;
         }
 
-        var metallic = ubMaterial.MetallicFactor;
-        var roughness = ubMaterial.RoughnessFactor;
+        var metallic = material.MetallicFactor;
+        var roughness = material.RoughnessFactor;
         var ao = 1.0f;
         if (HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {
-            var mr = textureSample(uMetallicRoughnessTexture, uSampler,
-                UvFor(flags, TEX_METALLIC_ROUGHNESS, v.TexCoord0, v.TexCoord1));
-            roughness = roughness * mr.g;
-            metallic = metallic * mr.b;
+            roughness = roughness * metallicRoughnessTexel.g;
+            metallic = metallic * metallicRoughnessTexel.b;
         }
 
         if (HasTexture(flags, TEX_OCCLUSION))
         {
-            var occlusion = textureSample(uOcclusionTexture, uSampler,
-                UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1)).r;
-            ao = 1.0f + ubMaterial.OcclusionStrength * (occlusion - 1.0f);
+            ao = 1.0f + material.OcclusionStrength * (occlusionTexel.r - 1.0f);
         }
 
         roughness = FilterRoughness(clamp(roughness, 0.04f, 1.0f), normalVariance);
         metallic = clamp(metallic, 0.0f, 1.0f);
         ao = clamp(ao, 0.0f, 1.0f);
 
-        var emissive = ubMaterial.EmissiveFactor;
+        var emissive = material.EmissiveFactor;
         if (HasTexture(flags, TEX_EMISSIVE))
         {
-            emissive = emissive *
-                       textureSample(uEmissiveTexture, uSampler, UvFor(flags, TEX_EMISSIVE, v.TexCoord0, v.TexCoord1)).rgb;
+            emissive = emissive * emissiveTexel.rgb;
         }
 
         // Selection highlight.

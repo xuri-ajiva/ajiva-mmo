@@ -36,14 +36,16 @@ public sealed class SunShadowPipeline : IDisposable
 
     private readonly ResourceManager _loader;
     private readonly IShadowDepthShader _shader;
+    private readonly PbrPipeline _materials;
 
-    // Opaque materials need neither a fragment shader (which keeps early depth testing) nor material bind groups;
-    // masked ones run the alpha test.
+    // Opaque materials need neither a fragment shader (which keeps early depth testing) nor textures; masked ones run
+    // the alpha test.
     private readonly RenderPipeline _opaquePipeline;
     private readonly RenderPipeline _opaqueDoubleSidedPipeline; // Same, without back-face culling
     private readonly RenderPipeline _maskedPipeline;
     private readonly RenderPipeline _maskedDoubleSidedPipeline;
     private RenderPipeline? _boundPipeline;
+    private MaterialTextureSet? _boundTextures;
     private readonly BindGroupLayout _casterLayout;
     private readonly AjivaBuffer<ShadowDepthShader.CasterUniforms>[] _casterUniforms;
     private readonly BindGroup[] _casterBindGroups;
@@ -61,22 +63,23 @@ public sealed class SunShadowPipeline : IDisposable
     private bool _sampleLive;
     private u32 _mapSize;
 
-    /// <param name="materials">Supplies the material and texture group layouts (groups 1 and 2).</param>
-    /// <param name="vertexLayout">The vertex and instance buffer layout of the meshes, as the lit pass uses it.</param>
+    /// <param name="materials">Supplies the scene buffers and material textures (groups 1 and 2).</param>
+    /// <param name="vertexLayout">The vertex buffer layout of the meshes, as the lit pass uses it.</param>
     public SunShadowPipeline(ResourceManager loader, IShadowDepthShader shader, PbrPipeline materials,
         VertexBufferLayout[] vertexLayout)
     {
         _loader = loader;
         _shader = shader;
+        _materials = materials;
         var device = loader.Gpu.Device;
 
         _casterLayout = shader.CreateBindGroupLayout0(device);
         using var maskedLayout =
-            shader.CreatePipelineLayout(device, _casterLayout, materials.MaterialLayout, materials.TextureLayout);
+            shader.CreatePipelineLayout(device, _casterLayout, materials.SceneDataLayout, materials.TextureLayout);
         using var opaqueLayout = device.CreatePipelineLayout(new PipelineLayoutDescriptor
         {
             Label = "SunShadow_Opaque_Layout",
-            BindGroupLayouts = [_casterLayout],
+            BindGroupLayouts = [_casterLayout, materials.SceneDataLayout],
         });
         using var module = shader.CreateShaderModule(device);
         _opaquePipeline = CreatePipeline("SunShadow", opaqueLayout, CullMode.Back, alphaTest: false);
@@ -156,7 +159,7 @@ public sealed class SunShadowPipeline : IDisposable
 
     /// <summary>
     /// A cheap fingerprint of the static casters: which draws there are and anything that changes what they cast
-    /// (their mesh, bind groups, instances). A different value redraws every cached cascade.
+    /// (their mesh, textures, instances). A different value redraws every cached cascade.
     /// </summary>
     public static i32 StaticSignature(IReadOnlyList<PbrInstancedMeshBuffer> meshes, bool drawPending)
     {
@@ -168,10 +171,10 @@ public sealed class SunShadowPipeline : IDisposable
             hash.Add(mesh.Mesh.Data);
             hash.Add(mesh.MeshPending);
             hash.Add(mesh.DoubleSided);
-            hash.Add(mesh.TextureBindGroupHash);
-            hash.Add(mesh.MaterialBindGroupHash);
+            hash.Add(mesh.Textures);
+            hash.Add(mesh.MaterialIndex);
             hash.Add(mesh.InstanceInfos.Length);
-            hash.Add(mesh.InstanceBuffer.Version);
+            hash.Add(mesh.FirstInstance);
         }
 
         return hash.ToHashCode();
@@ -289,12 +292,14 @@ public sealed class SunShadowPipeline : IDisposable
             },
         });
         _boundPipeline = null;
+        _boundTextures = null;
+        _materials.BindScene(pass);
         return pass;
     }
 
     /// <summary>
     /// Draws one mesh's instances into <paramref name="cascade"/>, whose pass is current, unless its world box misses
-    /// the cascade. Masked materials need their material bind groups current.
+    /// the cascade. Masked materials need their textures current.
     /// </summary>
     public void DrawMesh(RenderPassEncoder pass, i32 cascade, PbrInstancedMeshBuffer instance)
     {
@@ -306,11 +311,7 @@ public sealed class SunShadowPipeline : IDisposable
             return;
         }
 
-        var (vertexBuffer, indexBuffer, instanceBuffer, textureBindGroup, materialBindGroup, instances) = instance;
-        if (instanceBuffer is null) return;
-
-        var masked = instance.MaterialUniform.AlphaMode == 1u /* Mask */;
-        if (masked && (textureBindGroup is null || materialBindGroup is null)) return;
+        var masked = instance.Material.AlphaMode == 1u /* Mask */;
         var pipeline = (masked, instance.DoubleSided) switch
         {
             (false, false) => _opaquePipeline,
@@ -324,16 +325,13 @@ public sealed class SunShadowPipeline : IDisposable
             _boundPipeline = pipeline;
         }
 
-        if (masked)
+        if (masked && !ReferenceEquals(instance.Textures, _boundTextures))
         {
-            pass.SetBindGroup(1, materialBindGroup);
-            pass.SetBindGroup(2, textureBindGroup);
+            pass.SetBindGroup(2, instance.Textures!.BindGroup);
+            _boundTextures = instance.Textures;
         }
 
-        pass.SetVertexBuffer(0, vertexBuffer.Buffer, vertexBuffer.OffsetBytes, vertexBuffer.Size);
-        pass.SetVertexBuffer(1, instanceBuffer.Buffer, instanceBuffer.OffsetBytes, instanceBuffer.Size);
-        indexBuffer.Bind(pass);
-        pass.DrawIndexed(indexBuffer.Count, (u32)instances.Count, 0, 0, 0);
+        PbrPipeline.DrawInstances(pass, instance);
         _stats[cascade] = stats with { Draws = stats.Draws + 1 };
     }
 

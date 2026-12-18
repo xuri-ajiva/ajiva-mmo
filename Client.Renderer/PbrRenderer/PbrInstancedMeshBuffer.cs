@@ -1,30 +1,43 @@
-﻿using System.Numerics;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Client.Renderer.Resources;
 using Client.Wgsl;
-using WebGpuSharp;
 
 namespace Client.Renderer.PbrRenderer;
 
-public class PbrInstancedMeshBuffer(
-    AjivaMesh<PbrGBufferShader.Attributes> mesh,
-    PbrGBufferShader.PbrMaterialUniform materialUniform,
-    AjivaBuffer<PbrGBufferShader.PbrMaterialUniform> uniformBuffer,
-    AjivaBuffer<PbrGBufferShader.Instance> instanceBuffer,
-    params IEnumerable<PbrGBufferShader.Instance> instanceInfos)
-    : AdvancedInstancedMeshBuffer<PbrGBufferShader.Attributes, PbrGBufferShader.Instance,
-            PbrGBufferShader.PbrMaterialUniform>
-        (mesh, materialUniform, uniformBuffer, instanceBuffer, instanceInfos)
+/// <summary>
+/// One opaque instanced draw: a mesh, a material and instances, as ranges of <see cref="SceneBuffers"/>. The values are
+/// kept here and reach the GPU with <see cref="Write"/>, which also makes the ranges, so a draw can be put together on
+/// any thread. <see cref="Write"/> belongs to the render thread.
+/// </summary>
+public sealed class PbrInstancedMeshBuffer(
+    PbrMesh mesh,
+    PbrGBufferShader.PbrMaterial material,
+    params IEnumerable<PbrGBufferShader.Instance> instanceInfos) : IDisposable
 {
-    // bind groups
-    public BindGroup? TextureBindGroup { get; set; }
-    public i32 TextureBindGroupHash { get; set; }
-    public BindGroup? MaterialBindGroup { get; set; }
-    public i32 MaterialBindGroupHash { get; set; }
+    private readonly ResourceManager _loader = mesh.Loader;
+    private PbrGBufferShader.PbrMaterial _material = material;
+    private u32 _instanceCapacity;
+
+    public PbrMesh Mesh { get; set; } = mesh;
+    public ref PbrGBufferShader.PbrMaterial Material => ref _material;
+
+    public readonly List<PbrGBufferShader.Instance> _instanceInfos = [..instanceInfos];
+    public Span<PbrGBufferShader.Instance> InstanceInfos => CollectionsMarshal.AsSpan(_instanceInfos);
+
+    /// <summary>The first of its instances in <see cref="SceneBuffers.Instances"/>.</summary>
+    public u32 FirstInstance { get; private set; }
+
+    /// <summary>Its material in <see cref="SceneBuffers.Materials"/>; null until the first <see cref="Write"/>.</summary>
+    public u32? MaterialIndex { get; private set; }
+
+    /// <summary>The textures as the pipelines bind them, kept current by <c>PbrPipeline.UpdateTextures</c>.</summary>
+    internal MaterialTextureSet? Textures { get; set; }
 
     /// <summary>Drawn without back-face culling, with back faces lit from their own side.</summary>
     public bool DoubleSided;
 
-    /// <summary><see cref="AdvancedInstancedMeshBuffer{TAttributes,TInstance,TModelUniform}.Mesh"/> is a placeholder until its asset uploads.</summary>
+    /// <summary><see cref="Mesh"/> is a placeholder until its asset uploads.</summary>
     public bool MeshPending;
 
     /// <summary>
@@ -40,26 +53,60 @@ public class PbrInstancedMeshBuffer(
     public AjivaTexture? OcclusionTexture;
     public AjivaTexture? EmissiveTexture;
 
-    public void Deconstruct(out AjivaBuffer<PbrGBufferShader.Attributes> vertexBuffer, out MeshIndices indexBuffer,
-        out AjivaBuffer<PbrGBufferShader.Instance>? instanceBuffer, out BindGroup? textureBindGroup,
-        out BindGroup? materialBindGroup, out List<PbrGBufferShader.Instance> instanceInfos)
+    /// <summary>Writes the material and every instance.</summary>
+    public void Write()
     {
-        vertexBuffer = Mesh.VertexBuffer;
-        indexBuffer = Mesh.Indices;
-        instanceBuffer = InstanceBuffer;
-        textureBindGroup = TextureBindGroup;
-        materialBindGroup = MaterialBindGroup;
-        instanceInfos = _instanceInfos;
+        WriteMaterial();
+        var instances = InstanceInfos;
+        if (instances.IsEmpty) return;
+
+        var buffer = _loader.SceneBuffers.Instances;
+        if (_instanceCapacity < instances.Length)
+        {
+            var capacity = Math.Max((u32)instances.Length, _instanceCapacity * 2);
+            FreeInstances();
+            (FirstInstance, _instanceCapacity) = (buffer.Allocate(capacity), capacity);
+        }
+
+        for (var i = 0; i < instances.Length; i++)
+        {
+            instances[i].MaterialIndex = MaterialIndex!.Value;
+            instances[i].IndexInDraw = (u32)i;
+        }
+
+        buffer.Write(FirstInstance, instances);
     }
 
-    public override void Dispose()
+    /// <summary>Writes <see cref="Material"/> again after it changed.</summary>
+    public void WriteMaterial()
     {
-        base.Dispose();
-        if (TextureBindGroup is { } textureBindGroup)
-            Mesh.Loader.Retire(textureBindGroup);
-        if (MaterialBindGroup is { } materialBindGroup)
-            Mesh.Loader.Retire(materialBindGroup);
+        var buffer = _loader.SceneBuffers.Materials;
+        MaterialIndex ??= buffer.Allocate(1);
+        buffer.Write(MaterialIndex.Value, new ReadOnlySpan<PbrGBufferShader.PbrMaterial>(ref _material));
+    }
 
+    /// <summary>Frees the current range after the frame, whose earlier commands may read it.</summary>
+    private void FreeInstances()
+    {
+        if (_instanceCapacity == 0) return;
+        var (buffer, first, capacity) = (_loader.SceneBuffers.Instances, FirstInstance, _instanceCapacity);
+        _loader.AfterFrame(() => buffer.Free(first, capacity));
+        _instanceCapacity = 0;
+    }
+
+    public void Dispose()
+    {
+        Mesh.Dispose();
+        FreeInstances();
+        if (MaterialIndex is { } index)
+        {
+            var buffer = _loader.SceneBuffers.Materials;
+            _loader.AfterFrame(() => buffer.Free(index, 1));
+            MaterialIndex = null;
+        }
+
+        Textures?.Release();
+        Textures = null;
         BaseColorTexture?.Dispose();
         NormalTexture?.Dispose();
         MetallicRoughnessTexture?.Dispose();

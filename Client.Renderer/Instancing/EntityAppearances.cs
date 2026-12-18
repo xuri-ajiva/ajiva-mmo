@@ -39,13 +39,8 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     public PbrInstancedMeshBuffer CreateDraw((AssetId Mesh, AssetId Material) key)
     {
         var look = Get(key).Look;
-        var label = look?.Name ?? "EntityPlaceholder";
         var draw = new PbrInstancedMeshBuffer(look?.Mesh.Reference() ?? _loader.DefaultPbrCubeMesh.Reference(),
-            look is null ? PbrMaterials.Placeholder() : PbrMaterials.ToUniform(look.Material, 0, 0),
-            _loader.CreateBuffer<PbrGBufferShader.PbrMaterialUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
-                label: $"{label}::ModelUniformBuffer"),
-            _loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
-                $"{label}::InstanceBuffer"));
+            look is null ? PbrMaterials.Placeholder() : PbrMaterials.ToUniform(look.Material, 0, 0));
         if (look is null) return draw;
 
         draw.DoubleSided = look.Material.DoubleSided;
@@ -211,7 +206,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     private sealed record Look(
         string Name,
         AssetClosure[] Closures,
-        AjivaMesh<PbrGBufferShader.Attributes> Mesh,
+        PbrMesh Mesh,
         MaterialData Material,
         AjivaTexture?[] Textures) : IDisposable
     {

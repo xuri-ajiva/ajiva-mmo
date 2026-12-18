@@ -34,7 +34,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<BlobHash, Task<Cached<AjivaTexture>>> _textures = [];
-    private readonly Dictionary<BlobHash, Task<Cached<AjivaMesh<PbrGBufferShader.Attributes>>>> _meshes = [];
+    private readonly Dictionary<BlobHash, Task<Cached<PbrMesh>>> _meshes = [];
 
     /// <param name="Asset">The asset it was first loaded for.</param>
     private sealed record Cached<T>(AssetId Asset, T Resource, u64 GpuBytes) where T : IGpuResourceHandle;
@@ -53,11 +53,11 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             cached => cached.Resource.Reference(), token);
     }
 
-    public async Task<AjivaMesh<PbrGBufferShader.Attributes>> MeshAsync(AssetEntry entry, CancellationToken token = default)
+    public async Task<PbrMesh> MeshAsync(AssetEntry entry, CancellationToken token = default)
     {
         var blob = MeshBlob(entry);
         return await AcquireAsync(_meshes, blob.Hash, () => UploadMeshAsync(entry, blob, token),
-            cached => new AjivaMesh<PbrGBufferShader.Attributes>(cached.Resource.Data), token);
+            cached => new PbrMesh(cached.Resource.Data), token);
     }
 
     public MaterialData Material(AssetEntry entry) =>
@@ -234,7 +234,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             new Extent3D(header.Width, header.Height, 1), TextureAspect.All, header.MipCount));
     }
 
-    private async Task<Cached<AjivaMesh<PbrGBufferShader.Attributes>>> UploadMeshAsync(AssetEntry entry,
+    private async Task<Cached<PbrMesh>> UploadMeshAsync(AssetEntry entry,
         AssetBlob blob, CancellationToken token)
     {
         var layout = PbrGBufferShader.AttributesLayout;
@@ -247,17 +247,29 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 
         var gpuBytes = header.VertexBytes + header.IndexBytes;
         var mesh = await uploads.Upload(entry.Name, gpuBytes, () => CreateMesh(entry.Name, header, bytes), token);
-        return new Cached<AjivaMesh<PbrGBufferShader.Attributes>>(entry.Id, mesh, gpuBytes);
+        return new Cached<PbrMesh>(entry.Id, mesh, gpuBytes);
     }
 
-    private AjivaMesh<PbrGBufferShader.Attributes> CreateMesh(string name, MeshBlobHeader header, PooledBlob bytes)
+    private PbrMesh CreateMesh(string name, MeshBlobHeader header, PooledBlob bytes)
     {
         var vertices = MemoryMarshal.Cast<u8, PbrGBufferShader.Attributes>(
             bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
         var indexBytes = bytes.Span.Slice((i32)header.IndexOffset, (i32)header.IndexBytes);
-        return new AjivaMesh<PbrGBufferShader.Attributes>(header.IndexFormat == IndexFormat.Uint16
-            ? loader.CreateMesh(name, vertices, MemoryMarshal.Cast<u8, u16>(indexBytes))
-            : loader.CreateMesh(name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes)));
+        if (header.IndexFormat != IndexFormat.Uint16)
+            return loader.CreatePbrMesh(name, vertices, MemoryMarshal.Cast<u8, u32>(indexBytes));
+
+        // The shared index buffer has one format, so 16-bit indices widen.
+        var narrow = MemoryMarshal.Cast<u8, u16>(indexBytes);
+        var rented = ArrayPool<u32>.Shared.Rent(narrow.Length);
+        try
+        {
+            for (var i = 0; i < narrow.Length; i++) rented[i] = narrow[i];
+            return loader.CreatePbrMesh(name, vertices, rented.AsSpan(0, narrow.Length));
+        }
+        finally
+        {
+            ArrayPool<u32>.Shared.Return(rented);
+        }
     }
 
     private static AssetBlob MeshBlob(AssetEntry entry)
@@ -351,7 +363,7 @@ public static class CookedTexture
     }
 }
 
-/// <summary>Turns <see cref="MaterialData"/> into the G-buffer shader's material uniform.</summary>
+/// <summary>Turns <see cref="MaterialData"/> into the shaders' material.</summary>
 public static class PbrMaterials
 {
     public const u32 BaseColorBit = 1, NormalBit = 2, MetallicRoughnessBit = 4, EmissiveBit = 8, OcclusionBit = 16;
@@ -359,9 +371,9 @@ public static class PbrMaterials
     /// <summary>Shifting a texture bit by this marks the texture as sampled with the second UV set.</summary>
     public const i32 SecondUvShift = 8;
 
-    public static PbrGBufferShader.PbrMaterialUniform ToUniform(MaterialData material, u32 materialId, u32 objectId)
+    public static PbrGBufferShader.PbrMaterial ToUniform(MaterialData material, u32 materialId, u32 objectId)
     {
-        var uniform = new PbrGBufferShader.PbrMaterialUniform
+        var uniform = new PbrGBufferShader.PbrMaterial
         {
             MetallicFactor = material.MetallicFactor,
             RoughnessFactor = material.RoughnessFactor,
@@ -384,7 +396,7 @@ public static class PbrMaterials
     /// The material of entities without assets: brown and rough, sampling the built-in default textures (the
     /// missing-texture pattern, a flat normal), so it is plain to see that it stands in for something.
     /// </summary>
-    public static PbrGBufferShader.PbrMaterialUniform Placeholder() => new(
+    public static PbrGBufferShader.PbrMaterial Placeholder() => new(
         baseColorFactor: new vec4(0.4f, 0.2f, 0.1f, 1.0f), metallicFactor: 0, roughnessFactor: 0.75f,
         occlusionStrength: 1, objectId: 11, materialId: 2, emissiveFactor: new vec3(0), normalScale: 1,
         textureFlags: BaseColorBit | NormalBit | MetallicRoughnessBit, alphaCutoff: 0.5f, alphaMode: 0);

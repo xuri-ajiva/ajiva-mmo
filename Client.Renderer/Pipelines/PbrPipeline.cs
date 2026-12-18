@@ -20,13 +20,18 @@ public class PbrPipeline : IDisposable
     private readonly RenderPipeline _gBufferPipeline;
     private readonly RenderPipeline _gBufferDoubleSidedPipeline; // Same, without back-face culling
     private RenderPipeline? _boundGBufferPipeline; // What the current G-buffer pass has set
+    private MaterialTextureSet? _boundTextures;
     private readonly RenderPipeline _deferredLightingPipeline;
     private readonly BindGroupLayout _gBufferSceneLayout; // Group 0 (GBuffer Pass)
-    private readonly BindGroupLayout _gBufferMaterialLayout; // Group 1 (GBuffer Pass - Material Uniform)
+    private readonly BindGroupLayout _gBufferMaterialLayout; // Group 1 (GBuffer Pass - Scene buffers)
     private readonly BindGroupLayout _gBufferTextureLayout; // Group 2 (GBuffer Pass - Textures)
     private readonly BindGroupLayout _deferredSceneLayout; // Group 0 (Deferred Pass)
     private readonly BindGroupLayout _deferredTextureLayout; // Group 1 (Deferred Pass - GBuffer Textures)
     private readonly Sampler _materialSampler; // Linear/Aniso for materials
+    private readonly MaterialTextureSets _textureSets;
+
+    /// <summary>Group 1, and the buffers it was made on: those are replaced when they grow.</summary>
+    private (Buffer Materials, Buffer Instances, BindGroup BindGroup)? _sceneData;
 
     private readonly AjivaBuffer<PbrGBufferShader.SceneUniform> _gBufferSceneUniformBuffer;
     private readonly AjivaBuffer<PbrDeferredLightingShader.SceneUniforms> _deferredSceneUniformBuffer;
@@ -59,6 +64,9 @@ public class PbrPipeline : IDisposable
         _deferredSceneLayout = deferredSceneLayout;
         _deferredTextureLayout = deferredTextureLayout;
         _materialSampler = materialSampler;
+        _textureSets = new MaterialTextureSets(loader, views => gBufferShader.CreateBindGroup2(loader.Gpu.Device,
+            gBufferTextureLayout, materialSampler, views.BaseColor, views.Normal, views.MetallicRoughness,
+            views.Emissive, views.Occlusion));
         _gBufferSceneUniformBuffer = gBufferSceneUniformBuffer;
         _deferredSceneUniformBuffer = deferredSceneUniformBuffer;
         _gBufferSceneBindGroup = gBufferSceneBindGroup;
@@ -115,7 +123,7 @@ public class PbrPipeline : IDisposable
             {
                 Module = gBufferModule,
                 EntryPoint = gBufferShader.VertexEntryPoint,
-                Buffers = gBufferShader.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance),
+                Buffers = gBufferShader.GetVertexBufferLayout(VertexStepMode.Vertex),
             },
             Primitive = new PrimitiveState
             {
@@ -198,8 +206,8 @@ public class PbrPipeline : IDisposable
             new() { Format = format, WriteMask = ColorWriteMask.All };
     }
 
-    /// <summary>The material uniform layout (group 1), shared with <see cref="ForwardPlusPipeline"/>.</summary>
-    internal BindGroupLayout MaterialLayout => _gBufferMaterialLayout;
+    /// <summary>The scene buffers' layout (group 1), shared with every pipeline that draws opaque meshes.</summary>
+    internal BindGroupLayout SceneDataLayout => _gBufferMaterialLayout;
 
     /// <summary>The material texture layout (group 2), shared with <see cref="ForwardPlusPipeline"/>.</summary>
     internal BindGroupLayout TextureLayout => _gBufferTextureLayout;
@@ -217,50 +225,45 @@ public class PbrPipeline : IDisposable
     }
 
     /// <summary>
-    /// Which view a slot binds. Versions alone start at 0 for every fresh texture, so they can't tell an empty slot
-    /// (bound to a default) from one a texture was just assigned to.
+    /// Makes <paramref name="draw"/>'s <see cref="PbrInstancedMeshBuffer.Textures"/> match the textures assigned to it.
+    /// Call before drawing it with any pipeline that uses these layouts.
     /// </summary>
-    private static i32 TextureKey(AjivaTexture? texture) =>
-        texture is null ? 0 : HashCode.Combine(RuntimeHelpers.GetHashCode(texture.View), texture.Version);
-
-    public void RecreateMaterialBindGroup(PbrInstancedMeshBuffer materialData)
+    public void UpdateTextures(PbrInstancedMeshBuffer draw)
     {
-        var textureHash = HashCode.Combine(_gBufferTextureLayout, TextureKey(materialData.BaseColorTexture),
-            TextureKey(materialData.NormalTexture), TextureKey(materialData.MetallicRoughnessTexture),
-            TextureKey(materialData.EmissiveTexture), TextureKey(materialData.OcclusionTexture));
-
-        if (materialData.TextureBindGroupHash != textureHash)
-        {
-            materialData.TextureBindGroupHash = textureHash;
-            if (materialData.TextureBindGroup is not null) _loader.Retire(materialData.TextureBindGroup);
-
-            materialData.TextureBindGroup = _gBufferShader.CreateBindGroup2(_loader.Gpu.Device,
-                _gBufferTextureLayout,
-                _materialSampler,
-                materialData.BaseColorTexture?.View ?? _loader.DefaultTexture.View,
-                materialData.NormalTexture?.View ?? _loader.DefaultNormal.View,
-                materialData.MetallicRoughnessTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View,
-                materialData.EmissiveTexture?.View ?? _loader.DefaultEmissive.View,
-                materialData.OcclusionTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View
-            );
-        }
-
-        var materialHash = HashCode.Combine(_gBufferMaterialLayout, materialData.UniformBuffer.Version);
-
-        if (materialData.MaterialBindGroupHash != materialHash)
-        {
-            materialData.MaterialBindGroupHash = materialHash;
-            if (materialData.MaterialBindGroup is not null) _loader.Retire(materialData.MaterialBindGroup);
-
-            materialData.MaterialBindGroup = _gBufferShader.CreateBindGroup1(_loader.Gpu.Device,
-                _gBufferMaterialLayout,
-                materialData.UniformBuffer.Buffer,
-                ubMaterialOffset: materialData.UniformBuffer.OffsetBytes,
-                ubMaterialSize: materialData.UniformBuffer.Size
-            );
-        }
+        var views = new MaterialTextureViews(draw.BaseColorTexture?.View ?? _loader.DefaultTexture.View,
+            draw.NormalTexture?.View ?? _loader.DefaultNormal.View,
+            draw.MetallicRoughnessTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View,
+            draw.EmissiveTexture?.View ?? _loader.DefaultEmissive.View,
+            draw.OcclusionTexture?.View ?? _loader.DefaultMetallicRoughnessAo.View);
+        if (draw.Textures is { } current && current.Owner == _textureSets && current.Views == views) return;
+        draw.Textures?.Release();
+        draw.Textures = _textureSets.Acquire(views);
     }
 
+    /// <summary>Binds what every opaque draw shares: the scene buffers (group 1), vertices and indices.</summary>
+    internal void BindScene(RenderPassEncoder pass)
+    {
+        var scene = _loader.SceneBuffers;
+        var (materials, instances) = (scene.Materials.Buffer, scene.Instances.Buffer);
+        if (_sceneData is not { } data || data.Materials != materials || data.Instances != instances)
+        {
+            if (_sceneData is { } stale) _loader.Retire(stale.BindGroup);
+            _sceneData = data = (materials, instances, _gBufferShader.CreateBindGroup1(_loader.Gpu.Device,
+                _gBufferMaterialLayout, materials, instances));
+        }
+
+        pass.SetBindGroup(1, data.BindGroup);
+        pass.SetVertexBuffer(0, scene.Vertices.Buffer);
+        pass.SetIndexBuffer(scene.Indices.Buffer, IndexFormat.Uint32);
+    }
+
+    /// <summary>Issues the draw; <see cref="BindScene"/> and whatever the pipeline needs must be bound.</summary>
+    internal static void DrawInstances(RenderPassEncoder pass, PbrInstancedMeshBuffer draw)
+    {
+        var range = draw.Mesh.Range;
+        pass.DrawIndexed(range.IndexCount, (u32)draw.InstanceInfos.Length, range.FirstIndex, (i32)range.FirstVertex,
+            draw.FirstInstance);
+    }
 
     /// <summary>Begins the G-buffer pass, or returns false while the G-buffer has no size.</summary>
     internal bool TryBeginGBufferPass(CommandEncoder commands, PassTimestampWrites? timestamps,
@@ -308,23 +311,14 @@ public class PbrPipeline : IDisposable
     {
         pass.SetPipeline(_gBufferPipeline);
         _boundGBufferPipeline = _gBufferPipeline;
+        _boundTextures = null;
         pass.SetBindGroup(0, _gBufferSceneBindGroup);
+        BindScene(pass);
     }
 
     public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance)
     {
         if (instance.InstanceInfos.Length == 0) return;
-
-        RecreateMaterialBindGroup(instance);
-
-        var (vertexBuffer, indexBuffer, instanceBuffer, textureBindGroup, materialBindGroup, instances) = instance;
-        if (textureBindGroup is null || materialBindGroup is null)
-        {
-            // Handle error: bind group creation failed?
-            _loader.Logger.LogWarning("Failed to create/retrieve material bind group for mesh.");
-            return;
-        }
-
 
         // Both pipelines share one layout, so the bound groups stay valid across the switch.
         var pipeline = instance.DoubleSided ? _gBufferDoubleSidedPipeline : _gBufferPipeline;
@@ -334,15 +328,13 @@ public class PbrPipeline : IDisposable
             _boundGBufferPipeline = pipeline;
         }
 
-        pass.SetBindGroup(1, materialBindGroup);
-        pass.SetBindGroup(2, textureBindGroup);
+        if (!ReferenceEquals(instance.Textures, _boundTextures))
+        {
+            pass.SetBindGroup(2, instance.Textures!.BindGroup);
+            _boundTextures = instance.Textures;
+        }
 
-
-        pass.SetVertexBuffer(0, vertexBuffer.Buffer, vertexBuffer.OffsetBytes, vertexBuffer.Size);
-        pass.SetVertexBuffer(1, instanceBuffer!.Buffer, instanceBuffer.OffsetBytes, instanceBuffer.Size);
-
-        indexBuffer.Bind(pass);
-        pass.DrawIndexed(indexBuffer.Count, (u32)instances.Count, 0, 0, 0);
+        DrawInstances(pass, instance);
     }
 
 
@@ -408,6 +400,8 @@ public class PbrPipeline : IDisposable
         _loader.Retire(_deferredSceneLayout);
         _loader.Retire(_deferredTextureLayout);
         _loader.Retire(_materialSampler);
+        if (_sceneData is { } sceneData) _loader.Retire(sceneData.BindGroup);
+        _textureSets.Dispose();
         _gBufferSceneUniformBuffer.Dispose();
         _deferredSceneUniformBuffer.Dispose();
     }

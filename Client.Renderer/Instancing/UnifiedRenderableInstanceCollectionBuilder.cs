@@ -108,7 +108,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         foreach (var (draw, entities) in _groups)
         {
             index++;
-            draw.MaterialUniform.ObjectId = (u32)index;
+            draw.Material.ObjectId = (u32)index;
 
             if (draw._instanceInfos.Count < entities.Count)
             {
