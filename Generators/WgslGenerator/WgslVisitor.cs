@@ -1188,14 +1188,15 @@ internal class WgslVisitor : CSharpSyntaxVisitor
 
     public override void VisitConditionalExpression(ConditionalExpressionSyntax node)
     {
-        // make if else
-        Write("if (");
-        Visit(node.Condition);
-        Write(") {");
-        Visit(node.WhenTrue);
-        Write("} else { ");
+        // WGSL has no conditional operator. select evaluates both sides, which is fine for shader expressions, and takes
+        // only scalars and vectors; `return c ? a : b` becomes an if instead (VisitReturnStatement), so any type works there.
+        Write("select(");
         Visit(node.WhenFalse);
-        Write("}");
+        Write(", ");
+        Visit(node.WhenTrue);
+        Write(", ");
+        Visit(node.Condition);
+        Write(")");
     }
 
     public override void VisitParenthesizedExpression(ParenthesizedExpressionSyntax node)
@@ -1220,7 +1221,12 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         }
         else if (syntax is not null)
         {
-            VisitBlock(Block(syntax));
+            // Not VisitBlock(Block(syntax)): that block would be a new syntax tree, which the semantic model rejects.
+            WriteLine("{");
+            _writer.Indent++;
+            Visit(syntax);
+            _writer.Indent--;
+            WriteLine("}");
         }
         else
         {
