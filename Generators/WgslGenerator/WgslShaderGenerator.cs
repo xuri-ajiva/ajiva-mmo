@@ -307,22 +307,30 @@ public class WgslShaderGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// FNV-1a over the normalized text of the generated layout code. Equal hashes mean the generated C# fits either
-    /// WGSL text, which is what lets a client take shader text it wasn't built with.
+    /// FNV-1a over the tokens of the generated layout code. Equal hashes mean the generated C# fits either WGSL text,
+    /// which is what lets a client take shader text it wasn't built with. Trivia is left out: comments don't change the
+    /// interface, and doc comments come out differently depending on the parse options (a build parses them, hot
+    /// reload doesn't).
     /// </summary>
     private static ulong InterfaceHash(IEnumerable<SyntaxNode> nodes)
     {
         var hash = 14695981039346656037UL;
         foreach (var node in nodes)
         {
-            foreach (var c in node.NormalizeWhitespace().ToFullString())
+            foreach (var token in node.DescendantTokens())
             {
-                hash ^= c;
-                hash *= 1099511628211UL;
+                foreach (var c in token.Text) Add(c);
+                Add(' ');
             }
         }
 
         return hash;
+
+        void Add(char c)
+        {
+            hash ^= c;
+            hash *= 1099511628211UL;
+        }
     }
 
     private MemberDeclarationSyntax GenerateBindGroupLayoutMethod(GpuApi api, uint groupId, BindGroupInfo bindGroup,

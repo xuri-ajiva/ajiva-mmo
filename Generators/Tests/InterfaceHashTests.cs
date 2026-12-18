@@ -46,6 +46,15 @@ public sealed class InterfaceHashTests
     }
 
     [Theory]
+    [InlineData("// A plain comment.")]
+    [InlineData("/// <summary>A doc comment, which a build parses and hot reload doesn't.</summary>")]
+    public void A_comment_on_a_struct_keeps_the_hash(string comment)
+    {
+        Assert.Equal(Hash(Gizmo), Hash(Edit(Gizmo, "    public partial struct SceneUniform(",
+            $"    {comment}\n    public partial struct SceneUniform(")));
+    }
+
+    [Theory]
     [InlineData("[Group(0), BindingMode(BindingType.Uniform)]", "[Group(1), BindingMode(BindingType.Uniform)]")]
     [InlineData("f32 gizmoPixelSize,", "f32 gizmoPixelSize, f32 extra,")]
     [InlineData("public Varyings vs_main(", "public Varyings vs_other(")]
