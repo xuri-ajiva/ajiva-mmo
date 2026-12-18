@@ -12,19 +12,26 @@ using Buffer = WebGpuSharp.Buffer;
 namespace Client.Renderer.Pipelines;
 
 /// <summary>
-/// Forward+ opaque rendering: a compute pass sorts the lights into view clusters
-/// (<see cref="ClusterLightCullingShader"/>), then one pass draws each mesh lit by its clusters' lights
-/// (<see cref="PbrForwardShader"/>). Writes into the G-buffer's lit-color, id and depth targets, so transparency,
-/// gizmos, picking and the compositor work as they do after deferred lighting.
+/// Forward+ opaque rendering in three steps:
+/// <list type="number">
+/// <item>a prepass, one sample per pixel, writes the G-buffer's depth and ids (<see cref="PbrDepthPrepassShader"/>);
+/// transparency, gizmos and picking test against those, as they do after the deferred G-buffer pass;</item>
+/// <item>a compute pass sorts the lights into view clusters (<see cref="ClusterLightCullingShader"/>);</item>
+/// <item>a multisampled pass with its own depth draws each mesh lit by its cluster's lights
+/// (<see cref="PbrForwardShader"/>) and resolves into the G-buffer's lit-color target.</item>
+/// </list>
 /// </summary>
 /// <remarks>
-/// Material bind groups come from <see cref="PbrPipeline.RecreateMaterialBindGroup"/>; this pipeline is built with
-/// the same group layouts, so they bind here unchanged.
+/// Material bind groups come from <see cref="PbrPipeline.RecreateMaterialBindGroup"/>; both render pipelines are built
+/// with the same group layouts, so they bind here unchanged.
 /// </remarks>
 public sealed class ForwardPlusPipeline : IDisposable
 {
     /// <summary>Screen tiles across, tiles down, and depth slices.</summary>
     public static readonly uvec3 ClusterCounts = new(16, 9, 24);
+
+    /// <summary>Samples per pixel of the lit pass.</summary>
+    public const u32 SampleCount = 4;
 
     /// <summary>u32 entries per cluster in the light list buffer; <c>clusterStride</c> in both shaders.</summary>
     private const u32 ClusterStride = 64;
@@ -36,6 +43,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     private const f32 SliceNear = 0.1f, SliceFar = 400f;
 
     private const u32 CullWorkgroupSize = 64;
+    private const TextureFormat MultisampledDepthFormat = TextureFormat.Depth32Float;
 
     private static u32 ClusterTotal => ClusterCounts.x * ClusterCounts.y * ClusterCounts.z;
     private static u64 ClusterLightsBytes => (u64)ClusterTotal * ClusterStride * sizeof(u32);
@@ -43,89 +51,102 @@ public sealed class ForwardPlusPipeline : IDisposable
     private readonly ResourceManager _loader;
     private readonly GBuffer _gBuffer;
     private readonly IPbrForwardShader _forwardShader;
+    private readonly IPbrDepthPrepassShader _prepassShader;
     private readonly IClusterLightCullingShader _cullShader;
 
-    private readonly RenderPipeline _pipeline;
-    private readonly RenderPipeline _doubleSidedPipeline; // Same, without back-face culling
+    private readonly RenderPipeline _litPipeline;
+    private readonly RenderPipeline _litDoubleSidedPipeline; // Same, without back-face culling
+    private readonly RenderPipeline _prepassPipeline;
+    private readonly RenderPipeline _prepassDoubleSidedPipeline;
     private RenderPipeline? _boundPipeline;
     private readonly ComputePipeline _cullPipeline;
-    private readonly BindGroupLayout _sceneLayout;
+    private readonly BindGroupLayout _litSceneLayout;
+    private readonly BindGroupLayout _prepassSceneLayout;
     private readonly BindGroupLayout _cullLayout;
 
     private readonly AjivaBuffer<PbrForwardShader.SceneUniform> _sceneUniforms;
     private readonly AjivaBuffer<ClusterLightCullingShader.CullUniforms> _cullUniforms;
     private readonly Buffer _clusterLights;
+    private readonly BindGroup _prepassSceneBindGroup;
 
-    private BindGroup? _sceneBindGroup;
+    private BindGroup? _litSceneBindGroup;
     private BindGroup? _cullBindGroup;
 
-    private ForwardPlusPipeline(ResourceManager loader, GBuffer gBuffer, IPbrForwardShader forwardShader,
-        IClusterLightCullingShader cullShader, RenderPipeline pipeline, RenderPipeline doubleSidedPipeline,
-        ComputePipeline cullPipeline, BindGroupLayout sceneLayout, BindGroupLayout cullLayout,
-        AjivaBuffer<PbrForwardShader.SceneUniform> sceneUniforms,
-        AjivaBuffer<ClusterLightCullingShader.CullUniforms> cullUniforms, Buffer clusterLights)
+    // The lit pass's own multisampled color and depth; both are thrown away after the color is resolved.
+    private Texture? _msaaColor;
+    private TextureView? _msaaColorView;
+    private Texture? _msaaDepth;
+    private TextureView? _msaaDepthView;
+    private (u32 Width, u32 Height) _msaaSize;
+
+    /// <param name="materials">Supplies the material and texture group layouts (groups 1 and 2).</param>
+    public ForwardPlusPipeline(ResourceManager loader, IPbrForwardShader forwardShader,
+        IPbrDepthPrepassShader prepassShader, IClusterLightCullingShader cullShader, PbrPipeline materials,
+        GBuffer gBuffer)
     {
         _loader = loader;
         _gBuffer = gBuffer;
         _forwardShader = forwardShader;
+        _prepassShader = prepassShader;
         _cullShader = cullShader;
-        _pipeline = pipeline;
-        _doubleSidedPipeline = doubleSidedPipeline;
-        _cullPipeline = cullPipeline;
-        _sceneLayout = sceneLayout;
-        _cullLayout = cullLayout;
-        _sceneUniforms = sceneUniforms;
-        _cullUniforms = cullUniforms;
-        _clusterLights = clusterLights;
-    }
-
-    /// <param name="materials">Supplies the material and texture group layouts (groups 1 and 2).</param>
-    public static ForwardPlusPipeline Create(ResourceManager loader, IPbrForwardShader forwardShader,
-        IClusterLightCullingShader cullShader, PbrPipeline materials, GBuffer gBuffer)
-    {
         var device = loader.Gpu.Device;
 
-        var sceneLayout = forwardShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0);
-        using var forwardLayout =
-            forwardShader.CreatePipelineLayout(device, sceneLayout, materials.MaterialLayout, materials.TextureLayout);
-        var cullLayout = cullShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0);
-        using var cullPipelineLayout = cullShader.CreatePipelineLayout(device, cullLayout);
+        _litSceneLayout = forwardShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0);
+        _prepassSceneLayout = prepassShader.CreateBindGroupLayout0(device);
+        _cullLayout = cullShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0);
+        using var litLayout =
+            forwardShader.CreatePipelineLayout(device, _litSceneLayout, materials.MaterialLayout, materials.TextureLayout);
+        using var prepassLayout = prepassShader.CreatePipelineLayout(device, _prepassSceneLayout,
+            materials.MaterialLayout, materials.TextureLayout);
+        using var cullPipelineLayout = cullShader.CreatePipelineLayout(device, _cullLayout);
 
-        using var forwardModule = forwardShader.CreateShaderModule(device);
+        using var litModule = forwardShader.CreateShaderModule(device);
+        using var prepassModule = prepassShader.CreateShaderModule(device);
         using var cullModule = cullShader.CreateShaderModule(device);
 
-        var pipeline = CreateForwardPipeline("PBR_ForwardPlus", CullMode.Back);
-        var doubleSidedPipeline = CreateForwardPipeline("PBR_ForwardPlus_DoubleSided", CullMode.None);
-        var cullPipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
+        var litTarget = new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All };
+        var idTarget = new ColorTargetState { Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All };
+        var lit = (litModule, forwardShader.VertexEntryPoint, forwardShader.FragmentEntryPoint);
+        var prepass = (prepassModule, prepassShader.VertexEntryPoint, prepassShader.FragmentEntryPoint);
+        _litPipeline = CreateRenderPipeline("PBR_ForwardPlus", CullMode.Back, litLayout, lit, litTarget,
+            MultisampledDepthFormat, SampleCount);
+        _litDoubleSidedPipeline = CreateRenderPipeline("PBR_ForwardPlus_DoubleSided", CullMode.None, litLayout, lit,
+            litTarget, MultisampledDepthFormat, SampleCount);
+        _prepassPipeline = CreateRenderPipeline("PBR_ForwardPlus_Prepass", CullMode.Back, prepassLayout, prepass,
+            idTarget, gBuffer.DepthStencilFormat, 1);
+        _prepassDoubleSidedPipeline = CreateRenderPipeline("PBR_ForwardPlus_Prepass_DoubleSided", CullMode.None,
+            prepassLayout, prepass, idTarget, gBuffer.DepthStencilFormat, 1);
+        _cullPipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
         {
             Label = "ClusterLightCulling",
             Layout = cullPipelineLayout,
             Compute = new ComputeState { Module = cullModule, EntryPoint = cullShader.ComputeEntryPoint },
         });
 
-        var sceneUniforms = loader.CreateBuffer<PbrForwardShader.SceneUniform>(
+        _sceneUniforms = loader.CreateBuffer<PbrForwardShader.SceneUniform>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Forward+ Scene Uniforms");
-        var cullUniforms = loader.CreateBuffer<ClusterLightCullingShader.CullUniforms>(
+        _cullUniforms = loader.CreateBuffer<ClusterLightCullingShader.CullUniforms>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Forward+ Cull Uniforms");
-        var clusterLights = device.CreateBuffer(new BufferDescriptor
+        _clusterLights = device.CreateBuffer(new BufferDescriptor
         {
             Label = "Forward+ Cluster Lights",
             Usage = BufferUsage.Storage,
             Size = ClusterLightsBytes,
         });
+        _prepassSceneBindGroup = prepassShader.CreateBindGroup0(device, _prepassSceneLayout, _sceneUniforms.Buffer,
+            ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size);
 
-        return new ForwardPlusPipeline(loader, gBuffer, forwardShader, cullShader, pipeline, doubleSidedPipeline,
-            cullPipeline, sceneLayout, cullLayout, sceneUniforms, cullUniforms, clusterLights);
-
-        RenderPipeline CreateForwardPipeline(string label, CullMode cullMode) =>
+        RenderPipeline CreateRenderPipeline(string label, CullMode cullMode, PipelineLayout layout,
+            (ShaderModule Module, string Vertex, string Fragment) shader, ColorTargetState target,
+            TextureFormat depthFormat, u32 sampleCount) =>
             device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
                 Label = label,
-                Layout = forwardLayout,
+                Layout = layout,
                 Vertex = new VertexState
                 {
-                    Module = forwardModule,
-                    EntryPoint = forwardShader.VertexEntryPoint,
+                    Module = shader.Module,
+                    EntryPoint = shader.Vertex,
                     Buffers = forwardShader.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance),
                 },
                 Primitive = new PrimitiveState
@@ -136,20 +157,18 @@ public sealed class ForwardPlusPipeline : IDisposable
                 },
                 DepthStencil = new DepthStencilState
                 {
-                    Format = gBuffer.DepthStencilFormat,
+                    Format = depthFormat,
                     DepthCompare = CompareFunction.LessEqual,
                     DepthWriteEnabled = OptionalBool.True,
                     StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
                     StencilBack = new StencilFaceState { Compare = CompareFunction.Always },
                 },
+                Multisample = new MultisampleState { Count = sampleCount, Mask = u32.MaxValue },
                 Fragment = new FragmentState
                 {
-                    Module = forwardModule,
-                    EntryPoint = forwardShader.FragmentEntryPoint,
-                    Targets = forwardShader.ColorTarget(
-                        color: new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All },
-                        objectAndInstanceId: new ColorTargetState
-                            { Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All }),
+                    Module = shader.Module,
+                    EntryPoint = shader.Fragment,
+                    Targets = [target],
                 },
             });
     }
@@ -189,9 +208,9 @@ public sealed class ForwardPlusPipeline : IDisposable
             new ReadOnlySpan<ClusterLightCullingShader.CullUniforms>(ref cull));
 
         var lightsSize = (u64)Marshal.SizeOf<PbrDeferredLightingShader.LightData>() * lightCount;
-        if (_sceneBindGroup is not null) _loader.Retire(_sceneBindGroup);
+        if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
         if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
-        _sceneBindGroup = _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _sceneLayout, _sceneUniforms.Buffer,
+        _litSceneBindGroup = _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
             lights, _clusterLights, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
             lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes);
         _cullBindGroup = _cullShader.CreateBindGroup0(_loader.Gpu.Device, _cullLayout, _cullUniforms.Buffer, lights,
@@ -210,10 +229,10 @@ public sealed class ForwardPlusPipeline : IDisposable
         commands.FinishAndSubmit(queue);
     }
 
-    /// <summary>Begins the opaque pass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginPass(CommandEncoder commands, out RenderPassEncoder pass)
+    /// <summary>Begins the prepass, or returns false while the G-buffer has no size.</summary>
+    internal bool TryBeginPrepass(CommandEncoder commands, out RenderPassEncoder pass)
     {
-        if (!_gBuffer.TryGetForwardPassViews(out var color, out var objectId, out var depth) || _sceneBindGroup is null)
+        if (!_gBuffer.TryGetForwardPassViews(out _, out var objectId, out var depth))
         {
             pass = default;
             return false;
@@ -221,13 +240,13 @@ public sealed class ForwardPlusPipeline : IDisposable
 
         pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
-            Label = "PBR_ForwardPlus_Pass",
+            Label = "PBR_ForwardPlus_Prepass",
             ColorAttachments =
             [
                 new RenderPassColorAttachment
-                    { View = color.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0) },
-                new RenderPassColorAttachment
-                    { View = objectId.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0) },
+                {
+                    View = objectId.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
+                },
             ],
             DepthStencilAttachment = new RenderPassDepthStencilAttachment
             {
@@ -235,19 +254,58 @@ public sealed class ForwardPlusPipeline : IDisposable
                 DepthLoadOp = LoadOp.Clear,
                 DepthStoreOp = StoreOp.Store,
                 DepthClearValue = 1.0f,
-                DepthReadOnly = false,
                 // The depth format has no stencil aspect, so the stencil load and store ops stay undefined.
                 StencilReadOnly = true,
             },
         });
-        pass.SetPipeline(_pipeline);
-        _boundPipeline = _pipeline;
-        pass.SetBindGroup(0, _sceneBindGroup);
+        pass.SetPipeline(_prepassPipeline);
+        _boundPipeline = _prepassPipeline;
+        pass.SetBindGroup(0, _prepassSceneBindGroup);
         return true;
     }
 
-    /// <summary>Draws one mesh's instances; its material bind groups must be current.</summary>
-    public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance)
+    /// <summary>
+    /// Begins the multisampled lit pass, which resolves into the lit-color target, or returns false while the G-buffer
+    /// has no size or <see cref="CullLights"/> hasn't run.
+    /// </summary>
+    internal bool TryBeginLitPass(CommandEncoder commands, out RenderPassEncoder pass)
+    {
+        if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _) || _litSceneBindGroup is null)
+        {
+            pass = default;
+            return false;
+        }
+
+        var (colorView, depthView) = EnsureMultisampledTargets(color.Tex.GetWidth(), color.Tex.GetHeight());
+        pass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = "PBR_ForwardPlus_Lit",
+            ColorAttachments =
+            [
+                new RenderPassColorAttachment
+                {
+                    View = colorView, ResolveTarget = color.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Discard,
+                    ClearValue = new Color(0, 0, 0, 0),
+                },
+            ],
+            DepthStencilAttachment = new RenderPassDepthStencilAttachment
+            {
+                View = depthView,
+                DepthLoadOp = LoadOp.Clear,
+                DepthStoreOp = StoreOp.Discard,
+                DepthClearValue = 1.0f,
+                StencilReadOnly = true,
+            },
+        });
+        pass.SetPipeline(_litPipeline);
+        _boundPipeline = _litPipeline;
+        pass.SetBindGroup(0, _litSceneBindGroup);
+        return true;
+    }
+
+    /// <summary>Draws one mesh's instances in the current pass; its material bind groups must be current.</summary>
+    /// <param name="prepass">Whether the pass is the prepass rather than the lit pass.</param>
+    public void DrawMesh(RenderPassEncoder pass, PbrInstancedMeshBuffer instance, bool prepass)
     {
         if (instance.InstanceInfos.Length == 0) return;
 
@@ -258,8 +316,14 @@ public sealed class ForwardPlusPipeline : IDisposable
             return;
         }
 
-        // Both pipelines share one layout, so the bound groups stay valid across the switch.
-        var pipeline = instance.DoubleSided ? _doubleSidedPipeline : _pipeline;
+        // Each pair shares one layout, so the bound groups stay valid across the switch.
+        var pipeline = (prepass, instance.DoubleSided) switch
+        {
+            (true, false) => _prepassPipeline,
+            (true, true) => _prepassDoubleSidedPipeline,
+            (false, false) => _litPipeline,
+            (false, true) => _litDoubleSidedPipeline,
+        };
         if (!ReferenceEquals(pipeline, _boundPipeline))
         {
             pass.SetPipeline(pipeline);
@@ -274,17 +338,58 @@ public sealed class ForwardPlusPipeline : IDisposable
         pass.DrawIndexed(indexBuffer.Count, (u32)instances.Count, 0, 0, 0);
     }
 
-    public bool IsUpToDate(IPbrForwardShader forwardShader, IClusterLightCullingShader cullShader) =>
-        _forwardShader == forwardShader && _cullShader == cullShader;
+    private (TextureView Color, TextureView Depth) EnsureMultisampledTargets(u32 width, u32 height)
+    {
+        if (_msaaColorView is { } colorView && _msaaDepthView is { } depthView && _msaaSize == (width, height))
+            return (colorView, depthView);
+
+        ReleaseMultisampledTargets();
+        var device = _loader.Gpu.Device;
+        _msaaColor = device.CreateTexture(Descriptor("Forward+ Lit MSAA", _gBuffer.EmissiveFormat));
+        _msaaDepth = device.CreateTexture(Descriptor("Forward+ Depth MSAA", MultisampledDepthFormat));
+        _msaaColorView = _msaaColor.CreateView();
+        _msaaDepthView = _msaaDepth.CreateView();
+        _msaaSize = (width, height);
+        return (_msaaColorView, _msaaDepthView);
+
+        TextureDescriptor Descriptor(string label, TextureFormat format) => new()
+        {
+            Label = label,
+            Usage = TextureUsage.RenderAttachment,
+            Dimension = TextureDimension.D2,
+            Size = new Extent3D(width, height, 1),
+            Format = format,
+            MipLevelCount = 1,
+            SampleCount = SampleCount,
+        };
+    }
+
+    private void ReleaseMultisampledTargets()
+    {
+        if (_msaaColorView is not null) _loader.Retire(_msaaColorView);
+        if (_msaaDepthView is not null) _loader.Retire(_msaaDepthView);
+        if (_msaaColor is not null) _loader.Retire(_msaaColor);
+        if (_msaaDepth is not null) _loader.Retire(_msaaDepth);
+        (_msaaColor, _msaaColorView, _msaaDepth, _msaaDepthView) = (null, null, null, null);
+    }
+
+    public bool IsUpToDate(IPbrForwardShader forwardShader, IPbrDepthPrepassShader prepassShader,
+        IClusterLightCullingShader cullShader) =>
+        _forwardShader == forwardShader && _prepassShader == prepassShader && _cullShader == cullShader;
 
     public void Dispose()
     {
-        if (_sceneBindGroup is not null) _loader.Retire(_sceneBindGroup);
+        ReleaseMultisampledTargets();
+        if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
         if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
-        _loader.Retire(_pipeline);
-        _loader.Retire(_doubleSidedPipeline);
+        _loader.Retire(_prepassSceneBindGroup);
+        _loader.Retire(_litPipeline);
+        _loader.Retire(_litDoubleSidedPipeline);
+        _loader.Retire(_prepassPipeline);
+        _loader.Retire(_prepassDoubleSidedPipeline);
         _loader.Retire(_cullPipeline);
-        _loader.Retire(_sceneLayout);
+        _loader.Retire(_litSceneLayout);
+        _loader.Retire(_prepassSceneLayout);
         _loader.Retire(_cullLayout);
         _loader.Retire(_clusterLights);
         _sceneUniforms.Dispose();

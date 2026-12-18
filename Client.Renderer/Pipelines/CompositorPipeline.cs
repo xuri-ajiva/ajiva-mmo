@@ -71,8 +71,9 @@ namespace Client.Renderer.Pipelines
             return new CompositorPipeline(loader, pipeline, textureBindGroupLayout, uniformBuffer, shader);
         }
 
-        public void Apply(Queue queue, ColorGrading grading, TextureView inColor, TextureView inDepth,
-            TextureView output, TextureView inAccum, TextureView inReveal, TextureView inOverlay)
+        /// <param name="inColor">Lit scene in linear light, premultiplied by coverage.</param>
+        public void Apply(Queue queue, ColorGrading grading, TextureView inColor, TextureView output,
+            TextureView inAccum, TextureView inReveal, TextureView inOverlay)
         {
             if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
 
@@ -84,7 +85,7 @@ namespace Client.Renderer.Pipelines
 
             queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));
             _textureBindGroup =
-                _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout, _uniformBuffer, inColor, inDepth,
+                _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout, _uniformBuffer, inColor,
                     inAccum, inReveal, inOverlay);
 
             using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor

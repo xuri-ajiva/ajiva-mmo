@@ -3,6 +3,7 @@ using System.Numerics;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Pipelines;
+using Client.Renderer.Profiling;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.WebGpu;
@@ -57,7 +58,13 @@ public class Instanced3dDeferredRenderer(
     public ColorGrading ColorGrading { get; set; } = new();
 
     /// <summary>How opaque meshes are lit; read every frame.</summary>
-    public RenderPath RenderPath { get; set; } = RenderPath.Deferred;
+    public RenderPath RenderPath { get; set; } = RenderPath.ForwardPlus;
+
+    /// <summary>
+    /// When set, every frame marks its passes on it (<see cref="GpuTimer.Begin"/> and <see cref="GpuTimer.Mark"/>);
+    /// the caller reads the spans after the frame. The renderer doesn't own it.
+    /// </summary>
+    public GpuTimer? GpuTimer { get; set; }
 
     // PROTOTYPE: one constant ambient light from every direction, until image-based lighting replaces it.
     private static readonly Vector3 AmbientColor = new(0.2f);
@@ -115,6 +122,7 @@ public class Instanced3dDeferredRenderer(
         var gizmoShader = _shaderManager.GetCurrentShader<IGizmoShader>();
         var pbrForward = _shaderManager.GetCurrentShader<IPbrForwardShader>();
         var clusterCulling = _shaderManager.GetCurrentShader<IClusterLightCullingShader>();
+        var depthPrepass = _shaderManager.GetCurrentShader<IPbrDepthPrepassShader>();
 
         var materialLayoutsChanged = false;
         if (_pbrPipeline?.IsUpToDate(pbrGBuffer, pbrDeferred) != true)
@@ -124,10 +132,10 @@ public class Instanced3dDeferredRenderer(
             materialLayoutsChanged = true;
         }
 
-        if (materialLayoutsChanged || _forwardPipeline?.IsUpToDate(pbrForward, clusterCulling) != true)
+        if (materialLayoutsChanged || _forwardPipeline?.IsUpToDate(pbrForward, depthPrepass, clusterCulling) != true)
         {
             _forwardPipeline?.Dispose();
-            _forwardPipeline = ForwardPlusPipeline.Create(_loader, pbrForward, clusterCulling, _pbrPipeline,
+            _forwardPipeline = new ForwardPlusPipeline(_loader, pbrForward, depthPrepass, clusterCulling, _pbrPipeline,
                 _sceneGBuffer!);
         }
 
@@ -173,12 +181,21 @@ public class Instanced3dDeferredRenderer(
 
         UpdateScene(target.Queue, DynamicInstances);
 
+        GpuTimer?.Begin(target.Queue);
         if (RenderPath == RenderPath.ForwardPlus)
+        {
             DrawForwardPlusOpaque(info, target.Queue, sceneViewport);
+        }
         else
+        {
             DrawOpaqueMeshes(target.Queue);
+            GpuTimer?.Mark(target.Queue, "G-buffer");
+        }
+
         DrawTransparentMeshes(target.Queue, sceneViewport);
+        GpuTimer?.Mark(target.Queue, "Transparent (WBOIT)");
         DrawGizmos(target.Queue, sceneViewport);
+        GpuTimer?.Mark(target.Queue, "Gizmos");
     }
 
 
@@ -259,27 +276,42 @@ public class Instanced3dDeferredRenderer(
     {
         _forwardPipeline!.CullLights(queue, _camera.ViewMatrix, _camera.ProjectionMatrix, _camera.Position,
             info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Buffer, _sceneLights.LightCount);
+        GpuTimer?.Mark(queue, "Light culling");
 
-        using var commands = CreateEncoder("PBR_ForwardPlus_Encoder");
-        if (!_forwardPipeline.TryBeginPass(commands, out var pass)) return;
-        using (pass)
+        using (var commands = CreateEncoder("PBR_ForwardPlus_Prepass_Encoder"))
         {
-            var drawPending = _scene.DrawPendingMeshes;
-            foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
-            {
-                if (meshBuffer.MeshPending && !drawPending) continue;
-                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
-                _forwardPipeline.DrawMesh(pass, meshBuffer);
-            }
-
-            foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
-            {
-                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
-                _forwardPipeline.DrawMesh(pass, meshBuffer);
-            }
+            if (!_forwardPipeline.TryBeginPrepass(commands, out var prepass)) return;
+            using (prepass) DrawForwardMeshes(prepass, prepass: true);
+            commands.FinishAndSubmit(queue);
         }
 
-        commands.FinishAndSubmit(queue);
+        GpuTimer?.Mark(queue, "Forward+ prepass");
+
+        using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
+        {
+            if (!_forwardPipeline.TryBeginLitPass(commands, out var litPass)) return;
+            using (litPass) DrawForwardMeshes(litPass, prepass: false);
+            commands.FinishAndSubmit(queue);
+        }
+
+        GpuTimer?.Mark(queue, "Forward+ lit (4x MSAA)");
+    }
+
+    private void DrawForwardMeshes(RenderPassEncoder pass, bool prepass)
+    {
+        var drawPending = _scene.DrawPendingMeshes;
+        foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
+        {
+            if (meshBuffer.MeshPending && !drawPending) continue;
+            _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+            _forwardPipeline!.DrawMesh(pass, meshBuffer, prepass);
+        }
+
+        foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
+        {
+            _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+            _forwardPipeline!.DrawMesh(pass, meshBuffer, prepass);
+        }
     }
 
     private void DrawOpaqueMeshes(Queue queue)
@@ -403,10 +435,14 @@ public class Instanced3dDeferredRenderer(
         }
 
         if (RenderPath == RenderPath.Deferred)
+        {
             ApplyDeferredLighting(queue, invViewProjection, invView);
+            GpuTimer?.Mark(queue, "Deferred lighting");
+        }
 
-        _compositorPipeline.Apply(queue, ColorGrading, emissive.View, depth.DepthOnlyView, colorOutput.View, accum.View,
-            reveal.View, overlay.View);
+        _compositorPipeline.Apply(queue, ColorGrading, emissive.View, colorOutput.View, accum.View, reveal.View,
+            overlay.View);
+        GpuTimer?.Mark(queue, "Compositor");
 
         return colorOutput;
     }

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Client.Common;
@@ -7,6 +8,7 @@ using Client.Renderer;
 using Client.Renderer.Capture;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
+using Client.Renderer.Profiling;
 using Client.Renderer.Renderers;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
@@ -18,6 +20,7 @@ using Common.Ecs;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using MemoryPack;
+using Microsoft.Extensions.Configuration;
 using Serilog;
 using Serilog.Extensions.Logging;
 using Server.Common.Assets;
@@ -32,9 +35,11 @@ namespace Client.Editor.Shots;
 internal static class ShotCommand
 {
     private const string Usage =
-        "usage: shot <file>.shot.json --store <folder> [--out <folder>]\n" +
+        "usage: shot <file>.shot.json --store <folder> [--out <folder>] [--time <frames>]\n" +
         "       shot --list --store <folder>   (the levels in the store and their extent in metres)\n" +
-        "out:   where the PNGs go, next to the shot file by default";
+        "out:   where the PNGs go, next to the shot file by default\n" +
+        "time:  also render each camera that many more frames and write the median GPU time of each pass to\n" +
+        "       timings.md next to the PNGs";
 
     /// <summary>The world-space box around every mesh instance of a level, for placing cameras.</summary>
     private static (Vector3 Min, Vector3 Max) WorldBounds(IBlobStore blobs, AssetEntry level)
@@ -118,7 +123,7 @@ internal static class ShotCommand
         }
 
         var output = options.Out ?? Path.GetDirectoryName(Path.GetFullPath(options.File!))!;
-        using var host = BuildHost(store, serilog);
+        using var host = BuildHost(store, serilog, timed: options.TimedFrames > 0);
         try
         {
             await host.StartAsync();
@@ -132,7 +137,7 @@ internal static class ShotCommand
         try
         {
             var shooter = host.Services.GetRequiredService<Shooter>();
-            return await shooter.RunAsync(shot, output, logger) ? 0 : 1;
+            return await shooter.RunAsync(shot, output, options.TimedFrames, logger) ? 0 : 1;
         }
         finally
         {
@@ -140,15 +145,21 @@ internal static class ShotCommand
         }
     }
 
-    private static IHost BuildHost(StoreAssetSource store, Serilog.ILogger serilog)
+    /// <param name="timed">Asks the device for timestamp queries, unrounded.</param>
+    private static IHost BuildHost(StoreAssetSource store, Serilog.ILogger serilog, bool timed)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        if (timed)
+            builder.Configuration.AddInMemoryCollection([new($"{GpuOptions.SectionName}:DisabledToggles:0", "timestamp_quantization")]);
         builder.Logging.ClearProviders().AddProvider(new SerilogLoggerProvider(serilog));
         builder.Services.AddMetrics();
         builder.Services.AddSingleton(new Instrumentation("Client.Editor.Shot", "1.0.0"));
         builder.Services.AddSingleton<IAssetSource>(store);
         builder.Services.AddWebGpu(builder.Configuration,
-            [.. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC]);
+        [
+            .. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC,
+            .. timed ? [FeatureName.TimestampQuery] : (FeatureName[])[],
+        ]);
         builder.Services.AddService<ResourceManager>();
         builder.Services.AddSingleton<IShaderManager, CompiledShaderManager>();
         builder.Services.AddSingleton<Scene>();
@@ -161,13 +172,14 @@ internal static class ShotCommand
         return builder.Build();
     }
 
-    private sealed record Options(string? File, string Store, string? Out, bool List);
+    private sealed record Options(string? File, string Store, string? Out, bool List, u32 TimedFrames);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
         options = null!;
         string? file = null, store = null, output = null;
         var list = false;
+        u32 timedFrames = 0;
         for (var i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -180,6 +192,14 @@ internal static class ShotCommand
                     break;
                 case "--list":
                     list = true;
+                    break;
+                case "--time" when i + 1 < args.Length:
+                    if (!u32.TryParse(args[++i], out timedFrames) || timedFrames == 0)
+                    {
+                        error = $"--time needs a frame count, not {args[i]}.";
+                        return false;
+                    }
+
                     break;
                 case var arg when !arg.StartsWith("--") && file is null:
                     file = arg;
@@ -202,7 +222,7 @@ internal static class ShotCommand
             return false;
         }
 
-        options = new Options(file, store, output, list);
+        options = new Options(file, store, output, list, timedFrames);
         error = "";
         return true;
     }
@@ -219,12 +239,16 @@ internal static class ShotCommand
     {
         private u64 _frame;
 
-        public async Task<bool> RunAsync(ShotFile shot, string output, Microsoft.Extensions.Logging.ILogger logger)
+        /// <param name="timedFrames">Frames to time per camera after its picture; 0 for none.</param>
+        public async Task<bool> RunAsync(ShotFile shot, string output, u32 timedFrames,
+            Microsoft.Extensions.Logging.ILogger logger)
         {
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
             renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
             if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
             renderer.Initiallize();
+            using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
+            var timings = new List<(string Camera, (string Label, double Milliseconds)[] Spans)>();
             try
             {
                 if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return false;
@@ -242,6 +266,14 @@ internal static class ShotCommand
                     var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
                     var path = Path.Combine(output, $"{view.Name}.png");
                     image.SavePng(path);
+                    logger.LogInformation("Wrote {Path}", path);
+                    if (timer is not null) timings.Add((view.Name, await TimeAsync(shot, timer, timedFrames)));
+                }
+
+                if (timer is not null)
+                {
+                    var path = Path.Combine(output, "timings.md");
+                    await File.WriteAllTextAsync(path, TimingTable(shot, timings));
                     logger.LogInformation("Wrote {Path}", path);
                 }
 
@@ -296,6 +328,54 @@ internal static class ShotCommand
         /// <summary>
         /// One frame with no time passing, so animated lights stay where they start and every run looks the same.
         /// </summary>
+        /// <summary>Renders <paramref name="frames"/> frames and returns the median of each span.</summary>
+        private async Task<(string Label, double Milliseconds)[]> TimeAsync(ShotFile shot, GpuTimer timer, u32 frames)
+        {
+            renderer.GpuTimer = timer;
+            try
+            {
+                var samples = new List<(string Label, double Milliseconds)[]>();
+                for (var i = 0; i < frames; i++)
+                {
+                    Frame(shot);
+                    samples.Add(await timer.ReadAsync(gpu.Queue));
+                }
+
+                return samples[0].Select((span, i) => (span.Label, Median(samples.Select(s => s[i].Milliseconds))))
+                    .ToArray();
+            }
+            finally
+            {
+                renderer.GpuTimer = null;
+            }
+
+            static double Median(IEnumerable<double> values)
+            {
+                var sorted = values.Order().ToArray();
+                return sorted.Length % 2 == 1
+                    ? sorted[sorted.Length / 2]
+                    : (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]) / 2;
+            }
+        }
+
+        /// <summary>A markdown table: one row per pass, one column per camera, and the frame total.</summary>
+        private string TimingTable(ShotFile shot,
+            List<(string Camera, (string Label, double Milliseconds)[] Spans)> timings)
+        {
+            var text = new StringBuilder();
+            text.AppendLine(FormattableString.Invariant(
+                $"GPU time in ms, median per frame, {shot.Width}x{shot.Height}, {gpu.AdapterInfo.Device}"));
+            text.AppendLine();
+            text.AppendLine($"| Pass | {string.Join(" | ", timings.Select(t => t.Camera))} |");
+            text.AppendLine($"| --- |{string.Concat(timings.Select(_ => " ---: |"))}");
+            foreach (var (label, i) in timings[0].Spans.Select((s, i) => (s.Label, i)))
+                text.AppendLine(FormattableString.Invariant(
+                    $"| {label} | {string.Join(" | ", timings.Select(t => $"{t.Spans[i].Milliseconds:F2}"))} |"));
+            text.AppendLine(FormattableString.Invariant(
+                $"| **Frame** | {string.Join(" | ", timings.Select(t => $"**{t.Spans.Sum(s => s.Milliseconds):F2}**"))} |"));
+            return text.ToString();
+        }
+
         private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot)
         {
             var info = new UpdateInfo(++_frame, 0, 0);

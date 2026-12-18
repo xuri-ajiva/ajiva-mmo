@@ -11,9 +11,10 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Forward+ opaque pass: evaluates the material and lights it in one go, with only the lights
-/// <see cref="ClusterLightCullingShader"/> found for the pixel's cluster. Writes linear light (emissive included) and
-/// the ids picking reads.
+/// Forward+ lit pass, multisampled: evaluates the material and lights it in one go, with only the lights
+/// <see cref="ClusterLightCullingShader"/> found for the pixel's cluster. Writes linear light (emissive included) with
+/// alpha 1, so the resolved alpha is how much of the pixel geometry covers. Ids come from
+/// <see cref="PbrDepthPrepassShader"/>.
 /// </summary>
 /// <remarks>
 /// Groups 1 and 2 must stay identical to <see cref="PbrGBufferShader"/>'s: the pipeline is built with that shader's
@@ -98,11 +99,6 @@ public partial class PbrForwardShader
         vec4 highlightColor
     );
 
-    public partial struct ForwardTargets(
-        vec4 color,
-        uvec2 objectAndInstanceId
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     private SceneUniform ubScene;
 
@@ -180,6 +176,20 @@ public partial class PbrForwardShader
         return (kD * baseColor / 3.14159265359f + specular) * radiance * NdotL;
     }
 
+    /// <summary>
+    /// Geometric specular anti-aliasing (Tokuyoshi and Kaplanyan, in Filament's form): where the normal turns quickly
+    /// across a pixel, widen the highlight so it covers the pixel instead of sparkling between frames.
+    /// </summary>
+    /// <param name="normalVariance">The normal's screen-space variance, from its derivatives.</param>
+    private f32 FilterRoughness(f32 perceptualRoughness, f32 normalVariance)
+    {
+        const f32 strength = 0.15f;
+        const f32 limit = 0.2f;
+        var roughness = perceptualRoughness * perceptualRoughness;
+        var kernel = min(2.0f * strength * normalVariance, limit);
+        return sqrt(sqrt(clamp(roughness * roughness + kernel, 0.0f, 1.0f)));
+    }
+
     private u32 ClusterOf(vec4 fragCoord, vec3 worldPosition)
     {
         var counts = ubScene.ClusterCounts;
@@ -226,7 +236,7 @@ public partial class PbrForwardShader
     }
 
     [FragmentShader]
-    public ForwardTargets fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
+    public vec4 fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
@@ -235,6 +245,12 @@ public partial class PbrForwardShader
         const u32 TEX_OCCLUSION = 16u;
         const u32 clusterStride = 64u;
         var flags = ubMaterial.TextureFlags;
+
+        // Derivatives first, while control flow is still uniform.
+        var geometricNormal = normalize(v.WorldNormal);
+        var dNdx = dpdx(geometricNormal);
+        var dNdy = dpdy(geometricNormal);
+        var normalVariance = dot(dNdx, dNdx) + dot(dNdy, dNdy);
 
         var baseColor = ubMaterial.BaseColorFactor;
         if (HasTexture(flags, TEX_BASECOLOR))
@@ -251,7 +267,7 @@ public partial class PbrForwardShader
             }
         }
 
-        var N = normalize(v.WorldNormal);
+        var N = geometricNormal;
         if (HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
@@ -286,7 +302,7 @@ public partial class PbrForwardShader
             ao = 1.0f + ubMaterial.OcclusionStrength * (occlusion - 1.0f);
         }
 
-        roughness = clamp(roughness, 0.04f, 1.0f);
+        roughness = FilterRoughness(clamp(roughness, 0.04f, 1.0f), normalVariance);
         metallic = clamp(metallic, 0.0f, 1.0f);
         ao = clamp(ao, 0.0f, 1.0f);
 
@@ -329,6 +345,6 @@ public partial class PbrForwardShader
             color += Shade(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
         }
 
-        return new ForwardTargets(vec4(color, 1.0f), vec2u(v.ObjectId, v.InstanceId));
+        return vec4(color, 1.0f);
     }
 }

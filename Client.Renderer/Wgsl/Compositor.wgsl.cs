@@ -11,8 +11,12 @@ using static BuiltIn;
 
 /// <summary>
 /// Puts the transparent layer over the lit scene in linear light, tone maps it, encodes sRGB for the screen, and then
-/// adds the background and the overlay, whose colors are already meant for the screen.
+/// blends it over the background and puts the overlay on top, whose colors are already meant for the screen.
 /// </summary>
+/// <remarks>
+/// The lit scene is premultiplied: its alpha is how much of the pixel geometry covers (0 or 1 for deferred, the
+/// resolved sample coverage for multisampled Forward+), so silhouettes against the background stay smooth.
+/// </remarks>
 [GenerateShader]
 public partial class CompositorShader
 {
@@ -32,7 +36,6 @@ public partial class CompositorShader
     public Uniforms ub;
 
     [Group(0)] private readonly texture_2d<f32> uColor = null!;
-    [Group(0)] private readonly texture_depth_2d uDepth = null!;
     [Group(0)] private readonly texture_2d<f32> uAccum = null!;
     [Group(0)] private readonly texture_2d<f32> uRevea = null!;
     [Group(0)] private readonly texture_2d<f32> uOverlay = null!;
@@ -127,7 +130,6 @@ public partial class CompositorShader
     {
         var uv = vec2i(floor(v.Position.xy));
         var color = textureLoad(uColor, uv, 0);
-        var depth = textureLoad(uDepth, uv, 0);
         var accum = textureLoad(uAccum, uv, 0);
         var reveal = textureLoad(uRevea, uv, 0);
 
@@ -135,17 +137,18 @@ public partial class CompositorShader
         var avgTransparentColor = accum.rgb / max(accum.a, 1e-5f);
         var totalOpacity = 1.0f - reveal.r;
 
-        vec3 screen;
-        // ReSharper disable once CompareOfFloatsByEqualityOperator
-        if (depth != 1.0f || accum.a != 0.0f)
+        // Transparent over opaque, both premultiplied; coverage is what of the pixel either covers.
+        var lit = avgTransparentColor * totalOpacity + color.rgb * (1.0f - totalOpacity);
+        var coverage = totalOpacity + color.a * (1.0f - totalOpacity);
+
+        var checker = (fract(v.Position.x / 20.0f) < 0.5f) != (fract(v.Position.y / 20.0f) < 0.5f);
+        var checkerValue = select(0.0f, 0.25f, checker);
+        var background = vec3(0.1f, 0.1f, 0.3f) * (1.0f - checkerValue) + checkerValue;
+
+        var screen = background;
+        if (coverage > 0.0f)
         {
-            screen = ToScreen(avgTransparentColor * totalOpacity + color.rgb * (1.0f - totalOpacity));
-        }
-        else
-        {
-            var checker = (fract(v.Position.x / 20.0f) < 0.5f) != (fract(v.Position.y / 20.0f) < 0.5f);
-            var checkerValue = select(0.0f, 0.25f, checker);
-            screen = vec3(0.1f, 0.1f, 0.3f) * (1.0f - checkerValue) + checkerValue;
+            screen = mix(background, ToScreen(lit / coverage), coverage);
         }
 
         var overlay = textureLoad(uOverlay, uv, 0);
