@@ -79,6 +79,21 @@ public class GBuffer : IDisposable
     }
 
     /// <summary>
+    /// The targets of the Forward+ opaque pass: lit color (the emissive target the deferred lighting adds onto), ids
+    /// and depth.
+    /// </summary>
+    public bool TryGetForwardPassViews(out ColorTargetView colorView, out ColorTargetView objectIdView,
+        out DepthStencilTargetView depthStencilView)
+    {
+        var result = true;
+        result &= _framebuffer.TryGetColorTarget(3, out colorView);
+        result &= _framebuffer.TryGetColorTarget(4, out objectIdView);
+        result &= _framebuffer.TryGetDepthTarget(out var depthTarget);
+        depthStencilView = depthTarget.GetValueOrDefault();
+        return result && depthTarget.HasValue;
+    }
+
+    /// <summary>
     /// Gets the Texture Views needed as INPUT for the PBR Deferred Lighting PASS (reading).
     /// </summary>
     public bool TryGetPbrDeferredInputViews(

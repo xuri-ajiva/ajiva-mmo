@@ -169,6 +169,19 @@ public class EntityWidgets(
 
             ImGui.DragFloat("GizmoSie", ref renderer.GizmoUniform.GizmoPixelSize, 1, 0, 100);
 
+            var forwardPlus = renderer.RenderPath == RenderPath.ForwardPlus;
+            if (ImGui.Checkbox("Forward+", ref forwardPlus))
+                renderer.RenderPath = forwardPlus ? RenderPath.ForwardPlus : RenderPath.Deferred;
+            var exposure = renderer.ColorGrading.Exposure;
+            if (ImGui.DragFloat("Exposure", ref exposure, 0.01f, 0.01f, 16f))
+                renderer.ColorGrading = renderer.ColorGrading with { Exposure = exposure };
+            foreach (var toneMapper in Enum.GetValues<ToneMapper>())
+            {
+                if (toneMapper != ToneMapper.Clamp) ImGui.SameLine();
+                if (ImGui.RadioButton(toneMapper.ToString(), renderer.ColorGrading.ToneMapper == toneMapper))
+                    renderer.ColorGrading = renderer.ColorGrading with { ToneMapper = toneMapper };
+            }
+
             if (_selectedObjectId != 0 && _selectedObjectId <= dynamicInstances.OpaqueMeshes.Count)
             {
                 var y = ImGui.GetCursorPosY();

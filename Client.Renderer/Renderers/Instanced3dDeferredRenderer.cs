@@ -46,6 +46,7 @@ public class Instanced3dDeferredRenderer(
 
     private CompositorPipeline? _compositorPipeline;
     private PbrPipeline? _pbrPipeline;
+    private ForwardPlusPipeline? _forwardPipeline;
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
     private GizmoPipeline? _gizmoPipeline;
@@ -54,6 +55,12 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How the lit scene is turned into screen colors; read every frame.</summary>
     public ColorGrading ColorGrading { get; set; } = new();
+
+    /// <summary>How opaque meshes are lit; read every frame.</summary>
+    public RenderPath RenderPath { get; set; } = RenderPath.Deferred;
+
+    // PROTOTYPE: one constant ambient light from every direction, until image-based lighting replaces it.
+    private static readonly Vector3 AmbientColor = new(0.2f);
 
     public void Initiallize()
     {
@@ -96,8 +103,8 @@ public class Instanced3dDeferredRenderer(
     }
 
     [TraceInterception]
-    [MemberNotNull(nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_samplingPipeline),
-        nameof(_transparentPipeline), nameof(_gizmoPipeline))]
+    [MemberNotNull(nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
+        nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline))]
     private void CreatePipelines()
     {
         var wboitAccum = _shaderManager.GetCurrentShader<IWboitAccumShader>();
@@ -106,11 +113,22 @@ public class Instanced3dDeferredRenderer(
         var pbrGBuffer = _shaderManager.GetCurrentShader<IPbrGBufferShader>();
         var objectSamplingShader = _shaderManager.GetCurrentShader<IObjectSamplingShader>();
         var gizmoShader = _shaderManager.GetCurrentShader<IGizmoShader>();
+        var pbrForward = _shaderManager.GetCurrentShader<IPbrForwardShader>();
+        var clusterCulling = _shaderManager.GetCurrentShader<IClusterLightCullingShader>();
 
+        var materialLayoutsChanged = false;
         if (_pbrPipeline?.IsUpToDate(pbrGBuffer, pbrDeferred) != true)
         {
             _pbrPipeline?.Dispose();
             _pbrPipeline = PbrPipeline.Create(_loader, pbrGBuffer, pbrDeferred, _sceneGBuffer!);
+            materialLayoutsChanged = true;
+        }
+
+        if (materialLayoutsChanged || _forwardPipeline?.IsUpToDate(pbrForward, clusterCulling) != true)
+        {
+            _forwardPipeline?.Dispose();
+            _forwardPipeline = ForwardPlusPipeline.Create(_loader, pbrForward, clusterCulling, _pbrPipeline,
+                _sceneGBuffer!);
         }
 
         if (_compositorPipeline?.IsUpToDate(compositor) != true)
@@ -155,7 +173,12 @@ public class Instanced3dDeferredRenderer(
 
         UpdateScene(target.Queue, DynamicInstances);
 
-        DeferredMeshDraw(target, sceneViewport);
+        if (RenderPath == RenderPath.ForwardPlus)
+            DrawForwardPlusOpaque(info, target.Queue, sceneViewport);
+        else
+            DrawOpaqueMeshes(target.Queue);
+        DrawTransparentMeshes(target.Queue, sceneViewport);
+        DrawGizmos(target.Queue, sceneViewport);
     }
 
 
@@ -232,12 +255,31 @@ public class Instanced3dDeferredRenderer(
         _lightsBuffer.QueuedWrite(_sceneLights.LightData, queue);
     }
 
-    [TraceInterception]
-    internal void DeferredMeshDraw(RenderTarget target, Extent3D sceneViewport)
+    private void DrawForwardPlusOpaque(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
-        DrawOpaqueMeshes(target.Queue);
-        DrawTransparentMeshes(target.Queue, sceneViewport);
-        DrawGizmos(target.Queue, sceneViewport);
+        _forwardPipeline!.CullLights(queue, _camera.ViewMatrix, _camera.ProjectionMatrix, _camera.Position,
+            info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Buffer, _sceneLights.LightCount);
+
+        using var commands = CreateEncoder("PBR_ForwardPlus_Encoder");
+        if (!_forwardPipeline.TryBeginPass(commands, out var pass)) return;
+        using (pass)
+        {
+            var drawPending = _scene.DrawPendingMeshes;
+            foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
+            {
+                if (meshBuffer.MeshPending && !drawPending) continue;
+                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+                _forwardPipeline.DrawMesh(pass, meshBuffer);
+            }
+
+            foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
+            {
+                _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
+                _forwardPipeline.DrawMesh(pass, meshBuffer);
+            }
+        }
+
+        commands.FinishAndSubmit(queue);
     }
 
     private void DrawOpaqueMeshes(Queue queue)
@@ -360,22 +402,28 @@ public class Instanced3dDeferredRenderer(
             return null;
         }
 
-        _pbrPipeline.WriteDeferredSceneUniforms(queue, new PbrDeferredLightingShader.SceneUniforms
-        {
-            InverseProjectionRef = invViewProjection,
-            InverseViewRef = invView,
-            CameraPositionWorldRef = _camera.Position,
-            LightCount = _sceneLights.LightCount,
-            AmbientColorRef = new Vector3(0.2f, 0.2f, 0.2f),
-            IblIntensity = 1f,
-        });
-
-        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Buffer, _sceneLights.LightCount);
+        if (RenderPath == RenderPath.Deferred)
+            ApplyDeferredLighting(queue, invViewProjection, invView);
 
         _compositorPipeline.Apply(queue, ColorGrading, emissive.View, depth.DepthOnlyView, colorOutput.View, accum.View,
             reveal.View, overlay.View);
 
         return colorOutput;
+    }
+
+    private void ApplyDeferredLighting(Queue queue, Matrix4x4 invViewProjection, Matrix4x4 invView)
+    {
+        _pbrPipeline!.WriteDeferredSceneUniforms(queue, new PbrDeferredLightingShader.SceneUniforms
+        {
+            InverseProjectionRef = invViewProjection,
+            InverseViewRef = invView,
+            CameraPositionWorldRef = _camera.Position,
+            LightCount = _sceneLights.LightCount,
+            AmbientColorRef = AmbientColor,
+            IblIntensity = 1f,
+        });
+
+        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Buffer, _sceneLights.LightCount);
     }
 
     public void Teardown()
@@ -387,6 +435,7 @@ public class Instanced3dDeferredRenderer(
 
         _compositorPipeline?.Dispose();
         _pbrPipeline?.Dispose();
+        _forwardPipeline?.Dispose();
         _samplingPipeline?.Dispose();
         _transparentPipeline?.Dispose();
         _gizmoPipeline?.Dispose();
@@ -397,6 +446,7 @@ public class Instanced3dDeferredRenderer(
         _finalSceneTexture = null;
         _compositorPipeline = null;
         _pbrPipeline = null;
+        _forwardPipeline = null;
         _samplingPipeline = null;
         _transparentPipeline = null;
         _gizmoPipeline = null;

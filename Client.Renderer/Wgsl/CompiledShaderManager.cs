@@ -9,12 +9,14 @@ public sealed class CompiledShaderManager : IShaderManager
     // Listed explicitly rather than found by reflection, so trimming keeps them and a missing one fails loudly.
     private readonly IWgslShader[] _shaders =
     [
+        new ClusterLightCullingShader(),
         new CompositorShader(),
         new DeferredShader(),
         new GizmoShader(),
         new ImGuiShader(),
         new ObjectSamplingShader(),
         new PbrDeferredLightingShader(),
+        new PbrForwardShader(),
         new PbrGBufferShader(),
         new RmlShader(),
         new TempleShader(),

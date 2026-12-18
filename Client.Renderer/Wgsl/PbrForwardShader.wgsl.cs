@@ -1,0 +1,334 @@
+using Generators;
+using GlmSharp;
+
+namespace Client.Wgsl;
+
+using static BuiltIn;
+
+// ReSharper disable UnusedMember.Global
+// ReSharper disable InconsistentNaming
+// ReSharper disable ConvertToCompoundAssignment
+#pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
+
+/// <summary>
+/// Forward+ opaque pass: evaluates the material and lights it in one go, with only the lights
+/// <see cref="ClusterLightCullingShader"/> found for the pixel's cluster. Writes linear light (emissive included) and
+/// the ids picking reads.
+/// </summary>
+/// <remarks>
+/// Groups 1 and 2 must stay identical to <see cref="PbrGBufferShader"/>'s: the pipeline is built with that shader's
+/// layouts, so one set of material bind groups serves both render paths.
+/// </remarks>
+[GenerateShader]
+public partial class PbrForwardShader
+{
+    public partial struct SceneUniform(
+        mat4 view,
+        mat4 projection,
+        vec3 cameraPosition,
+        f32 time,
+        vec3 ambientColor,
+        u32 lightCount,
+        uvec3 clusterCounts,
+        f32 sliceNear,
+        vec2 viewportSize,
+        f32 sliceFar,
+        u32 padding0
+    );
+
+    public partial struct PbrMaterialUniform(
+        vec4 baseColorFactor,
+        f32 metallicFactor,
+        f32 roughnessFactor,
+        f32 occlusionStrength,
+        u32 materialId,
+        vec3 emissiveFactor,
+        f32 normalScale,
+        u32 textureFlags,
+        f32 alphaCutoff,
+        u32 alphaMode,
+        u32 objectId
+    );
+
+    public partial struct Attributes(
+        vec3 position,
+        vec2 tex0Coord,
+        vec2 tex1Coord,
+        vec3 normal,
+        vec4 tangent
+    );
+
+    public partial struct Instance(
+        vec4 transform0,
+        vec4 transform1,
+        vec4 transform2,
+        vec4 transform3,
+        vec4 highlightColor
+    );
+
+    /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
+    public partial struct LightData(
+        vec3 position,
+        // 0 = directional (position holds the direction), 1 = point
+        u32 type,
+        vec3 color,
+        f32 radius
+    );
+
+    public partial struct LightsBuffer(
+        LightData[] lights
+    );
+
+    /// <summary>Written by <see cref="ClusterLightCullingShader"/>: per cluster a count, then light indices.</summary>
+    public partial struct ClusterLights(
+        u32[] entries
+    );
+
+    public partial struct Varyings(
+        [Builtin("position")] vec4 position,
+        vec4 worldPosition,
+        vec2 texCoord0,
+        vec2 texCoord1,
+        vec3 worldNormal,
+        vec3 worldTangent,
+        vec3 worldBitangent,
+        u32 materialId,
+        u32 objectId,
+        u32 instanceId,
+        vec4 highlightColor
+    );
+
+    public partial struct ForwardTargets(
+        vec4 color,
+        uvec2 objectAndInstanceId
+    );
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private SceneUniform ubScene;
+
+    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
+    private LightsBuffer lightsBuffer;
+
+    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
+    private ClusterLights clusterLights;
+
+    [Group(1), BindingMode(BindingType.Uniform)]
+    private PbrMaterialUniform ubMaterial;
+
+    [Group(2), BindingMode(BindingType.Filtering)]
+    private readonly sampler uSampler = null!;
+
+    [Group(2)] private readonly texture_2d<f32> uBaseColorTexture = null!;
+    [Group(2)] private readonly texture_2d<f32> uNormalTexture = null!;
+    // glTF packing: G roughness, B metallic.
+    [Group(2)] private readonly texture_2d<f32> uMetallicRoughnessTexture = null!;
+    [Group(2)] private readonly texture_2d<f32> uEmissiveTexture = null!;
+    // glTF packing: R occlusion. Often the same texture as uMetallicRoughnessTexture (ORM).
+    [Group(2)] private readonly texture_2d<f32> uOcclusionTexture = null!;
+
+    private static bool HasTexture(u32 flags, u32 textureBit)
+    {
+        return (flags & textureBit) != 0u;
+    }
+
+    private static vec2 UvFor(u32 flags, u32 textureBit, vec2 uv0, vec2 uv1)
+    {
+        if ((flags & (textureBit * 256u)) != 0u)
+        {
+            return uv1;
+        }
+
+        return uv0;
+    }
+
+    private f32 DistributionGGX(f32 NdotH, f32 roughness)
+    {
+        var a = roughness * roughness;
+        var a2 = a * a;
+        var denom = NdotH * NdotH * (a2 - 1.0f) + 1.0f;
+        return a2 / max(3.14159265359f * denom * denom, 1e-5f);
+    }
+
+    private f32 GeometrySchlickGGX(f32 NdotX, f32 roughness)
+    {
+        var r = roughness + 1.0f;
+        var k = r * r / 8.0f;
+        return NdotX / max(NdotX * (1.0f - k) + k, 1e-5f);
+    }
+
+    private vec3 FresnelSchlick(f32 cosTheta, vec3 F0)
+    {
+        return F0 + (vec3(1.0f) - F0) * pow(clamp(1.0f - cosTheta, 0.0f, 1.0f), 5.0f);
+    }
+
+    /// <summary>Cook-Torrance GGX specular plus energy-conserving Lambert diffuse, for one light.</summary>
+    private vec3 Shade(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, f32 metallic, f32 roughness)
+    {
+        var NdotL = max(dot(N, L), 0.0f);
+        if (NdotL <= 0.0f)
+        {
+            return vec3(0.0f);
+        }
+
+        var H = normalize(V + L);
+        var NdotV = max(dot(N, V), 0.0f);
+        var F = FresnelSchlick(max(dot(V, H), 0.0f), mix(vec3(0.04f), baseColor, metallic));
+        var D = DistributionGGX(max(dot(N, H), 0.0f), roughness);
+        var G = GeometrySchlickGGX(NdotV, roughness) * GeometrySchlickGGX(NdotL, roughness);
+        var specular = D * G * F / (4.0f * NdotV * NdotL + 1e-5f);
+        var kD = (vec3(1.0f) - F) * (1.0f - metallic);
+        return (kD * baseColor / 3.14159265359f + specular) * radiance * NdotL;
+    }
+
+    private u32 ClusterOf(vec4 fragCoord, vec3 worldPosition)
+    {
+        var counts = ubScene.ClusterCounts;
+        // Fragment y grows downwards; cluster tiles count from the bottom like NDC.
+        var tile = vec2u(clamp(
+            vec2(fragCoord.x / ubScene.ViewportSize.x, 1.0f - fragCoord.y / ubScene.ViewportSize.y) *
+            vec2(f32(counts.x), f32(counts.y)), vec2(0.0f), vec2(f32(counts.x - 1u), f32(counts.y - 1u))));
+        var depth = -(ubScene.View * vec4(worldPosition, 1.0f)).z;
+        var slices = f32(counts.z);
+        var slice = u32(clamp(floor(log2(max(depth, 1e-4f) / ubScene.SliceNear) /
+                                    log2(ubScene.SliceFar / ubScene.SliceNear) * slices), 0.0f, slices - 1.0f));
+        return (slice * counts.y + tile.y) * counts.x + tile.x;
+    }
+
+    [VertexShader]
+    public Varyings vs_main(Attributes a, Instance i, [Builtin("instance_index")] u32 iId)
+    {
+        var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
+
+        var worldPos = instanceTransform * vec4(a.Position, 1.0f);
+        var clipPos = ubScene.Projection * ubScene.View * worldPos;
+
+        // Upper 3x3 of the model matrix; right for rotation and uniform scale only.
+        var normalMatrix = mat3x3f(vec4(instanceTransform[0]).xyz, vec4(instanceTransform[1]).xyz,
+            vec4(instanceTransform[2]).xyz);
+
+        var worldN = normalize(normalMatrix * a.Normal);
+        var worldT = normalize(normalMatrix * a.Tangent.xyz);
+        var worldB = normalize(cross(worldN, worldT) * a.Tangent.w);
+
+        return new Varyings(
+            clipPos,
+            worldPos,
+            a.Tex0Coord,
+            a.Tex1Coord,
+            worldN,
+            worldT,
+            worldB,
+            ubMaterial.MaterialId,
+            ubMaterial.ObjectId,
+            iId,
+            i.HighlightColor
+        );
+    }
+
+    [FragmentShader]
+    public ForwardTargets fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
+    {
+        const u32 TEX_BASECOLOR = 1u;
+        const u32 TEX_NORMAL = 2u;
+        const u32 TEX_METALLIC_ROUGHNESS = 4u;
+        const u32 TEX_EMISSIVE = 8u;
+        const u32 TEX_OCCLUSION = 16u;
+        const u32 clusterStride = 64u;
+        var flags = ubMaterial.TextureFlags;
+
+        var baseColor = ubMaterial.BaseColorFactor;
+        if (HasTexture(flags, TEX_BASECOLOR))
+        {
+            baseColor = baseColor *
+                        textureSample(uBaseColorTexture, uSampler, UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
+        }
+
+        if (ubMaterial.AlphaMode == 1u /* Mask */)
+        {
+            if (baseColor.a < ubMaterial.AlphaCutoff)
+            {
+                discard();
+            }
+        }
+
+        var N = normalize(v.WorldNormal);
+        if (HasTexture(flags, TEX_NORMAL))
+        {
+            // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
+            var xy = textureSample(uNormalTexture, uSampler, UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1)).xy *
+                     2.0f - 1.0f;
+            var z = sqrt(clamp(1.0f - dot(xy, xy), 0.0f, 1.0f));
+            var tbn = mat3x3f(normalize(v.WorldTangent), normalize(v.WorldBitangent), N);
+            N = normalize(tbn * vec3(xy * ubMaterial.NormalScale, z));
+        }
+
+        // Only double-sided materials draw back faces; those face the other way.
+        if (!frontFacing)
+        {
+            N = -N;
+        }
+
+        var metallic = ubMaterial.MetallicFactor;
+        var roughness = ubMaterial.RoughnessFactor;
+        var ao = 1.0f;
+        if (HasTexture(flags, TEX_METALLIC_ROUGHNESS))
+        {
+            var mr = textureSample(uMetallicRoughnessTexture, uSampler,
+                UvFor(flags, TEX_METALLIC_ROUGHNESS, v.TexCoord0, v.TexCoord1));
+            roughness = roughness * mr.g;
+            metallic = metallic * mr.b;
+        }
+
+        if (HasTexture(flags, TEX_OCCLUSION))
+        {
+            var occlusion = textureSample(uOcclusionTexture, uSampler,
+                UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1)).r;
+            ao = 1.0f + ubMaterial.OcclusionStrength * (occlusion - 1.0f);
+        }
+
+        roughness = clamp(roughness, 0.04f, 1.0f);
+        metallic = clamp(metallic, 0.0f, 1.0f);
+        ao = clamp(ao, 0.0f, 1.0f);
+
+        var emissive = ubMaterial.EmissiveFactor;
+        if (HasTexture(flags, TEX_EMISSIVE))
+        {
+            emissive = emissive *
+                       textureSample(uEmissiveTexture, uSampler, UvFor(flags, TEX_EMISSIVE, v.TexCoord0, v.TexCoord1)).rgb;
+        }
+
+        // Selection highlight.
+        emissive = emissive + v.HighlightColor.rgb * v.HighlightColor.a;
+
+        var P = v.WorldPosition.xyz;
+        var V = normalize(ubScene.CameraPosition - P);
+        // PROTOTYPE: one constant ambient light from every direction. A real version samples image-based lighting.
+        var color = emissive + ubScene.AmbientColor * baseColor.rgb * ao;
+
+        var start = ClusterOf(v.Position, P) * clusterStride;
+        var count = clusterLights.Entries[start];
+        for (var k = 0u; k < count; k++)
+        {
+            var light = lightsBuffer.Lights[clusterLights.Entries[start + 1u + k]];
+            if (light.Type == 0u)
+            {
+                color += Shade(N, V, normalize(-light.Position), light.Color, baseColor.rgb, metallic, roughness);
+                continue;
+            }
+
+            var toLight = light.Position - P;
+            var distanceSqr = dot(toLight, toLight);
+            if (distanceSqr > light.Radius * light.Radius)
+            {
+                continue;
+            }
+
+            // Inverse square, windowed to reach zero at the radius.
+            var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
+            var radiance = light.Color * (falloff / max(distanceSqr, 1e-5f));
+            color += Shade(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
+        }
+
+        return new ForwardTargets(vec4(color, 1.0f), vec2u(v.ObjectId, v.InstanceId));
+    }
+}

@@ -185,6 +185,7 @@ internal static class ShotCommand
         {
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
             renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
+            if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
             renderer.Initiallize();
             try
             {
@@ -274,15 +275,16 @@ internal static class ShotCommand
 /// <param name="Level">A level name as <c>shot --list</c> shows it, without <c>/level</c>; none for an empty scene.</param>
 /// <param name="Exposure">Multiplies the scene light before tone mapping.</param>
 /// <param name="ToneMapper"><c>PbrNeutral</c>, <c>AgX</c> or <c>Clamp</c>.</param>
+/// <param name="RenderPath"><c>Deferred</c> or <c>ForwardPlus</c>; the renderer's default when left out.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
-    u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral)
+    u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter<ToneMapper>() },
+        Converters = { new JsonStringEnumConverter<ToneMapper>(), new JsonStringEnumConverter<RenderPath>() },
     };
 
     /// <exception cref="InvalidDataException">The file is valid JSON but not a usable shot.</exception>

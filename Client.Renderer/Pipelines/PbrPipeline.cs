@@ -198,6 +198,12 @@ public class PbrPipeline : IDisposable
             new() { Format = format, WriteMask = ColorWriteMask.All };
     }
 
+    /// <summary>The material uniform layout (group 1), shared with <see cref="ForwardPlusPipeline"/>.</summary>
+    internal BindGroupLayout MaterialLayout => _gBufferMaterialLayout;
+
+    /// <summary>The material texture layout (group 2), shared with <see cref="ForwardPlusPipeline"/>.</summary>
+    internal BindGroupLayout TextureLayout => _gBufferTextureLayout;
+
     public void WriteGBufferSceneUniforms(Queue queue, PbrGBufferShader.SceneUniform sceneUniform)
     {
         queue.WriteBuffer(_gBufferSceneUniformBuffer.Buffer, _gBufferSceneUniformBuffer.OffsetBytes,
