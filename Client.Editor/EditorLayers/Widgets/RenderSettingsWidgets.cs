@@ -100,6 +100,11 @@ public sealed class RenderSettingsWidgets(
             : "G-buffer, then one full-screen lighting pass; kept for comparison.");
         PassTimes(RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit,
             RenderPassNames.GBuffer, RenderPassNames.DeferredLighting);
+        if (forwardPlus)
+        {
+            var (drawn, culled) = renderer.CameraDraws;
+            ImGui.TextColored(Muted, $"  Opaque draws: {drawn}, {culled} outside the view");
+        }
     }
 
     private void RenderSunShadows()

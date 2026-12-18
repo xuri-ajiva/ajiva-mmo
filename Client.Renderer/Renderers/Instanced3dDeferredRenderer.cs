@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using Client.Renderer.Culling;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Pipelines;
@@ -50,6 +51,7 @@ public class Instanced3dDeferredRenderer(
     private ForwardPlusPipeline? _forwardPipeline;
     private IndirectLightPipeline? _indirectLightPipeline;
     private SunShadowPipeline? _sunShadowPipeline;
+    private readonly ViewDrawList _cameraDraws = new();
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
     private GizmoPipeline? _gizmoPipeline;
@@ -67,6 +69,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
     public SunShadows SunShadows { get; set; } = new();
+
+    /// <summary>Opaque draws the Forward+ camera passes made in the last frame, and those outside the view.</summary>
+    public (i32 Drawn, i32 Culled) CameraDraws => (_cameraDraws.Draws.Count, _cameraDraws.Culled);
 
     /// <summary>What each shadow cascade did in the last frame; empty while shadows are off.</summary>
     public ReadOnlySpan<ShadowCascadeStats> SunShadowStats =>
@@ -314,6 +319,8 @@ public class Instanced3dDeferredRenderer(
         DrawSunShadows(queue);
         GpuTimer?.Mark(queue, RenderPassNames.SunShadows);
 
+        _cameraDraws.Build(_camera.ViewProjectionMatrix, _camera.Position, _sceneRenderCollection!.OpaqueMeshes,
+            _scene.DrawPendingMeshes, DynamicInstances.OpaqueMeshes);
         using (var commands = CreateEncoder("PBR_ForwardPlus_Prepass_Encoder"))
         {
             if (!_forwardPipeline.TryBeginPrepass(commands, out var prepass)) return;
@@ -391,17 +398,10 @@ public class Instanced3dDeferredRenderer(
         commands.FinishAndSubmit(queue);
     }
 
+    /// <summary>Draws this frame's <see cref="_cameraDraws"/> into a Forward+ pass.</summary>
     private void DrawForwardMeshes(RenderPassEncoder pass, bool prepass)
     {
-        var drawPending = _scene.DrawPendingMeshes;
-        foreach (var meshBuffer in _sceneRenderCollection!.OpaqueMeshes)
-        {
-            if (meshBuffer.MeshPending && !drawPending) continue;
-            _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
-            _forwardPipeline!.DrawMesh(pass, meshBuffer, prepass);
-        }
-
-        foreach (var meshBuffer in DynamicInstances.OpaqueMeshes)
+        foreach (var meshBuffer in _cameraDraws.Draws)
         {
             _pbrPipeline!.RecreateMaterialBindGroup(meshBuffer);
             _forwardPipeline!.DrawMesh(pass, meshBuffer, prepass);
