@@ -39,7 +39,6 @@ public sealed class CompiledShaderManager : IShaderManager
         new PbrGBufferShader(),
         new RmlShader(),
         new TempleShader(),
-        new WboitAccumShader(),
     ];
 
     /// <summary>Every shader of this build, one instance each.</summary>

@@ -242,7 +242,7 @@ public sealed class RenderSettingsWidgets(
     private void RenderTransparency()
     {
         if (!Section("Transparency", "transparent", Time(RenderPassNames.Transparent))) return;
-        ImGui.TextColored(Muted, "Weighted blended order-independent transparency, unlit. No settings yet.");
+        ImGui.TextColored(Muted, "Weighted blended order-independent transparency, lit like opaque meshes. No settings yet.");
     }
 
     private void RenderGizmos()

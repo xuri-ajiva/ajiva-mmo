@@ -109,8 +109,9 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         _services.GetRequiredService<GpuRetireQueue>().Flush();
     }
 
-    private float[] DrawnRed() => [.. _scene.RenderableInstances.OpaqueMeshes
-        .Select(draw => draw.Material.BaseColorFactorRef.X).Order()];
+    // Without the glass cubes every level gets.
+    private float[] DrawnRed() => [.. _scene.RenderableInstances.Meshes
+        .Where(draw => !draw.Transparent).Select(draw => draw.Material.BaseColorFactorRef.X).Order()];
 
     private bool LevelIsAt(ulong revision) =>
         _scene.AssetLevel is { Phase: LevelLoadPhase.Loaded } level && level.Revision == revision && _scene.PendingUploads == 0;
@@ -122,7 +123,7 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         _scene.LoadLevel("test");
         await FramesUntilAsync(() => LevelIsAt(1));
         var before = _scene.RenderableInstances;
-        var meshes = before.OpaqueMeshes.Select(draw => draw.Mesh.Data).ToHashSet();
+        var meshes = before.Meshes.Select(draw => draw.Mesh.Data).ToHashSet();
         Assert.Equal([0f, 1f], DrawnRed());
 
         Publish("0.5");
@@ -130,8 +131,8 @@ public sealed class LiveUpdateTests : IAsyncLifetime
 
         Assert.NotSame(before, _scene.RenderableInstances);
         Assert.Equal([0f, 0.5f], DrawnRed());
-        Assert.Equal(meshes, _scene.RenderableInstances.OpaqueMeshes.Select(draw => draw.Mesh.Data).ToHashSet());
-        Assert.All(_scene.RenderableInstances.OpaqueMeshes, draw => Assert.False(draw.MeshPending));
+        Assert.Equal(meshes, _scene.RenderableInstances.Meshes.Select(draw => draw.Mesh.Data).ToHashSet());
+        Assert.All(_scene.RenderableInstances.Meshes, draw => Assert.False(draw.MeshPending));
     }
 
     [Fact]

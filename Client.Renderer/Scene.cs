@@ -96,8 +96,8 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     public void LoadProceduralLevel()
     {
         var newCollection = new RenderableInstanceCollection();
-        newCollection.OpaqueMeshes.AddRange(CreateProceduralCubes());
-        newCollection.TransparentMeshes.AddRange(CreateTransparentCubes());
+        newCollection.Meshes.AddRange(CreateProceduralCubes());
+        newCollection.Meshes.AddRange(CreateTransparentCubes());
         newCollection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         Replace(newCollection);
     }
@@ -361,8 +361,8 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     private RenderableInstanceCollection CreateCollection(StaticSceneDraws level)
     {
         var collection = new RenderableInstanceCollection();
-        collection.OpaqueMeshes.AddRange(level.Buffers);
-        collection.TransparentMeshes.AddRange(CreateTransparentCubes());
+        collection.Meshes.AddRange(level.Buffers);
+        collection.Meshes.AddRange(CreateTransparentCubes());
         collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         return collection;
     }
@@ -627,58 +627,30 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         ];
     }
 
-    public OitInstancedMeshBuffer[] CreateTransparentCubes()
+    /// <summary>A grid of glass cubes above the origin, one material per color.</summary>
+    private PbrInstancedMeshBuffer[] CreateTransparentCubes()
     {
-        var instances = new WboitAccumShader.Instance[9];
-        for (var i = 0; i < 9; i++)
+        const f32 size = 2;
+        ReadOnlySpan<vec3> colors =
+        [
+            new(1, 0, 0), new(0, 1, 0), new(0, 0, 1), new(1, 1, 0), new(1, 0, 1), new(0, 1, 1), new(1, 0.5f, 0),
+            new(0.5f, 1, 0), new(0, 0.5f, 1),
+        ];
+        var cubes = new PbrInstancedMeshBuffer[colors.Length];
+        for (var i = 0; i < cubes.Length; i++)
         {
-            // make a grid
-            var x = i % 3;
-            var y = i / 3;
-            var position = new Vector3(x * 4, 8, y * 4);
-            var rotation = new Vector3(0, 0, 0);
-            var scale = new Vector3(2.0f);
-
-            instances[i].SetTransform(Matrix4x4.CreateScale(scale) *
-                                      Matrix4x4.CreateFromYawPitchRoll(rotation.X, rotation.Y, rotation.Z) *
-                                      Matrix4x4.CreateTranslation(position));
+            var position = new Vector3(i % 3 * 4, 8, i / 3 * 4);
+            var instance = new PbrGBufferShader.Instance();
+            instance.SetTransform(Matrix4x4.CreateScale(size) * Matrix4x4.CreateTranslation(position));
+            var glass = new PbrGBufferShader.PbrMaterial(
+                baseColorFactor: new vec4(colors[i].x, colors[i].y, colors[i].z, 0.5f), metallicFactor: 0,
+                roughnessFactor: 0.1f, occlusionStrength: 1, objectId: 0, materialId: 4, emissiveFactor: new vec3(0),
+                normalScale: 1, textureFlags: 0, alphaCutoff: 0.5f, alphaMode: (u32)AlphaMode.Blend);
+            cubes[i] = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), glass, instance)
+                { DoubleSided = true };
         }
 
-        instances[0].HighlightColor = new vec4(1, 0, 0, 0.5f);
-        instances[1].HighlightColor = new vec4(0, 1, 0, 0.5f);
-        instances[2].HighlightColor = new vec4(0, 0, 1, 0.5f);
-        instances[3].HighlightColor = new vec4(1, 1, 0, 0.5f);
-        instances[4].HighlightColor = new vec4(1, 0, 1, 0.5f);
-        instances[5].HighlightColor = new vec4(0, 1, 1, 0.5f);
-        instances[6].HighlightColor = new vec4(1, 0.5f, 0, 0.5f);
-        instances[7].HighlightColor = new vec4(0.5f, 1, 0, 0.5f);
-        instances[8].HighlightColor = new vec4(0, 0.5f, 1, 0.5f);
-
-
-        /*// big cube that is like a floor
-        instances[^1].SetTransform(Matrix4x4.CreateScale(new Vector3(100, 100f, 100)) *
-                                   Matrix4x4.CreateFromYawPitchRoll(0, 0, 0) *
-                                   Matrix4x4.CreateTranslation(new Vector3(0, 0, 0)));*/
-
-        var transparentTexture = _loader.DefaultTexture.Reference();
-
-        return
-        [
-            new OitInstancedMeshBuffer(_loader.DefaultTransparentCubeMesh,
-                new WboitAccumShader.ModelUniform
-                {
-                    Transform = mat4.Identity, Tex0Color = new vec3(0), ModelId = 0,
-                    Tex1Color = new vec3(1, 1, 1)
-                },
-                _loader.CreateBuffer<WboitAccumShader.ModelUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
-                    label: "CreateTransparentCubes::ModelUniformBuffer"),
-                _loader.CreateBuffer<WboitAccumShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
-                    "CreateTransparentCubes::InstanceBuffer"),
-                instances)
-            {
-                AlbedoTexture = transparentTexture,
-            }
-        ];
+        return cubes;
     }
 
     private SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance>

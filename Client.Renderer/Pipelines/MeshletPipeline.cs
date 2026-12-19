@@ -104,7 +104,8 @@ internal sealed class MeshletPipeline : IDisposable
     /// <param name="frustum">What the view sees.</param>
     /// <param name="eye">The eye's position with w 1, or the direction of an orthographic view with w 0.</param>
     /// <param name="screen">The size of the view's depth buffer, to leave out what the last <see cref="CullHidden"/>
-    /// saw hidden; the caller must call that again once this view's early draws are made. Null leaves nothing out.</param>
+    /// saw hidden; the caller must call that again once this view's early draws are made, unless it was this same frame
+    /// and this view draws only over what is there. Null leaves nothing out.</param>
     public void Cull(CommandEncoder commands, Queue queue, MeshletView view, in Frustum frustum, Vector4 eye,
         (u32 Width, u32 Height)? screen, PassTimestampWrites? timestamps)
     {

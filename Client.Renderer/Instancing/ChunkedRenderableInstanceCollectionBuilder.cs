@@ -46,26 +46,26 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             foreach (var key in keysToRemove)
             {
                 if (!_chunkToInstance.TryGetValue(key, out var index)) continue;
-                var mesh = target.OpaqueMeshes[index];
+                var mesh = target.Meshes[index];
                 mesh._instanceInfos.Clear();
                 _freeList.Enqueue(index);
                 _chunkToInstance.Remove(key);
             }
         }
 
-        // Optionally shrink the target.OpaqueMeshes list if there are many free slots
+        // Optionally shrink the target.Meshes list if there are many free slots
         var maxOversize = (i32)(max * 1.5f);
-        if (target.OpaqueMeshes.Count < 10 || target.OpaqueMeshes.Count <= maxOversize) return;
+        if (target.Meshes.Count < 10 || target.Meshes.Count <= maxOversize) return;
         using var activity2 = Instrumentation.NamedTrace("Cleanup Oversubscription");
 
         // Start from the end and work backwards
-        var countToRemove = target.OpaqueMeshes.Count - maxOversize;
-        for (var idx = target.OpaqueMeshes.Count - 1; idx >= maxOversize && countToRemove > 0; idx--)
+        var countToRemove = target.Meshes.Count - maxOversize;
+        for (var idx = target.Meshes.Count - 1; idx >= maxOversize && countToRemove > 0; idx--)
         {
             if (_chunkToInstance.ContainsValue(idx)) continue;
-            var mesh = target.OpaqueMeshes[idx];
+            var mesh = target.Meshes[idx];
             mesh.Dispose();
-            target.OpaqueMeshes.RemoveAt(idx);
+            target.Meshes.RemoveAt(idx);
             countToRemove--;
         }
     }
@@ -103,11 +103,11 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
             var index = _chunkToInstance[key];
             max = Math.Max(max, index);
-            if (index < target.OpaqueMeshes.Count) continue;
+            if (index < target.Meshes.Count) continue;
 
             var dynamicMesh = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(),
                 PbrMaterials.Placeholder());
-            target.OpaqueMeshes.Add(dynamicMesh);
+            target.Meshes.Add(dynamicMesh);
         }
 
         return max;
@@ -136,7 +136,7 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             }
 
             var entitiesCount = tmpEntities.Count;
-            var meshBuffer = target.OpaqueMeshes[instanceIndex];
+            var meshBuffer = target.Meshes[instanceIndex];
             var instances = meshBuffer._instanceInfos;
             if (entitiesCount == 0)
             {

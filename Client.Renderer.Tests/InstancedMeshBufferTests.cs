@@ -44,20 +44,13 @@ public sealed class InstancedMeshBufferTests
             var queue = loader.Gpu.Queue;
             using var simple = new SimpleInstancedMeshBBuffer<uint, PbrGBufferShader.Instance>(
                 CreateMesh(loader), CreateInstanceBuffer(loader), instances);
-            using var advanced = new AdvancedInstancedMeshBuffer<uint, PbrGBufferShader.Instance,
-                PbrGBufferShader.PbrMaterial>(CreateMesh(loader), default,
-                loader.CreateBuffer<PbrGBufferShader.PbrMaterial>(BufferUsage.Uniform | BufferUsage.CopyDst, 1),
-                CreateInstanceBuffer(loader), instances);
 
             simple.CreateAndWriteBuffers(queue, loader);
-            advanced.CreateAndWriteBuffers(queue, loader);
             await queue.OnSubmittedWorkDoneAsync().WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
             var expectedBytes = (ulong)count * (ulong)Unsafe.SizeOf<PbrGBufferShader.Instance>();
             Assert.Equal((ulong)count, simple.InstanceBuffer.Count);
-            Assert.Equal((ulong)count, advanced.InstanceBuffer.Count);
             Assert.Equal(expectedBytes, simple.InstanceBuffer.Buffer.GetSize());
-            Assert.Equal(expectedBytes, advanced.InstanceBuffer.Buffer.GetSize());
             Assert.False(loader.Gpu.IsLost);
         }
         finally

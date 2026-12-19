@@ -2,11 +2,12 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Client.Renderer.Resources;
 using Client.Wgsl;
+using Common.Assets;
 
 namespace Client.Renderer.PbrRenderer;
 
 /// <summary>
-/// One opaque instanced draw: a mesh, a material and instances, as ranges of <see cref="SceneBuffers"/>. The values are
+/// One instanced draw: a mesh, a material and instances, as ranges of <see cref="SceneBuffers"/>. The values are
 /// kept here and reach the GPU with <see cref="Write"/>, which also makes the ranges, so a draw can be put together on
 /// any thread. <see cref="Write"/> belongs to the render thread.
 /// </summary>
@@ -33,6 +34,9 @@ public sealed class PbrInstancedMeshBuffer(
 
     /// <summary>The textures as the pipelines bind them, kept current by <c>PbrPipeline.UpdateTextures</c>.</summary>
     internal MaterialTextureSet? Textures { get; set; }
+
+    /// <summary>Drawn over the opaque meshes, letting them through, and casting no shadow.</summary>
+    public bool Transparent => _material.AlphaMode == (u32)AlphaMode.Blend;
 
     /// <summary>Drawn without back-face culling, with back faces lit from their own side.</summary>
     public bool DoubleSided;

@@ -4,17 +4,21 @@ using Client.Renderer.PbrRenderer;
 namespace Client.Renderer.Culling;
 
 /// <summary>
-/// One view's opaque draws for one frame: those whose world box the frustum touches, opaque materials before masked
+/// One view's draws for one frame: those whose world box the frustum touches, opaque materials before masked
 /// ones and each group nearest first, so the depth test rejects as much as it can before any shading. Masked
 /// materials can discard, which costs them early depth testing, so they come last, over depth the opaque ones wrote.
+/// Transparent ones are in a list of their own, in no order.
 /// </summary>
 /// <remarks>Reused frame after frame; building allocates only when the scene grows.</remarks>
 public sealed class ViewDrawList
 {
-    private readonly List<PbrInstancedMeshBuffer> _draws = [];
+    private readonly List<PbrInstancedMeshBuffer> _draws = [], _transparent = [];
     private (bool Masked, f32 Distance, PbrInstancedMeshBuffer Draw)[] _sorted = [];
 
+    /// <summary>The opaque and masked draws.</summary>
     public IReadOnlyList<PbrInstancedMeshBuffer> Draws => _draws;
+
+    public IReadOnlyList<PbrInstancedMeshBuffer> Transparent => _transparent;
 
     /// <summary>Draws left out by the last <see cref="Build"/> because their box was outside the frustum.</summary>
     public i32 Culled { get; private set; }
@@ -32,6 +36,7 @@ public sealed class ViewDrawList
         var total = staticDraws.Count + dynamicDraws.Count;
         if (_sorted.Length < total) _sorted = new (bool, f32, PbrInstancedMeshBuffer)[total];
 
+        _transparent.Clear();
         var count = 0;
         var culled = 0;
         foreach (var draw in staticDraws)
@@ -60,7 +65,8 @@ public sealed class ViewDrawList
                 distance = Vector3.DistanceSquared(cameraPosition, Vector3.Clamp(cameraPosition, min, max));
             }
 
-            _sorted[count++] = (draw.Material.AlphaMode == 1u /* Mask */, distance, draw);
+            if (draw.Transparent) _transparent.Add(draw);
+            else _sorted[count++] = (draw.Material.AlphaMode == 1u /* Mask */, distance, draw);
             return true;
         }
     }

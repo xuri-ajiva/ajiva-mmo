@@ -39,7 +39,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     public void PrepareDrawEntities(RenderableInstanceCollection target)
     {
         using var sync = _world.Sync.EnterScope();
-        if (target.OpaqueMeshes.Count != _groups.Count)
+        if (target.Meshes.Count != _groups.Count)
         {
             // The renderer was torn down, which disposed the draws.
             _looks.Clear();
@@ -61,7 +61,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         ForwardScan(_world);
 
         _groups.Clear();
-        target.OpaqueMeshes.Clear();
+        target.Meshes.Clear();
         foreach (var (key, look) in _looks)
         {
             if (look.Entities.Count == 0)
@@ -72,7 +72,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             }
 
             _groups.Add(look);
-            target.OpaqueMeshes.Add(look.Draw);
+            target.Meshes.Add(look.Draw);
         }
 
         var indices = _world.Renderable.PageCount * EntityPage.Size;

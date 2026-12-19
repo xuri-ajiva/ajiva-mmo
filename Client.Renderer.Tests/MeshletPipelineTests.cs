@@ -5,6 +5,7 @@ using Client.Renderer.Pipelines;
 using Client.Renderer.Resources;
 using Client.WebGpu;
 using Client.Wgsl;
+using Common.Assets;
 using GlmSharp;
 using WebGpuSharp;
 using Xunit;
@@ -112,6 +113,22 @@ public sealed class MeshletPipelineTests
 
             return ((await gpu.ReadAsync<uint>(view.Arguments))[8] / 3, (await gpu.ReadAsync<uint>(view.LateArguments))[8] / 3);
         }
+    }
+
+    [Fact]
+    public async Task Transparent_draws_are_listed_apart_from_opaque_ones()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        var (vertices, indices) = MeshletBuilderTests.Sphere(8);
+        using var opaque = Draw(gpu.Loader, vertices, indices, doubleSided: false, new Vector3(0, 0, -10));
+        using var glass = Draw(gpu.Loader, vertices, indices, doubleSided: false, new Vector3(0, 0, -5));
+        glass.Material.AlphaMode = (uint)AlphaMode.Blend;
+
+        var list = new ViewDrawList();
+        list.Build(ViewProjection, Vector3.Zero, [glass, opaque], drawPending: true, []);
+
+        Assert.Equal([opaque], list.Draws);
+        Assert.Equal([glass], list.Transparent);
     }
 
     private static PbrInstancedMeshBuffer Draw(ResourceManager loader, SceneVertex[] vertices, uint[] indices,

@@ -62,7 +62,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     internal AjivaTexture DefaultMetallicRoughnessAo = null!;
     internal AjivaTexture DefaultEmissive = null!;
     internal PbrMesh DefaultPbrCubeMesh = null!;
-    internal AjivaMesh<WboitAccumShader.Attributes> DefaultTransparentCubeMesh = null!;
     internal AjivaMesh<GizmoShader.Attributes> DefaultGizmoCubeMesh = null!;
 
     /// <summary>The built-in textures, for tools. The handles stay owned by the manager.</summary>
@@ -74,8 +73,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     [
         (nameof(DefaultPbrCubeMesh), (u64)DefaultPbrCubeMesh.Geometry.Vertices.Count * SceneVertex.Layout.Stride,
             (u64)DefaultPbrCubeMesh.Geometry.MeshletData.Count * sizeof(u32)),
-        (nameof(DefaultTransparentCubeMesh), DefaultTransparentCubeMesh.VertexBuffer.Size,
-            DefaultTransparentCubeMesh.Indices.Size),
         (nameof(DefaultGizmoCubeMesh), DefaultGizmoCubeMesh.VertexBuffer.Size, DefaultGizmoCubeMesh.Indices.Size),
     ];
 
@@ -143,18 +140,14 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             };
         });
 
-        Span<WboitAccumShader.Attributes> cubeVerticesWboit = stackalloc WboitAccumShader.Attributes[cubeVerticesCount];
         Span<GizmoShader.Attributes> gizmoCubeVertices = stackalloc GizmoShader.Attributes[cubeVerticesCount];
         for (var i = 0; i < cubeVerticesCount; i++)
         {
             ref var a = ref cubeVerticesPbr[i];
             gizmoCubeVertices[i] = new GizmoShader.Attributes(a.Position, a.Tex0Coord);
-            cubeVerticesWboit[i] = new WboitAccumShader.Attributes(a.Position, a.Tex0Coord);
         }
 
         var defaultPbrCubeMesh = CreatePbrMesh(nameof(DefaultPbrCubeMesh), cubeVerticesPbr, indices);
-        var defaultTransparentCubeMesh = new AjivaMesh<WboitAccumShader.Attributes>(
-            CreateMesh(nameof(DefaultTransparentCubeMesh), cubeVerticesWboit, indices));
         var defaultGizmoCubeMesh = new AjivaMesh<GizmoShader.Attributes>(
             CreateMesh(nameof(DefaultGizmoCubeMesh), gizmoCubeVertices, indices));
 
@@ -165,7 +158,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             defaultRoughness,
             defaultMetallicRoughnessAo,
             defaultEmissive,
-            defaultTransparentCubeMesh,
             defaultPbrCubeMesh,
             defaultGizmoCubeMesh
         ];
@@ -175,7 +167,6 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         DefaultEmissive = defaultEmissive.Clone("defensive_copy");
         DefaultMetallicRoughnessAo = defaultMetallicRoughnessAo.Clone("defensive_copy");
         DefaultPbrCubeMesh = defaultPbrCubeMesh.Clone("defensive_copy");
-        DefaultTransparentCubeMesh = defaultTransparentCubeMesh.Clone("defensive_copy");
         DefaultGizmoCubeMesh = defaultGizmoCubeMesh.Clone("defensive_copy");
 
         return Task.CompletedTask;
@@ -366,7 +357,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         IAjivaVersionedObject[] defensiveCopies =
         [
             DefaultTexture, DefaultNormal, DefaultRoughness, DefaultEmissive, DefaultMetallicRoughnessAo,
-            DefaultPbrCubeMesh, DefaultTransparentCubeMesh, DefaultGizmoCubeMesh
+            DefaultPbrCubeMesh, DefaultGizmoCubeMesh
         ];
         foreach (var copy in defensiveCopies)
         {

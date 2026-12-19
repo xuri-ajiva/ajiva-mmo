@@ -1,4 +1,3 @@
-﻿using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.Wgsl;
@@ -6,231 +5,125 @@ using WebGpuSharp;
 
 namespace Client.Renderer.Pipelines;
 
-using static WboitAccumShader;
-
-public class WboitPipeline(
-    ResourceManager loader,
-    RenderPipeline pipeline,
-    Sampler defaultSampler,
-    AjivaBuffer<SceneUniform> sceneUniformBuffer,
-    BindGroupLayout modelBindGroupLayout,
-    BindGroup sceneBindGroup,
-    IWboitAccumShader shader,
-    GBuffer gbuffer) : IDisposable
+/// <summary>
+/// Draws transparent meshes, lit by <see cref="PbrForwardShader"/> like opaque ones, in any order: one target sums up
+/// weighted colors, the other multiplies what each surface lets through, and the compositor puts the average over the
+/// opaque scene (weighted blended order-independent transparency).
+/// </summary>
+/// <remarks>Single-sampled, against the G-buffer's depth.</remarks>
+internal sealed class WboitPipeline : IDisposable
 {
-    private readonly ResourceManager _loader = loader;
+    private readonly ResourceManager _loader;
+    private readonly PbrPipeline _materials;
+    private readonly ForwardPlusPipeline _lighting;
+    private readonly GBuffer _gBuffer;
+    private readonly RenderPipeline _pipeline, _doubleSidedPipeline;
+    private BindGroup? _sceneGroup;
 
-    public static WboitPipeline Create(ResourceManager loader, IWboitAccumShader shader, GBuffer gbuffer)
+    /// <param name="shader">The shader <paramref name="lighting"/> was made with.</param>
+    public WboitPipeline(ResourceManager loader, IPbrForwardShader shader, PbrPipeline materials,
+        ForwardPlusPipeline lighting, GBuffer gBuffer)
     {
+        _loader = loader;
+        _materials = materials;
+        _lighting = lighting;
+        _gBuffer = gBuffer;
         var device = loader.Gpu.Device;
-        using var accumScene = shader.CreateBindGroupLayout0(device);
-        var accumModel = shader.CreateBindGroupLayout1(device);
-        using var pipelineLayout = shader.CreatePipelineLayout(device, accumScene, accumModel);
-
-        var defaultSampler = device.CreateSampler(new SamplerDescriptor
-        {
-            Label = "WBOIT Default Sampler",
-            AddressModeU = AddressMode.ClampToEdge,
-            AddressModeV = AddressMode.ClampToEdge,
-            AddressModeW = AddressMode.ClampToEdge,
-            MagFilter = FilterMode.Linear,
-            MinFilter = FilterMode.Linear,
-            MipmapFilter = MipmapFilterMode.Nearest,
-            LodMinClamp = 0,
-            LodMaxClamp = 1,
-        }) ?? throw new InvalidOperationException("Dawn could not create the WBOIT sampler.");
-
-        var sceneUniformBuffer =
-            loader.CreateBuffer<SceneUniform>(BufferUsage.Uniform | BufferUsage.CopyDst, 1, "WBOIT SceneUniformBuffer");
-
-        var sceneBindGroup = shader.CreateBindGroup0(device, accumScene, sceneUniformBuffer.Buffer);
+        using var layout = shader.CreatePipelineLayout(device, lighting.LitSceneLayout, materials.SceneDataLayout,
+            materials.TextureLayout);
         using var module = shader.CreateShaderModule(device);
+        _pipeline = Create("WBOIT", CullMode.Back);
+        _doubleSidedPipeline = Create("WBOIT_DoubleSided", CullMode.None);
 
-        var pipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+        RenderPipeline Create(string label, CullMode cullMode)
         {
-            Label = "WBOIT_AccumulationPipeline",
-            Layout = pipelineLayout,
-            Vertex = new VertexState
+            var add = new BlendComponent
+                { SrcFactor = BlendFactor.One, DstFactor = BlendFactor.One, Operation = BlendOperation.Add };
+            var letThrough = new BlendComponent
+                { SrcFactor = BlendFactor.Zero, DstFactor = BlendFactor.OneMinusSrc, Operation = BlendOperation.Add };
+            return device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
-                Module = module,
-                EntryPoint = shader.VertexEntryPoint,
-                Buffers = shader.GetVertexBufferLayout(VertexStepMode.Vertex, VertexStepMode.Instance)
-            },
-            Primitive = new PrimitiveState
-            {
-                Topology = PrimitiveTopology.TriangleList,
-                FrontFace = FrontFace.CCW,
-                CullMode = CullMode.None,
-            },
-            DepthStencil = new DepthStencilState
-            {
-                Format = gbuffer.DepthStencilFormat,
-                DepthCompare = CompareFunction.LessEqual,
-                DepthWriteEnabled = OptionalBool.False,
-                StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
-                StencilBack = new StencilFaceState { Compare = CompareFunction.Always },
-                DepthBias = 0,
-                DepthBiasClamp = 0,
-                DepthBiasSlopeScale = 0,
-            },
-            Fragment = new FragmentState
-            {
-                Module = module,
-                EntryPoint = shader.FragmentEntryPoint, // "fs_main"
-                Targets =
-                    shader.ColorTarget(
-                        // Target 0: Accumulation Buffer (Additive Blending)
+                Label = label,
+                Layout = layout,
+                Vertex = new VertexState { Module = module, EntryPoint = shader.VertexEntryPoint },
+                Primitive = new PrimitiveState
+                {
+                    Topology = PrimitiveTopology.TriangleList, FrontFace = FrontFace.CCW, CullMode = cullMode,
+                },
+                DepthStencil = new DepthStencilState
+                {
+                    Format = gBuffer.DepthStencilFormat,
+                    DepthCompare = CompareFunction.LessEqual,
+                    DepthWriteEnabled = OptionalBool.False,
+                    StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
+                    StencilBack = new StencilFaceState { Compare = CompareFunction.Always },
+                },
+                Fragment = new FragmentState
+                {
+                    Module = module,
+                    EntryPoint = shader.FragmentEntryPoint,
+                    Targets =
+                    [
                         new ColorTargetState
                         {
-                            Format = gbuffer.AccumChannelFormat,
-                            Blend = new BlendState
-                            {
-                                Color = new BlendComponent
-                                {
-                                    SrcFactor = BlendFactor.One, DstFactor = BlendFactor.One,
-                                    Operation = BlendOperation.Add
-                                },
-                                Alpha = new BlendComponent
-                                {
-                                    SrcFactor = BlendFactor.One, DstFactor = BlendFactor.One,
-                                    Operation = BlendOperation.Add
-                                }
-                            },
-                            WriteMask = ColorWriteMask.All
+                            Format = gBuffer.AccumChannelFormat, WriteMask = ColorWriteMask.All,
+                            Blend = new BlendState { Color = add, Alpha = add },
                         },
-                        // Target 1: Revealage Buffer (Multiplicative Blending Dst = Dst * (1 - Src))
                         new ColorTargetState
                         {
-                            Format = gbuffer.RevealChannelFormat,
-                            Blend = new BlendState
-                            {
-                                Color = new BlendComponent
-                                {
-                                    SrcFactor = BlendFactor.Zero, DstFactor = BlendFactor.OneMinusSrc,
-                                    Operation = BlendOperation.Add
-                                },
-                                Alpha = new BlendComponent
-                                {
-                                    SrcFactor = BlendFactor.Zero, DstFactor = BlendFactor.One,
-                                    Operation = BlendOperation.Add
-                                }
-                            },
-                            WriteMask = ColorWriteMask.Red // Only need to write to Red channel (as per shader)
+                            Format = gBuffer.RevealChannelFormat, WriteMask = ColorWriteMask.Red,
+                            Blend = new BlendState { Color = letThrough, Alpha = add },
                         },
-                        // Target 2: Object and Instance ID Buffer (read only)
-                        new ColorTargetState
-                        {
-                            Format = gbuffer.ObjectAndInstanceIdFormat,
-                            WriteMask = ColorWriteMask.None
-                        }
-                    )
-            }
-        });
-
-        return new WboitPipeline(loader, pipeline, defaultSampler, sceneUniformBuffer, accumModel, sceneBindGroup,
-            shader, gbuffer);
-    }
-
-    public void RecreateBindGroup(OitInstancedMeshBuffer buffer)
-    {
-        var targetHash = new HashCode();
-        targetHash.Add(modelBindGroupLayout);
-        targetHash.Add(buffer.UniformBuffer.Version);
-        targetHash.Add(buffer.AlbedoTexture.Version);
-        targetHash.Add(buffer.UniformBuffer.Version);
-
-        if (buffer.ModelBindGroupHash == targetHash.ToHashCode())
-            return;
-        buffer.ModelBindGroupHash = targetHash.ToHashCode();
-
-        if (buffer.ModelBindGroup is not null) _loader.Retire(buffer.ModelBindGroup);
-        buffer.ModelBindGroup = shader.CreateBindGroup1(_loader.Gpu.Device, modelBindGroupLayout,
-            buffer.UniformBuffer.Buffer, defaultSampler, buffer.AlbedoTexture.View,
-            buffer.UniformBuffer.OffsetBytes, buffer.UniformBuffer.Size);
-    }
-
-    public void WriteUniformBuffer(Queue queue, SceneUniform sceneUniform)
-    {
-        queue.WriteBuffer(sceneUniformBuffer.Buffer, sceneUniformBuffer.OffsetBytes,
-            new ReadOnlySpan<SceneUniform>(ref sceneUniform));
-    }
-
-    /// <summary>Begins the accumulation pass, or returns false while the G-buffer has no size.</summary>
-    internal bool TryBeginRenderPass(CommandEncoder commands, PassTimestampWrites? timestamps, out RenderPassEncoder pass)
-    {
-        if (!gbuffer.TryGetAlphaBlendViews(out var objectAndInstanceId, out var accum, out var reveal, out var depth))
-        {
-            pass = default;
-            return false;
+                    ],
+                },
+            });
         }
+    }
 
-        pass = commands.BeginRenderPass(new RenderPassDescriptor
+    /// <summary>
+    /// Records drawing what <paramref name="view"/> sees, or clearing the targets if that is nothing. Does nothing while
+    /// the G-buffer has no size.
+    /// </summary>
+    /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
+    public void Draw(CommandEncoder commands, MeshletView view, SunShadowPipeline shadows,
+        PassTimestampWrites? timestamps)
+    {
+        if (!_gBuffer.TryGetAlphaBlendViews(out _, out var accum, out var reveal, out var depth)) return;
+
+        using var pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
-            Label = "WBOIT Accum Pass",
+            Label = "WBOIT",
             TimestampWrites = timestamps,
             ColorAttachments =
             [
                 new RenderPassColorAttachment
                 {
-                    View = accum.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store,
-                    ClearValue = new Color(0, 0, 0, 0)
+                    View = accum.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
                 },
                 new RenderPassColorAttachment
                 {
-                    View = reveal.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store,
-                    ClearValue = new Color(1, 0, 0, 0)
-                },
-                new RenderPassColorAttachment
-                {
-                    View = objectAndInstanceId.View, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store
+                    View = reveal.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(1, 0, 0, 0),
                 },
             ],
             DepthStencilAttachment = new RenderPassDepthStencilAttachment
             {
-                View = depth.View,
-                DepthReadOnly = true,
-                StencilReadOnly = true,
+                View = depth.View, DepthReadOnly = true, StencilReadOnly = true,
             },
         });
-        return true;
-    }
+        if (!view.Drawable) return;
 
-    internal void ConfigureRenderPass(RenderPassEncoder pass, Extent3D sceneViewport)
-    {
-        pass.SetViewport(0, 0, sceneViewport.Width, sceneViewport.Height, 0, 1);
-
-        pass.SetPipeline(pipeline);
-        pass.SetBindGroup(0, sceneBindGroup);
+        if (_sceneGroup is not null) _loader.Retire(_sceneGroup);
+        // Transparent surfaces don't use the indirect light, so any texture will do.
+        _sceneGroup = _lighting.CreateLitSceneGroup(_loader.DefaultTexture.View, shadows);
+        pass.SetBindGroup(0, _sceneGroup);
+        _materials.DrawView(pass, view, MeshletPhases.Early,
+            bucket => bucket.DoubleSided ? _doubleSidedPipeline : _pipeline);
     }
 
     public void Dispose()
     {
-        sceneUniformBuffer.Dispose();
-        _loader.Retire(defaultSampler);
-        _loader.Retire(sceneBindGroup);
-        _loader.Retire(modelBindGroupLayout);
-        _loader.Retire(pipeline);
-    }
-
-    public bool IsUpToDate(IWboitAccumShader other)
-    {
-        return shader == other;
-    }
-
-    public void DrawMesh(RenderPassEncoder transparentPass, OitInstancedMeshBuffer instances)
-    {
-        RecreateBindGroup(instances);
-
-        transparentPass.SetVertexBuffer(0, instances.Mesh.VertexBuffer.Buffer,
-            instances.Mesh.VertexBuffer.OffsetBytes, instances.Mesh.VertexBuffer.Size);
-        transparentPass.SetVertexBuffer(1, instances.InstanceBuffer!.Buffer,
-            instances.InstanceBuffer.OffsetBytes, instances.InstanceBuffer.Size);
-
-        instances.Mesh.Indices.Bind(transparentPass);
-
-        transparentPass.SetBindGroup(1, instances.ModelBindGroup!);
-
-        transparentPass.DrawIndexed(instances.Mesh.Indices.Count,
-            (u32)instances.InstanceInfos.Length, 0, 0, 0);
+        if (_sceneGroup is not null) _loader.Retire(_sceneGroup);
+        _loader.Retire(_pipeline);
+        _loader.Retire(_doubleSidedPipeline);
     }
 }

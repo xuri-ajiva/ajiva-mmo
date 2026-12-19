@@ -59,17 +59,17 @@ public sealed class RenderableBuilderTests : IAsyncLifetime
     {
         var first = Spawn(Vector3.Zero);
         Frame();
-        var draw = Assert.Single(_target.OpaqueMeshes);
+        var draw = Assert.Single(_target.Meshes);
 
         var second = Spawn(Vector3.One);
         Frame();
-        Assert.Same(draw, Assert.Single(_target.OpaqueMeshes));
+        Assert.Same(draw, Assert.Single(_target.Meshes));
         Assert.Equal(2, draw.InstanceInfos.Length);
 
         _world.DeleteEntity(first);
         _world.DeleteEntity(second);
         Frame();
-        Assert.Empty(_target.OpaqueMeshes);
+        Assert.Empty(_target.Meshes);
     }
 
     /// <summary>When an entity before it goes, an entity moves to another instance but must go on from where it was drawn.</summary>
@@ -85,7 +85,7 @@ public sealed class RenderableBuilderTests : IAsyncLifetime
         Frame(0.01f);
 
         // Part of the way from 10 to 12: not from where the other entity was, and not snapped to the end.
-        var x = Assert.Single(_target.OpaqueMeshes).InstanceInfos[0].GetTransform().Translation.X;
+        var x = Assert.Single(_target.Meshes).InstanceInfos[0].GetTransform().Translation.X;
         Assert.InRange(x, 10.1f, 11.9f);
     }
 

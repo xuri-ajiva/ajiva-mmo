@@ -114,8 +114,8 @@ public class EntityWidgets(
             //ImGui.Text($"SFrame: {1f - MathF.Pow(0.01f, info.DeltaTime * renderBuilder.SmoothingFrames)}");
             var dynamicInstances = renderer.DynamicInstances;
             ImGui.Text("Rendering Stats:");
-            ImGui.Text($"Opaque Instancing: {dynamicInstances.OpaqueMeshes.Count}");
-            ImGui.Text($"Opaque Total Instances: {dynamicInstances.OpaqueMeshes.Sum(x => x._instanceInfos.Count)}");
+            ImGui.Text($"Opaque Instancing: {dynamicInstances.Meshes.Count}");
+            ImGui.Text($"Opaque Total Instances: {dynamicInstances.Meshes.Sum(x => x._instanceInfos.Count)}");
             ImGui.TextWrapped($"Instance Builder: {renderBuilder.Stats()}");
             if (ImGui.Button("ReInitialize Renderable Meshes"))
             {
@@ -167,12 +167,12 @@ public class EntityWidgets(
                 ImGui.Text("No object under mouse");
             }
 
-            if (_selectedObjectId != 0 && _selectedObjectId <= dynamicInstances.OpaqueMeshes.Count)
+            if (_selectedObjectId != 0 && _selectedObjectId <= dynamicInstances.Meshes.Count)
             {
                 var y = ImGui.GetCursorPosY();
                 ImGui.Text("Textures");
                 var imageButtonSize = ImGui.GetContentRegionAvail().X;
-                var selectedBuffer = dynamicInstances.OpaqueMeshes[(i32)_selectedObjectId - 1];
+                var selectedBuffer = dynamicInstances.Meshes[(i32)_selectedObjectId - 1];
                 if (selectedBuffer.BaseColorTexture is { } texture)
                 {
                     unsafe
@@ -225,7 +225,7 @@ public class EntityWidgets(
 
             ImGui.Columns(1);
             var hi = 0;
-            foreach (var buffer in dynamicInstances.OpaqueMeshes)
+            foreach (var buffer in dynamicInstances.Meshes)
             {
                 if (hi > 50) break;
                 for (var i = 0; i < buffer.InstanceInfos.Length && i < 100; i++)
@@ -272,7 +272,7 @@ public class EntityWidgets(
         if (ImGui.IsItemHovered())
         {
             ImGui.SetTooltip(
-                $"(Opaque: {scene.RenderableInstances.OpaqueMeshes.Sum(x => x._instanceInfos.Count)}; Transparent: {scene.RenderableInstances.TransparentMeshes.Sum(x => x._instanceInfos.Count)}; Gizmo: {scene.RenderableInstances.GizmoMeshes.Sum(x => x._instanceInfos.Count)}");
+                $"(Opaque: {scene.RenderableInstances.Meshes.Where(x => !x.Transparent).Sum(x => x._instanceInfos.Count)}; Transparent: {scene.RenderableInstances.Meshes.Where(x => x.Transparent).Sum(x => x._instanceInfos.Count)}; Gizmo: {scene.RenderableInstances.GizmoMeshes.Sum(x => x._instanceInfos.Count)}");
         }
     }
 }

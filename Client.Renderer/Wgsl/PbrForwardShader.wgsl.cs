@@ -17,6 +17,8 @@ using static BuiltIn;
 /// proportion to their alpha (alpha to coverage) instead of all or none. Ids and normals come from
 /// <see cref="PbrDepthPrepassShader"/>, ambient occlusion and indirect light from
 /// <see cref="VisibilityBitmaskShader"/>.
+/// Transparent materials are lit the same way but write to the targets of <see cref="Client.Renderer.Pipelines.WboitPipeline"/>
+/// instead.
 /// </summary>
 /// <remarks>
 /// Groups 1 and 2 must stay identical to <see cref="PbrGBufferShader"/>'s: the pipeline is built with that shader's
@@ -168,7 +170,10 @@ public partial class PbrForwardShader
     );
 
     public partial struct LitTarget(
+        // For transparent materials, the weighted sum's share: premultiplied color and opacity times the weight.
         vec4 color,
+        // Only the transparent pass has a target for it.
+        f32 opacity,
         [Builtin("sample_mask")] u32 coverage
     );
 
@@ -334,6 +339,15 @@ public partial class PbrForwardShader
             i.IndexInDraw,
             i.HighlightColor
         );
+    }
+
+    /// <summary>
+    /// How much a transparent surface counts in the weighted average of those over each other (McGuire and Bavoil,
+    /// "Weighted Blended Order-Independent Transparency"): nearer ones more. The range keeps sums within 16-bit floats.
+    /// </summary>
+    private static f32 BlendWeight(f32 viewDepth)
+    {
+        return clamp(50.0f / (1.0f + pow(viewDepth / 5.0f, 2.0f) + pow(viewDepth / 200.0f, 6.0f)), 1e-2f, 50.0f);
     }
 
     private mat4 CascadeMatrix(u32 cascade)
@@ -561,6 +575,12 @@ public partial class PbrForwardShader
         // PROTOTYPE: one constant ambient light from every direction, through the sky share the bitmask pass found.
         // A real version samples image-based lighting there.
         var indirectLight = textureLoad(uIndirectLight, vec2i(floor(v.Position.xy)), 0);
+        if (material.AlphaMode == 2u /* Blend */)
+        {
+            // That was found for the opaque surface behind.
+            indirectLight = vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        }
+
         var color = emissive + (ubScene.AmbientColor * indirectLight.a + indirectLight.rgb) * baseColor.rgb * ao;
 
         var viewDepth = -(ubScene.View * vec4(P, 1.0f)).z;
@@ -596,6 +616,13 @@ public partial class PbrForwardShader
             color += Shade(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
         }
 
-        return new LitTarget(vec4(color, 1.0f), coverage);
+        if (material.AlphaMode == 2u /* Blend */)
+        {
+            const f32 brightest = 200.0f; // See BlendWeight.
+            var opacity = clamp(baseColor.a, 0.0f, 1.0f);
+            return new LitTarget(vec4(min(color, vec3(brightest)), 1.0f) * (opacity * BlendWeight(viewDepth)), opacity, coverage);
+        }
+
+        return new LitTarget(vec4(color, 1.0f), 1.0f, coverage);
     }
 }

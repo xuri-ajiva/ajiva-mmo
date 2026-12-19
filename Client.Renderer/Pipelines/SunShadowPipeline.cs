@@ -311,7 +311,7 @@ public sealed class SunShadowPipeline : IDisposable
         var (draws, culled) = (0, 0);
         foreach (var caster in casters)
         {
-            if (caster.MeshPending && !drawPending) continue;
+            if (caster.Transparent || (caster.MeshPending && !drawPending)) continue;
             if (caster.WorldBounds is var (min, max) && !ShadowCascades.Overlaps(_cascades[cascade], min, max))
             {
                 culled++;

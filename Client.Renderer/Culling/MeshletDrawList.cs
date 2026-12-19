@@ -45,7 +45,7 @@ internal sealed class MeshletDrawList
     }
 
     /// <param name="draw">Its instances must be written.</param>
-    /// <param name="opaqueTextures">Whether opaque materials need their textures in this view; masked ones always do.</param>
+    /// <param name="opaqueTextures">Whether opaque and transparent materials need their textures in this view; masked ones always do.</param>
     public void Add(PbrInstancedMeshBuffer draw, bool opaqueTextures)
     {
         var instances = (u32)draw.InstanceInfos.Length;

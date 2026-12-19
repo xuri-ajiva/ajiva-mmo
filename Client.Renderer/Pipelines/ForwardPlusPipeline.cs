@@ -189,6 +189,9 @@ public sealed class ForwardPlusPipeline : IDisposable
     internal (Buffer Buffer, u64 Size) Lights =>
         (_lights ?? throw new InvalidOperationException("The lights haven't been culled yet."), _lightsSize);
 
+    /// <summary>The layout of <see cref="CreateLitSceneGroup"/> (group 0 of <see cref="PbrForwardShader"/>).</summary>
+    internal BindGroupLayout LitSceneLayout => _litSceneLayout;
+
     /// <summary>The lights of every cluster, see <see cref="ClusterLightCullingShader"/>.</summary>
     internal Buffer ClusterLights => _clusterLights;
 
@@ -303,11 +306,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         }
 
         if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
-        _litSceneBindGroup = _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
-            _lights, _clusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
-            shadows.ShadowSampler, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
-            lightsBufferSize: _lightsSize, clusterLightsSize: ClusterLightsBytes,
-            ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size);
+        _litSceneBindGroup = CreateLitSceneGroup(indirectLight, shadows);
 
         var (colorView, depthView) = EnsureMultisampledTargets(color.Tex.GetWidth(), color.Tex.GetHeight());
         pass = commands.BeginRenderPass(new RenderPassDescriptor
@@ -333,6 +332,20 @@ public sealed class ForwardPlusPipeline : IDisposable
         });
         pass.SetBindGroup(0, _litSceneBindGroup);
         return true;
+    }
+
+    /// <summary>
+    /// Binds what lights a surface this frame: camera, lights, clusters and shadows. <see cref="CullLights"/> must have
+    /// run; the caller retires the group.
+    /// </summary>
+    internal BindGroup CreateLitSceneGroup(TextureView indirectLight, SunShadowPipeline shadows)
+    {
+        var (lights, lightsSize) = Lights;
+        return _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
+            lights, _clusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
+            shadows.ShadowSampler, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
+            lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes,
+            ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size);
     }
 
     /// <summary>Draws what <paramref name="view"/> sees in the current pass.</summary>
