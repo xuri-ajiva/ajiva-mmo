@@ -48,7 +48,7 @@ public sealed class RenderSettingsWidgets(
             RenderMeasurement();
             ImGui.Separator();
             RenderGeometry();
-            RenderForwardPlus();
+            RenderPathSettings();
             RenderSunShadows();
             RenderAmbient();
             RenderIndirectLight();
@@ -91,21 +91,32 @@ public sealed class RenderSettingsWidgets(
                              "longer than the passes is mostly the GPU waiting for the CPU.");
     }
 
-    private void RenderForwardPlus()
+    private void RenderPathSettings()
     {
-        var forwardPlus = renderer.RenderPath == RenderPath.ForwardPlus;
-        var time = forwardPlus
-            ? Time(RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit)
-            : Time(RenderPassNames.GBuffer, RenderPassNames.DeferredLighting);
-        if (!Section(forwardPlus ? "Forward+" : "Deferred", "path", time)) return;
+        var (name, about, passes) = renderer.RenderPath switch
+        {
+            RenderPath.VisibilityBuffer => ("Visibility buffer",
+                "Draws only which triangle is visible, 4x MSAA, then shades each visible surface once per pixel.",
+                (string[])[RenderPassNames.LightCulling, RenderPassNames.Visibility, RenderPassNames.VisibilityResolve,
+                    RenderPassNames.SurfaceSorting, RenderPassNames.MaterialShading, RenderPassNames.IndirectComposite]),
+            RenderPath.ForwardPlus => ("Forward+",
+                "Clustered lights (16x9x24), depth and normal prepass, 4x MSAA, alpha to coverage, specular AA.",
+                [RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit]),
+            _ => ("Deferred", "G-buffer, then one full-screen lighting pass; kept for comparison.",
+                [RenderPassNames.GBuffer, RenderPassNames.DeferredLighting]),
+        };
+        if (!Section(name, "path", Time(passes))) return;
 
-        if (ImGui.Checkbox("Forward+ (off: deferred)", ref forwardPlus))
-            renderer.RenderPath = forwardPlus ? RenderPath.ForwardPlus : RenderPath.Deferred;
-        ImGui.TextColored(Muted, forwardPlus
-            ? "Clustered lights (16x9x24), depth and normal prepass, 4x MSAA, alpha to coverage, specular AA."
-            : "G-buffer, then one full-screen lighting pass; kept for comparison.");
-        PassTimes(RenderPassNames.LightCulling, RenderPassNames.ForwardPrepass, RenderPassNames.ForwardLit,
-            RenderPassNames.GBuffer, RenderPassNames.DeferredLighting);
+        if (ImGui.RadioButton("Visibility buffer", renderer.RenderPath == RenderPath.VisibilityBuffer))
+            renderer.RenderPath = RenderPath.VisibilityBuffer;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Forward+", renderer.RenderPath == RenderPath.ForwardPlus))
+            renderer.RenderPath = RenderPath.ForwardPlus;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Deferred", renderer.RenderPath == RenderPath.Deferred))
+            renderer.RenderPath = RenderPath.Deferred;
+        ImGui.TextColored(Muted, about);
+        PassTimes(passes);
     }
 
     private void RenderGeometry()
@@ -126,7 +137,7 @@ public sealed class RenderSettingsWidgets(
     private void RenderSunShadows()
     {
         var settings = renderer.SunShadows;
-        var available = renderer.RenderPath == RenderPath.ForwardPlus;
+        var available = renderer.RenderPath != RenderPath.Deferred;
         var on = settings.Enabled && available;
         if (!Section(on ? "Sun shadows" : "Sun shadows (off)", "shadows",
                 on && _frame is not null ? Time(RenderPassNames.SunShadows) ?? 0 : null)) return;
@@ -176,7 +187,7 @@ public sealed class RenderSettingsWidgets(
         if (!ReferenceEquals(settings, renderer.SunShadows)) renderer.SunShadows = settings;
         ImGui.TextColored(Muted, available
             ? "Stable cascaded shadow maps for the first directional light, PCF filtered."
-            : "Forward+ only.");
+            : "Not with deferred.");
     }
 
     private void RenderAmbient()
@@ -192,7 +203,7 @@ public sealed class RenderSettingsWidgets(
     private void RenderIndirectLight()
     {
         var settings = renderer.IndirectLighting;
-        var available = renderer.RenderPath == RenderPath.ForwardPlus;
+        var available = renderer.RenderPath != RenderPath.Deferred;
         var time = settings.Enabled && available ? Time(RenderPassNames.IndirectLight) : null;
         var title = settings.Enabled && available ? "Indirect light" : "Indirect light (off)";
         if (!Section(title, "indirect", time)) return;
@@ -225,7 +236,7 @@ public sealed class RenderSettingsWidgets(
         if (!ReferenceEquals(settings, renderer.IndirectLighting)) renderer.IndirectLighting = settings;
         ImGui.TextColored(Muted, available
             ? "Visibility bitmask: ambient occlusion and one bounce of light from the last frame, half resolution."
-            : "Forward+ only.");
+            : "Not with deferred.");
     }
 
     private void RenderTransparency()

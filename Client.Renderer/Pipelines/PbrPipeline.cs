@@ -33,7 +33,7 @@ public class PbrPipeline : IDisposable
     private (SceneDataBuffers Buffers, BindGroup BindGroup)? _sceneData;
 
     private readonly record struct SceneDataBuffers(Buffer Materials, Buffer Instances, Buffer VisibleMeshlets,
-        Buffer MeshletVertices, Buffer Vertices);
+        Buffer MeshletData, Buffer Vertices);
 
     private readonly AjivaBuffer<PbrGBufferShader.SceneUniform> _gBufferSceneUniformBuffer;
     private readonly AjivaBuffer<PbrDeferredLightingShader.SceneUniforms> _deferredSceneUniformBuffer;
@@ -250,12 +250,12 @@ public class PbrPipeline : IDisposable
     {
         var scene = _loader.SceneBuffers;
         var buffers = new SceneDataBuffers(scene.Materials.Buffer, scene.Instances.Buffer, view.Visible,
-            scene.MeshletVertices.Buffer, scene.Vertices.Buffer);
+            scene.MeshletData.Buffer, scene.Vertices.Buffer);
         if (_sceneData is not { } data || data.Buffers != buffers)
         {
             if (_sceneData is { } stale) _loader.Retire(stale.BindGroup);
             _sceneData = data = (buffers, _gBufferShader.CreateBindGroup1(_loader.Gpu.Device, _gBufferMaterialLayout,
-                buffers.Materials, buffers.Instances, buffers.VisibleMeshlets, buffers.MeshletVertices, buffers.Vertices));
+                buffers.Materials, buffers.Instances, buffers.VisibleMeshlets, buffers.MeshletData, buffers.Vertices));
         }
 
         pass.SetBindGroup(1, data.BindGroup);

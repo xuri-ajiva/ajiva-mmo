@@ -106,7 +106,7 @@ public partial class PbrForwardShader
         VisibleMeshlet[] items
     );
 
-    public partial struct MeshletVerticesBuffer(
+    public partial struct MeshletDataBuffer(
         u32[] items
     );
 
@@ -203,7 +203,7 @@ public partial class PbrForwardShader
     private VisibleMeshletsBuffer visibleMeshlets;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
-    private MeshletVerticesBuffer meshletVertices;
+    private MeshletDataBuffer meshletData;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private VerticesBuffer vertices;
@@ -307,7 +307,7 @@ public partial class PbrForwardShader
         // See MeshletIndexShader for what an index holds.
         var meshlet = visibleMeshlets.Items[index >> 8];
         var i = instances.Items[meshlet.Instance];
-        var a = vertices.Items[meshletVertices.Items[meshlet.FirstVertex + (index & 255u)]];
+        var a = vertices.Items[meshletData.Items[meshlet.FirstVertex + (index & 255u)]];
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
 
         var worldPos = instanceTransform * vec4(a.PositionX, a.PositionY, a.PositionZ, 1.0f);

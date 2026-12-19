@@ -15,30 +15,38 @@ internal sealed class DepthPyramid : IDisposable
 {
     private readonly ResourceManager _loader;
     private readonly IDepthPyramidCopyShader _copyShader;
+    private readonly IDepthPyramidCopyMultisampledShader _copyMultisampledShader;
     private readonly IDepthPyramidReduceShader _reduceShader;
-    private readonly BindGroupLayout _copyLayout, _reduceLayout;
-    private readonly ComputePipeline _copyPipeline, _reducePipeline;
+    private readonly BindGroupLayout _copyLayout, _copyMultisampledLayout, _reduceLayout;
+    private readonly ComputePipeline _copyPipeline, _copyMultisampledPipeline, _reducePipeline;
 
     private Texture? _texture;
     private TextureView[] _levels = [];
     private BindGroup[] _reduceGroups = [];
-    private (TextureView Depth, BindGroup Group)? _copyGroup;
+    private (TextureView Depth, bool Multisampled, BindGroup Group)? _copyGroup;
     private (u32 Width, u32 Height) _screen;
 
     public DepthPyramid(ResourceManager loader, IDepthPyramidCopyShader copyShader,
-        IDepthPyramidReduceShader reduceShader)
+        IDepthPyramidCopyMultisampledShader copyMultisampledShader, IDepthPyramidReduceShader reduceShader)
     {
         _loader = loader;
         _copyShader = copyShader;
+        _copyMultisampledShader = copyMultisampledShader;
         _reduceShader = reduceShader;
         var device = loader.Gpu.Device;
         _copyLayout = copyShader.CreateBindGroupLayout0(device);
+        _copyMultisampledLayout = copyMultisampledShader.CreateBindGroupLayout0(device);
         _reduceLayout = reduceShader.CreateBindGroupLayout0(device);
         using var copyPipelineLayout = copyShader.CreatePipelineLayout(device, _copyLayout);
         using var reducePipelineLayout = reduceShader.CreatePipelineLayout(device, _reduceLayout);
+        using var copyMultisampledPipelineLayout =
+            copyMultisampledShader.CreatePipelineLayout(device, _copyMultisampledLayout);
+        using var copyMultisampledModule = copyMultisampledShader.CreateShaderModule(device);
         using var copyModule = copyShader.CreateShaderModule(device);
         using var reduceModule = reduceShader.CreateShaderModule(device);
         _copyPipeline = Create("Depth pyramid: finest level", copyPipelineLayout, copyModule, copyShader.ComputeEntryPoint);
+        _copyMultisampledPipeline = Create("Depth pyramid: finest level of samples", copyMultisampledPipelineLayout,
+            copyMultisampledModule, copyMultisampledShader.ComputeEntryPoint);
         _reducePipeline = Create("Depth pyramid: next level", reducePipelineLayout, reduceModule, reduceShader.ComputeEntryPoint);
         EnsureSize(1, 1);
 
@@ -100,20 +108,25 @@ internal sealed class DepthPyramid : IDisposable
     }
 
     /// <summary>Records filling the pyramid from a depth buffer of the size given to <see cref="EnsureSize"/>.</summary>
+    /// <param name="multisampled">Whether <paramref name="depth"/> has <see cref="VisibilityPipeline.SampleCount"/>
+    /// samples instead of one.</param>
     /// <param name="projection">The perspective projection the depth was drawn with, System.Numerics order.</param>
-    public void Build(CommandEncoder commands, TextureView depth, Matrix4x4 view, Matrix4x4 projection,
-        PassTimestampWrites? timestamps)
+    public void Build(CommandEncoder commands, TextureView depth, bool multisampled, Matrix4x4 view,
+        Matrix4x4 projection, PassTimestampWrites? timestamps)
     {
         if (_copyGroup is not { } copy || !ReferenceEquals(copy.Depth, depth))
         {
             if (_copyGroup is { } stale) _loader.Retire(stale.Group);
-            _copyGroup = copy = (depth, _copyShader.CreateBindGroup0(_loader.Gpu.Device, _copyLayout, depth, _levels[0]));
+            var device = _loader.Gpu.Device;
+            _copyGroup = copy = (depth, multisampled, multisampled
+                ? _copyMultisampledShader.CreateBindGroup0(device, _copyMultisampledLayout, depth, _levels[0])
+                : _copyShader.CreateBindGroup0(device, _copyLayout, depth, _levels[0]));
         }
 
         using var pass = commands.BeginComputePass(new ComputePassDescriptor
             { Label = "Depth pyramid", TimestampWrites = timestamps });
         var (width, height) = (_texture!.GetWidth(), _texture.GetHeight());
-        pass.SetPipeline(_copyPipeline);
+        pass.SetPipeline(copy.Multisampled ? _copyMultisampledPipeline : _copyPipeline);
         pass.SetBindGroup(0, copy.Group);
         pass.DispatchWorkgroups((width + 7) / 8, (height + 7) / 8, 1);
         pass.SetPipeline(_reducePipeline);
@@ -150,8 +163,10 @@ internal sealed class DepthPyramid : IDisposable
     {
         ReleaseTexture();
         _loader.Retire(_copyPipeline);
+        _loader.Retire(_copyMultisampledPipeline);
         _loader.Retire(_reducePipeline);
         _loader.Retire(_copyLayout);
+        _loader.Retire(_copyMultisampledLayout);
         _loader.Retire(_reduceLayout);
     }
 }

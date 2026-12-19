@@ -78,6 +78,6 @@ internal sealed class MeshletDrawList
         var most = Most;
         Most = (most.Chunks + (u64)instances * ((geometry.Meshlets.Count + MeshletsPerChunk - 1) / MeshletsPerChunk),
             most.Meshlets + (u64)instances * geometry.Meshlets.Count,
-            most.Triangles + (u64)instances * geometry.Triangles.Count);
+            most.Triangles + (u64)instances * geometry.TriangleCount);
     }
 }

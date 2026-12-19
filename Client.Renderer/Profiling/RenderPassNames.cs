@@ -13,6 +13,11 @@ public static class RenderPassNames
     public const string IndirectLight = "Indirect light (bitmask)";
     public const string IndirectLightOff = "Indirect light (off)";
     public const string ForwardLit = "Forward+ lit (4x MSAA)";
+    public const string Visibility = "Visibility buffer (4x MSAA)";
+    public const string VisibilityResolve = "Visibility resolve";
+    public const string SurfaceSorting = "Surface sorting";
+    public const string MaterialShading = "Material shading";
+    public const string IndirectComposite = "Indirect composite";
     public const string Transparent = "Transparent (WBOIT)";
     public const string Gizmos = "Gizmos";
     public const string Compositor = "Compositor";

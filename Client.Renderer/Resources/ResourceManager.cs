@@ -73,7 +73,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     public IReadOnlyList<(string Name, u64 VertexBytes, u64 IndexBytes)> BuiltInMeshes =>
     [
         (nameof(DefaultPbrCubeMesh), (u64)DefaultPbrCubeMesh.Geometry.Vertices.Count * SceneVertex.Layout.Stride,
-            (u64)DefaultPbrCubeMesh.Geometry.Triangles.Count * sizeof(u32)),
+            (u64)DefaultPbrCubeMesh.Geometry.MeshletData.Count * sizeof(u32)),
         (nameof(DefaultTransparentCubeMesh), DefaultTransparentCubeMesh.VertexBuffer.Size,
             DefaultTransparentCubeMesh.Indices.Size),
         (nameof(DefaultGizmoCubeMesh), DefaultGizmoCubeMesh.VertexBuffer.Size, DefaultGizmoCubeMesh.Indices.Size),

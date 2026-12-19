@@ -106,7 +106,7 @@ public sealed class MeshletPipelineTests
                         DepthClearValue = wall.Z / wall.W, StencilReadOnly = true,
                     },
                 }).Dispose();
-                pipeline.CullHidden(commands, gpu.Queue, view, depthView, Matrix4x4.Identity, ViewProjection, null);
+                pipeline.CullHidden(commands, gpu.Queue, view, depthView, false, Matrix4x4.Identity, ViewProjection, null);
                 commands.FinishAndSubmit(gpu.Queue);
             }
 
@@ -136,8 +136,12 @@ public sealed class MeshletPipelineTests
         {
             var p = corners.Select(i => center + new Vector3(vertices[i].Position.x, vertices[i].Position.y, vertices[i].Position.z)).ToArray();
             return Vector3.Dot(Vector3.Cross(p[1] - p[0], p[2] - p[0]), -p[0]) > 1e-5f;
-        }).Select(corners => (corners[0], corners[1], corners[2])),
+        }).Select(corners => Turned(corners[0], corners[1], corners[2])),
     ];
+
+    /// <summary>A triangle starting at its lowest index: the builder may start at any corner.</summary>
+    private static (uint, uint, uint) Turned(uint a, uint b, uint c) =>
+        a < b && a < c ? (a, b, c) : b < c ? (b, c, a) : (c, a, b);
 
     /// <summary>Per bucket the drawn triangles, with corners as indices into the mesh's own vertices.</summary>
     private static async Task<List<List<(uint Instance, (uint, uint, uint) Corners)>>> CullAsync(TestGpu gpu,
@@ -155,7 +159,7 @@ public sealed class MeshletPipelineTests
         var arguments = await gpu.ReadAsync<uint>(view.Arguments);
         var indices = await gpu.ReadAsync<uint>(view.Indices);
         var visible = await gpu.ReadAsync<MeshletCullShader.VisibleMeshlet>(view.Visible);
-        var meshletVertices = await gpu.ReadAsync<uint>(gpu.Loader.SceneBuffers.MeshletVertices.Buffer);
+        var meshletData = await gpu.ReadAsync<uint>(gpu.Loader.SceneBuffers.MeshletData.Buffer);
 
         var buckets = new List<List<(uint, (uint, uint, uint))>>();
         for (var bucket = 0; bucket < view.Draws.Buckets.Length; bucket++)
@@ -166,10 +170,10 @@ public sealed class MeshletPipelineTests
             buckets.Add(
             [
                 .. indices.AsSpan((int)draw[2], (int)draw[0]).ToArray().Chunk(3).Select(corners =>
-                    (visible[corners[0] >> 8].Instance, (Vertex(corners[0]), Vertex(corners[1]), Vertex(corners[2])))),
+                    (visible[corners[0] >> 8].Instance, Turned(Vertex(corners[0]), Vertex(corners[1]), Vertex(corners[2])))),
             ]);
 
-            uint Vertex(uint index) => meshletVertices[visible[index >> 8].FirstVertex + (index & 255)] - firstVertex;
+            uint Vertex(uint index) => meshletData[visible[index >> 8].FirstVertex + (index & 255)] - firstVertex;
         }
 
         return buckets;

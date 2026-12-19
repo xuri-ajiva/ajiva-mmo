@@ -35,8 +35,8 @@ public partial class MeshletIndexShader
         VisibleMeshlet[] items
     );
 
-    /// <summary>Three 8-bit places in the meshlet's vertices per triangle.</summary>
-    public partial struct TrianglesBuffer(
+    /// <summary>See <see cref="Client.Renderer.Resources.SceneBuffers.MeshletData"/>.</summary>
+    public partial struct MeshletDataBuffer(
         u32[] items
     );
 
@@ -53,7 +53,7 @@ public partial class MeshletIndexShader
     private VisibleMeshletsBuffer visibleMeshlets;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
-    private TrianglesBuffer triangles;
+    private MeshletDataBuffer meshletData;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private Arguments arguments;
@@ -78,7 +78,7 @@ public partial class MeshletIndexShader
                 var offset = (meshlet.TriangleInBucket + local) * 3u;
                 if (offset < arguments.Items[draw])
                 {
-                    var triangle = triangles.Items[meshlet.FirstTriangle + local];
+                    var triangle = meshletData.Items[meshlet.FirstTriangle + local];
                     var output = arguments.Items[draw + 2u] + offset;
                     indices.Items[output] = (slot << 8) | (triangle & 255u);
                     indices.Items[output + 1u] = (slot << 8) | ((triangle >> 8) & 255u);

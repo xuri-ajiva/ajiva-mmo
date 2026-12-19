@@ -416,7 +416,7 @@ internal static class ShotCommand
 /// <param name="Level">A level name as <c>shot --list</c> shows it, without <c>/level</c>; none for an empty scene.</param>
 /// <param name="Exposure">Multiplies the scene light before tone mapping.</param>
 /// <param name="ToneMapper"><c>PbrNeutral</c>, <c>AgX</c> or <c>Clamp</c>.</param>
-/// <param name="RenderPath"><c>Deferred</c> or <c>ForwardPlus</c>; the renderer's default when left out.</param>
+/// <param name="RenderPath"><c>Deferred</c>, <c>ForwardPlus</c> or <c>VisibilityBuffer</c>; the renderer's default when left out.</param>
 /// <param name="IndirectLighting">
 /// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
 /// </param>

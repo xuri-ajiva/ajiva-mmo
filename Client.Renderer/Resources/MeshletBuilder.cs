@@ -10,7 +10,10 @@ namespace Client.Renderer.Resources;
 /// A mesh cut into meshlets, with every offset relative to the mesh. See <see cref="MeshletBuilder"/>.
 /// </summary>
 /// <param name="Meshlets">Bounds, and ranges of the two lists below.</param>
-/// <param name="Vertices">Per meshlet, the mesh's vertices it uses, each once.</param>
+/// <param name="Vertices">
+/// Per meshlet, the mesh's vertices it uses. Some appear twice, so that the first corner of the meshlet's triangle n is
+/// always its vertex n: a fragment shader learns from a flat-interpolated index which triangle it draws.
+/// </param>
 /// <param name="Triangles">Per triangle its three corners, each an 8-bit index into its meshlet's vertices.</param>
 /// <param name="Center">Centre of a sphere around the mesh, in object space.</param>
 public sealed record MeshletMesh(MeshletCullShader.Meshlet[] Meshlets, u32[] Vertices, u32[] Triangles, Vector3 Center,
@@ -31,7 +34,10 @@ public static class MeshletBuilder
     /// <summary>The thread count of <see cref="MeshletIndexShader"/>, which writes one triangle per thread.</summary>
     public const i32 MaxTriangles = 128;
 
-    /// <summary>What fits the 8 bits of a drawn index that name a meshlet's vertex.</summary>
+    /// <summary>
+    /// What fits the 8 bits of a drawn index that name a meshlet's vertex. Triangles and distinct vertices together stay
+    /// within it, which leaves room for a first corner per triangle.
+    /// </summary>
     public const i32 MaxVertices = 256;
 
     /// <summary>A cone that never culls: no view direction lies this far along an axis.</summary>
@@ -73,10 +79,12 @@ public static class MeshletBuilder
         private i32 _curvePosition;
         private readonly bool[] _taken;
 
-        private readonly i32[] _places; // Per vertex, its place in the current meshlet, or -1.
+        private const i32 Unused = -1, Unplaced = MaxVertices;
+        private readonly i32[] _places; // Per vertex, its place in the current meshlet, Unplaced until that closes, or Unused.
+        private readonly List<u32> _distinct = new(MaxVertices); // The vertices of the current meshlet, each once.
         private readonly u32[] _ordered; // The corners of the taken triangles, in the order taken.
         private readonly f32 _typicalRadius;
-        private i32 _count, _firstTriangle, _firstVertex;
+        private i32 _count, _firstTriangle;
         private Vector3 _centerSum, _normalSum;
 
         public Patches(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<u32> indices)
@@ -90,7 +98,7 @@ public static class MeshletBuilder
             _ordered = new u32[indices.Length];
             _taken = new bool[triangles];
             _places = new i32[vertices.Length];
-            Array.Fill(_places, -1);
+            Array.Fill(_places, Unused);
 
             _shapes = new (Vector3, Vector3)[triangles];
             var area = 0.0;
@@ -131,9 +139,8 @@ public static class MeshletBuilder
             {
                 var center = _centerSum / MeshletTriangles;
                 var axis = _normalSum.LengthSquared() > 0 ? Vector3.Normalize(_normalSum) : Vector3.Zero;
-                for (var i = _firstVertex; i < MeshletVertices.Count; i++)
+                foreach (var vertex in _distinct)
                 {
-                    var vertex = MeshletVertices[i];
                     foreach (var triangle in _around.AsSpan(_firstAround[vertex], _leftAround[vertex]))
                     {
                         var (shapeCenter, normal) = _shapes[triangle];
@@ -153,19 +160,17 @@ public static class MeshletBuilder
         public void Add(i32 triangle)
         {
             if (MeshletTriangles == MaxTriangles ||
-                MeshletVertices.Count - _firstVertex + NewVertices(triangle) > MaxVertices) Close();
+                MeshletTriangles + 1 + _distinct.Count + NewVertices(triangle) > MaxVertices) Close();
 
-            var packed = 0u;
             for (var corner = 0; corner < 3; corner++)
             {
                 var vertex = _indices[triangle * 3 + corner];
-                if (_places[vertex] < 0)
+                if (_places[vertex] == Unused)
                 {
-                    _places[vertex] = MeshletVertices.Count - _firstVertex;
-                    MeshletVertices.Add(vertex);
+                    _places[vertex] = Unplaced;
+                    _distinct.Add(vertex);
                 }
 
-                packed |= (u32)_places[vertex] << (corner * 8);
                 _ordered[_count * 3 + corner] = vertex;
 
                 // Swap it out of the vertex's run. A triangle naming a vertex twice is in there twice.
@@ -174,7 +179,7 @@ public static class MeshletBuilder
                 _leftAround[vertex]--;
             }
 
-            Triangles[_count++] = packed;
+            _count++;
             _taken[triangle] = true;
             _centerSum += _shapes[triangle].Center;
             _normalSum += _shapes[triangle].Normal;
@@ -183,10 +188,34 @@ public static class MeshletBuilder
         /// <summary>Finishes the current meshlet.</summary>
         public void Close()
         {
-            Meshlets.Add(Describe(_vertices, _ordered.AsSpan((_firstTriangle * 3)..(_count * 3)), (u32)_firstVertex,
-                (u32)_firstTriangle));
-            for (var i = _firstVertex; i < MeshletVertices.Count; i++) _places[MeshletVertices[i]] = -1;
-            (_firstVertex, _firstTriangle) = (MeshletVertices.Count, _count);
+            var corners = _ordered.AsSpan((_firstTriangle * 3)..(_count * 3));
+            var firstVertex = MeshletVertices.Count;
+            Meshlets.Add(Describe(_vertices, corners, (u32)firstVertex, (u32)_firstTriangle));
+
+            // Turn each triangle so that it starts at a vertex no other one starts at, which then gets its place. Where
+            // all three are taken, its first vertex appears again.
+            for (var t = 0; t < MeshletTriangles; t++)
+            {
+                var triangle = corners.Slice(t * 3, 3);
+                for (var turn = 0; turn < 2 && _places[triangle[0]] != Unplaced; turn++)
+                    (triangle[0], triangle[1], triangle[2]) = (triangle[1], triangle[2], triangle[0]);
+                if (_places[triangle[0]] == Unplaced) _places[triangle[0]] = t;
+                MeshletVertices.Add(triangle[0]);
+            }
+
+            foreach (var vertex in _distinct)
+            {
+                if (_places[vertex] != Unplaced) continue;
+                _places[vertex] = MeshletVertices.Count - firstVertex;
+                MeshletVertices.Add(vertex);
+            }
+
+            for (var t = 0; t < MeshletTriangles; t++)
+                Triangles[_firstTriangle + t] = (u32)(t | _places[corners[t * 3 + 1]] << 8 | _places[corners[t * 3 + 2]] << 16);
+
+            foreach (var vertex in _distinct) _places[vertex] = Unused;
+            _distinct.Clear();
+            _firstTriangle = _count;
             (_centerSum, _normalSum) = (Vector3.Zero, Vector3.Zero);
         }
 
@@ -194,7 +223,7 @@ public static class MeshletBuilder
         {
             var count = 0;
             for (var corner = 0; corner < 3; corner++)
-                if (_places[_indices[triangle * 3 + corner]] < 0) count++;
+                if (_places[_indices[triangle * 3 + corner]] == Unused) count++;
             return count;
         }
 

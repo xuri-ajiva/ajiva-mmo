@@ -14,12 +14,14 @@ namespace Client.Renderer.Pipelines;
 /// <summary>The shaders of <see cref="MeshletPipeline"/>; equal while none was reloaded.</summary>
 internal readonly record struct MeshletShaders(IInstanceCullShader Instances, IMeshletCullShader Meshlets,
     IHiddenMeshletShader Hidden, IDrawArgumentsShader Arguments, IMeshletIndexShader Indices,
-    IDepthPyramidCopyShader PyramidCopy, IDepthPyramidReduceShader PyramidReduce)
+    IDepthPyramidCopyShader PyramidCopy, IDepthPyramidCopyMultisampledShader PyramidCopyMultisampled,
+    IDepthPyramidReduceShader PyramidReduce)
 {
     public static MeshletShaders From(IShaderManager shaders) => new(shaders.GetCurrentShader<IInstanceCullShader>(),
         shaders.GetCurrentShader<IMeshletCullShader>(), shaders.GetCurrentShader<IHiddenMeshletShader>(),
         shaders.GetCurrentShader<IDrawArgumentsShader>(), shaders.GetCurrentShader<IMeshletIndexShader>(),
-        shaders.GetCurrentShader<IDepthPyramidCopyShader>(), shaders.GetCurrentShader<IDepthPyramidReduceShader>());
+        shaders.GetCurrentShader<IDepthPyramidCopyShader>(),
+        shaders.GetCurrentShader<IDepthPyramidCopyMultisampledShader>(), shaders.GetCurrentShader<IDepthPyramidReduceShader>());
 }
 
 /// <summary>
@@ -77,7 +79,7 @@ internal sealed class MeshletPipeline : IDisposable
         _hidden = new GpuScratchBuffer(loader, "Hidden Meshlets", BufferUsage.Storage);
         _visible = new GpuScratchBuffer(loader, "Visible Meshlets", BufferUsage.Storage | extraUsage);
         _indices = new GpuScratchBuffer(loader, "Meshlet Indices", BufferUsage.Storage | BufferUsage.Index | extraUsage);
-        _pyramid = new DepthPyramid(loader, shaders.PyramidCopy, shaders.PyramidReduce);
+        _pyramid = new DepthPyramid(loader, shaders.PyramidCopy, shaders.PyramidCopyMultisampled, shaders.PyramidReduce);
 
         (BindGroupLayout, ComputePipeline) Create(string label, BindGroupLayout layout,
             Func<Device, BindGroupLayout, string, PipelineLayout> createLayout, ShaderModule module, string entryPoint)
@@ -158,13 +160,15 @@ internal sealed class MeshletPipeline : IDisposable
     /// Records the second look at what <see cref="Cull"/> set aside, in the depth of what it kept. Then the view's
     /// late draws follow. The depth is kept for the next frame's <see cref="Cull"/>.
     /// </summary>
-    /// <param name="depth">Single-sampled, drawn with <paramref name="viewMatrix"/> and the perspective
+    /// <param name="multisampled">Whether <paramref name="depth"/> has <see cref="VisibilityPipeline.SampleCount"/>
+    /// samples instead of one.</param>
+    /// <param name="depth">Drawn with <paramref name="viewMatrix"/> and the perspective
     /// <paramref name="projection"/>.</param>
     public void CullHidden(CommandEncoder commands, Queue queue, MeshletView view, TextureView depth,
-        Matrix4x4 viewMatrix, Matrix4x4 projection, GpuTimer? timer)
+        bool multisampled, Matrix4x4 viewMatrix, Matrix4x4 projection, GpuTimer? timer)
     {
         if (!view.Drawable) return;
-        _pyramid.Build(commands, depth, viewMatrix, projection, timer?.Pass(RenderPassNames.DepthPyramid));
+        _pyramid.Build(commands, depth, multisampled, viewMatrix, projection, timer?.Pass(RenderPassNames.DepthPyramid));
         view.LateDrawable = true;
         view.WriteLateOccluders(queue, _pyramid.Occluders);
         var groups = view.Groups!;
@@ -190,7 +194,7 @@ internal sealed class MeshletPipeline : IDisposable
     {
         var scene = _loader.SceneBuffers;
         var b = new MeshletView.CullBuffers(this, _pyramid.View, view.Batches, view.Counts, view.Arguments,
-            view.LateArguments, scene.Instances.Buffer, scene.Meshlets.Buffer, scene.Triangles.Buffer, chunks, hidden,
+            view.LateArguments, scene.Instances.Buffer, scene.Meshlets.Buffer, scene.MeshletData.Buffer, chunks, hidden,
             view.Visible, view.Indices);
         if (view.Groups is { } groups && groups.Buffers == b) return groups;
 
@@ -215,7 +219,7 @@ internal sealed class MeshletPipeline : IDisposable
         BindGroup WriteArguments(Buffer arguments) => _shaders.Arguments.CreateBindGroup0(device, _writeArguments.Layout,
             uniforms, b.Counts, arguments);
         BindGroup WriteIndices(Buffer arguments) => _shaders.Indices.CreateBindGroup0(device, _writeIndices.Layout,
-            b.Visible, b.Triangles, arguments, b.Indices);
+            b.Visible, b.MeshletData, arguments, b.Indices);
     }
 
     public bool IsUpToDate(MeshletShaders shaders) => _shaders == shaders;

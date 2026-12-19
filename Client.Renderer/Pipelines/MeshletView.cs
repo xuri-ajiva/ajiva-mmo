@@ -143,7 +143,7 @@ internal sealed class MeshletView : IDisposable
 
     /// <summary>What <see cref="CullGroups"/> bind that can be replaced, by growing or with a screen of another size.</summary>
     internal readonly record struct CullBuffers(MeshletPipeline Pipeline, TextureView Pyramid, Buffer Batches,
-        Buffer Counts, Buffer Arguments, Buffer LateArguments, Buffer Instances, Buffer Meshlets, Buffer Triangles,
+        Buffer Counts, Buffer Arguments, Buffer LateArguments, Buffer Instances, Buffer Meshlets, Buffer MeshletData,
         Buffer Chunks, Buffer Hidden, Buffer Visible, Buffer Indices);
 
     /// <summary>A bind group per dispatch of <see cref="MeshletPipeline"/>.</summary>

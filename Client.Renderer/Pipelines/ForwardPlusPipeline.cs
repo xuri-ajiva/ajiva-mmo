@@ -182,6 +182,16 @@ public sealed class ForwardPlusPipeline : IDisposable
             });
     }
 
+    /// <summary>This frame's camera, written by <see cref="CullLights"/>.</summary>
+    internal AjivaBuffer<PbrForwardShader.SceneUniform> SceneUniforms => _sceneUniforms;
+
+    /// <summary>The lights given to <see cref="CullLights"/>, and how many bytes of the buffer they take.</summary>
+    internal (Buffer Buffer, u64 Size) Lights =>
+        (_lights ?? throw new InvalidOperationException("The lights haven't been culled yet."), _lightsSize);
+
+    /// <summary>The lights of every cluster, see <see cref="ClusterLightCullingShader"/>.</summary>
+    internal Buffer ClusterLights => _clusterLights;
+
     /// <summary>Writes this frame's camera and light uniforms and sorts the lights into clusters.</summary>
     /// <param name="lights">Holds <paramref name="lightCount"/> <see cref="PbrDeferredLightingShader.LightData"/>.</param>
     public void CullLights(Queue queue, Matrix4x4 view, Matrix4x4 projection, Vector3 cameraPosition, f32 time,

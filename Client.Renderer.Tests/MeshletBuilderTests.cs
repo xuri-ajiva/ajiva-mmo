@@ -53,7 +53,7 @@ public sealed class MeshletBuilderTests
         var mesh = MeshletBuilder.Build(vertices, indices);
 
         Assert.Equal(Triangles(indices), Triangles(Unpack(mesh)));
-        Assert.Equal([85u, 15u], mesh.Meshlets.Select(meshlet => meshlet.TriangleCount));
+        Assert.Equal([64u, 36u], mesh.Meshlets.Select(meshlet => meshlet.TriangleCount));
     }
 
     [Fact]
@@ -126,6 +126,19 @@ public sealed class MeshletBuilderTests
     }
 
     [Fact]
+    public void Triangles_start_at_the_vertex_of_their_own_number()
+    {
+        var (vertices, indices) = Sphere(40);
+        var mesh = MeshletBuilder.Build(vertices, indices);
+
+        foreach (var meshlet in mesh.Meshlets)
+            for (var i = 0u; i < meshlet.TriangleCount; i++)
+                Assert.Equal(i, mesh.Triangles[meshlet.FirstTriangle + i] & 255);
+        // The extra vertices that takes should stay few.
+        Assert.InRange(mesh.Vertices.Length, mesh.Triangles.Length, mesh.Triangles.Length * 1.1);
+    }
+
+    [Fact]
     public void Degenerate_triangles_are_kept()
     {
         var vertices = new SceneVertex[3];
@@ -135,7 +148,12 @@ public sealed class MeshletBuilderTests
     }
 
     private static IEnumerable<(uint, uint, uint)> Triangles(uint[] indices) =>
-        indices.Chunk(3).Select(corners => (corners[0], corners[1], corners[2])).Order();
+        indices.Chunk(3).Select(corners =>
+        {
+            // Which corner comes first is up to the builder; the winding isn't.
+            var first = Array.IndexOf(corners, corners.Min());
+            return (corners[first], corners[(first + 1) % 3], corners[(first + 2) % 3]);
+        }).Order();
 
     private static uint[] Unpack(MeshletMesh mesh) =>
     [
