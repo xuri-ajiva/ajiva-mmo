@@ -48,15 +48,10 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly PbrPipeline _materials;
     private readonly MeshletPipeline _meshlets;
 
-    // Opaque materials need neither a fragment shader (which keeps early depth testing) nor textures; masked ones run
-    // the alpha test.
-    private readonly RenderPipeline _opaquePipeline;
-    private readonly RenderPipeline _opaqueDoubleSidedPipeline; // Same, without back-face culling
-    private readonly RenderPipeline _maskedPipeline;
-    private readonly RenderPipeline _maskedDoubleSidedPipeline;
+    private readonly ShadowCasterPipelines _casterPipelines;
     private readonly RenderPipeline _glassPipeline;
     private readonly RenderPipeline _glassDoubleSidedPipeline;
-    private readonly Func<MeshletBucket, RenderPipeline> _pipelineFor, _glassPipelineFor;
+    private readonly Func<MeshletBucket, RenderPipeline> _glassPipelineFor;
     private readonly MeshletView[] _staticViews = new MeshletView[ShadowCascades.MaxCount];
     private readonly MeshletView[] _dynamicViews = new MeshletView[ShadowCascades.MaxCount];
     private readonly MeshletView[] _glassViews = new MeshletView[ShadowCascades.MaxCount];
@@ -96,31 +91,14 @@ public sealed class SunShadowPipeline : IDisposable
         var device = loader.Gpu.Device;
 
         _casterLayout = shader.CreateBindGroupLayout0(device);
-        using var maskedLayout =
+        _casterPipelines = new ShadowCasterPipelines(loader, shader, materials, _casterLayout, "SunShadow",
+            CompareFunction.LessEqual, FrontFace.CCW);
+        using var glassLayout =
             shader.CreatePipelineLayout(device, _casterLayout, materials.SceneDataLayout, materials.TextureLayout);
-        using var opaqueLayout = device.CreatePipelineLayout(new PipelineLayoutDescriptor
-        {
-            Label = "SunShadow_Opaque_Layout",
-            BindGroupLayouts = [_casterLayout, materials.SceneDataLayout],
-        });
         using var module = shader.CreateShaderModule(device);
-        _opaquePipeline = CreatePipeline("SunShadow", opaqueLayout, CullMode.Back, alphaTest: false);
-        _opaqueDoubleSidedPipeline =
-            CreatePipeline("SunShadow_DoubleSided", opaqueLayout, CullMode.None, alphaTest: false);
-        _maskedPipeline = CreatePipeline("SunShadow_Masked", maskedLayout, CullMode.Back, alphaTest: true);
-        _maskedDoubleSidedPipeline =
-            CreatePipeline("SunShadow_Masked_DoubleSided", maskedLayout, CullMode.None, alphaTest: true);
         _glassPipeline = CreateGlassPipeline("SunShadow_Glass", CullMode.Back);
         _glassDoubleSidedPipeline = CreateGlassPipeline("SunShadow_Glass_DoubleSided", CullMode.None);
         _glassPipelineFor = bucket => bucket.DoubleSided ? _glassDoubleSidedPipeline : _glassPipeline;
-        _pipelineFor = bucket => (bucket.Masked, bucket.DoubleSided) switch
-        {
-            (false, false) => _opaquePipeline,
-            (false, true) => _opaqueDoubleSidedPipeline,
-            (true, false) => _maskedPipeline,
-            (true, true) => _maskedDoubleSidedPipeline,
-        };
-
         _casterUniforms = new AjivaBuffer<ShadowDepthShader.CasterUniforms>[ShadowCascades.MaxCount];
         _casterBindGroups = new BindGroup[ShadowCascades.MaxCount];
         for (var i = 0; i < ShadowCascades.MaxCount; i++)
@@ -170,7 +148,7 @@ public sealed class SunShadowPipeline : IDisposable
             device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
                 Label = label,
-                Layout = maskedLayout,
+                Layout = glassLayout,
                 Vertex = new VertexState { Module = module, EntryPoint = shader.VertexEntryPoint },
                 Primitive = new PrimitiveState
                 {
@@ -203,32 +181,6 @@ public sealed class SunShadowPipeline : IDisposable
                         },
                     ],
                 },
-            });
-
-        RenderPipeline CreatePipeline(string label, PipelineLayout layout, CullMode cullMode, bool alphaTest) =>
-            device.CreateRenderPipelineSync(new RenderPipelineDescriptor
-            {
-                Label = label,
-                Layout = layout,
-                Vertex = new VertexState { Module = module, EntryPoint = shader.VertexEntryPoint },
-                Primitive = new PrimitiveState
-                {
-                    Topology = PrimitiveTopology.TriangleList,
-                    FrontFace = FrontFace.CCW,
-                    CullMode = cullMode,
-                },
-                DepthStencil = new DepthStencilState
-                {
-                    Format = DepthFormat,
-                    DepthCompare = CompareFunction.LessEqual,
-                    DepthWriteEnabled = OptionalBool.True,
-                    StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
-                    StencilBack = new StencilFaceState { Compare = CompareFunction.Always },
-                },
-                Multisample = new MultisampleState { Count = 1, Mask = u32.MaxValue },
-                Fragment = alphaTest
-                    ? new FragmentState { Module = module, EntryPoint = shader.FragmentEntryPoint, Targets = [] }
-                    : null,
             });
     }
 
@@ -507,7 +459,7 @@ public sealed class SunShadowPipeline : IDisposable
     private void Draw(RenderPassEncoder pass, i32 cascade, MeshletView view)
     {
         pass.SetBindGroup(0, _casterBindGroups[cascade]);
-        _materials.DrawView(pass, view, MeshletPhases.Early, _pipelineFor);
+        _materials.DrawView(pass, view, MeshletPhases.Early, _casterPipelines.For);
     }
 
     private void EnsureMaps(u32 size)
@@ -542,10 +494,7 @@ public sealed class SunShadowPipeline : IDisposable
         _receiverUniforms.Dispose();
         _loader.Retire(ShadowSampler);
         _loader.Retire(GlassSampler);
-        _loader.Retire(_opaquePipeline);
-        _loader.Retire(_opaqueDoubleSidedPipeline);
-        _loader.Retire(_maskedPipeline);
-        _loader.Retire(_maskedDoubleSidedPipeline);
+        _casterPipelines.Dispose();
         _loader.Retire(_glassPipeline);
         _loader.Retire(_glassDoubleSidedPipeline);
         _loader.Retire(_casterLayout);

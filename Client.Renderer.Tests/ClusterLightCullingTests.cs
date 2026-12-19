@@ -46,10 +46,10 @@ public sealed class ClusterLightCullingTests
             // The camera sits at the origin looking down -z.
             ClusterLightCullingShader.LightData[] lights =
             [
-                new(new vec3(0, -1, 0), 0, new vec3(1), 0), // directional: every cluster
-                new(new vec3(0, 0, -10), 1, new vec3(1), 1), // straight ahead, 9 to 11 m away
-                new(new vec3(0, 0, 10), 1, new vec3(1), 1), // behind the camera
-                new(new vec3(1000, 0, -10), 1, new vec3(1), 1), // far off to the side
+                new() { Position = new vec3(0, -1, 0), Type = 0, Color = new vec3(1), Radius = 0 }, // directional: every cluster
+                new() { Position = new vec3(0, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, // straight ahead, 9 to 11 m away
+                new() { Position = new vec3(0, 0, 10), Type = 1, Color = new vec3(1), Radius = 1 }, // behind the camera
+                new() { Position = new vec3(1000, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, // far off to the side
             ];
             var entries = await CullAsync(host.Services.GetRequiredService<ResourceManager>(), lights, cancellationToken);
 

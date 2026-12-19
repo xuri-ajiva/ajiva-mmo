@@ -161,12 +161,29 @@ public sealed class RenderSettingsWidgets(
         ImGui.TextColored(Muted, "The sky follows it.");
     }
 
+    private static readonly i32[] ShadowedLights = [0, 16, 42, 84, 168, 336];
+    private static readonly string[] ShadowedLightLabels = ["Off", "16", "42", "84", "168 (150 MB)", "336 (300 MB)"];
+
     private void RenderLights()
     {
-        if (!Section("Lights", "lights", Time(RenderPassNames.LightCulling))) return;
+        if (!Section("Lights", "lights", Time(RenderPassNames.LightCulling, RenderPassNames.LightShadows))) return;
 
         if (ImGui.Button(renderer.LightsMove ? "Pause##lights" : "Play##lights")) renderer.LightsMove = !renderer.LightsMove;
-        Tooltip("Holds the circling demo lights where they are.");
+        Tooltip("Holds the moving lights where they are.");
+        var extra = renderer.ExtraLights;
+        if (ImGui.SliderInt("Extra lights", ref extra, 0, 4096, "%d", ImGuiSliderFlags.Logarithmic)) renderer.ExtraLights = extra;
+        Tooltip("Strewn over the level; every eighth one moves.");
+
+        var available = renderer.RenderPath != RenderPath.Deferred;
+        ImGui.BeginDisabled(!available);
+        var settings = renderer.LightShadows;
+        var count = settings.Enabled ? Array.IndexOf(ShadowedLights, settings.Lights) : 0;
+        if (ImGui.Combo("Lights with shadows", ref count, ShadowedLightLabels, ShadowedLightLabels.Length))
+            renderer.LightShadows = settings with { Enabled = count > 0, Lights = ShadowedLights[count] };
+        Tooltip("The lights that look largest get a shadow map; they stay dark until it is drawn. The others shine through walls.");
+        ImGui.EndDisabled();
+        var (drawn, waiting) = renderer.LightShadowMaps;
+        ImGui.TextColored(Muted, available ? $"  Maps: {drawn} drawn, {waiting} waiting" : "Not with deferred.");
     }
 
     private void RenderSunShadows()

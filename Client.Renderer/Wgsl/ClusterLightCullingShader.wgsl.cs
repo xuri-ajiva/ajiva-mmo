@@ -39,7 +39,16 @@ public partial class ClusterLightCullingShader
         // 0 = directional (position holds the direction), 1 = point
         u32 type,
         vec3 color,
-        f32 radius
+        f32 radius,
+        // Where the light was when its shadow map was drawn, and how far the map reaches.
+        vec3 shadowOrigin,
+        f32 shadowReach,
+        // 1 to 3 for the cube arrays of LightShadowPipeline, 0 for none.
+        u32 shadowMap,
+        u32 shadowIndex,
+        f32 shadowStrength,
+        // How wide a texel of the map is at 1 metre.
+        f32 shadowTexel
     );
 
     public partial struct LightsBuffer(

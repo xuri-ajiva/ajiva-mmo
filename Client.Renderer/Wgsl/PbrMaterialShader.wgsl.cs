@@ -105,7 +105,16 @@ public partial class PbrMaterialShader
         // 0 = directional (position holds the direction), 1 = point
         u32 type,
         vec3 color,
-        f32 radius
+        f32 radius,
+        // Where the light was when its shadow map was drawn, and how far the map reaches.
+        vec3 shadowOrigin,
+        f32 shadowReach,
+        // 1 to 3 for the cube arrays of LightShadowPipeline, 0 for none.
+        u32 shadowMap,
+        u32 shadowIndex,
+        f32 shadowStrength,
+        // How wide a texel of the map is at 1 metre.
+        f32 shadowTexel
     );
 
     public partial struct LightsBuffer(
@@ -219,6 +228,14 @@ public partial class PbrMaterialShader
 
     [Group(0), BindingMode(BindingType.Filtering)]
     private readonly sampler uSkySampler = null!;
+
+    // Cubes of reversed depth around point lights, from LightShadowPipeline, an array per size.
+    [Group(0)] private readonly texture_depth_cube_array uLightShadows1 = null!;
+    [Group(0)] private readonly texture_depth_cube_array uLightShadows2 = null!;
+    [Group(0)] private readonly texture_depth_cube_array uLightShadows3 = null!;
+
+    [Group(0), BindingMode(BindingType.Comparison)]
+    private readonly sampler_comparison uLightShadowSampler = null!;
 
     // From SurfaceClassifyShader: per pixel the main surface's triangle and how many samples it covers.
     [Group(0)] private readonly texture_2d<u32> uSurfaces = null!;
@@ -384,6 +401,15 @@ public partial class PbrMaterialShader
         }
 
         return values.w;
+    }
+
+    /// <summary>
+    /// An angle that looks random from pixel to pixel, to turn sample patterns by: interleaved gradient noise (Jimenez,
+    /// "Next Generation Post Processing in Call of Duty: Advanced Warfare").
+    /// </summary>
+    private f32 NoiseAngle(vec2 pixel)
+    {
+        return 6.28318530718f * fract(52.9829189f * fract(dot(pixel, vec2(0.06711056f, 0.00583715f))));
     }
 
     /// <summary>
@@ -554,8 +580,7 @@ public partial class PbrMaterialShader
             sliceStart = ForCascade(ubShadow.SplitFar, cascade - 1u);
         }
 
-        // Interleaved gradient noise (Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare").
-        var turn = 6.28318530718f * fract(52.9829189f * fract(dot(pixel, vec2(0.06711056f, 0.00583715f))));
+        var turn = NoiseAngle(pixel);
         var sliceEnd = ForCascade(ubShadow.SplitFar, cascade);
         var shadow = SampleCascade(cascade, P, geometricNormal, L, turn);
         var fade = (sliceEnd - viewDepth) / max((sliceEnd - sliceStart) * ubShadow.BlendFraction, 1e-4f);
@@ -627,6 +652,53 @@ public partial class PbrMaterialShader
     private vec3 NormalOf(u32 vertex)
     {
         return vec3(vertices.Items[vertex + 3u].y, vertices.Items[vertex + 4u]);
+    }
+
+    /// <summary>The share of a point light that reaches a point past whatever its shadow map holds.</summary>
+    private f32 PointShadow(LightData light, vec3 P, vec3 geometricNormal, f32 turn)
+    {
+        const f32 near = 0.05f; // LightShadowPipeline.Near
+        // In texels. The normal offset covers the blur and the width of the hardware filter on steep surfaces.
+        const f32 normalOffset = 3.0f;
+        const f32 depthBias = 1.0f;
+        const f32 blur = 1.5f;
+        const u32 taps = 4u;
+        var fromLight = P - light.ShadowOrigin;
+        var texel = light.ShadowTexel * max(abs(fromLight.x), max(abs(fromLight.y), abs(fromLight.z)));
+        var cosine = clamp(-dot(normalize(fromLight), geometricNormal), 0.0f, 1.0f);
+        fromLight += geometricNormal * (texel * normalOffset * sqrt(1.0f - cosine * cosine));
+        var side = vec3(1.0f, 0.0f, 0.0f);
+        if (abs(fromLight.x) > abs(fromLight.y))
+        {
+            side = vec3(0.0f, 1.0f, 0.0f);
+        }
+
+        var tangent = normalize(cross(side, fromLight));
+        var bitangent = normalize(cross(fromLight, tangent));
+        var lit = 0.0f;
+        for (var i = 0u; i < taps; i++)
+        {
+            var angle = turn + 1.57079632679f * f32(i);
+            var toTap = fromLight + (tangent * cos(angle) + bitangent * sin(angle)) * (texel * blur);
+            // A cube face measures depth along its axis.
+            var distance = max(abs(toTap.x), max(abs(toTap.y), abs(toTap.z))) - texel * depthBias;
+            // 0 past the reach, which passes where the map is empty.
+            var depth = max(near * (light.ShadowReach / max(distance, near) - 1.0f) / (light.ShadowReach - near), 0.0f);
+            if (light.ShadowMap == 1u)
+            {
+                lit += textureSampleCompareLevel(uLightShadows1, uLightShadowSampler, toTap, light.ShadowIndex, depth);
+            }
+            else if (light.ShadowMap == 2u)
+            {
+                lit += textureSampleCompareLevel(uLightShadows2, uLightShadowSampler, toTap, light.ShadowIndex, depth);
+            }
+            else
+            {
+                lit += textureSampleCompareLevel(uLightShadows3, uLightShadowSampler, toTap, light.ShadowIndex, depth);
+            }
+        }
+
+        return mix(1.0f, lit / f32(taps), light.ShadowStrength);
     }
 
     private MaterialTargets ShadeTriangle(u32 index, vec4 fragCoord)
@@ -783,6 +855,11 @@ public partial class PbrMaterialShader
             // Inverse square, windowed to reach zero at the radius.
             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
             var radiance = light.Color * (falloff / max(distanceSqr, 1e-5f));
+            if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
+            {
+                radiance = radiance * PointShadow(light, P, geometricNormal, NoiseAngle(fragCoord.xy));
+            }
+
             color += Shade(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
         }
 

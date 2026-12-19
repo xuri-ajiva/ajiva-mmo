@@ -10,10 +10,10 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Renders opaque meshes into one shadow cascade: depth only, with the alpha test of masked materials. Transparent ones
-/// go into a map of their own, which takes the fragment shader's color. Casters between
-/// the light and the cascade's near plane are clamped onto it (pancaking), so they still cast shadows although the
-/// cascade's depth range only holds what it covers.
+/// Renders opaque meshes into one shadow map, a cascade of the sun or a cube face of a point light: depth only, with the
+/// alpha test of masked materials. Transparent ones go into a map of their own, which takes the fragment shader's color.
+/// Casters between the sun and a cascade's near plane are clamped onto it (pancaking), so they still cast shadows
+/// although the cascade's depth range only holds what it covers.
 /// </summary>
 /// <remarks>
 /// Groups 1 and 2 bind the scene buffers and material textures of <see cref="PbrGBufferShader"/>: the bindings used here
@@ -23,7 +23,13 @@ using static BuiltIn;
 public partial class ShadowDepthShader
 {
     public partial struct CasterUniforms(
-        mat4 lightViewProjection
+        mat4 lightViewProjection,
+        // Smaller clip depths are raised to this: 0 for the orthographic cascades. A perspective view needs a value below
+        // all depths, as there it would bend triangles that reach past the far plane.
+        f32 leastDepth,
+        u32 padding0,
+        u32 padding1,
+        u32 padding2
     );
 
     public partial struct PbrMaterial(
@@ -140,8 +146,7 @@ public partial class ShadowDepthShader
         var a = vertices.Items[meshletData.Items[meshlet.FirstVertex + (index & 255u)]];
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
         var clip = ubCaster.LightViewProjection * instanceTransform * vec4(a.PositionX, a.PositionY, a.PositionZ, 1.0f);
-        // The projection is orthographic (w = 1), so clamping z moves the vertex onto the near plane and nothing else.
-        return new Varyings(vec4(clip.x, clip.y, max(clip.z, 0.0f), clip.w), vec2(a.Tex0CoordX, a.Tex0CoordY), vec2(a.Tex1CoordX, a.Tex1CoordY),
+        return new Varyings(vec4(clip.x, clip.y, max(clip.z, ubCaster.LeastDepth), clip.w), vec2(a.Tex0CoordX, a.Tex0CoordY), vec2(a.Tex1CoordX, a.Tex1CoordY),
             i.MaterialIndex);
     }
 

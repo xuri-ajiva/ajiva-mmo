@@ -70,7 +70,7 @@ internal sealed class SkyPipeline : IDisposable
             MagFilter = FilterMode.Linear,
             MinFilter = FilterMode.Linear,
             MipmapFilter = MipmapFilterMode.Linear,
-        });
+        }) ?? throw new InvalidOperationException("Dawn could not create the sky sampler.");
         Diffuse = device.CreateBuffer(new BufferDescriptor
         {
             Label = "Sky Light On Matt Surfaces",

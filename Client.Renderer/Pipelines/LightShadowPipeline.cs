@@ -1,0 +1,295 @@
+using System.Numerics;
+using Client.Renderer.Culling;
+using Client.Renderer.PbrRenderer;
+using Client.Renderer.Profiling;
+using Client.Renderer.Resources;
+using Client.Renderer.Shadows;
+using Client.WebGpu;
+using Client.Wgsl;
+using Interception;
+using WebGpuSharp;
+
+namespace Client.Renderer.Pipelines;
+
+/// <summary>
+/// Draws the shadow maps <see cref="LightShadowPool"/> chooses, a cube per light in one array per size, and tells the
+/// lit shaders through <see cref="PbrDeferredLightingShader.LightData"/> which one belongs to which light.
+/// </summary>
+/// <remarks>
+/// Depth is reversed like the camera's: 1 at the near plane, 0 at the light's reach, so an empty map shadows nothing.
+/// </remarks>
+[ExcludeFromInterception] // The draw loop is hot: no per-call instrumentation.
+internal sealed class LightShadowPipeline : IDisposable
+{
+    /// <summary>In metres; what is closer to a light casts no shadow, like the bulb around it. Also in the lit shaders.</summary>
+    private const f32 Near = 0.05f;
+
+    private const i32 ClassCount = 3; // One binding each in the lit shaders.
+
+    private readonly ResourceManager _loader;
+    private readonly IShadowDepthShader _shader;
+    private readonly PbrPipeline _materials;
+    private readonly MeshletPipeline _meshlets;
+    private readonly BindGroupLayout _casterLayout;
+    private readonly ShadowCasterPipelines _pipelines;
+    private readonly List<Face> _faces = [];
+    private readonly List<PbrInstancedMeshBuffer> _casters = [];
+    private readonly CasterMotion _motion = new();
+    private readonly CubeMaps[] _maps = new CubeMaps[ClassCount];
+
+    private LightShadowPool? _pool; // Null while shadows are off.
+    private LightShadows? _settings;
+    private i32 _staticSignature;
+
+    /// <param name="materials">Supplies the scene buffers and material textures (groups 1 and 2).</param>
+    /// <param name="meshlets">Culls the casters of each face.</param>
+    public LightShadowPipeline(ResourceManager loader, IShadowDepthShader shader, PbrPipeline materials,
+        MeshletPipeline meshlets)
+    {
+        _loader = loader;
+        _shader = shader;
+        _materials = materials;
+        _meshlets = meshlets;
+        _casterLayout = shader.CreateBindGroupLayout0(loader.Gpu.Device);
+        _pipelines = new ShadowCasterPipelines(loader, shader, materials, _casterLayout, "LightShadow",
+            CompareFunction.GreaterEqual, FrontFace.CW);
+        Sampler = loader.Gpu.Device.CreateSampler(new SamplerDescriptor
+        {
+            Label = "Light Shadow Sampler",
+            // Linear with a comparison filters the four nearest results: one tap is already 2x2 PCF.
+            MagFilter = FilterMode.Linear,
+            MinFilter = FilterMode.Linear,
+            Compare = CompareFunction.GreaterEqual,
+        }) ?? throw new InvalidOperationException("Dawn could not create the light shadow sampler.");
+        for (var c = 0; c < ClassCount; c++) _maps[c] = new CubeMaps(loader, 1, 1);
+    }
+
+    /// <summary>A comparison sampler for reversed depth.</summary>
+    public Sampler Sampler { get; }
+
+    /// <summary>The maps of a class as a cube array, largest first; a single texel while there are none.</summary>
+    public TextureView MapView(i32 mapClass) => _maps[mapClass].ArrayView;
+
+    /// <summary>Maps that are still to be drawn after this frame.</summary>
+    public i32 Waiting => _pool?.Waiting ?? 0;
+
+    /// <summary>Maps drawn in this frame.</summary>
+    public i32 Drawn => _pool?.Draws.Length ?? 0;
+
+    /// <summary>Chooses this frame's shadows; <see cref="Apply"/> and <see cref="Draw"/> follow.</summary>
+    public void Update(LightShadows settings, ReadOnlySpan<ShadowLight> lights,
+        IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
+        IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters, in Frustum view, Vector3 cameraPosition,
+        f32 pixelsPerRadian, f32 deltaTime)
+    {
+        EnsurePool(settings);
+        if (_pool is null) return;
+
+        var signature = SunShadowPipeline.StaticSignature(staticCasters, drawPending);
+        if (signature != _staticSignature) _pool.InvalidateAll();
+        _staticSignature = signature;
+        _pool.Invalidate(_motion.Update(dynamicCasters));
+        _pool.Update(lights, view, cameraPosition, pixelsPerRadian, deltaTime);
+    }
+
+    /// <summary>Fills in a light's shadow, and dims it while it waits for its map.</summary>
+    public void Apply(u64 id, ref PbrDeferredLightingShader.LightData light)
+    {
+        if (_pool is null) return;
+        light.Color *= _pool.Brightness(id);
+        if (!_pool.TryGet(id, out var shadow)) return;
+        light.ShadowMap = (u32)shadow.Slot.Class + 1;
+        light.ShadowIndex = (u32)shadow.Slot.Index;
+        light.ShadowStrength = shadow.Strength;
+        light.ShadowOriginRef = shadow.DrawnFor.Position;
+        light.ShadowReach = Reach(shadow.DrawnFor);
+        light.ShadowTexel = 2f / _maps[shadow.Slot.Class].FaceSize;
+    }
+
+    /// <summary>Records drawing the maps chosen for this frame.</summary>
+    public void Draw(CommandEncoder commands, Queue queue, IReadOnlyList<PbrInstancedMeshBuffer> staticCasters,
+        bool drawPending, IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters, GpuTimer? timer)
+    {
+        if (_pool is null) return;
+        var used = 0;
+        foreach (ref readonly var draw in _pool.Draws)
+        {
+            var position = draw.Light.Position;
+            var reach = new Vector3(Reach(draw.Light));
+            _casters.Clear();
+            AddCasters(staticCasters, drawPending, position - reach, position + reach);
+            AddCasters(dynamicCasters, drawPending: true, position - reach, position + reach);
+            for (var face = 0; face < CubeFaces.Count; face++)
+            {
+                if (used == _faces.Count) _faces.Add(new Face(_loader, _shader, _casterLayout, used));
+                DrawFace(commands, queue, _faces[used++], draw, face, timer);
+            }
+        }
+    }
+
+    private void AddCasters(IReadOnlyList<PbrInstancedMeshBuffer> draws, bool drawPending, Vector3 min, Vector3 max)
+    {
+        foreach (var draw in draws)
+        {
+            if (draw.Transparent || (draw.MeshPending && !drawPending)) continue;
+            if (draw.WorldBounds is var (from, to) && !Overlap(min, max, from, to)) continue;
+            _casters.Add(draw);
+        }
+
+        static bool Overlap(Vector3 min, Vector3 max, Vector3 from, Vector3 to) =>
+            min.X <= to.X && from.X <= max.X && min.Y <= to.Y && from.Y <= max.Y && min.Z <= to.Z && from.Z <= max.Z;
+    }
+
+    private void DrawFace(CommandEncoder commands, Queue queue, Face face, in LightShadowDraw draw, i32 index,
+        GpuTimer? timer)
+    {
+        var viewProjection = CubeFaces.ViewProjection(index, draw.Light.Position, Near, Reach(draw.Light));
+        var frustum = new Frustum(viewProjection);
+        var uniforms = new ShadowDepthShader.CasterUniforms
+            { LightViewProjectionRef = viewProjection, LeastDepth = f32.MinValue };
+        queue.WriteBuffer(face.Uniforms.Buffer, face.Uniforms.OffsetBytes,
+            new ReadOnlySpan<ShadowDepthShader.CasterUniforms>(ref uniforms));
+        var draws = face.View.Draws;
+        draws.Clear();
+        foreach (var caster in _casters)
+        {
+            if (caster.WorldBounds is var (min, max) && !frustum.Intersects(min, max)) continue;
+            // Opaque casters need no fragment shader, so no textures either.
+            draws.Add(caster, opaqueTextures: false);
+        }
+
+        _meshlets.Cull(commands, queue, face.View, frustum, new Vector4(draw.Light.Position, 1), null,
+            draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.LightShadows));
+        using var pass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = "LightShadow",
+            TimestampWrites = timer?.Pass(RenderPassNames.LightShadows),
+            ColorAttachments = [],
+            DepthStencilAttachment = new RenderPassDepthStencilAttachment
+            {
+                View = _maps[draw.Slot.Class].Faces[draw.Slot.Index * CubeFaces.Count + index],
+                DepthLoadOp = LoadOp.Clear,
+                DepthStoreOp = StoreOp.Store,
+                DepthClearValue = 0.0f,
+                StencilReadOnly = true,
+            },
+        });
+        pass.SetBindGroup(0, face.Group);
+        _materials.DrawView(pass, face.View, MeshletPhases.Early, _pipelines.For);
+    }
+
+    private static f32 Reach(in ShadowLight light) => MathF.Max(light.Radius, 2 * Near);
+
+    private void EnsurePool(LightShadows settings)
+    {
+        if (_settings == settings) return;
+        _settings = settings;
+        _pool = null;
+        var pool = LightShadowSettings.For(settings.Enabled ? Math.Max(settings.Lights, 0) : 0);
+        // What the device allows in one array; the desktop's usual 2048 layers hold 341 cubes.
+        var most = (i32)_loader.Gpu.Device.GetLimits().MaxTextureArrayLayers / CubeFaces.Count;
+        pool = pool with
+        {
+            Classes = [.. pool.Classes.Select(c => c with { Count = Math.Min(c.Count, most) })],
+            FadeSeconds = settings.FadeSeconds,
+        };
+        for (var c = 0; c < ClassCount; c++)
+        {
+            var wanted = pool.Classes[c].Count == 0 ? new ShadowMapClass(1, 1) : pool.Classes[c];
+            if (_maps[c].FaceSize == wanted.FaceSize && _maps[c].Count == wanted.Count) continue;
+            _maps[c].Dispose();
+            _maps[c] = new CubeMaps(_loader, wanted.FaceSize, wanted.Count);
+        }
+
+        if (pool.Classes.Any(c => c.Count > 0)) _pool = new LightShadowPool(pool);
+    }
+
+    public bool IsUpToDate(IShadowDepthShader shader) => _shader == shader;
+
+    public void Dispose()
+    {
+        foreach (var maps in _maps) maps.Dispose();
+        foreach (var face in _faces) face.Dispose();
+        _pipelines.Dispose();
+        _loader.Retire(_casterLayout);
+        _loader.Retire(Sampler);
+    }
+
+    /// <summary>What drawing one cube face needs; reused by another face every frame.</summary>
+    private sealed class Face : IDisposable
+    {
+        private readonly ResourceManager _loader;
+
+        public Face(ResourceManager loader, IShadowDepthShader shader, BindGroupLayout layout, i32 index)
+        {
+            _loader = loader;
+            View = new MeshletView(loader, $"Light Shadow {index}");
+            Uniforms = loader.CreateBuffer<ShadowDepthShader.CasterUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+                $"Light Shadow Caster Uniforms {index}");
+            Group = shader.CreateBindGroup0(loader.Gpu.Device, layout, Uniforms.Buffer,
+                ubCasterOffset: Uniforms.OffsetBytes, ubCasterSize: Uniforms.Size);
+        }
+
+        public MeshletView View { get; }
+        public AjivaBuffer<ShadowDepthShader.CasterUniforms> Uniforms { get; }
+        public BindGroup Group { get; }
+
+        public void Dispose()
+        {
+            View.Dispose();
+            _loader.Retire(Group);
+            Uniforms.Dispose();
+        }
+    }
+
+    /// <summary>Cube maps of one size in one texture, with a view of all and one per face.</summary>
+    private sealed class CubeMaps : IDisposable
+    {
+        private readonly ResourceManager _loader;
+        private readonly Texture _texture;
+
+        public CubeMaps(ResourceManager loader, u32 faceSize, i32 count)
+        {
+            (_loader, FaceSize, Count) = (loader, faceSize, count);
+            var layers = (u32)(count * CubeFaces.Count);
+            _texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
+            {
+                Label = $"Light Shadow Maps {faceSize}",
+                Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
+                Dimension = TextureDimension.D2,
+                Size = new Extent3D(faceSize, faceSize, layers),
+                Format = SunShadowPipeline.DepthFormat,
+                MipLevelCount = 1,
+                SampleCount = 1,
+            });
+            ArrayView = CreateView(TextureViewDimension.CubeArray, 0, layers);
+            Faces = new TextureView[layers];
+            for (var i = 0u; i < layers; i++) Faces[i] = CreateView(TextureViewDimension.D2, i, 1);
+
+            TextureView CreateView(TextureViewDimension dimension, u32 layer, u32 views) =>
+                _texture.CreateView(new TextureViewDescriptor
+                {
+                    Label = $"Light Shadow Maps {faceSize} - {layer}",
+                    Format = SunShadowPipeline.DepthFormat,
+                    Dimension = dimension,
+                    Aspect = TextureAspect.All,
+                    BaseMipLevel = 0,
+                    MipLevelCount = 1,
+                    BaseArrayLayer = layer,
+                    ArrayLayerCount = views,
+                });
+        }
+
+        public u32 FaceSize { get; }
+        public i32 Count { get; }
+        public TextureView ArrayView { get; }
+        public TextureView[] Faces { get; }
+
+        public void Dispose()
+        {
+            foreach (var face in Faces) _loader.Retire(face);
+            _loader.Retire(ArrayView);
+            _loader.Retire(_texture);
+        }
+    }
+}

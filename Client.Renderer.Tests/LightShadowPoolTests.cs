@@ -57,21 +57,68 @@ public sealed class LightShadowPoolTests
     }
 
     [Fact]
-    public void Shadows_fade_in_after_their_map_is_drawn()
+    public void A_new_light_stays_dark_until_its_map_is_drawn_and_comes_on_with_its_whole_shadow()
+    {
+        var pool = new LightShadowPool(Few with { FacesPerFrame = 6 });
+        ShadowLight[] lights = [At(1, 5), At(2, 20)];
+        Step(pool, lights);
+        Assert.Equal((0, 0), (pool.Brightness(1), pool.Brightness(2)));
+        Assert.Equal(1, pool.Waiting);
+
+        Step(pool, lights);
+        Assert.True(pool.TryGet(1, out var shadow));
+        Assert.Equal(1, shadow.Strength);
+        Assert.InRange(pool.Brightness(1), 0.01f, 0.99f);
+        Assert.Equal(0, pool.Brightness(2));
+
+        Step(pool, lights, frames: 10);
+        Assert.Equal((1, 1), (pool.Brightness(1), pool.Brightness(2)));
+        Assert.Equal(0, pool.Waiting);
+    }
+
+    [Fact]
+    public void A_light_that_shone_without_a_map_goes_on_shining_while_its_shadow_fades_in()
     {
         var pool = new LightShadowPool(Few);
-        Step(pool, [At(1, 5)]);
-        Assert.True(pool.TryGet(1, out var first));
-        Assert.Equal(0, first.Strength);
+        Step(pool, [At(1, 200)], frames: 3);
+        Assert.False(pool.TryGet(1, out _));
+        Assert.Equal(1, pool.Brightness(1));
 
-        Step(pool, [At(1, 5)]);
-        Assert.True(pool.TryGet(1, out var second));
-        Assert.InRange(second.Strength, 0.01f, 0.99f);
+        var strength = 0f;
+        for (var frame = 0; frame < 10; frame++)
+        {
+            Step(pool, [At(1, 5)]);
+            Assert.Equal(1, pool.Brightness(1));
+            Assert.True(pool.TryGet(1, out var shadow));
+            Assert.InRange(shadow.Strength - strength, 0, 0.2f);
+            strength = shadow.Strength;
+        }
 
-        Step(pool, [At(1, 5)], frames: 10);
-        Assert.True(pool.TryGet(1, out var last));
-        Assert.Equal(1, last.Strength);
+        Assert.Equal(1, strength);
     }
+
+    [Fact]
+    public void A_light_that_waits_in_vain_comes_on_without_a_shadow()
+    {
+        var pool = new LightShadowPool(Few with { FacesPerFrame = 6 });
+        ShadowLight[] lights = [At(1, 5), At(2, 20)];
+        Step(pool, lights);
+
+        lights[1] = At(2, 200); // Now too small for a map.
+        Step(pool, lights);
+        Assert.InRange(pool.Brightness(2), 0.01f, 0.99f);
+        Step(pool, lights, frames: 10);
+
+        Assert.False(pool.TryGet(2, out _));
+        Assert.Equal(1, pool.Brightness(2));
+    }
+
+    [Theory]
+    [InlineData(1, 1, 0, 0)]
+    [InlineData(16, 1, 4, 11)]
+    [InlineData(168, 8, 32, 128)]
+    public void Settings_for_a_number_of_lights_have_that_many_maps(int lights, int large, int medium, int small) =>
+        Assert.Equal([large, medium, small], LightShadowSettings.For(lights).Classes.Select(c => c.Count));
 
     [Fact]
     public void Only_lights_that_moved_or_whose_casters_did_are_drawn_again()
@@ -79,7 +126,8 @@ public sealed class LightShadowPoolTests
         var pool = new LightShadowPool(Few);
         Step(pool, [At(1, 5), At(2, 6), At(3, 30)], frames: 5);
 
-        Step(pool, [At(1, 5), At(2, 6.1f), At(3, 30) with { CasterVersion = 1 }]);
+        pool.Invalidate([new Vector4(0, 3, -30, 1.5f), new Vector4(0, 3, -5, 0.9f)]); // Reaches into the third, misses the first.
+        Step(pool, [At(1, 5), At(2, 6.1f), At(3, 30)]);
 
         Assert.Equal([2ul, 3ul], pool.Draws.ToArray().Select(draw => draw.Light.Id));
     }
@@ -184,6 +232,26 @@ public sealed class LightShadowPoolTests
         var close = Enumerable.Range(0, 6).Select(i => At(5000 + (ulong)i, 4 + i)).ToArray();
         Step(pool, close, frames: 60);
         Assert.All(close, light => Assert.True(pool.TryGet(light.Id, out _)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.1f)]
+    public void Without_movement_every_choice_of_maps_comes_to_rest(float fadeSeconds)
+    {
+        for (var seed = 0; seed < 200; seed++)
+        {
+            var random = new Random(seed);
+            var pool = new LightShadowPool(new LightShadowSettings() with { FadeSeconds = fadeSeconds });
+            var lights = Enumerable.Range(0, 220).Select(i => new ShadowLight((ulong)i,
+                new Vector3(random.NextSingle() * 96 - 48, random.NextSingle() * 5, random.NextSingle() * 96 - 48), i % 10 == 0 ? 10 : 6)).ToArray();
+            Step(pool, lights, new Vector3(4, 2, 4), new Vector3(0.5f, 0, -0.8f), frames: 100);
+
+            Step(pool, lights, new Vector3(4, 2, 4), new Vector3(0.5f, 0, -0.8f));
+
+            Assert.True(pool.Draws.IsEmpty, $"Seed {seed} still draws {pool.Draws.Length} maps.");
+            Assert.Equal(0, pool.Waiting);
+        }
     }
 
     private static void AssertMapsAreNotShared(LightShadowPool pool, ShadowLight[] lights)

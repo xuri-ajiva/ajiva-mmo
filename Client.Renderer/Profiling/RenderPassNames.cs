@@ -11,6 +11,7 @@ public static class RenderPassNames
     public const string LightCulling = "Light culling";
     public const string ForwardPrepass = "Forward+ prepass";
     public const string SunShadows = "Sun shadows";
+    public const string LightShadows = "Light shadows";
     public const string IndirectLight = "Indirect light (bitmask)";
     public const string IndirectLightOff = "Indirect light (off)";
     public const string ForwardLit = "Forward+ lit (4x MSAA)";

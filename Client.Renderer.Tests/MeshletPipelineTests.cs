@@ -133,7 +133,7 @@ public sealed class MeshletPipelineTests
         Assert.Equal([glass], list.Transparent);
     }
 
-    private static PbrInstancedMeshBuffer Draw(ResourceManager loader, SceneVertex[] vertices, uint[] indices,
+    internal static PbrInstancedMeshBuffer Draw(ResourceManager loader, SceneVertex[] vertices, uint[] indices,
         bool doubleSided, params Vector3[] positions)
     {
         var instances = positions.Select(position =>

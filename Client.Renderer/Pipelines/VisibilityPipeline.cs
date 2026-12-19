@@ -254,7 +254,7 @@ internal sealed class VisibilityPipeline : IDisposable
     /// </summary>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
     public void Shade(CommandEncoder commands, Queue queue, MeshletView view, SunShadowPipeline shadows, SkyPipeline sky,
-        GpuTimer? timer)
+        LightShadowPipeline lightShadows, GpuTimer? timer)
     {
         foreach (var group in _frameGroups) _loader.Retire(group);
         _frameGroups.Clear();
@@ -282,7 +282,8 @@ internal sealed class VisibilityPipeline : IDisposable
         pass.SetBindGroup(0, Keep(_shaders.Material.CreateBindGroup0(device, _materialLayout,
             _lighting.SceneUniforms.Buffer, lights, _lighting.ClusterLights, shadows.ReceiverUniforms.Buffer,
             shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
-            sky.ReflectionView, sky.Sampler, _surfacesView!, _sorted.Ensure(0),
+            sky.ReflectionView, sky.Sampler, lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2),
+            lightShadows.Sampler, _surfacesView!, _sorted.Ensure(0),
             ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size,
             lightsBufferSize: lightsSize, ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes,
             ubShadowSize: shadows.ReceiverUniforms.Size)));

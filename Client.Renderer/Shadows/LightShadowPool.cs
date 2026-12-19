@@ -12,7 +12,7 @@ public readonly record struct ShadowMapClass(u32 FaceSize, i32 Count);
 
 /// <param name="Classes">The maps there are, largest first.</param>
 /// <param name="FacesPerFrame">The most cube faces drawn per frame, whatever happens in the scene.</param>
-/// <param name="FadeSeconds">How long a light's shadow takes to appear once its map is drawn, and to go.</param>
+/// <param name="FadeSeconds">How long a light takes to come on once its map is drawn, and a shadow to come and go.</param>
 /// <param name="LeastPixels">Lights whose reach looks smaller than this on screen get no map.</param>
 public sealed record LightShadowSettings(
     IReadOnlyList<ShadowMapClass> Classes,
@@ -21,13 +21,20 @@ public sealed record LightShadowSettings(
     f32 LeastPixels = 24f)
 {
     public LightShadowSettings() : this([new(512, 8), new(256, 32), new(128, 128)]) { }
+
+    /// <summary>Maps for a number of lights: few large ones, more of the smaller, each size taking about as much memory.</summary>
+    public static LightShadowSettings For(i32 lights)
+    {
+        var large = Math.Min((lights + 20) / 21, lights);
+        var medium = Math.Min(large * 4, lights - large);
+        return new LightShadowSettings([new(512, large), new(256, medium), new(128, lights - large - medium)]);
+    }
 }
 
 /// <summary>A point light that could cast shadows.</summary>
 /// <param name="Id">Unique among the lights of a frame and the same from frame to frame.</param>
 /// <param name="Radius">How far its light reaches.</param>
-/// <param name="CasterVersion">Changes whenever something moves within its reach, so its map is out of date.</param>
-public readonly record struct ShadowLight(u64 Id, Vector3 Position, f32 Radius, u32 CasterVersion = 0);
+public readonly record struct ShadowLight(u64 Id, Vector3 Position, f32 Radius);
 
 /// <summary>Which map belongs to which light.</summary>
 /// <param name="Class">Index into <see cref="LightShadowSettings.Classes"/>.</param>
@@ -44,13 +51,17 @@ public readonly record struct LightShadow(ShadowMapSlot Slot, ShadowLight DrawnF
 
 /// <summary>
 /// Shares a fixed number of shadow maps among any number of point lights, and spreads drawing them over frames, so a
-/// place with thousands of lights costs no more per frame than any other: its shadows fade in one after the other,
-/// those of the lights that look largest first. Decides only; the caller draws <see cref="Draws"/>.
+/// place with thousands of lights costs no more per frame than any other: its lights come on one after the other, those
+/// that look largest first. Decides only; the caller draws <see cref="Draws"/>.
 /// </summary>
 /// <remarks>
 /// A light keeps its map until another needs it, also while it is out of view, and the map is drawn again only when the
 /// light or its casters move. A map is never taken from a visible light at once, but after its shadow has faded out. A
 /// light that should have a larger or smaller map keeps the old one until the new one is drawn.
+/// <para>
+/// A light that is to get a map stays dark until it has one, so it never shines through a wall, unless it was already
+/// shining without: then its shadow fades in. Lights too small for a map, or past the number of maps, shine without.
+/// </para>
 /// </remarks>
 [ExcludeFromInterception] // Runs over every light each frame.
 public sealed class LightShadowPool
@@ -72,6 +83,8 @@ public sealed class LightShadowPool
     private readonly List<(f32 Priority, Holder Holder)> _stale = [];
     private readonly List<LightShadowDraw> _draws = [];
     private readonly List<u64> _gone = [];
+    // Lights in view without a holder in the last frame, and in this one. They shine without a shadow.
+    private HashSet<u64> _shone = [], _shining = [];
     private u32 _frame;
 
     public LightShadowPool(LightShadowSettings settings)
@@ -95,6 +108,37 @@ public sealed class LightShadowPool
 
     /// <summary>The maps to draw before shading this frame.</summary>
     public ReadOnlySpan<LightShadowDraw> Draws => CollectionsMarshal.AsSpan(_draws);
+
+    /// <summary>How many lights wait for their map to be drawn, or drawn again.</summary>
+    public i32 Waiting { get; private set; }
+
+    /// <summary>How bright the light is this frame, 0 to 1: 0 while it waits for its first map.</summary>
+    public f32 Brightness(u64 lightId) => _holders.TryGetValue(lightId, out var holder) ? holder.Brightness : 1;
+
+    /// <summary>Makes every map out of date, for a change to the scene as a whole.</summary>
+    public void InvalidateAll()
+    {
+        foreach (var holder in _holders.Values) holder.Outdated = true;
+    }
+
+    /// <summary>Makes the maps out of date that something moved in.</summary>
+    /// <param name="moved">Spheres around where things were and are: center and, in w, radius.</param>
+    public void Invalidate(ReadOnlySpan<Vector4> moved)
+    {
+        if (moved.IsEmpty) return;
+        foreach (var holder in _holders.Values)
+        {
+            if (holder.Outdated || holder.Drawn is not { } drawn) continue;
+            foreach (ref readonly var sphere in moved)
+            {
+                var reach = drawn.Radius + sphere.W;
+                if (Vector3.DistanceSquared(drawn.Position, new Vector3(sphere.X, sphere.Y, sphere.Z)) >= reach * reach)
+                    continue;
+                holder.Outdated = true;
+                break;
+            }
+        }
+    }
 
     /// <summary>The light's shadow this frame; false while it has none, and it shines through everything.</summary>
     public bool TryGet(u64 lightId, out LightShadow shadow)
@@ -129,6 +173,8 @@ public sealed class LightShadowPool
     private void ChooseLights(ReadOnlySpan<ShadowLight> lights, in Frustum view, Vector3 cameraPosition, f32 pixelsPerRadian)
     {
         _largest.Clear();
+        (_shone, _shining) = (_shining, _shone);
+        _shining.Clear();
         for (var i = 0; i < lights.Length; i++)
         {
             ref readonly var light = ref lights[i];
@@ -137,6 +183,7 @@ public sealed class LightShadowPool
             var visible = view.Intersects(light.Position - reach, light.Position + reach);
             if (known) (holder!.Light, holder.SeenAt, holder.Visible) = (light, _frame, visible);
             if (!visible) continue;
+            if (!known) _shining.Add(light.Id);
 
             var pixels = Pixels(light, cameraPosition, pixelsPerRadian);
             if (pixels < _settings.LeastPixels) continue;
@@ -150,7 +197,8 @@ public sealed class LightShadowPool
         {
             ref readonly var light = ref lights[i];
             ref var holder = ref CollectionsMarshal.GetValueRefOrAddDefault(_holders, light.Id, out _);
-            holder ??= new Holder();
+            holder ??= new Holder { Brightness = _shone.Contains(light.Id) ? 1 : 0 };
+            _shining.Remove(light.Id);
             if (holder.WantedAt != _frame - 1) holder.StaleSince = _frame;
             (holder.Light, holder.SeenAt, holder.Visible, holder.WantedAt) = (light, _frame, true, _frame);
             holder.Pixels = Pixels(light, cameraPosition, pixelsPerRadian);
@@ -169,7 +217,8 @@ public sealed class LightShadowPool
         _gone.Clear();
         foreach (var (id, holder) in _holders)
         {
-            if (holder.SeenAt == _frame && (holder.WantedAt == _frame || holder.Map is not null || holder.NextMap is not null))
+            if (holder.SeenAt == _frame && (holder.WantedAt == _frame || holder.Map is not null ||
+                                            holder.NextMap is not null || (holder.Visible && holder.Brightness < 1)))
                 continue;
             Release(ref holder.Map);
             Release(ref holder.NextMap);
@@ -185,8 +234,10 @@ public sealed class LightShadowPool
         for (var c = 0; c < _unclaimed.Length; c++) _unclaimed[c] = _settings.Classes[c].Count;
         foreach (var holder in _wanted)
         {
-            var best = holder.Map is { } map && Fits(map.Class, holder.Pixels, HolderAdvantage) ? map.Class : 0;
-            while (best + 1 < _unclaimed.Length && !Fits(best, holder.Pixels, 1)) best++;
+            var best = 0;
+            if (holder.Map is { } map && Fits(map.Class, holder.Pixels, HolderAdvantage)) best = map.Class;
+            else
+                while (best + 1 < _unclaimed.Length && !Fits(best, holder.Pixels, 1)) best++;
 
             var c = best;
             while (c < _unclaimed.Length && _unclaimed[c] == 0) c++;
@@ -207,7 +258,14 @@ public sealed class LightShadowPool
         var step = _settings.FadeSeconds > 0 ? deltaTime / _settings.FadeSeconds : 1;
         foreach (var holder in _holders.Values)
         {
-            if (holder.Map is not { } map || holder.Drawn is null) continue;
+            if (holder.Map is not { } map || holder.Drawn is null)
+            {
+                // Gave up waiting, so it shines without a shadow.
+                if (holder.WantedAt != _frame) holder.Brightness = Math.Min(holder.Brightness + step, 1);
+                continue;
+            }
+
+            holder.Brightness = Math.Min(holder.Brightness + step, 1);
             if (holder.Wants(map, _frame)) holder.Leaving = false;
             holder.Strength = Math.Clamp(holder.Strength + (holder.Leaving ? -step : step), 0, 1);
             if (!holder.Leaving) continue;
@@ -277,7 +335,8 @@ public sealed class LightShadowPool
         _stale.Clear();
         foreach (var holder in _wanted)
         {
-            if (holder.NextMap is null && (holder.Map is null || holder.Drawn == holder.Light)) holder.StaleSince = _frame;
+            if (holder.NextMap is null && (holder.Map is null || (holder.Drawn == holder.Light && !holder.Outdated)))
+                holder.StaleSince = _frame;
             else _stale.Add((holder.Pixels * (1 + _frame - holder.StaleSince), holder));
         }
 
@@ -292,10 +351,16 @@ public sealed class LightShadowPool
                 (holder.Map, holder.NextMap, holder.Leaving) = (next, null, false);
             }
 
-            holder.Drawn = holder.Light;
+            // A light that was dark comes on with its whole shadow; one that shone gets it bit by bit.
+            if (holder.Drawn is null) holder.Strength = holder.Brightness < 1 ? 1 : 0;
+            (holder.Drawn, holder.Outdated) = (holder.Light, false);
             holder.StaleSince = _frame;
             _draws.Add(new LightShadowDraw(holder.Map!.Value, holder.Light));
         }
+
+        Waiting = 0;
+        foreach (var holder in _wanted)
+            if (holder.NextMap is not null || holder.Map is null || holder.Outdated || holder.Drawn != holder.Light) Waiting++;
     }
 
     private void Release(ref ShadowMapSlot? slot)
@@ -317,7 +382,10 @@ public sealed class LightShadowPool
         public i32 Class;
         public f32 Pixels;
         public f32 Strength;
+        public f32 Brightness;
         public bool Visible;
+        /// <summary>Something moved in <see cref="Map"/> since it was drawn.</summary>
+        public bool Outdated;
         /// <summary>Its shadow is fading out, to give <see cref="Map"/> to another light.</summary>
         public bool Leaving;
         public u32 SeenAt, WantedAt, StaleSince;

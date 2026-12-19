@@ -240,6 +240,7 @@ internal static class ShotCommand
         Instanced3dDeferredRenderer renderer)
     {
         private const int SettleFrames = 8;
+        private const int MostFrames = 500; // To wait for the shadow maps of many lights.
 
         private u64 _frame;
 
@@ -254,6 +255,9 @@ internal static class ShotCommand
             if (shot.Sun is { } sun) renderer.Sun = sun;
             if (shot.SkyLight is { } skyLight) renderer.SkyLight = skyLight;
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
+            // No time passes between frames, so nothing would ever fade in.
+            renderer.LightShadows = (shot.LightShadows ?? new LightShadows()) with { FadeSeconds = 0 };
+            renderer.ExtraLights = shot.ExtraLights;
             renderer.OcclusionCulling = shot.OcclusionCulling;
             renderer.Initiallize();
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
@@ -271,7 +275,8 @@ internal static class ShotCommand
                     camera.AspectRatio = shot.Width / (f32)shot.Height;
                     // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
                     // bounces once more each frame and needs a few to replace the previous camera's light.
-                    for (var i = 1; i < SettleFrames; i++) Frame(shot);
+                    for (var i = 1; i < SettleFrames || (renderer.LightShadowMaps.Waiting > 0 && i < MostFrames); i++)
+                        Frame(shot);
                     var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
                     var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
                     var path = Path.Combine(output, $"{view.Name}.png");
@@ -425,11 +430,14 @@ internal static class ShotCommand
 /// <param name="SunShadows">For example <c>{ "cascadeCount": 2 }</c>; the renderer's default when left out.</param>
 /// <param name="Sun">For example <c>{ "timeOfDay": 7.5 }</c>; mid-morning when left out.</param>
 /// <param name="SkyLight">For example <c>{ "brightness": 2 }</c>; the renderer's default when left out.</param>
+/// <param name="LightShadows">For example <c>{ "lights": 42 }</c>; the renderer's default when left out.</param>
+/// <param name="ExtraLights">Lights strewn over the level besides the demo lights.</param>
 /// <param name="OcclusionCulling">False draws what is hidden too, to see what that costs; the picture stays the same.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
     u32 Height = 720, f32 Exposure = ColorGrading.DefaultExposure, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
-    Sun? Sun = null, SkyLight? SkyLight = null)
+    Sun? Sun = null, SkyLight? SkyLight = null,
+    LightShadows? LightShadows = null, i32 ExtraLights = 0)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
