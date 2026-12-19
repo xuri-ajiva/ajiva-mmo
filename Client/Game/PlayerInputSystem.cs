@@ -42,8 +42,9 @@ public class PlayerInputSystem(
         }
 
         // Get camera transform
-        var cameraPosition = camera.Position;
-        var cameraRotation = Quaternion.CreateFromRotationMatrix(camera.ViewMatrix);
+        var view = camera.View;
+        var cameraPosition = view.Position;
+        var cameraRotation = Quaternion.CreateFromRotationMatrix(view.ViewMatrix);
         var serversChanged = connectedServers != _lastConnectedServerCount;
         _lastConnectedServerCount = connectedServers;
 

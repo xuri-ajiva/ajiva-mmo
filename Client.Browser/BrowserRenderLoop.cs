@@ -246,7 +246,7 @@ internal sealed class BrowserRenderLoop(
 
     private void PushHud()
     {
-        var pos = camera.Position;
+        var pos = camera.View.Position;
         var levelText = scene.AssetLevel is { } level
             ? level.Phase == LevelLoadPhase.Streaming
                 ? $" | Level: {level.Level} ({level.Uploads - scene.PendingUploads}/{level.Uploads})"

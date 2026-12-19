@@ -5,8 +5,14 @@ using Common.Systems;
 
 namespace Client.Renderer.PbrRenderer;
 
+/// <summary>
+/// Flies freely: the keyboard moves it, the mouse turns it. Input arrives on the render thread and moving happens on the
+/// update thread, so everything here holds <see cref="_lock"/>.
+/// </summary>
 public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
 {
+    private readonly Lock _lock = new();
+
     private Vector3 _position = new(0.0f, 0.0f, 3.0f); // Default position
     private f32 _aspectRatio = 16.0f / 9.0f; // Default aspect ratio
     private f32 _fieldOfViewRadians = MathHelper.ToRadians(75.0f); // Default FOV
@@ -21,12 +27,8 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
     private Vector3 _right = Vector3.UnitX;
     private readonly Vector3 _worldUp = Vector3.UnitY;
 
-    private Matrix4x4 _viewMatrix;
-    private Matrix4x4 _projectionMatrix;
-    private Matrix4x4 _viewProjectionMatrix;
-
-    private bool _needsViewUpdate = true;
-    private bool _needsProjectionUpdate = true;
+    private CameraView _view;
+    private bool _needsUpdate = true;
 
     private Vector2 _lastMousePosition = Vector2.Zero;
 
@@ -47,28 +49,42 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
     private bool _sprint;
     private bool _isLooking;
     private bool _hasMouseAnchor;
-    public Vector3 Position => _position;
 
     public f32 AspectRatio
     {
         set
         {
+            using var scope = _lock.EnterScope();
             if (_aspectRatio != value && value > 0)
             {
                 _aspectRatio = value;
-                _needsProjectionUpdate = true;
+                _needsUpdate = true;
             }
         }
     }
 
-    public Matrix4x4 ViewMatrix => _viewMatrix;
-    public Matrix4x4 ProjectionMatrix => _projectionMatrix;
-    public Matrix4x4 ViewProjectionMatrix => _viewProjectionMatrix;
+    public CameraView View
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            if (_needsUpdate)
+            {
+                _view = new CameraView(_position, Matrix4x4.CreateLookAt(_position, _position + _front, _up),
+                    ReversedProjection.CreatePerspectiveFieldOfView(_fieldOfViewRadians, _aspectRatio, _nearPlane,
+                        _farPlane));
+                _needsUpdate = false;
+            }
+
+            return _view;
+        }
+    }
 
     public bool InputEnabled => _inputEnabled;
 
     public void SetInputEnabled(bool enabled)
     {
+        using var scope = _lock.EnterScope();
         if (_inputEnabled == enabled)
         {
             return;
@@ -83,54 +99,45 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
 
     public void Update(UpdateInfo info)
     {
+        using var scope = _lock.EnterScope();
         if (ProcessInput(info.DeltaTime))
         {
-            _needsViewUpdate = true;
-        }
-
-        // Update matrices if orientation, position, or projection params changed
-        if (_needsViewUpdate || _needsProjectionUpdate)
-        {
-            UpdateMatrices();
+            _needsUpdate = true;
         }
     }
-
-    public void Attach()
-    {
-        UpdateMatrices();
-    }
-
 
     public void SetPosition(Vector3 newPosition)
     {
+        using var scope = _lock.EnterScope();
         if (_position != newPosition)
         {
             _position = newPosition;
-            _needsViewUpdate = true;
+            _needsUpdate = true;
         }
     }
 
     public void SetLookDirection(f32 yawDegrees, f32 pitchDegrees)
     {
+        using var scope = _lock.EnterScope();
         _yaw = MathHelper.ToRadians(yawDegrees);
         _pitch = Math.Clamp(MathHelper.ToRadians(pitchDegrees), MinPitchRadians, MaxPitchRadians);
-        UpdateVectors(); // This sets _needsViewUpdate = true
+        UpdateVectors();
     }
 
     public void SetFieldOfView(f32 fovDegrees)
     {
         var newFovRad = MathHelper.ToRadians(fovDegrees);
+        using var scope = _lock.EnterScope();
         if (_fieldOfViewRadians != newFovRad)
         {
             _fieldOfViewRadians = newFovRad;
-            _needsProjectionUpdate = true;
+            _needsUpdate = true;
         }
     }
 
 
     /// <summary>
     /// Recalculates the Front, Right, and Up vectors based on Yaw and Pitch.
-    /// Flags the View matrix for update.
     /// </summary>
     private void UpdateVectors()
     {
@@ -145,38 +152,7 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
         _right = Vector3.Normalize(Vector3.Cross(_front, _worldUp));
         _up = Vector3.Normalize(Vector3.Cross(_right, _front));
 
-        _needsViewUpdate = true;
-    }
-
-    /// <summary>
-    /// Recalculates the View and/or Projection matrices if needed.
-    /// Also recalculates the combined ViewProjection matrix.
-    /// </summary>
-    private void UpdateMatrices()
-    {
-        bool viewProjNeedsUpdate = false;
-
-        if (_needsViewUpdate)
-        {
-            _viewMatrix = Matrix4x4.CreateLookAt(_position, _position + _front, _up);
-            _needsViewUpdate = false;
-            viewProjNeedsUpdate = true;
-        }
-
-        if (_needsProjectionUpdate)
-        {
-            _projectionMatrix =
-                ReversedProjection.CreatePerspectiveFieldOfView(_fieldOfViewRadians, _aspectRatio, _nearPlane,
-                    _farPlane);
-            _needsProjectionUpdate = false;
-            viewProjNeedsUpdate = true;
-        }
-
-        if (viewProjNeedsUpdate)
-        {
-            // Important: Matrix multiplication order is Projection * View
-            _viewProjectionMatrix = _viewMatrix * _projectionMatrix;
-        }
+        _needsUpdate = true;
     }
 
     private void ClearInputState()
@@ -196,6 +172,7 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
 
     public void OnEvent(ref AjivaEvent<AjivaKeyboardEvent> inputEvent)
     {
+        using var scope = _lock.EnterScope();
         if (!_inputEnabled)
         {
             return;
@@ -259,6 +236,7 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
 
     public void OnEvent(ref AjivaEvent<AjivaMouseEvent> inputEvent)
     {
+        using var scope = _lock.EnterScope();
         if (!_inputEnabled)
         {
             return;

@@ -34,6 +34,7 @@ public class Instanced3dDeferredRenderer(
     private readonly IRenderableInstanceCollectionBuilder _renderBuilder = renderBuilder;
     private readonly NClientEcsWorld _world = world;
     private readonly ICamera _camera = camera;
+    private CameraView _view; // The camera of this frame.
 
     internal readonly RenderableInstanceCollection DynamicInstances = new();
     private RenderableInstanceCollection? _sceneRenderCollection;
@@ -135,7 +136,6 @@ public class Instanced3dDeferredRenderer(
 
     public void Initiallize()
     {
-        _camera.Attach();
         _logger.LogDebug("Creating View Buffers");
 
         _sceneGBuffer = GBuffer.Create(
@@ -297,6 +297,8 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     public void Render(UpdateInfo info, RenderTarget target, Extent3D sceneViewport)
     {
+        _camera.AspectRatio = sceneViewport.Width / (f32)sceneViewport.Height;
+        _view = _camera.View;
         if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
         UniformUpdate(info, target, sceneViewport);
 
@@ -337,17 +339,16 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     internal void UniformUpdate(UpdateInfo info, RenderTarget target, Extent3D sceneViewport)
     {
-        _camera.AspectRatio = sceneViewport.Width / (f32)sceneViewport.Height;
         _pbrPipeline!.WriteGBufferSceneUniforms(target.Queue, new PbrGBufferShader.SceneUniform
         {
-            ViewRef = _camera.ViewMatrix,
-            ProjectionRef = _camera.ProjectionMatrix,
-            CameraPositionRef = _camera.Position,
+            ViewRef = _view.ViewMatrix,
+            ProjectionRef = _view.ProjectionMatrix,
+            CameraPositionRef = _view.Position,
             Time = info.TotalTime
         });
-        GizmoUniform.ViewRef = _camera.ViewMatrix;
-        GizmoUniform.ProjectionRef = _camera.ProjectionMatrix;
-        GizmoUniform.CameraPositionRef = _camera.Position;
+        GizmoUniform.ViewRef = _view.ViewMatrix;
+        GizmoUniform.ProjectionRef = _view.ProjectionMatrix;
+        GizmoUniform.CameraPositionRef = _view.Position;
         GizmoUniform.Time = info.TotalTime;
         GizmoUniform.ObjectId = u32.MaxValue;
         GizmoUniform.ViewportSize = new vec2(sceneViewport.Width, sceneViewport.Height);
@@ -393,10 +394,10 @@ public class Instanced3dDeferredRenderer(
         var shadows = _lightShadowPipeline!;
         var settings = RenderPath == RenderPath.Deferred ? LightShadows with { Enabled = false } : LightShadows;
         // M22 is 1 / tan of half the vertical field of view.
-        var pixelsPerRadian = sceneViewport.Height * _camera.ProjectionMatrix.M22 / 2;
-        var view = new Frustum(_camera.ViewProjectionMatrix);
+        var pixelsPerRadian = sceneViewport.Height * _view.ProjectionMatrix.M22 / 2;
+        var view = new Frustum(_view.ViewProjectionMatrix);
         shadows.Update(settings, _sceneLights.Points, _sceneRenderCollection.Meshes, _scene.DrawPendingMeshes,
-            DynamicInstances.Meshes, view, _camera.Position, pixelsPerRadian,
+            DynamicInstances.Meshes, view, _view.Position, pixelsPerRadian,
             info.DeltaTime);
         var lights = _sceneLights.Build(Sun, shadows, view);
         var buffer = _lightsBuffer.Ensure((u64)lights.Length * (u64)Unsafe.SizeOf<PbrDeferredLightingShader.LightData>());
@@ -405,7 +406,7 @@ public class Instanced3dDeferredRenderer(
 
     private void PrepareLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
-        _forwardPipeline!.CullLights(queue, _camera.ViewMatrix, _camera.ProjectionMatrix, _camera.Position,
+        _forwardPipeline!.CullLights(queue, _view.ViewMatrix, _view.ProjectionMatrix, _view.Position,
             info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Ensure(0), _sceneLights.LightCount,
             GpuTimer?.Pass(RenderPassNames.LightCulling));
         DrawSunShadows(queue);
@@ -435,7 +436,7 @@ public class Instanced3dDeferredRenderer(
             commands.FinishAndSubmit(queue);
         }
 
-        if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _camera.ViewMatrix, _camera.ProjectionMatrix,
+        if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _view.ViewMatrix, _view.ProjectionMatrix,
                 GpuTimer, out var indirectLight)) return;
 
         using (var commands = CreateEncoder("Visibility_Composite_Encoder"))
@@ -463,7 +464,7 @@ public class Instanced3dDeferredRenderer(
             commands.FinishAndSubmit(queue);
         }
 
-        if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _camera.ViewMatrix, _camera.ProjectionMatrix,
+        if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _view.ViewMatrix, _view.ProjectionMatrix,
                 GpuTimer, out var indirectLight)) return;
 
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
@@ -492,7 +493,7 @@ public class Instanced3dDeferredRenderer(
         var drawPending = _scene.DrawPendingMeshes;
         // The deferred lighting has no shadows, so transparent meshes get none there either.
         var settings = RenderPath == RenderPath.Deferred ? SunShadows with { Enabled = false } : SunShadows;
-        shadows.Prepare(queue, settings, _camera.ViewMatrix, _camera.ProjectionMatrix, sun, staticMeshes,
+        shadows.Prepare(queue, settings, _view.ViewMatrix, _view.ProjectionMatrix, sun, staticMeshes,
             drawPending, DynamicInstances.Meshes);
         if (shadows.CascadeCount == 0) return;
 
@@ -521,13 +522,13 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Records the culling of what <see cref="_cameraView"/> draws this frame.</summary>
     private void CullCameraMeshlets(CommandEncoder commands, Queue queue, Extent3D sceneViewport)
     {
-        _cameraDraws.Build(_camera.ViewProjectionMatrix, _camera.Position, _sceneRenderCollection!.Meshes,
+        _cameraDraws.Build(_view.ViewProjectionMatrix, _view.Position, _sceneRenderCollection!.Meshes,
             _scene.DrawPendingMeshes, DynamicInstances.Meshes);
         var draws = _cameraView!.Draws;
         draws.Clear();
         foreach (var draw in _cameraDraws.Draws) draws.Add(draw, opaqueTextures: true);
-        _meshletPipeline!.Cull(commands, queue, _cameraView, new Frustum(_camera.ViewProjectionMatrix),
-            new Vector4(_camera.Position, 1), OcclusionCulling ? (sceneViewport.Width, sceneViewport.Height) : null,
+        _meshletPipeline!.Cull(commands, queue, _cameraView, new Frustum(_view.ViewProjectionMatrix),
+            new Vector4(_view.Position, 1), OcclusionCulling ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
     }
 
@@ -542,8 +543,8 @@ public class Instanced3dDeferredRenderer(
     private bool TryCullHiddenMeshlets(CommandEncoder commands, Queue queue, TextureView depth, bool multisampled)
     {
         if (!OcclusionCulling || !_cameraView!.Drawable) return false;
-        _meshletPipeline!.CullHidden(commands, queue, _cameraView, depth, multisampled, _camera.ViewMatrix,
-            _camera.ProjectionMatrix, GpuTimer);
+        _meshletPipeline!.CullHidden(commands, queue, _cameraView, depth, multisampled, _view.ViewMatrix,
+            _view.ProjectionMatrix, GpuTimer);
         _depthPyramidIsCurrent = true;
         return true;
     }
@@ -571,8 +572,8 @@ public class Instanced3dDeferredRenderer(
         var draws = _transparentView!.Draws;
         draws.Clear();
         foreach (var draw in _cameraDraws.Transparent) draws.Add(draw, opaqueTextures: true);
-        _meshletPipeline!.Cull(commands, queue, _transparentView, new Frustum(_camera.ViewProjectionMatrix),
-            new Vector4(_camera.Position, 1), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
+        _meshletPipeline!.Cull(commands, queue, _transparentView, new Frustum(_view.ViewProjectionMatrix),
+            new Vector4(_view.Position, 1), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
         _transparentPipeline!.Draw(commands, _transparentView, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!,
             GpuTimer?.Pass(RenderPassNames.Transparent));
@@ -641,13 +642,13 @@ public class Instanced3dDeferredRenderer(
         if (PixelReadRequest is { x: > 0, y: >= 0 } request && request.x < width && request.y < height)
             _samplingPipeline.DispatchPixelRead(queue, request, depth.DepthOnlyView, objectAndInstanceId.View);
 
-        if (!Matrix4x4.Invert(_camera.ProjectionMatrix, out var invViewProjection))
+        if (!Matrix4x4.Invert(_view.ProjectionMatrix, out var invViewProjection))
         {
             _logger.LogError("Failed to invert projection matrix");
             return null;
         }
 
-        if (!Matrix4x4.Invert(_camera.ViewMatrix, out var invView))
+        if (!Matrix4x4.Invert(_view.ViewMatrix, out var invView))
         {
             _logger.LogError("Failed to invert view matrix");
             return null;
@@ -681,8 +682,8 @@ public class Instanced3dDeferredRenderer(
     {
         // System.Numerics keeps the camera's axes in the columns of the view matrix, and the x and y scale of a
         // perspective projection in M11 and M22.
-        var view = _camera.ViewMatrix;
-        var projection = _camera.ProjectionMatrix;
+        var view = _view.ViewMatrix;
+        var projection = _view.ProjectionMatrix;
         var sunRadius = f32.DegreesToRadians(SunShadows.SunAngle) / 2f;
         return new SceneMergeShader.Uniforms
         {
@@ -702,7 +703,7 @@ public class Instanced3dDeferredRenderer(
         {
             InverseProjectionRef = invViewProjection,
             InverseViewRef = invView,
-            CameraPositionWorldRef = _camera.Position,
+            CameraPositionWorldRef = _view.Position,
             LightCount = _sceneLights.LightCount,
             AmbientColorRef = AmbientColor,
         });

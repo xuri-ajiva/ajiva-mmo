@@ -6,13 +6,12 @@ namespace Client.Renderer.PbrRenderer;
 
 public interface ICamera
 {
-    Vector3 Position { get; }
-    f32 AspectRatio {  set; }
-    Matrix4x4 ViewMatrix { get; }
-    Matrix4x4 ProjectionMatrix { get; }
-    Matrix4x4 ViewProjectionMatrix { get; }
+    f32 AspectRatio { set; }
+
+    /// <summary>The camera as it is now; may be read from any thread.</summary>
+    CameraView View { get; }
+
     void Update(UpdateInfo info);
-    void Attach();
 }
 
 public class DragCamera : ICamera
@@ -22,16 +21,11 @@ public class DragCamera : ICamera
     private Quaternion _camRot = Quaternion.Identity;
     private Vector3 _camTarget = Vector3.Zero;
 
-    public Vector3 Position => _camTarget; //todo fix maybe
     public f32 AspectRatio { get; set; } = 1;
 
-    public Matrix4x4 ViewMatrix => Matrix4x4.CreateTranslation(-_camTarget) *
-                                   Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(_camRot));
-
-    public Matrix4x4 ProjectionMatrix => ReversedProjection.CreatePerspectiveFieldOfView(
-        (f32)(2 * Math.PI / 5), AspectRatio, 0.01f, 1000f);
-
-    public Matrix4x4 ViewProjectionMatrix => ViewMatrix * ProjectionMatrix;
+    public CameraView View => new(_camTarget, //todo fix maybe
+        Matrix4x4.CreateTranslation(-_camTarget) * Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(_camRot)),
+        ReversedProjection.CreatePerspectiveFieldOfView((f32)(2 * Math.PI / 5), AspectRatio, 0.01f, 1000f));
 
     public void Update(UpdateInfo info)
     {
@@ -58,9 +52,5 @@ public class DragCamera : ICamera
         {
             _camTarget += Vector3.Transform(new Vector3(0, 0, scroll * -0.5f), _camRot);
         }
-    }
-
-    public void Attach()
-    {
     }
 }
