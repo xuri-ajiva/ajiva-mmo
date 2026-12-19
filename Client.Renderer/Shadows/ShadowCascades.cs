@@ -9,7 +9,7 @@ namespace Client.Renderer.Shadows;
 /// <param name="Centre">The box's centre in the light's rotation-only view space (x and y on the texel grid).</param>
 /// <param name="HalfExtent">Half the box's width and height in metres: the padded sphere plus one texel.</param>
 /// <param name="DepthHalf">The padded sphere's radius in metres; the box reaches further toward the light.</param>
-/// <param name="Radius">The unpadded radius of the slice's bounding sphere it was placed for.</param>
+/// <param name="Radius">The unpadded radius of the sphere around the camera it was placed for.</param>
 /// <param name="Direction">The light direction it was placed for.</param>
 /// <param name="MapSize">The map size it was placed for.</param>
 public readonly record struct ShadowCascade(Matrix4x4 ViewProjection, f32 SplitFar, f32 TexelWorldSize,
@@ -20,10 +20,11 @@ public readonly record struct ShadowCascade(Matrix4x4 ViewProjection, f32 SplitF
 }
 
 /// <summary>
-/// Fits stable cascades to the camera: each covers the bounding sphere of its slice of the view frustum, so its size
-/// doesn't change when the camera turns, and moves only in whole texels, so shadow edges don't shimmer. A cascade's
-/// box is padded by <see cref="SunShadows.CacheMargin"/> and stays where it is while the slice's sphere still fits
-/// inside, so its map can be reused frame after frame. The depth range reaches <see cref="CasterReach"/> beyond the
+/// Fits stable cascades to the camera: each covers the sphere around the camera that holds its slice of the view
+/// frustum whichever way the camera looks, so turning it changes nothing. A sphere around the slice alone would be
+/// smaller, by a sixth at a field of view of 75 degrees, but every turn would move it. Cascades move only in whole
+/// texels, so shadow edges don't shimmer. A cascade's box is padded by <see cref="SunShadows.CacheMargin"/> and stays
+/// where it is while the sphere still fits inside, so its map can be reused frame after frame. The depth range reaches <see cref="CasterReach"/> beyond the
 /// sphere toward the light, so receivers know how far their casters are; casters still nearer to the light are kept by the
 /// shadow pass (pancaking).
 /// </summary>
@@ -69,7 +70,7 @@ public static class ShadowCascades
         // Rotation only: cascades snapped in this space stay on the same texel grid wherever the camera is.
         var lightView = Matrix4x4.CreateLookAt(Vector3.Zero, direction, up);
 
-        var near = SplitNear;
+        var centre = Vector3.Transform(inverseView.Translation, lightView);
         for (var i = 0; i < count; i++)
         {
             var share = (i + 1) / (f32)count;
@@ -77,13 +78,7 @@ public static class ShadowCascades
             var logarithmic = SplitNear * MathF.Pow(farthest / SplitNear, share);
             var far = uniform + (logarithmic - uniform) * lambda;
 
-            // The sphere's centre lies on the view axis, at the depth where near and far corners are equally far.
-            var centreDepth = MathF.Min((far + near) * (1f + cornerSlope) * 0.5f, far);
-            var radius = MathF.Sqrt(MathF.Max(
-                far * far * cornerSlope + (far - centreDepth) * (far - centreDepth),
-                near * near * cornerSlope + (centreDepth - near) * (centreDepth - near)));
-            var centre = Vector3.Transform(Vector3.Transform(new Vector3(0, 0, -centreDepth), inverseView), lightView);
-            near = far;
+            var radius = far * MathF.Sqrt(1f + cornerSlope); // To the slice's far corners.
 
             if (Holds(cascades[i], direction, mapSize, far, radius, centre))
             {

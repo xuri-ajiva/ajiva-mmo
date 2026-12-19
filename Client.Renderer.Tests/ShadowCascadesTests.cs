@@ -190,13 +190,21 @@ public sealed class ShadowCascadesTests
     }
 
     [Fact]
-    public void Turning_the_camera_keeps_the_cascade_sizes()
+    public void Turning_the_camera_moves_no_cascade()
     {
-        Span<ShadowCascade> a = stackalloc ShadowCascade[ShadowCascades.MaxCount];
-        Span<ShadowCascade> b = stackalloc ShadowCascade[ShadowCascades.MaxCount];
-        var count = Compute(View(Vector3.Zero, 0f), Projection, Sun, new SunShadows(), a);
-        Compute(View(Vector3.Zero, 2f), Projection, Sun, new SunShadows(), b);
+        var settings = new SunShadows();
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
+        var position = new Vector3(40, 3, -25);
+        var count = ShadowCascades.Update(View(position, 0f), Projection, Sun, settings, cascades, placed);
 
-        for (var i = 0; i < count; i++) Assert.Equal(a[i].TexelWorldSize, b[i].TexelWorldSize, 1e-6f);
+        for (var yaw = 0.1f; yaw < 2 * MathF.PI; yaw += 0.1f)
+        {
+            var turned = View(position, yaw);
+            ShadowCascades.Update(turned, Projection, Sun, settings, cascades, placed);
+
+            Assert.DoesNotContain(true, placed[..count].ToArray());
+            AssertHoldsSlices(turned, cascades[..count]);
+        }
     }
 }
