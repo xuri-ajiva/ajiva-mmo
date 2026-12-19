@@ -875,7 +875,8 @@ public partial class PbrMaterialShader
 
             // Inverse square, windowed to reach zero at the radius.
             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
-            var radiance = light.Color * (falloff / max(distanceSqr, 1e-5f));
+            // No closer than a centimetre: the lit color would exceed what half floats hold.
+            var radiance = light.Color * (falloff / max(distanceSqr, 1e-4f));
             if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
             {
                 radiance = radiance * PointShadow(light, P, geometricNormal, NoiseAngle(fragCoord.xy));

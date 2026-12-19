@@ -19,6 +19,7 @@ public sealed class CompiledShaderManager : IShaderManager
         new DepthPyramidReduceShader(),
         new SkyShader(),
         new CubeDownsampleShader(),
+        new ColorDownsampleShader(),
         new SkyReflectionShader(),
         new SkyIrradianceShader(),
         new VisibilityShader(),

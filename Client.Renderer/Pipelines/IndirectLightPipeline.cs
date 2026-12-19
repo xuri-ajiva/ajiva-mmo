@@ -27,6 +27,7 @@ public sealed class IndirectLightPipeline : IDisposable
     private readonly GBuffer _gBuffer;
     private readonly IVisibilityBitmaskShader _bitmaskShader;
     private readonly IIndirectDenoiseShader _denoiseShader;
+    private readonly ColorPyramid _previousColors;
 
     private readonly RenderPipeline _bitmaskPipeline;
     private readonly RenderPipeline _denoisePipeline;
@@ -47,12 +48,13 @@ public sealed class IndirectLightPipeline : IDisposable
     private Matrix4x4? _previousViewProjection;
 
     public IndirectLightPipeline(ResourceManager loader, IVisibilityBitmaskShader bitmaskShader,
-        IIndirectDenoiseShader denoiseShader, GBuffer gBuffer)
+        IIndirectDenoiseShader denoiseShader, IColorDownsampleShader downsampleShader, GBuffer gBuffer)
     {
         _loader = loader;
         _gBuffer = gBuffer;
         _bitmaskShader = bitmaskShader;
         _denoiseShader = denoiseShader;
+        _previousColors = new ColorPyramid(loader, downsampleShader, "Indirect Light Source");
         var device = loader.Gpu.Device;
 
         _bitmaskLayout = bitmaskShader.CreateBindGroupLayout0(device);
@@ -159,11 +161,13 @@ public sealed class IndirectLightPipeline : IDisposable
         queue.WriteBuffer(_denoiseUniforms.Buffer, _denoiseUniforms.OffsetBytes,
             new ReadOnlySpan<IndirectDenoiseShader.DenoiseUniforms>(ref denoise));
 
+        _previousColors.Build(commands, previousColor.View, width, height, timer?.Pass(RenderPassNames.IndirectLight));
+
         var device = _loader.Gpu.Device;
         if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
         if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
         _bitmaskBindGroup = _bitmaskShader.CreateBindGroup0(device, _bitmaskLayout, _bitmaskUniforms.Buffer,
-            depth.DepthOnlyView, normal.View, previousColor.View, ubOffset: _bitmaskUniforms.OffsetBytes,
+            depth.DepthOnlyView, normal.View, _previousColors.View, _previousColors.Sampler, ubOffset: _bitmaskUniforms.OffsetBytes,
             ubSize: _bitmaskUniforms.Size);
         _denoiseBindGroup = _denoiseShader.CreateBindGroup0(device, _denoiseLayout, _denoiseUniforms.Buffer,
             _noisyView!, depth.DepthOnlyView, normal.View, ubOffset: _denoiseUniforms.OffsetBytes,
@@ -239,12 +243,15 @@ public sealed class IndirectLightPipeline : IDisposable
         (_noisy, _noisyView, _result, _resultView) = (null, null, null, null);
     }
 
-    public bool IsUpToDate(IVisibilityBitmaskShader bitmaskShader, IIndirectDenoiseShader denoiseShader) =>
-        _bitmaskShader == bitmaskShader && _denoiseShader == denoiseShader;
+    public bool IsUpToDate(IVisibilityBitmaskShader bitmaskShader, IIndirectDenoiseShader denoiseShader,
+        IColorDownsampleShader downsampleShader) => _bitmaskShader == bitmaskShader &&
+                                                    _denoiseShader == denoiseShader &&
+                                                    _previousColors.IsUpToDate(downsampleShader);
 
     public void Dispose()
     {
         ReleaseTargets();
+        _previousColors.Dispose();
         if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
         if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
         _loader.Retire(_bitmaskPipeline);

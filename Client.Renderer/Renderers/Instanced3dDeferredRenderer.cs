@@ -184,6 +184,7 @@ public class Instanced3dDeferredRenderer(
         var depthPrepass = _shaderManager.GetCurrentShader<IPbrDepthPrepassShader>();
         var visibilityBitmask = _shaderManager.GetCurrentShader<IVisibilityBitmaskShader>();
         var indirectDenoise = _shaderManager.GetCurrentShader<IIndirectDenoiseShader>();
+        var colorDownsample = _shaderManager.GetCurrentShader<IColorDownsampleShader>();
         var shadowDepth = _shaderManager.GetCurrentShader<IShadowDepthShader>();
 
         var meshletShaders = MeshletShaders.From(_shaderManager);
@@ -235,10 +236,10 @@ public class Instanced3dDeferredRenderer(
             _lightShadowPipeline = new LightShadowPipeline(_loader, shadowDepth, _pbrPipeline, _meshletPipeline);
         }
 
-        if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectDenoise) != true)
+        if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectDenoise, colorDownsample) != true)
         {
             _indirectLightPipeline?.Dispose();
-            _indirectLightPipeline = new IndirectLightPipeline(_loader, visibilityBitmask, indirectDenoise,
+            _indirectLightPipeline = new IndirectLightPipeline(_loader, visibilityBitmask, indirectDenoise, colorDownsample,
                 _sceneGBuffer!);
         }
 

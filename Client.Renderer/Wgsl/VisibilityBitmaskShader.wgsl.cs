@@ -28,6 +28,11 @@ using static BuiltIn;
 /// Slice angles and step offsets follow a 4x4 texel pattern; <see cref="IndirectDenoiseShader"/> averages 4x4 texels,
 /// which see every angle of the pattern, so the result is smooth without blending frames.
 /// </para>
+/// <para>
+/// Samples lie further apart the further out they are, and a small bright spot between them would light some texels
+/// far too much and others not at all. So each reads the average light of the area it stands for, from a
+/// <see cref="Client.Renderer.Pipelines.ColorPyramid"/>.
+/// </para>
 /// </remarks>
 [GenerateShader]
 public partial class VisibilityBitmaskShader
@@ -61,8 +66,9 @@ public partial class VisibilityBitmaskShader
     [Group(0)] private readonly texture_depth_2d uDepth = null!;
     // World normal encoded as n * 0.5 + 0.5.
     [Group(0)] private readonly texture_2d<f32> uWorldNormal = null!;
-    // Last frame's lit opaque scene, linear light.
+    // Last frame's lit opaque scene, linear light, from half the size down.
     [Group(0)] private readonly texture_2d<f32> uPreviousColor = null!;
+    [Group(0)] private readonly sampler uPreviousSampler = null!;
 
     [VertexShader]
     public FullscreenVaryings vs_main([Builtin("vertex_index")] u32 vertexIndex)
@@ -95,6 +101,20 @@ public partial class VisibilityBitmaskShader
     {
         var z = texel.x ^ texel.y;
         return ((z & 1u) << 3) | ((texel.y & 1u) << 2) | (z & 2u) | ((texel.y & 2u) >> 1);
+    }
+
+    /// <summary>The level of the color whose texels are as large as the area a sample stands for.</summary>
+    private f32 ColorLevel(f32 t, f32 sampleDistance, f32 radiusPixels)
+    {
+        const f32 pi = 3.14159265359f;
+        // Levels finer than that: the denoiser averages 16 texels with samples in between. 0.5 comes closest to a
+        // search with 64 times the samples; 1 leaves faint stripes next to bright spots.
+        const f32 sharpness = 0.5f;
+        // To the next sample along the slice, and to the next slice.
+        var along = 2.0f * t * radiusPixels / f32(ub.StepCount);
+        var across = sampleDistance * pi / f32(ub.SliceCount);
+        // Level 0 has texels of two pixels.
+        return 0.5f * log2(max(along * across, 1.0f)) - 1.0f - sharpness;
     }
 
     [FragmentShader]
@@ -157,7 +177,8 @@ public partial class VisibilityBitmaskShader
                 for (var j = 0u; j < ub.StepCount; j++)
                 {
                     var t = (f32(j) + stepJitter) / f32(ub.StepCount);
-                    var samplePixel = pixel + direction * (sideSign * max(t * t * radiusPixels, 2.0f));
+                    var sampleDistance = max(t * t * radiusPixels, 2.0f);
+                    var samplePixel = pixel + direction * (sideSign * sampleDistance);
                     if (samplePixel.x < 0.0f || samplePixel.y < 0.0f || samplePixel.x >= ub.ViewportSize.x ||
                         samplePixel.y >= ub.ViewportSize.y)
                     {
@@ -192,12 +213,16 @@ public partial class VisibilityBitmaskShader
                         {
                             // PROTOTYPE: no test that the reprojected pixel still shows this sample; while the camera
                             // moves, light can come from whatever covered that spot last frame.
-                            var light = textureLoad(uPreviousColor, vec2i(previousUv * ub.ViewportSize), 0).rgb;
+                            var light = textureSampleLevel(uPreviousColor, uPreviousSampler, previousUv,
+                                ColorLevel(t, sampleDistance, radiusPixels)).rgb;
                             var sampleNormal = textureLoad(uWorldNormal, sampleCoord, 0).xyz * 2.0f - 1.0f;
                             var sampleN = (ub.View * vec4(sampleNormal, 0.0f)).xyz;
                             // A surface lights the origin only from its front.
                             var emitted = clamp(dot(sampleN, -front), 0.0f, 1.0f);
-                            sliceLight += light * (emitted * f32(countOneBits(newBits)) / sectorCount);
+                            // Fades out towards the radius, or a bright spot would light a disc with a hard edge.
+                            var reach = clamp(distance(S, origin) / ub.Radius, 0.0f, 1.0f);
+                            var fade = 1.0f - reach * reach;
+                            sliceLight += light * (emitted * fade * f32(countOneBits(newBits)) / sectorCount);
                         }
                     }
 
