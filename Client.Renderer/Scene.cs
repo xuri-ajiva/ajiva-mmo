@@ -646,8 +646,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 baseColorFactor: new vec4(colors[i].x, colors[i].y, colors[i].z, 0.5f), metallicFactor: 0,
                 roughnessFactor: 0.1f, occlusionStrength: 1, objectId: 0, materialId: 4, emissiveFactor: new vec3(0),
                 normalScale: 1, textureFlags: 0, alphaCutoff: 0.5f, alphaMode: (u32)AlphaMode.Blend);
-            cubes[i] = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), glass, instance)
-                { DoubleSided = true };
+            cubes[i] = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), glass, instance);
         }
 
         return cubes;
