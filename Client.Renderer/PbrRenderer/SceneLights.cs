@@ -13,10 +13,11 @@ internal class SceneLights
 
     private readonly LightData[] _lightData = new LightData[9];
 
-    public SceneLights() => Update();
+    public SceneLights(Sun sun) => Update(sun);
 
-    private void Update()
+    private void Update(Sun sun)
     {
+        var (toSun, sunColor) = (sun.ToSun, sun.Color);
         var a = MathF.Sin(_time) * 0.5f + 0.5f;
         var b = MathF.Cos(_time) * 0.5f + 0.5f;
         var c = -MathF.Sin(_time) * 0.5f + 0.5f;
@@ -80,7 +81,7 @@ internal class SceneLights
         ReadOnlySpan<LightData> lights =
         [
             // sun
-            new(glm.Normalized(new vec3(-0.5f, -1.0f, -0.3f)), 0, new vec3(1.0f, 0.95f, 0.9f) * 2f, 0.0f),
+            new(new vec3(-toSun.X, -toSun.Y, -toSun.Z), 0, new vec3(sunColor.X, sunColor.Y, sunColor.Z), 0.0f),
 
             // dynamic lights (n in [0, 1, 2, 3])
             CircleLight(_time, 0, 4),
@@ -120,9 +121,9 @@ internal class SceneLights
             Radius = radius
         };
 
-    public void Animate(f32 deltaTime)
+    public void Animate(f32 deltaTime, Sun sun)
     {
         _time += deltaTime;
-        Update();
+        Update(sun);
     }
 }

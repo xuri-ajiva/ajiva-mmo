@@ -79,6 +79,9 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
     public SunShadows SunShadows { get; set; } = new();
 
+    /// <summary>Where the sun stands and with it the color of its light.</summary>
+    public Sun Sun { get; set; } = new();
+
     /// <summary>Opaque draws the camera's view kept in the last frame, and those outside it.</summary>
     public (i32 Drawn, i32 Culled) CameraDraws => (_cameraDraws.Draws.Count, _cameraDraws.Culled);
 
@@ -134,7 +137,7 @@ public class Instanced3dDeferredRenderer(
         _logger.LogDebug("Creating Model Buffers");
 
         _logger.LogDebug("Creating uniform resources");
-        _sceneLights = new SceneLights();
+        _sceneLights = new SceneLights(Sun);
         _lightsBuffer = _loader.CreateBuffer(BufferUsage.Storage | BufferUsage.CopyDst, _sceneLights.LightData,
             "LightBuffer");
 
@@ -239,7 +242,7 @@ public class Instanced3dDeferredRenderer(
 
     public void Update(UpdateInfo info)
     {
-        _sceneLights.Animate(info.DeltaTime);
+        _sceneLights.Animate(info.DeltaTime, Sun);
     }
 
     [TraceInterception]

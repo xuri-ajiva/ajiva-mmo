@@ -251,6 +251,7 @@ internal static class ShotCommand
             renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
             if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
             if (shot.IndirectLighting is { } indirectLighting) renderer.IndirectLighting = indirectLighting;
+            if (shot.Sun is { } sun) renderer.Sun = sun;
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
             renderer.OcclusionCulling = shot.OcclusionCulling;
             renderer.Initiallize();
@@ -421,10 +422,12 @@ internal static class ShotCommand
 /// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
 /// </param>
 /// <param name="SunShadows">For example <c>{ "cascadeCount": 2 }</c>; the renderer's default when left out.</param>
+/// <param name="Sun">For example <c>{ "timeOfDay": 7.5 }</c>; mid-morning when left out.</param>
 /// <param name="OcclusionCulling">False draws what is hidden too, to see what that costs; the picture stays the same.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
     u32 Height = 720, f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
-    IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true)
+    IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
+    Sun? Sun = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

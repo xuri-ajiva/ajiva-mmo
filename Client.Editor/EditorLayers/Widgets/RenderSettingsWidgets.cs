@@ -49,6 +49,7 @@ public sealed class RenderSettingsWidgets(
             ImGui.Separator();
             RenderGeometry();
             RenderPathSettings();
+            RenderSun();
             RenderSunShadows();
             RenderAmbient();
             RenderIndirectLight();
@@ -132,6 +133,25 @@ public sealed class RenderSettingsWidgets(
         if (renderer.CameraMeshlets is not { } counts) return;
         ImGui.TextColored(Muted, $"  Meshlets: {counts.Meshlets:N0} of {counts.AllMeshlets:N0}");
         ImGui.TextColored(Muted, $"  Triangles: {counts.Triangles:N0} of {counts.AllTriangles:N0}");
+    }
+
+    private void RenderSun()
+    {
+        if (!Section("Sun", "sun", null)) return;
+
+        var sun = renderer.Sun;
+        var time = sun.TimeOfDay;
+        var minutes = (i32)MathF.Round(time * 60);
+        if (ImGui.SliderFloat("Time of day", ref time, Sun.Sunrise, Sun.Sunset, $"{minutes / 60}:{minutes % 60:00}"))
+            sun = sun with { TimeOfDay = time };
+        Tooltip("From sunrise to sunset. The shadow maps are drawn again for every frame the sun moves.");
+        var heading = sun.SunriseHeading;
+        if (ImGui.SliderFloat("Sunrise direction", ref heading, -180f, 180f, "%.0f deg"))
+            sun = sun with { SunriseHeading = heading };
+        Tooltip("Where the sun comes up, around the up axis: 0 is +X, 90 is +Z.");
+        if (ImGui.Button("Reset##sun")) sun = new Sun();
+        if (!ReferenceEquals(sun, renderer.Sun)) renderer.Sun = sun;
+        ImGui.TextColored(Muted, "The ambient light stays the same until there is a sky.");
     }
 
     private void RenderSunShadows()
