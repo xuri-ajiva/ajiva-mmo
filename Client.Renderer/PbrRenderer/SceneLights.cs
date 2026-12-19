@@ -53,7 +53,7 @@ internal class SceneLights
             var (center, speed) = _extra[i];
             var (sin, cos) = MathF.SinCos(_time * speed);
             var position = speed == 0 ? center : center + new Vector3(cos, 0, sin);
-            Add(position, HueColor(i * 0.61803399f) * (ExtraIntensity * scale * scale), _extraRadius);
+            Add(position, HueColor(i * 0.61803399f) * (ExtraIntensity * scale * scale), _extraRadius, speed != 0);
         }
     }
 
@@ -113,9 +113,9 @@ internal class SceneLights
         return LightData;
     }
 
-    private void Add(Vector3 position, Vector3 color, f32 radius)
+    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves)
     {
-        _points.Add(new ShadowLight((u64)_points.Count, position, radius));
+        _points.Add(new ShadowLight((u64)_points.Count, position, radius, moves));
         _colors.Add(color);
     }
 
@@ -192,10 +192,11 @@ internal class SceneLights
         {
             var (sin, cos) = MathF.SinCos(_time + MathF.Tau * i / 4);
             const f32 circleRadius = 4;
-            Add(new Vector3(circleRadius * sin, 1f + MathF.Sin(_time), circleRadius * cos), new Vector3(1, 0.5f, 0) * 3, 10);
+            Add(new Vector3(circleRadius * sin, 1f + MathF.Sin(_time), circleRadius * cos), new Vector3(1, 0.5f, 0) * 3, 10,
+                moves: true);
         }
 
         foreach (var (x, z) in (ReadOnlySpan<(f32, f32)>)[(-7.5f, -6), (7.5f, -6), (-7.5f, 6), (7.5f, 6)])
-            Add(new Vector3(x, 0, z), new Vector3(2), 10);
+            Add(new Vector3(x, 0, z), new Vector3(2), 10, moves: false);
     }
 }

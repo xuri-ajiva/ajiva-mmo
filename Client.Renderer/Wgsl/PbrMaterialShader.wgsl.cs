@@ -708,7 +708,6 @@ public partial class PbrMaterialShader
         const u32 TEX_METALLIC_ROUGHNESS = 4u;
         const u32 TEX_EMISSIVE = 8u;
         const u32 TEX_OCCLUSION = 16u;
-        const u32 clusterStride = 256u;
         var meshlet = visibleMeshlets.Items[index >> 8];
         var corners = CornersOf(meshlet, index & 255u);
         var v0 = corners.x;
@@ -826,11 +825,33 @@ public partial class PbrMaterialShader
 
         var V = normalize(ubScene.CameraPosition - P);
         var viewDepth = -(ubScene.View * vec4(P, 1.0f)).z;
-        var start = ClusterOf(fragCoord, P) * clusterStride;
-        var count = clusterLights.Entries[start];
-        for (var k = 0u; k < count; k++)
+        // A bit per light, and before them a bit per word that has any; see ClusterLightCullingShader.
+        var wordCount = (ubScene.LightCount + 31u) / 32u;
+        var groupCount = (wordCount + 31u) / 32u;
+        var start = ClusterOf(fragCoord, P) * (groupCount + wordCount);
+        var group = 0u;
+        var words = clusterLights.Entries[start];
+        var word = 0u;
+        var bits = 0u;
+        // One loop instead of one per level, so neighbouring pixels shade their next light together.
+        for (var more = true; more; more = bits != 0u || words != 0u || group + 1u < groupCount)
         {
-            var lightIndex = clusterLights.Entries[start + 1u + k];
+            if (bits == 0u)
+            {
+                if (words == 0u)
+                {
+                    group = group + 1u;
+                    words = clusterLights.Entries[start + group];
+                    continue;
+                }
+
+                word = group * 32u + firstTrailingBit(words);
+                words = words & (words - 1u);
+                bits = clusterLights.Entries[start + groupCount + word];
+            }
+
+            var lightIndex = word * 32u + firstTrailingBit(bits);
+            bits = bits & (bits - 1u);
             var light = lightsBuffer.Lights[lightIndex];
             if (light.Type == 0u)
             {

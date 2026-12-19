@@ -11,14 +11,18 @@ using static BuiltIn;
 
 /// <summary>
 /// Sorts the lights into view-space clusters for <see cref="PbrForwardShader"/>: one thread per cluster tests every
-/// light against the cluster's box and writes the indices of the ones that reach it. Each cluster owns a fixed run of
-/// 256 entries (a count, then up to 255 indices), so threads never share memory and need no atomics. The run length is
-/// <c>clusterStride</c> here, in <see cref="PbrForwardShader"/> and in the pipeline.
+/// light against the cluster's box and sets a bit for each one that reaches it. A bit per light can't overflow, however
+/// many lights crowd into a cluster, and as each cluster has words of its own, threads need no atomics.
 /// </summary>
 /// <remarks>
+/// A cluster's run starts with one bit per word that isn't 0, so readers skip the empty ones, 1024 lights at a time.
+/// With <c>words = ceil(lightCount / 32)</c> and <c>groups = ceil(words / 32)</c> the run is <c>groups + words</c> long
+/// (<see cref="Client.Renderer.Pipelines.ForwardPlusPipeline.ClusterStride"/>).
+/// <para>
 /// Clusters split the screen into <c>clusterCounts.xy</c> tiles and the view depth into <c>clusterCounts.z</c>
 /// slices that grow exponentially from <c>sliceNear</c> to <c>sliceFar</c>. The first slice starts at the camera and
 /// the last reaches infinity, so every visible point falls into a cluster.
+/// </para>
 /// </remarks>
 [GenerateShader]
 public partial class ClusterLightCullingShader
@@ -78,7 +82,6 @@ public partial class ClusterLightCullingShader
     [WorkgroupSize(64)]
     public void main([Builtin("global_invocation_id")] uvec3 id)
     {
-        const u32 clusterStride = 256u;
         var counts = ubCull.ClusterCounts;
         var cluster = id.x;
         if (cluster < counts.x * counts.y * counts.z)
@@ -101,9 +104,12 @@ public partial class ClusterLightCullingShader
             var boxMin = vec3(min(min(xs.x, xs.y), min(xs.z, xs.w)), min(min(ys.x, ys.y), min(ys.z, ys.w)), -far);
             var boxMax = vec3(max(max(xs.x, xs.y), max(xs.z, xs.w)), max(max(ys.x, ys.y), max(ys.z, ys.w)), -near);
 
-            var start = cluster * clusterStride;
-            var count = 0u;
-            for (var i = 0u; i < ubCull.LightCount && count < clusterStride - 1u; i++)
+            var wordCount = (ubCull.LightCount + 31u) / 32u;
+            var groupCount = (wordCount + 31u) / 32u;
+            var start = cluster * (groupCount + wordCount);
+            var bits = 0u;
+            var words = 0u;
+            for (var i = 0u; i < ubCull.LightCount; i++)
             {
                 var light = lightsBuffer.Lights[i];
                 var reaches = true;
@@ -117,12 +123,23 @@ public partial class ClusterLightCullingShader
 
                 if (reaches)
                 {
-                    clusterLights.Entries[start + 1u + count] = i;
-                    count = count + 1u;
+                    bits = bits | (1u << (i32)(i & 31u));
+                }
+
+                var last = i + 1u == ubCull.LightCount;
+                if ((i & 31u) == 31u || last)
+                {
+                    var word = i >> 5;
+                    clusterLights.Entries[start + groupCount + word] = bits;
+                    words = words | (select(0u, 1u, bits != 0u) << (i32)(word & 31u));
+                    bits = 0u;
+                    if ((word & 31u) == 31u || last)
+                    {
+                        clusterLights.Entries[start + (word >> 5)] = words;
+                        words = 0u;
+                    }
                 }
             }
-
-            clusterLights.Entries[start] = count;
         }
     }
 }

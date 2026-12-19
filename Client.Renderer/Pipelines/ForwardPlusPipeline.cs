@@ -37,8 +37,12 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>Samples per pixel of the lit pass; <c>sampleCount</c> in <see cref="PbrForwardShader"/>.</summary>
     public const u32 SampleCount = 4;
 
-    /// <summary>u32 entries per cluster in the light list buffer; <c>clusterStride</c> in the shaders.</summary>
-    private const u32 ClusterStride = 256;
+    /// <summary>u32 entries per cluster in <see cref="ClusterLights"/>, see <see cref="ClusterLightCullingShader"/>.</summary>
+    public static u32 ClusterStride(u32 lightCount)
+    {
+        var words = (lightCount + 31) / 32;
+        return (words + 31) / 32 + words;
+    }
 
     /// <summary>
     /// The view depths the slices span, in metres. Points nearer fall into the first slice, further ones into the
@@ -50,7 +54,6 @@ public sealed class ForwardPlusPipeline : IDisposable
     private const TextureFormat MultisampledDepthFormat = TextureFormat.Depth32Float;
 
     private static u32 ClusterTotal => ClusterCounts.x * ClusterCounts.y * ClusterCounts.z;
-    private static u64 ClusterLightsBytes => (u64)ClusterTotal * ClusterStride * sizeof(u32);
 
     private readonly ResourceManager _loader;
     private readonly GBuffer _gBuffer;
@@ -71,13 +74,13 @@ public sealed class ForwardPlusPipeline : IDisposable
 
     private readonly AjivaBuffer<PbrForwardShader.SceneUniform> _sceneUniforms;
     private readonly AjivaBuffer<ClusterLightCullingShader.CullUniforms> _cullUniforms;
-    private readonly Buffer _clusterLights;
+    private readonly GpuScratchBuffer _clusterLights;
     private readonly BindGroup _prepassSceneBindGroup;
 
     private BindGroup? _litSceneBindGroup;
     private BindGroup? _cullBindGroup;
     private Buffer? _lights;
-    private u64 _lightsSize;
+    private u64 _lightsSize, _clusterLightsSize;
 
     // The lit pass's own multisampled color and depth; both are thrown away after the color is resolved.
     private Texture? _msaaColor;
@@ -141,12 +144,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Forward+ Scene Uniforms");
         _cullUniforms = loader.CreateBuffer<ClusterLightCullingShader.CullUniforms>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Forward+ Cull Uniforms");
-        _clusterLights = device.CreateBuffer(new BufferDescriptor
-        {
-            Label = "Forward+ Cluster Lights",
-            Usage = BufferUsage.Storage,
-            Size = ClusterLightsBytes,
-        });
+        _clusterLights = new GpuScratchBuffer(loader, "Forward+ Cluster Lights", BufferUsage.Storage);
         _prepassSceneBindGroup = prepassShader.CreateBindGroup0(device, _prepassSceneLayout, _sceneUniforms.Buffer,
             ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size);
 
@@ -193,7 +191,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     internal BindGroupLayout LitSceneLayout => _litSceneLayout;
 
     /// <summary>The lights of every cluster, see <see cref="ClusterLightCullingShader"/>.</summary>
-    internal Buffer ClusterLights => _clusterLights;
+    internal Buffer ClusterLights => _clusterLights.Ensure(_clusterLightsSize);
 
     /// <summary>Writes this frame's camera and light uniforms and sorts the lights into clusters.</summary>
     /// <param name="lights">Holds <paramref name="lightCount"/> <see cref="PbrDeferredLightingShader.LightData"/>.</param>
@@ -231,10 +229,11 @@ public sealed class ForwardPlusPipeline : IDisposable
 
         var lightsSize = (u64)Marshal.SizeOf<PbrDeferredLightingShader.LightData>() * lightCount;
         (_lights, _lightsSize) = (lights, lightsSize);
+        _clusterLightsSize = (u64)ClusterTotal * ClusterStride(lightCount) * sizeof(u32);
         if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
         _cullBindGroup = _cullShader.CreateBindGroup0(_loader.Gpu.Device, _cullLayout, _cullUniforms.Buffer, lights,
-            _clusterLights, ubCullOffset: _cullUniforms.OffsetBytes, ubCullSize: _cullUniforms.Size,
-            lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes);
+            ClusterLights, ubCullOffset: _cullUniforms.OffsetBytes, ubCullSize: _cullUniforms.Size,
+            lightsBufferSize: lightsSize, clusterLightsSize: _clusterLightsSize);
 
         using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
             { Label = "ClusterLightCulling" });
@@ -343,11 +342,11 @@ public sealed class ForwardPlusPipeline : IDisposable
     {
         var (lights, lightsSize) = Lights;
         return _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
-            lights, _clusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
+            lights, ClusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
             shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, sky.Diffuse, sky.ReflectionView, sky.Sampler,
             lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2), lightShadows.Sampler,
             ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
-            lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes,
+            lightsBufferSize: lightsSize, clusterLightsSize: _clusterLightsSize,
             ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size);
     }
 
@@ -409,7 +408,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         _loader.Retire(_litSceneLayout);
         _loader.Retire(_prepassSceneLayout);
         _loader.Retire(_cullLayout);
-        _loader.Retire(_clusterLights);
+        _clusterLights.Dispose();
         _sceneUniforms.Dispose();
         _cullUniforms.Dispose();
     }

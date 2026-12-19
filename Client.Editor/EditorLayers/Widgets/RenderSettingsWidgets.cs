@@ -179,8 +179,15 @@ public sealed class RenderSettingsWidgets(
         var settings = renderer.LightShadows;
         var count = settings.Enabled ? Array.IndexOf(ShadowedLights, settings.Lights) : 0;
         if (ImGui.Combo("Lights with shadows", ref count, ShadowedLightLabels, ShadowedLightLabels.Length))
-            renderer.LightShadows = settings with { Enabled = count > 0, Lights = ShadowedLights[count] };
+            settings = settings with { Enabled = count > 0, Lights = ShadowedLights[count] };
         Tooltip("The lights that look largest get a shadow map; they stay dark until it is drawn. The others shine through walls.");
+        var maps = settings.MapsPerFrame;
+        if (ImGui.SliderInt("Shadow maps per frame", ref maps, 1, 32)) settings = settings with { MapsPerFrame = maps };
+        Tooltip("The most drawn in one frame. When more lights move, their shadows take turns and follow in steps.");
+        var hold = settings.HoldSeconds;
+        if (ImGui.SliderFloat("Hold shadows (s)", ref hold, 0f, 10f)) settings = settings with { HoldSeconds = hold };
+        Tooltip("How long a light in view at least keeps its shadow, or goes without after losing it.");
+        if (settings != renderer.LightShadows) renderer.LightShadows = settings;
         ImGui.EndDisabled();
         var (drawn, waiting) = renderer.LightShadowMaps;
         ImGui.TextColored(Muted, available ? $"  Maps: {drawn} drawn, {waiting} waiting" : "Not with deferred.");

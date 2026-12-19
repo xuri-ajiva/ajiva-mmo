@@ -255,8 +255,9 @@ internal static class ShotCommand
             if (shot.Sun is { } sun) renderer.Sun = sun;
             if (shot.SkyLight is { } skyLight) renderer.SkyLight = skyLight;
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
-            // No time passes between frames, so nothing would ever fade in.
-            renderer.LightShadows = (shot.LightShadows ?? new LightShadows()) with { FadeSeconds = 0 };
+            renderer.LightShadows = shot.LightShadows ?? new LightShadows();
+            // Without time passing, nothing would ever fade in, and every camera would keep the last one's shadows.
+            if (shot.FrameSeconds == 0) renderer.LightShadows = renderer.LightShadows with { FadeSeconds = 0, HoldSeconds = 0 };
             renderer.ExtraLights = shot.ExtraLights;
             renderer.OcclusionCulling = shot.OcclusionCulling;
             renderer.Initiallize();
@@ -404,11 +405,11 @@ internal static class ShotCommand
         }
 
         /// <summary>
-        /// One frame with no time passing, so animated lights stay where they start and every run looks the same.
+        /// One frame. Usually no time passes, so animated lights stay where they start and every run looks the same.
         /// </summary>
         private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot)
         {
-            var info = new UpdateInfo(++_frame, 0, 0);
+            var info = new UpdateInfo(++_frame, shot.FrameSeconds, _frame * shot.FrameSeconds);
             uploads.RunFrame();
             camera.Update(info);
             var color = renderer.Render(info, new RenderTarget(gpu.Queue), shot.Width, shot.Height, false);
@@ -431,12 +432,13 @@ internal static class ShotCommand
 /// <param name="SkyLight">For example <c>{ "brightness": 2 }</c>; the renderer's default when left out.</param>
 /// <param name="LightShadows">For example <c>{ "lights": 42 }</c>; the renderer's default when left out.</param>
 /// <param name="ExtraLights">Lights strewn over the level besides the demo lights.</param>
+/// <param name="FrameSeconds">How much time passes per frame, to measure with lights that move.</param>
 /// <param name="OcclusionCulling">False draws what is hidden too, to see what that costs; the picture stays the same.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
     u32 Height = 720, f32 Exposure = ColorGrading.DefaultExposure, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
     Sun? Sun = null, SkyLight? SkyLight = null,
-    LightShadows? LightShadows = null, i32 ExtraLights = 0)
+    LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

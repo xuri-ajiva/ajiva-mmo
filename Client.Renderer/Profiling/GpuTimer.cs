@@ -14,7 +14,7 @@ namespace Client.Renderer.Profiling;
 /// </remarks>
 public sealed class GpuTimer : IDisposable
 {
-    private const u32 MaxPasses = 64;
+    private const u32 MaxPasses = 512; // 32 light shadow maps alone are 224.
     private const u32 MaxTimestamps = MaxPasses * 2;
 
     private readonly Device _device;
@@ -53,7 +53,7 @@ public sealed class GpuTimer : IDisposable
     /// The timestamps for the next pass of the frame, for its descriptor. Call in submission order, and only for a pass
     /// that will be submitted this frame. Passes with the same <paramref name="label"/> are reported as one.
     /// </summary>
-    /// <returns>Null, which leaves the pass untimed, past the 64th pass of a frame.</returns>
+    /// <returns>Null, which leaves the pass untimed, past <see cref="MaxPasses"/> in a frame.</returns>
     public PassTimestampWrites? Pass(string label)
     {
         if (_count == MaxPasses) return null;

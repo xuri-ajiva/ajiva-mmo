@@ -32,8 +32,7 @@ internal sealed class LightShadowPipeline : IDisposable
     private readonly MeshletPipeline _meshlets;
     private readonly BindGroupLayout _casterLayout;
     private readonly ShadowCasterPipelines _pipelines;
-    private readonly List<Face> _faces = [];
-    private readonly List<PbrInstancedMeshBuffer> _casters = [];
+    private readonly List<Cube> _cubes = [];
     private readonly CasterMotion _motion = new();
     private readonly CubeMaps[] _maps = new CubeMaps[ClassCount];
 
@@ -111,71 +110,70 @@ internal sealed class LightShadowPipeline : IDisposable
         bool drawPending, IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters, GpuTimer? timer)
     {
         if (_pool is null) return;
-        var used = 0;
-        foreach (ref readonly var draw in _pool.Draws)
+        for (var i = 0; i < _pool.Draws.Length; i++)
         {
-            var position = draw.Light.Position;
-            var reach = new Vector3(Reach(draw.Light));
-            _casters.Clear();
-            AddCasters(staticCasters, drawPending, position - reach, position + reach);
-            AddCasters(dynamicCasters, drawPending: true, position - reach, position + reach);
-            for (var face = 0; face < CubeFaces.Count; face++)
-            {
-                if (used == _faces.Count) _faces.Add(new Face(_loader, _shader, _casterLayout, used));
-                DrawFace(commands, queue, _faces[used++], draw, face, timer);
-            }
+            if (i == _cubes.Count) _cubes.Add(new Cube(_loader, _shader, _casterLayout, i));
+            DrawCube(commands, queue, _cubes[i], _pool.Draws[i], staticCasters, drawPending, dynamicCasters, timer);
         }
     }
 
-    private void AddCasters(IReadOnlyList<PbrInstancedMeshBuffer> draws, bool drawPending, Vector3 min, Vector3 max)
+    private static void AddCasters(MeshletDrawList list, IReadOnlyList<PbrInstancedMeshBuffer> draws, bool drawPending, Vector3 min, Vector3 max)
     {
         foreach (var draw in draws)
         {
             if (draw.Transparent || (draw.MeshPending && !drawPending)) continue;
             if (draw.WorldBounds is var (from, to) && !Overlap(min, max, from, to)) continue;
-            _casters.Add(draw);
+            // Opaque casters need no fragment shader, so no textures either.
+            list.Add(draw, opaqueTextures: false);
         }
 
         static bool Overlap(Vector3 min, Vector3 max, Vector3 from, Vector3 to) =>
             min.X <= to.X && from.X <= max.X && min.Y <= to.Y && from.Y <= max.Y && min.Z <= to.Z && from.Z <= max.Z;
     }
 
-    private void DrawFace(CommandEncoder commands, Queue queue, Face face, in LightShadowDraw draw, i32 index,
-        GpuTimer? timer)
+    /// <remarks>
+    /// All faces draw the same list, what the light reaches. Culling for each face would spare the GPU some vertices,
+    /// but costs the CPU far more.
+    /// </remarks>
+    private void DrawCube(CommandEncoder commands, Queue queue, Cube cube, in LightShadowDraw draw,
+        IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
+        IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters, GpuTimer? timer)
     {
-        var viewProjection = CubeFaces.ViewProjection(index, draw.Light.Position, Near, Reach(draw.Light));
-        var frustum = new Frustum(viewProjection);
-        var uniforms = new ShadowDepthShader.CasterUniforms
-            { LightViewProjectionRef = viewProjection, LeastDepth = f32.MinValue };
-        queue.WriteBuffer(face.Uniforms.Buffer, face.Uniforms.OffsetBytes,
-            new ReadOnlySpan<ShadowDepthShader.CasterUniforms>(ref uniforms));
-        var draws = face.View.Draws;
+        var position = draw.Light.Position;
+        var reach = new Vector3(Reach(draw.Light));
+        var draws = cube.View.Draws;
         draws.Clear();
-        foreach (var caster in _casters)
-        {
-            if (caster.WorldBounds is var (min, max) && !frustum.Intersects(min, max)) continue;
-            // Opaque casters need no fragment shader, so no textures either.
-            draws.Add(caster, opaqueTextures: false);
-        }
+        AddCasters(draws, staticCasters, drawPending, position - reach, position + reach);
+        AddCasters(draws, dynamicCasters, drawPending: true, position - reach, position + reach);
+        _meshlets.Cull(commands, queue, cube.View, Frustum.Box(position - reach, position + reach),
+            new Vector4(position, 1), null, draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.LightShadows));
 
-        _meshlets.Cull(commands, queue, face.View, frustum, new Vector4(draw.Light.Position, 1), null,
-            draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.LightShadows));
-        using var pass = commands.BeginRenderPass(new RenderPassDescriptor
+        for (var face = 0; face < CubeFaces.Count; face++)
         {
-            Label = "LightShadow",
-            TimestampWrites = timer?.Pass(RenderPassNames.LightShadows),
-            ColorAttachments = [],
-            DepthStencilAttachment = new RenderPassDepthStencilAttachment
+            var uniforms = new ShadowDepthShader.CasterUniforms
             {
-                View = _maps[draw.Slot.Class].Faces[draw.Slot.Index * CubeFaces.Count + index],
-                DepthLoadOp = LoadOp.Clear,
-                DepthStoreOp = StoreOp.Store,
-                DepthClearValue = 0.0f,
-                StencilReadOnly = true,
-            },
-        });
-        pass.SetBindGroup(0, face.Group);
-        _materials.DrawView(pass, face.View, MeshletPhases.Early, _pipelines.For);
+                LightViewProjectionRef = CubeFaces.ViewProjection(face, position, Near, Reach(draw.Light)),
+                LeastDepth = f32.MinValue,
+            };
+            queue.WriteBuffer(cube.Uniforms[face].Buffer, cube.Uniforms[face].OffsetBytes,
+                new ReadOnlySpan<ShadowDepthShader.CasterUniforms>(ref uniforms));
+            using var pass = commands.BeginRenderPass(new RenderPassDescriptor
+            {
+                Label = "LightShadow",
+                TimestampWrites = timer?.Pass(RenderPassNames.LightShadows),
+                ColorAttachments = [],
+                DepthStencilAttachment = new RenderPassDepthStencilAttachment
+                {
+                    View = _maps[draw.Slot.Class].Faces[draw.Slot.Index * CubeFaces.Count + face],
+                    DepthLoadOp = LoadOp.Clear,
+                    DepthStoreOp = StoreOp.Store,
+                    DepthClearValue = 0.0f,
+                    StencilReadOnly = true,
+                },
+            });
+            pass.SetBindGroup(0, cube.Groups[face]);
+            _materials.DrawView(pass, cube.View, MeshletPhases.Early, _pipelines.For);
+        }
     }
 
     private static f32 Reach(in ShadowLight light) => MathF.Max(light.Radius, 2 * Near);
@@ -184,21 +182,30 @@ internal sealed class LightShadowPipeline : IDisposable
     {
         if (_settings == settings) return;
         _settings = settings;
-        _pool = null;
         var pool = LightShadowSettings.For(settings.Enabled ? Math.Max(settings.Lights, 0) : 0);
         // What the device allows in one array; the desktop's usual 2048 layers hold 341 cubes.
-        var most = (i32)_loader.Gpu.Device.GetLimits().MaxTextureArrayLayers / CubeFaces.Count;
+        var most = (i32)_loader.Gpu.Device.GetLimits().MaxTextureArrayLayers / CubeFaces.Count - LightShadowPool.SpareMaps;
         pool = pool with
         {
             Classes = [.. pool.Classes.Select(c => c with { Count = Math.Min(c.Count, most) })],
             FadeSeconds = settings.FadeSeconds,
+            HoldSeconds = settings.HoldSeconds,
+            FacesPerFrame = Math.Max(settings.MapsPerFrame, 1) * LightShadowPool.FacesPerMap,
         };
+        if (_pool is not null && _pool.Settings.Classes.SequenceEqual(pool.Classes))
+        {
+            _pool.Settings = pool;
+            return;
+        }
+
+        _pool = null;
         for (var c = 0; c < ClassCount; c++)
         {
-            var wanted = pool.Classes[c].Count == 0 ? new ShadowMapClass(1, 1) : pool.Classes[c];
-            if (_maps[c].FaceSize == wanted.FaceSize && _maps[c].Count == wanted.Count) continue;
+            var (size, count) = pool.Classes[c];
+            (size, count) = count == 0 ? (1, 1) : (size, count + LightShadowPool.SpareMaps);
+            if (_maps[c].FaceSize == size && _maps[c].Count == count) continue;
             _maps[c].Dispose();
-            _maps[c] = new CubeMaps(_loader, wanted.FaceSize, wanted.Count);
+            _maps[c] = new CubeMaps(_loader, size, count);
         }
 
         if (pool.Classes.Any(c => c.Count > 0)) _pool = new LightShadowPool(pool);
@@ -209,36 +216,41 @@ internal sealed class LightShadowPipeline : IDisposable
     public void Dispose()
     {
         foreach (var maps in _maps) maps.Dispose();
-        foreach (var face in _faces) face.Dispose();
+        foreach (var cube in _cubes) cube.Dispose();
         _pipelines.Dispose();
         _loader.Retire(_casterLayout);
         _loader.Retire(Sampler);
     }
 
-    /// <summary>What drawing one cube face needs; reused by another face every frame.</summary>
-    private sealed class Face : IDisposable
+    /// <summary>What drawing one cube needs; reused by another light every frame.</summary>
+    private sealed class Cube : IDisposable
     {
         private readonly ResourceManager _loader;
 
-        public Face(ResourceManager loader, IShadowDepthShader shader, BindGroupLayout layout, i32 index)
+        public Cube(ResourceManager loader, IShadowDepthShader shader, BindGroupLayout layout, i32 index)
         {
             _loader = loader;
             View = new MeshletView(loader, $"Light Shadow {index}");
-            Uniforms = loader.CreateBuffer<ShadowDepthShader.CasterUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
-                $"Light Shadow Caster Uniforms {index}");
-            Group = shader.CreateBindGroup0(loader.Gpu.Device, layout, Uniforms.Buffer,
-                ubCasterOffset: Uniforms.OffsetBytes, ubCasterSize: Uniforms.Size);
+            for (var face = 0; face < CubeFaces.Count; face++)
+            {
+                var uniforms = loader.CreateBuffer<ShadowDepthShader.CasterUniforms>(
+                    BufferUsage.Uniform | BufferUsage.CopyDst, 1, $"Light Shadow Caster Uniforms {index}.{face}");
+                Uniforms[face] = uniforms;
+                Groups[face] = shader.CreateBindGroup0(loader.Gpu.Device, layout, uniforms.Buffer,
+                    ubCasterOffset: uniforms.OffsetBytes, ubCasterSize: uniforms.Size);
+            }
         }
 
         public MeshletView View { get; }
-        public AjivaBuffer<ShadowDepthShader.CasterUniforms> Uniforms { get; }
-        public BindGroup Group { get; }
+        public AjivaBuffer<ShadowDepthShader.CasterUniforms>[] Uniforms { get; } =
+            new AjivaBuffer<ShadowDepthShader.CasterUniforms>[CubeFaces.Count];
+        public BindGroup[] Groups { get; } = new BindGroup[CubeFaces.Count];
 
         public void Dispose()
         {
             View.Dispose();
-            _loader.Retire(Group);
-            Uniforms.Dispose();
+            foreach (var group in Groups) _loader.Retire(group);
+            foreach (var uniforms in Uniforms) uniforms.Dispose();
         }
     }
 

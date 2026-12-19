@@ -16,7 +16,6 @@ namespace Client.Renderer.Tests;
 /// <summary>Runs <see cref="ClusterLightCullingShader"/> on the GPU and checks which clusters each light lands in.</summary>
 public sealed class ClusterLightCullingTests
 {
-    private const uint Stride = 256;
     private const float SliceNear = 0.1f, SliceFar = 400f;
     private static readonly uvec3 Counts = ForwardPlusPipeline.ClusterCounts;
 
@@ -51,7 +50,7 @@ public sealed class ClusterLightCullingTests
                 new() { Position = new vec3(0, 0, 10), Type = 1, Color = new vec3(1), Radius = 1 }, // behind the camera
                 new() { Position = new vec3(1000, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, // far off to the side
                 .. Enumerable.Repeat(new ClusterLightCullingShader.LightData
-                    { Position = new vec3(0, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, 200), // crowded
+                    { Position = new vec3(0, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, 3000), // crowded
             ];
             var entries = await CullAsync(host.Services.GetRequiredService<ResourceManager>(), lights, cancellationToken);
 
@@ -60,10 +59,17 @@ public sealed class ClusterLightCullingTests
             for (var light = 0; light < lights.Length; light++) clustersOf[light] = [];
             for (var cluster = 0u; cluster < total; cluster++)
             {
-                var start = cluster * Stride;
-                for (var k = 0u; k < entries[start]; k++)
-                    clustersOf[entries[start + 1 + k]].Add((cluster % Counts.x, cluster / Counts.x % Counts.y,
-                        cluster / (Counts.x * Counts.y)));
+                var words = (lights.Length + 31) / 32;
+                var groups = (words + 31) / 32;
+                var start = (int)cluster * (groups + words);
+                for (var light = 0; light < lights.Length; light++)
+                {
+                    // Readers skip words without their bit in the first group of words.
+                    if ((entries[start + light / 1024] >> (light / 32 % 32) & 1) == 0)
+                        Assert.Equal(0u, entries[start + groups + light / 32]);
+                    if ((entries[start + groups + light / 32] >> (light % 32) & 1) != 0)
+                        clustersOf[light].Add((cluster % Counts.x, cluster / Counts.x % Counts.y, cluster / (Counts.x * Counts.y)));
+                }
             }
 
             Assert.Equal(total, clustersOf[0].Count);
@@ -105,7 +111,7 @@ public sealed class ClusterLightCullingTests
             SliceNear = SliceNear,
             SliceFar = SliceFar,
         };
-        var entriesSize = (ulong)(Counts.x * Counts.y * Counts.z * Stride * sizeof(uint));
+        var entriesSize = (ulong)(Counts.x * Counts.y * Counts.z * ForwardPlusPipeline.ClusterStride((uint)lights.Length) * sizeof(uint));
 
         using var uniformBuffer = Upload(MemoryMarshal.AsBytes(new ReadOnlySpan<ClusterLightCullingShader.CullUniforms>(ref uniforms)),
             BufferUsage.Uniform);

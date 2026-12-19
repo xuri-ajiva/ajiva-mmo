@@ -212,10 +212,11 @@ public sealed class LightShadowPoolTests
         Step(pool, before, back, frames: 30);
         Assert.All(before, light => Assert.True(pool.TryGet(light.Id, out _)));
 
-        ShadowLight[] after = [..before, At(100, 0)];
+        // Two spare maps are left, so the third new light has to wait for one.
+        ShadowLight[] after = [..before, At(100, 0), At(101, 0.1f), At(102, 0.2f)];
         var strength = 1f;
         var frames = 0;
-        for (; !pool.TryGet(100, out _) && frames < 30; frames++)
+        for (; !after[6..].All(light => pool.TryGet(light.Id, out _)) && frames < 30; frames++)
         {
             Step(pool, after, back);
             var lowest = before.Min(light => pool.TryGet(light.Id, out var shadow) ? shadow.Strength : 0);
@@ -224,9 +225,9 @@ public sealed class LightShadowPoolTests
         }
 
         Assert.InRange(frames, 5, 12);
-        // Only one light had to go, though any of them could have.
+        // One had to make room for a large map and one for a small one, though any of them could have gone.
         Step(pool, after, back, frames: 30);
-        Assert.Equal(5, before.Count(light => pool.TryGet(light.Id, out _)));
+        Assert.Equal(4, before.Count(light => pool.TryGet(light.Id, out _)));
         AssertMapsAreNotShared(pool, after);
     }
 
@@ -301,6 +302,60 @@ public sealed class LightShadowPoolTests
                 before[light.Id] = visible ? brightness : 0;
             }
         }
+    }
+
+    [Theory]
+    [InlineData(0, 0, true)]
+    [InlineData(4, 0, false)]
+    [InlineData(4, 0, true)]
+    [InlineData(4, 1.5f, true)]
+    public void Shadows_in_view_do_not_come_and_go_while_the_camera_strafes(float speed, float turn, bool moving)
+    {
+        var settings = new LightShadowSettings();
+        var pool = new LightShadowPool(settings);
+        var random = new Random(1);
+        var rest = Enumerable.Range(0, 1000).Select(i => new ShadowLight((ulong)i,
+            new Vector3(random.NextSingle() * 96 - 48, 1 + random.NextSingle() * 4, random.NextSingle() * 96 - 48), 6, moving && i % 8 == 0)).ToArray();
+        var lights = rest.ToArray();
+        // Per light: its shadow in the last frame, which way that changed last, and when it last turned around.
+        var before = new (float Strength, bool Visible, int Direction, float TurnedAt)[lights.Length];
+        Array.Fill(before, (0, false, 0, -100));
+        for (var frame = 0; frame < 60 * 30; frame++)
+        {
+            var time = frame * Frame;
+            foreach (ref var light in lights.AsSpan())
+                if (light.Moves) light = light with { Position = rest[light.Id].Position + new Vector3(MathF.Cos(time + light.Id), 0, MathF.Sin(time + light.Id)) };
+            var position = new Vector3(speed / 1.5f * MathF.Sin(time * 1.5f), 1.8f, 10);
+            var (sin, cos) = MathF.SinCos(turn * 0.5f * MathF.Sin(time * 1.1f));
+            var view = LookingAlong(position, new Vector3(sin, 0, -cos));
+            pool.Update(lights, view, position, PixelsPerRadian, Frame);
+            AssertMapsAreNotShared(pool, lights);
+
+            foreach (var light in lights)
+            {
+                ref var last = ref before[light.Id];
+                var visible = view.Intersects(light.Position - new Vector3(light.Radius), light.Position + new Vector3(light.Radius));
+                var strength = pool.TryGet(light.Id, out var shadow) ? shadow.Strength : 0;
+                var direction = visible && last.Visible ? Math.Sign(strength - last.Strength) : 0;
+                if (direction != 0 && direction != last.Direction)
+                {
+                    if (last.Direction != 0) Assert.True(time - last.TurnedAt > settings.HoldSeconds - 2 * Frame, $"Light {light.Id} turned around after {time - last.TurnedAt} s.");
+                    (last.Direction, last.TurnedAt) = (direction, time);
+                }
+
+                (last.Strength, last.Visible) = (strength, visible);
+                if (!visible) last.Direction = 0;
+            }
+        }
+    }
+
+    [Fact]
+    public void Of_lights_that_look_the_same_the_moving_ones_get_the_shadows()
+    {
+        var pool = new LightShadowPool(Few);
+        var lights = Enumerable.Range(0, 12).Select(i => At((ulong)i, 10 + i * 0.1f) with { Moves = i >= 6 }).ToArray();
+        Step(pool, lights, frames: 20);
+        Assert.All(lights, light => Assert.Equal(light.Moves, pool.TryGet(light.Id, out _)));
     }
 
     private static void AssertMapsAreNotShared(LightShadowPool pool, ShadowLight[] lights)

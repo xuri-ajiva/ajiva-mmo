@@ -27,6 +27,11 @@ public readonly struct Frustum
         (_left, _right, _bottom, _top, _near, _far) = (w + x, w - x, w + y, w - y, z, w - z);
     }
 
+    /// <summary>The volume of a box, for views that look everywhere.</summary>
+    public static Frustum Box(Vector3 min, Vector3 max) => new(
+        new Vector4(1, 0, 0, -min.X), new Vector4(-1, 0, 0, max.X), new Vector4(0, 1, 0, -min.Y),
+        new Vector4(0, -1, 0, max.Y), new Vector4(0, 0, 1, -min.Z), new Vector4(0, 0, -1, max.Z));
+
     public const i32 PlaneCount = 6;
 
     /// <summary>Writes the planes with unit normals, near and far last, for tests that need distances.</summary>
