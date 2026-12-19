@@ -83,6 +83,15 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Where the sun stands and with it the color of its light.</summary>
     public Sun Sun { get; set; } = new();
 
+    /// <summary>Whether the time of day runs, at <see cref="SunSpeed"/>.</summary>
+    public bool SunMoves { get; set; }
+
+    /// <summary>Hours of the day that pass per second while <see cref="SunMoves"/>.</summary>
+    public f32 SunSpeed { get; set; } = 0.5f;
+
+    /// <summary>Whether the demo lights circle; off, they stay where they are.</summary>
+    public bool LightsMove { get; set; } = true;
+
     /// <summary>Opaque draws the camera's view kept in the last frame, and those outside it.</summary>
     public (i32 Drawn, i32 Culled) CameraDraws => (_cameraDraws.Draws.Count, _cameraDraws.Culled);
 
@@ -250,7 +259,8 @@ public class Instanced3dDeferredRenderer(
 
     public void Update(UpdateInfo info)
     {
-        _sceneLights.Animate(info.DeltaTime, Sun);
+        if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
+        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, Sun);
     }
 
     [TraceInterception]

@@ -51,6 +51,7 @@ public sealed class RenderSettingsWidgets(
             RenderPathSettings();
             RenderSun();
             RenderSunShadows();
+            RenderLights();
             RenderSky();
             RenderIndirectLight();
             RenderTransparency();
@@ -145,6 +146,12 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.SliderFloat("Time of day", ref time, Sun.Sunrise, Sun.Sunset, $"{minutes / 60}:{minutes % 60:00}"))
             sun = sun with { TimeOfDay = time };
         Tooltip("From sunrise to sunset. The shadow maps are drawn again for every frame the sun moves.");
+        if (ImGui.Button(renderer.SunMoves ? "Pause##sun" : "Play##sun")) renderer.SunMoves = !renderer.SunMoves;
+        ImGui.SameLine();
+        var minutesPerSecond = renderer.SunSpeed * 60;
+        if (ImGui.SliderFloat("Speed", ref minutesPerSecond, 1f, 240f, "%.0f min/s", ImGuiSliderFlags.Logarithmic))
+            renderer.SunSpeed = minutesPerSecond / 60;
+        Tooltip("Minutes of the day that pass per second. Nights are skipped: after sunset comes sunrise.");
         var heading = sun.SunriseHeading;
         if (ImGui.SliderFloat("Sunrise direction", ref heading, -180f, 180f, "%.0f deg"))
             sun = sun with { SunriseHeading = heading };
@@ -152,6 +159,14 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.Button("Reset##sun")) sun = new Sun();
         if (!ReferenceEquals(sun, renderer.Sun)) renderer.Sun = sun;
         ImGui.TextColored(Muted, "The sky follows it.");
+    }
+
+    private void RenderLights()
+    {
+        if (!Section("Lights", "lights", Time(RenderPassNames.LightCulling))) return;
+
+        if (ImGui.Button(renderer.LightsMove ? "Pause##lights" : "Play##lights")) renderer.LightsMove = !renderer.LightsMove;
+        Tooltip("Holds the circling demo lights where they are.");
     }
 
     private void RenderSunShadows()

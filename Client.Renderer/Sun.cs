@@ -21,6 +21,14 @@ public sealed record Sun(f32 TimeOfDay = 10.2933f, f32 SunriseHeading = 0f)
     /// <summary>How much of red, green and blue clear air scatters away per air mass (Rayleigh, at 680, 550, 440 nm).</summary>
     private static readonly Vector3 Extinction = new(0.041f, 0.098f, 0.246f);
 
+    /// <summary>The sun some hours later. Nights are left out: after sunset comes sunrise.</summary>
+    public Sun After(f32 hours)
+    {
+        const f32 day = Sunset - Sunrise;
+        var sinceSunrise = (TimeOfDay - Sunrise + hours) % day;
+        return this with { TimeOfDay = Sunrise + (sinceSunrise < 0 ? sinceSunrise + day : sinceSunrise) };
+    }
+
     /// <summary>The way to the sun.</summary>
     public Vector3 ToSun
     {
