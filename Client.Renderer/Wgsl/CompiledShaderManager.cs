@@ -10,6 +10,9 @@ public sealed class CompiledShaderManager : IShaderManager
     private readonly IWgslShader[] _shaders =
     [
         new ClusterLightCullingShader(),
+        new SceneMergeShader(),
+        new BlurDownShader(),
+        new BlurUpShader(),
         new CompositorShader(),
         new InstanceCullShader(),
         new MeshletCullShader(),

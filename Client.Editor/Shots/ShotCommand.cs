@@ -251,6 +251,7 @@ internal static class ShotCommand
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
             renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
             if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
+            if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
             if (shot.IndirectLighting is { } indirectLighting) renderer.IndirectLighting = indirectLighting;
             if (shot.Sun is { } sun) renderer.Sun = sun;
             if (shot.SkyLight is { } skyLight) renderer.SkyLight = skyLight;
@@ -431,6 +432,7 @@ internal static class ShotCommand
 /// <param name="Sun">For example <c>{ "timeOfDay": 7.5 }</c>; mid-morning when left out.</param>
 /// <param name="SkyLight">For example <c>{ "brightness": 2 }</c>; the renderer's default when left out.</param>
 /// <param name="LightShadows">For example <c>{ "lights": 42 }</c>; the renderer's default when left out.</param>
+/// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
 /// <param name="ExtraLights">Lights strewn over the level besides the demo lights.</param>
 /// <param name="FrameSeconds">How much time passes per frame, to measure with lights that move.</param>
 /// <param name="OcclusionCulling">False draws what is hidden too, to see what that costs; the picture stays the same.</param>
@@ -438,7 +440,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     u32 Height = 720, f32 Exposure = ColorGrading.DefaultExposure, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
     Sun? Sun = null, SkyLight? SkyLight = null,
-    LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0)
+    LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

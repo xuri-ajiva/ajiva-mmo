@@ -47,6 +47,8 @@ public class Instanced3dDeferredRenderer(
     public uvec2 PixelReadRequest { get; set; }
     public ObjectSamplingShader.Result? PixelReadResult;
 
+    private SceneMergePipeline? _sceneMergePipeline;
+    private BlurChain? _bloomBlur;
     private CompositorPipeline? _compositorPipeline;
     private PbrPipeline? _pbrPipeline;
     private ForwardPlusPipeline? _forwardPipeline;
@@ -69,6 +71,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How the lit scene is turned into screen colors; read every frame.</summary>
     public ColorGrading ColorGrading { get; set; } = new();
+
+    /// <summary>The glow around bright things; read every frame.</summary>
+    public Bloom Bloom { get; set; } = new();
 
     /// <summary>How opaque meshes are lit; read every frame.</summary>
     public RenderPath RenderPath { get; set; } = RenderPath.ForwardPlus;
@@ -168,7 +173,7 @@ public class Instanced3dDeferredRenderer(
     }
 
     [TraceInterception]
-    [MemberNotNull(nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
+    [MemberNotNull(nameof(_sceneMergePipeline), nameof(_bloomBlur), nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
         nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView),
         nameof(_visibilityPipeline))]
@@ -248,6 +253,20 @@ public class Instanced3dDeferredRenderer(
         {
             _skyPipeline?.Dispose();
             _skyPipeline = new SkyPipeline(_loader, skyShaders);
+        }
+
+        var sceneMerge = _shaderManager.GetCurrentShader<ISceneMergeShader>();
+        if (_sceneMergePipeline?.IsUpToDate(sceneMerge) != true)
+        {
+            _sceneMergePipeline?.Dispose();
+            _sceneMergePipeline = new SceneMergePipeline(_loader, sceneMerge);
+        }
+
+        var blurShaders = BlurShaders.From(_shaderManager);
+        if (_bloomBlur?.IsUpToDate(blurShaders) != true)
+        {
+            _bloomBlur?.Dispose();
+            _bloomBlur = new BlurChain(_loader, blurShaders, "Bloom");
         }
 
         if (_compositorPipeline?.IsUpToDate(compositor) != true)
@@ -639,20 +658,33 @@ public class Instanced3dDeferredRenderer(
             ApplyDeferredLighting(queue, invViewProjection, invView);
         }
 
-        _compositorPipeline.Apply(queue, ColorGrading, SkyBackground(), _skyPipeline!, emissive.View, colorOutput.View, accum.View, reveal.View,
-            overlay.View, GpuTimer?.Pass(RenderPassNames.Compositor));
+        using (var commands = CreateEncoder("Post_Encoder"))
+        {
+            var merged = _sceneMergePipeline.Apply(commands, queue, SkyBackground(), _skyPipeline!, emissive.View,
+                accum.View, reveal.View, width, height, GpuTimer?.Pass(RenderPassNames.SceneMerge));
+            var blurred = merged;
+            if (Bloom.Enabled)
+            {
+                var blur = new BlurSettings(Bloom.Levels, Bloom.Spread, Bloom.Damping * ColorGrading.Exposure);
+                blurred = _bloomBlur.Apply(commands, queue, merged, width, height, blur, GpuTimer, RenderPassNames.Bloom);
+            }
+
+            _compositorPipeline.Apply(commands, queue, ColorGrading, Bloom.Enabled ? Bloom.Strength : 0, merged, blurred,
+                _bloomBlur.Sampler, overlay.View, colorOutput.View, GpuTimer?.Pass(RenderPassNames.Compositor));
+            commands.FinishAndSubmit(queue);
+        }
 
         return colorOutput;
     }
 
-    private CompositorShader.Uniforms SkyBackground()
+    private SceneMergeShader.Uniforms SkyBackground()
     {
         // System.Numerics keeps the camera's axes in the columns of the view matrix, and the x and y scale of a
         // perspective projection in M11 and M22.
         var view = _camera.ViewMatrix;
         var projection = _camera.ProjectionMatrix;
         var sunRadius = f32.DegreesToRadians(SunShadows.SunAngle) / 2f;
-        return new CompositorShader.Uniforms
+        return new SceneMergeShader.Uniforms
         {
             ForwardRef = new Vector4(-view.M13, -view.M23, -view.M33, 0),
             RightRef = new Vector4(view.M11, view.M21, view.M31, 0) / projection.M11,
@@ -690,6 +722,8 @@ public class Instanced3dDeferredRenderer(
         _cameraView?.Dispose();
         _transparentView?.Dispose();
         _meshletPipeline?.Dispose();
+        _sceneMergePipeline?.Dispose();
+        _bloomBlur?.Dispose();
         _compositorPipeline?.Dispose();
         _pbrPipeline?.Dispose();
         _visibilityPipeline?.Dispose();
@@ -710,6 +744,8 @@ public class Instanced3dDeferredRenderer(
         _cameraView = null;
         _transparentView = null;
         _meshletPipeline = null;
+        _sceneMergePipeline = null;
+        _bloomBlur = null;
         _compositorPipeline = null;
         _pbrPipeline = null;
         _visibilityPipeline = null;

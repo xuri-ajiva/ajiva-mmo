@@ -56,6 +56,7 @@ public sealed class RenderSettingsWidgets(
             RenderIndirectLight();
             RenderTransparency();
             RenderGizmos();
+            RenderBloom();
             RenderColorGrading();
             RenderAllPasses();
         }
@@ -325,6 +326,30 @@ public sealed class RenderSettingsWidgets(
     {
         if (!Section("Gizmos", "gizmos", Time(RenderPassNames.Gizmos))) return;
         ImGui.DragFloat("Line width (px)", ref renderer.GizmoUniform.GizmoPixelSize, 0.1f, 0, 100);
+    }
+
+    private void RenderBloom()
+    {
+        var settings = renderer.Bloom;
+        if (!Section(settings.Enabled ? "Bloom" : "Bloom (off)", "bloom",
+                settings.Enabled ? Time(RenderPassNames.Bloom) : null)) return;
+
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled##bloom", ref enabled)) settings = settings with { Enabled = enabled };
+        var strength = settings.Strength;
+        if (ImGui.SliderFloat("Strength##bloom", ref strength, 0f, 1f, "%.3f", ImGuiSliderFlags.Logarithmic))
+            settings = settings with { Strength = strength };
+        Tooltip("How much of the picture is replaced by its blurred copy. At 1 you see only the blur.");
+        var spread = settings.Spread;
+        if (ImGui.SliderFloat("Spread##bloom", ref spread, 0f, 1f)) settings = settings with { Spread = spread };
+        Tooltip("Low: a tight glow. High: a wide haze.");
+        var levels = settings.Levels;
+        if (ImGui.SliderInt("Levels##bloom", ref levels, 1, 8)) settings = settings with { Levels = levels };
+        Tooltip("How far the glow reaches at most; each level doubles it.");
+        var damping = settings.Damping;
+        if (ImGui.SliderFloat("Damping##bloom", ref damping, 0f, 4f)) settings = settings with { Damping = damping };
+        Tooltip("Keeps tiny bright spots from flickering when the camera moves, but dims their glow. 0 counts all pixels alike.");
+        if (settings != renderer.Bloom) renderer.Bloom = settings;
     }
 
     private void RenderColorGrading()

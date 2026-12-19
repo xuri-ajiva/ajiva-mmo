@@ -10,60 +10,41 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Puts the transparent layer over the lit scene in linear light, tone maps it, encodes sRGB for the screen, and then
-/// blends it over the background and puts the overlay on top, whose colors are already meant for the screen. The sky is
-/// part of the scene's light; without it the background is a checkerboard in screen colors.
+/// Adds the bloom to the scene, tone maps it, encodes sRGB for the screen, and then blends it over a checkerboard, which
+/// shows where there is no sky, and puts the overlay on top; the colors of both are already meant for the screen.
 /// </summary>
 /// <remarks>
-/// The lit scene is premultiplied: its alpha is how much of the pixel geometry covers (0 or 1 for deferred, the
-/// resolved sample coverage for multisampled Forward+), so silhouettes against the background stay smooth.
+/// Scene and bloom are premultiplied by coverage, see <see cref="SceneMergeShader"/>, so silhouettes against the
+/// checkerboard stay smooth.
 /// </remarks>
 [GenerateShader]
 public partial class CompositorShader
 {
     public partial struct CompositeVaryings(
-        [Builtin("position")] vec4 position,
-        [Location(0)] vec2 texCoord
+        [Builtin("position")] vec4 position
     );
 
     public partial struct Uniforms(
-        // The view direction at the middle of the screen, and what going to its right and top edge adds to it.
-        vec4 forward,
-        vec4 right,
-        vec4 up,
-        vec3 toSun,
-        // Half the angle the sun spans, in radians.
-        f32 sunRadius,
-        vec3 sunRadiance,
-        // 1 puts the sky behind the scene, 0 a checkerboard.
-        u32 skyEnabled,
         f32 exposure,
         u32 toneMapper,
-        u32 padding1,
-        u32 padding2
+        f32 bloomStrength,
+        u32 padding
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
     public Uniforms ub;
 
-    [Group(0)] private readonly texture_2d<f32> uColor = null!;
-    [Group(0)] private readonly texture_2d<f32> uAccum = null!;
-    [Group(0)] private readonly texture_2d<f32> uRevea = null!;
+    [Group(0)] private readonly texture_2d<f32> uScene = null!;
+    [Group(0)] private readonly texture_2d<f32> uBloom = null!;
+    [Group(0)] private readonly sampler uLinear = null!;
     [Group(0)] private readonly texture_2d<f32> uOverlay = null!;
-    [Group(0)] private readonly texture_cube<f32> uSky = null!;
-
-    [Group(0), BindingMode(BindingType.Filtering)]
-    private readonly sampler uSkySampler = null!;
 
     [VertexShader]
     public CompositeVaryings vs_main([Builtin("vertex_index")] u32 vertexIndex)
     {
-        // Generate a fullscreen triangle (outputs vertices (-1,-1), (3,-1), (-1, 3))
-        // UVs will be (0,0), (2,0), (0,2) respectively.
-        var uv = vec2f(f32((vertexIndex << 1) & 2u), f32(vertexIndex & 2u));
-        var pos = vec4f(uv * 2.0f - 1.0f, 0.0f, 1.0f);
-
-        return new CompositeVaryings(pos, uv);
+        // A triangle over the whole screen.
+        var corner = vec2f(f32((vertexIndex << 1) & 2u), f32(vertexIndex & 2u));
+        return new CompositeVaryings(vec4f(corner * 2.0f - 1.0f, 0.0f, 1.0f));
     }
 
     /// <summary>Khronos PBR Neutral: keeps base colors as they are up to 0.8, then rolls highlights off to white.</summary>
@@ -140,51 +121,25 @@ public partial class CompositorShader
         return vec3(SrgbEncode(mapped.r), SrgbEncode(mapped.g), SrgbEncode(mapped.b));
     }
 
-    /// <summary>The sky and the sun behind a point of the screen.</summary>
-    private vec3 Sky(vec2 ndc)
-    {
-        var direction = normalize(ub.Forward.xyz + ub.Right.xyz * ndc.x + ub.Up.xyz * ndc.y);
-        // The chord is as good as the angle for something this small, and more precise than its cosine.
-        var fromSun = length(direction - ub.ToSun);
-        var disc = clamp((ub.SunRadius - fromSun) / max(fwidth(fromSun), 1e-6f) + 0.5f, 0.0f, 1.0f);
-        return textureSampleLevel(uSky, uSkySampler, direction, 0.0f).rgb +
-               ub.SunRadiance * (disc * step(0.0f, direction.y));
-    }
-
     [FragmentShader]
     public vec4 fs_main(CompositeVaryings v)
     {
-        var uv = vec2i(floor(v.Position.xy));
-        var color = textureLoad(uColor, uv, 0);
-        var accum = textureLoad(uAccum, uv, 0);
-        var reveal = textureLoad(uRevea, uv, 0);
-
-        // Weighted blended OIT: the average transparent color, Sum(C*A*W) / Sum(A*W), covering 1 - Product(1 - A).
-        var avgTransparentColor = accum.rgb / max(accum.a, 1e-5f);
-        var totalOpacity = 1.0f - reveal.r;
-
-        // Transparent over opaque, both premultiplied; coverage is what of the pixel either covers.
-        var lit = avgTransparentColor * totalOpacity + color.rgb * (1.0f - totalOpacity);
-        var coverage = totalOpacity + color.a * (1.0f - totalOpacity);
-
-        var sky = Sky(v.TexCoord * 2.0f - 1.0f);
-        if (ub.SkyEnabled != 0u)
-        {
-            lit += sky * (1.0f - coverage);
-            coverage = 1.0f;
-        }
+        var pixel = vec2i(floor(v.Position.xy));
+        var size = textureDimensions(uScene);
+        var bloom = textureSampleLevel(uBloom, uLinear, v.Position.xy / vec2f(f32(size.x), f32(size.y)), 0.0f);
+        var scene = mix(textureLoad(uScene, pixel, 0), bloom, ub.BloomStrength);
 
         var checker = (fract(v.Position.x / 20.0f) < 0.5f) != (fract(v.Position.y / 20.0f) < 0.5f);
         var checkerValue = select(0.0f, 0.25f, checker);
         var background = vec3(0.1f, 0.1f, 0.3f) * (1.0f - checkerValue) + checkerValue;
 
         var screen = background;
-        if (coverage > 0.0f)
+        if (scene.a > 0.0f)
         {
-            screen = mix(background, ToScreen(lit / coverage), coverage);
+            screen = mix(background, ToScreen(scene.rgb / scene.a), scene.a);
         }
 
-        var overlay = textureLoad(uOverlay, uv, 0);
+        var overlay = textureLoad(uOverlay, pixel, 0);
         screen = overlay.rgb + screen * (1.0f - overlay.a);
         return new vec4(screen, 1.0f);
     }

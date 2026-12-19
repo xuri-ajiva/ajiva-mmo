@@ -71,28 +71,26 @@ namespace Client.Renderer.Pipelines
             return new CompositorPipeline(loader, pipeline, textureBindGroupLayout, uniformBuffer, shader);
         }
 
-        /// <param name="inColor">Lit scene in linear light, premultiplied by coverage.</param>
-        /// <param name="background">What lies behind the scene; only its exposure and tone mapper are filled in here.</param>
-        public void Apply(Queue queue, ColorGrading grading, Uniforms background, SkyPipeline sky, TextureView inColor, TextureView output,
-            TextureView inAccum, TextureView inReveal, TextureView inOverlay, PassTimestampWrites? timestamps)
+        /// <param name="scene">In linear light, premultiplied by coverage.</param>
+        /// <param name="bloom">The blurred scene, of any size.</param>
+        public void Apply(CommandEncoder commands, Queue queue, ColorGrading grading, f32 bloomStrength, TextureView scene,
+            TextureView bloom, Sampler bloomSampler, TextureView overlay, TextureView output,
+            PassTimestampWrites? timestamps)
         {
             if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
 
-            var uniforms = background with
+            var uniforms = new Uniforms
             {
                 Exposure = grading.Exposure,
                 ToneMapper = (u32)grading.ToneMapper,
+                BloomStrength = bloomStrength,
             };
 
             queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));
             _textureBindGroup =
-                _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout, _uniformBuffer, inColor,
-                    inAccum, inReveal, inOverlay, sky.View, sky.Sampler);
+                _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout, _uniformBuffer, scene, bloom,
+                    bloomSampler, overlay);
 
-            using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
-            {
-                Label = "CompositorPass"
-            });
             using (var pass = commands.BeginRenderPass(new RenderPassDescriptor
                    {
                        Label = "CompositorPass",
@@ -107,8 +105,6 @@ namespace Client.Renderer.Pipelines
                 pass.SetBindGroup(0, _textureBindGroup);
                 pass.Draw(3, 1, 0, 0);
             }
-
-            commands.FinishAndSubmit(queue);
         }
 
         public void Dispose()

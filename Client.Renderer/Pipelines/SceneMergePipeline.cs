@@ -1,0 +1,92 @@
+using Client.Renderer.Resources;
+using Client.Renderer.VirtualFramebuffers;
+using Client.WebGpu;
+using Client.Wgsl;
+using Interception;
+using WebGpuSharp;
+
+namespace Client.Renderer.Pipelines;
+
+/// <summary>Puts scene, transparent layer and sky together in linear light, see <see cref="SceneMergeShader"/>.</summary>
+[ExcludeFromInterception] // No per-call instrumentation in the frame's inner steps.
+internal sealed class SceneMergePipeline : IDisposable
+{
+    private const TextureFormat ResultFormat = TextureFormat.RGBA16Float;
+
+    private readonly ResourceManager _loader;
+    private readonly ISceneMergeShader _shader;
+    private readonly BindGroupLayout _layout;
+    private readonly RenderPipeline _pipeline;
+    private readonly AjivaBuffer<SceneMergeShader.Uniforms> _uniforms;
+    private readonly RenderTexture _result;
+    private BindGroup? _bindGroup;
+
+    public SceneMergePipeline(ResourceManager loader, ISceneMergeShader shader)
+    {
+        (_loader, _shader) = (loader, shader);
+        var device = loader.Gpu.Device;
+        _layout = shader.CreateBindGroupLayout0(device);
+        using var pipelineLayout = shader.CreatePipelineLayout(device, _layout);
+        using var module = shader.CreateShaderModule(device);
+        _pipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+        {
+            Label = "Scene Merge",
+            Layout = pipelineLayout,
+            Vertex = new VertexState { Module = module, EntryPoint = shader.VertexEntryPoint },
+            Primitive = new PrimitiveState
+            {
+                Topology = PrimitiveTopology.TriangleList, FrontFace = FrontFace.CCW, CullMode = CullMode.Back,
+            },
+            Fragment = new FragmentState
+            {
+                Module = module,
+                EntryPoint = shader.FragmentEntryPoint,
+                Targets = [new ColorTargetState { Format = ResultFormat, WriteMask = ColorWriteMask.All }],
+            },
+        });
+        _uniforms = loader.CreateBuffer<SceneMergeShader.Uniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+            "Scene Merge Uniforms");
+        _result = RenderTexture.Create(loader, ResultFormat, label: "Merged Scene");
+    }
+
+    /// <summary>Records the pass and returns the merged scene, premultiplied by coverage.</summary>
+    /// <param name="color">Lit opaque scene in linear light, premultiplied by coverage.</param>
+    public TextureView Apply(CommandEncoder commands, Queue queue, SceneMergeShader.Uniforms background, SkyPipeline sky,
+        TextureView color, TextureView accum, TextureView reveal, u32 width, u32 height, PassTimestampWrites? timestamps)
+    {
+        _result.EnsureSize(width, height);
+        if (!_result.TryGetTargets(out var result))
+            throw new InvalidOperationException("The merged scene has no texture.");
+
+        queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
+            new ReadOnlySpan<SceneMergeShader.Uniforms>(ref background));
+        if (_bindGroup is not null) _loader.Retire(_bindGroup);
+        _bindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _layout, _uniforms.Buffer, color, accum, reveal,
+            sky.View, sky.Sampler, ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size);
+
+        using var pass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = "Scene Merge",
+            TimestampWrites = timestamps,
+            ColorAttachments =
+            [
+                new RenderPassColorAttachment { View = result.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store },
+            ],
+        });
+        pass.SetPipeline(_pipeline);
+        pass.SetBindGroup(0, _bindGroup);
+        pass.Draw(3, 1, 0, 0);
+        return result.View;
+    }
+
+    public bool IsUpToDate(ISceneMergeShader shader) => _shader == shader;
+
+    public void Dispose()
+    {
+        if (_bindGroup is not null) _loader.Retire(_bindGroup);
+        _loader.Retire(_pipeline);
+        _loader.Retire(_layout);
+        _uniforms.Dispose();
+        _result.Release();
+    }
+}
