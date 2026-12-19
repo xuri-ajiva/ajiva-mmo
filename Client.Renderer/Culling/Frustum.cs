@@ -5,6 +5,9 @@ namespace Client.Renderer.Culling;
 /// <summary>
 /// The six planes of a view-projection's clip volume, for culling world-space boxes. The matrix is in
 /// System.Numerics order (applied to row vectors) with depth from 0 to 1, as WebGPU clips.
+/// The planes come straight from the matrix rows, so "near" is the z >= 0 plane and "far" the w - z >= 0 plane.
+/// That holds for standard depth only: with a reversed-depth projection the z >= 0 plane is the far one. Culling
+/// tests all six planes, so it is correct either way; only <see cref="WithoutNear"/> depends on the depth direction.
 /// </summary>
 public readonly struct Frustum
 {
@@ -34,7 +37,10 @@ public readonly struct Frustum
             planes[i] = source[i] / new Vector3(source[i].X, source[i].Y, source[i].Z).Length();
     }
 
-    /// <summary>The same volume reaching back without end behind its near plane.</summary>
+    /// <summary>
+    /// The same volume reaching back without end behind its near plane. Only for standard-depth matrices, such as the
+    /// sun's shadow cascades: with a reversed-depth matrix it would drop the far plane instead.
+    /// </summary>
     public Frustum WithoutNear() => new(_left, _right, _bottom, _top, new Vector4(0, 0, 0, 1), _far);
 
     /// <summary>

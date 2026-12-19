@@ -53,7 +53,7 @@ internal sealed class WboitPipeline : IDisposable
                 DepthStencil = new DepthStencilState
                 {
                     Format = gBuffer.DepthStencilFormat,
-                    DepthCompare = CompareFunction.LessEqual,
+                    DepthCompare = CompareFunction.GreaterEqual,
                     DepthWriteEnabled = OptionalBool.False,
                     StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
                     StencilBack = new StencilFaceState { Compare = CompareFunction.Always },

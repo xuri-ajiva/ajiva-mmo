@@ -102,7 +102,7 @@ public partial class DeferredShader
 
         result += new vec3(0.1f);
 
-        if (depth == 1.0f)
+        if (depth == 0.0f)
         {
             return new vec4(albedo, 1.0f);
         }

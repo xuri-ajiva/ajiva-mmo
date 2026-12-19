@@ -191,10 +191,10 @@ public partial class HiddenMeshletShader
         var end = textureDimensions(uDepthPyramid, level) - 1u;
         var a = min(vec2u(first / texels), end);
         var b = min(vec2u(last / texels), end);
-        var farthest = max(
-            max(textureLoad(uDepthPyramid, a, level).r, textureLoad(uDepthPyramid, b, level).r),
-            max(textureLoad(uDepthPyramid, vec2u(a.x, b.y), level).r, textureLoad(uDepthPyramid, vec2u(b.x, a.y), level).r));
-        return ubOccluders.DepthOffset + ubOccluders.DepthFactor / (distance - radius) > farthest;
+        var farthest = min(
+            min(textureLoad(uDepthPyramid, a, level).r, textureLoad(uDepthPyramid, b, level).r),
+            min(textureLoad(uDepthPyramid, vec2u(a.x, b.y), level).r, textureLoad(uDepthPyramid, vec2u(b.x, a.y), level).r));
+        return ubOccluders.DepthOffset + ubOccluders.DepthFactor / (distance - radius) < farthest;
     }
 
     [ComputeShader]

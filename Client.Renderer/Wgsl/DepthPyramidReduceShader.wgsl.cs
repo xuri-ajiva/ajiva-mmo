@@ -29,8 +29,8 @@ public partial class DepthPyramidReduceShader
             // A side that is down to one texel stays there.
             var a = id.xy * 2u;
             var b = min(a + 1u, textureDimensions(uFiner) - 1u);
-            var farthest = max(max(textureLoad(uFiner, a, 0).r, textureLoad(uFiner, b, 0).r),
-                max(textureLoad(uFiner, vec2u(a.x, b.y), 0).r, textureLoad(uFiner, vec2u(b.x, a.y), 0).r));
+            var farthest = min(min(textureLoad(uFiner, a, 0).r, textureLoad(uFiner, b, 0).r),
+                min(textureLoad(uFiner, vec2u(a.x, b.y), 0).r, textureLoad(uFiner, vec2u(b.x, a.y), 0).r));
             textureStore(uLevel, id.xy, vec4(farthest, 0.0f, 0.0f, 0.0f));
         }
     }

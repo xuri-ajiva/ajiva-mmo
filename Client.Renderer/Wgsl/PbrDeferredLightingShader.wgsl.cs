@@ -139,7 +139,7 @@ public partial class PbrDeferredLightingShader
 
         // Skip skybox/background pixels
         // ReSharper disable once CompareOfFloatsByEqualityOperator
-        if (depth == 1.0)
+        if (depth == 0.0)
         {
             discard(); // Or return background
         }

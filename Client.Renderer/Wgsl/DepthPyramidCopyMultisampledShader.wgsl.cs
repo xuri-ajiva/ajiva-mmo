@@ -26,14 +26,14 @@ public partial class DepthPyramidCopyMultisampledShader
             var depthSize = textureDimensions(uDepth);
             var first = id.xy * depthSize / size;
             var end = ((id.xy + 1u) * depthSize + size - 1u) / size;
-            var farthest = 0.0f;
+            var farthest = 1.0f;
             for (var y = first.y; y < end.y; y++)
             {
                 for (var x = first.x; x < end.x; x++)
                 {
                     for (var s = 0u; s < 4u; s++) // VisibilityPipeline.SampleCount
                     {
-                        farthest = max(farthest, textureLoad(uDepth, vec2u(x, y), s));
+                        farthest = min(farthest, textureLoad(uDepth, vec2u(x, y), s));
                     }
                 }
             }

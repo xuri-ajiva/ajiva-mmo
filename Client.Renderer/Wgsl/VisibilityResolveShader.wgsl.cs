@@ -134,7 +134,7 @@ public partial class VisibilityResolveShader
         var id = (texel.r << 16) | texel.g;
         if (id == 0u)
         {
-            return new ResolveTargets(vec2u(0u, 0u), 1.0f);
+            return new ResolveTargets(vec2u(0u, 0u), 0.0f);
         }
 
         var instance = instances.Items[visibleMeshlets.Items[(id - 1u) >> 8].Instance];

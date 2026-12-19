@@ -166,7 +166,8 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
         if (_needsProjectionUpdate)
         {
             _projectionMatrix =
-                Matrix4x4.CreatePerspectiveFieldOfView(_fieldOfViewRadians, _aspectRatio, _nearPlane, _farPlane);
+                ReversedProjection.CreatePerspectiveFieldOfView(_fieldOfViewRadians, _aspectRatio, _nearPlane,
+                    _farPlane);
             _needsProjectionUpdate = false;
             viewProjNeedsUpdate = true;
         }

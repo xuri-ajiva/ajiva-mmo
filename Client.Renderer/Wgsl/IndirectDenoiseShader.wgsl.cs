@@ -64,7 +64,7 @@ public partial class IndirectDenoiseShader
     {
         var coord = vec2i(floor(v.Position.xy));
         var depth = textureLoad(uDepth, coord, 0);
-        if (depth >= 1.0f)
+        if (depth <= 0.0f)
         {
             return vec4(0.0f, 0.0f, 0.0f, 1.0f);
         }
@@ -84,7 +84,7 @@ public partial class IndirectDenoiseShader
                 var texel = clamp(centreTexel + vec2i(x, y), vec2i(0), halfSize - 1);
                 var neighbour = min(texel * 2, size - 1);
                 var neighbourDepth = textureLoad(uDepth, neighbour, 0);
-                if (neighbourDepth >= 1.0f)
+                if (neighbourDepth <= 0.0f)
                 {
                     continue;
                 }

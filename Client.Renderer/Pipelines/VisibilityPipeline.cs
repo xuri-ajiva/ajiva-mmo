@@ -100,7 +100,7 @@ internal sealed class VisibilityPipeline : IDisposable
             RenderPipeline CreateVisibilityPipeline(string label, CullMode cullMode) => CreateRenderPipeline(label, layout,
                 module, shaders.Visibility.VertexEntryPoint, shaders.Visibility.FragmentEntryPoint, cullMode,
                 [new ColorTargetState { Format = IdFormat, WriteMask = ColorWriteMask.All }],
-                Depth(DepthFormat, CompareFunction.LessEqual), SampleCount);
+                Depth(DepthFormat, CompareFunction.GreaterEqual), SampleCount);
         }
 
         _visibilityPipelineFor = bucket => bucket.DoubleSided ? _visibilityDoubleSidedPipeline : _visibilityPipeline;
@@ -235,7 +235,7 @@ internal sealed class VisibilityPipeline : IDisposable
                 View = _depthView!,
                 DepthLoadOp = loadOp,
                 DepthStoreOp = StoreOp.Store,
-                DepthClearValue = 1.0f,
+                DepthClearValue = 0.0f,
                 StencilReadOnly = true,
             },
         });
@@ -334,7 +334,7 @@ internal sealed class VisibilityPipeline : IDisposable
                 View = depth,
                 DepthLoadOp = LoadOp.Clear,
                 DepthStoreOp = StoreOp.Store,
-                DepthClearValue = 1.0f,
+                DepthClearValue = 0.0f,
                 StencilReadOnly = true,
             },
         });

@@ -167,7 +167,7 @@ public sealed class ForwardPlusPipeline : IDisposable
                 DepthStencil = new DepthStencilState
                 {
                     Format = depthFormat,
-                    DepthCompare = CompareFunction.LessEqual,
+                    DepthCompare = CompareFunction.GreaterEqual,
                     DepthWriteEnabled = OptionalBool.True,
                     StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
                     StencilBack = new StencilFaceState { Compare = CompareFunction.Always },
@@ -281,7 +281,7 @@ public sealed class ForwardPlusPipeline : IDisposable
                 View = depth.View,
                 DepthLoadOp = loadOp,
                 DepthStoreOp = StoreOp.Store,
-                DepthClearValue = 1.0f,
+                DepthClearValue = 0.0f,
                 // The depth format has no stencil aspect, so the stencil load and store ops stay undefined.
                 StencilReadOnly = true,
             },
@@ -326,7 +326,7 @@ public sealed class ForwardPlusPipeline : IDisposable
                 View = depthView,
                 DepthLoadOp = LoadOp.Clear,
                 DepthStoreOp = StoreOp.Discard,
-                DepthClearValue = 1.0f,
+                DepthClearValue = 0.0f,
                 StencilReadOnly = true,
             },
         });

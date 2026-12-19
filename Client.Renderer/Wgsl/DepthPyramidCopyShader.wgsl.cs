@@ -29,12 +29,12 @@ public partial class DepthPyramidCopyShader
             var depthSize = textureDimensions(uDepth);
             var first = id.xy * depthSize / size;
             var end = ((id.xy + 1u) * depthSize + size - 1u) / size;
-            var farthest = 0.0f;
+            var farthest = 1.0f;
             for (var y = first.y; y < end.y; y++)
             {
                 for (var x = first.x; x < end.x; x++)
                 {
-                    farthest = max(farthest, textureLoad(uDepth, vec2u(x, y), 0));
+                    farthest = min(farthest, textureLoad(uDepth, vec2u(x, y), 0));
                 }
             }
 

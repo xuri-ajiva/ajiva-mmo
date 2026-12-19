@@ -82,7 +82,7 @@ public class TemplePipeline : IDisposable
             depthStencil: new DepthStencilState
             {
                 Format = gBuffer.DepthStencilFormat,
-                DepthCompare = CompareFunction.LessEqual,
+                DepthCompare = CompareFunction.GreaterEqual,
                 DepthWriteEnabled = true,
                 StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
                 StencilBack = new StencilFaceState { Compare = CompareFunction.Always },

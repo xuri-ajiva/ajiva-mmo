@@ -28,8 +28,8 @@ public class DragCamera : ICamera
     public Matrix4x4 ViewMatrix => Matrix4x4.CreateTranslation(-_camTarget) *
                                    Matrix4x4.CreateFromQuaternion(Quaternion.Inverse(_camRot));
 
-    public Matrix4x4 ProjectionMatrix => Matrix4x4.CreatePerspectiveFieldOfView((f32)(2 * Math.PI / 5),
-        AspectRatio, 0.01f, 1000f);
+    public Matrix4x4 ProjectionMatrix => ReversedProjection.CreatePerspectiveFieldOfView(
+        (f32)(2 * Math.PI / 5), AspectRatio, 0.01f, 1000f);
 
     public Matrix4x4 ViewProjectionMatrix => ViewMatrix * ProjectionMatrix;
 

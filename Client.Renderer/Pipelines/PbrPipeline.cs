@@ -136,7 +136,7 @@ public class PbrPipeline : IDisposable
             DepthStencil = new DepthStencilState
             {
                 Format = gBuffer.DepthStencilFormat,
-                DepthCompare = CompareFunction.LessEqual,
+                DepthCompare = CompareFunction.GreaterEqual,
                 DepthWriteEnabled = OptionalBool.True,
                 StencilFront = new StencilFaceState { Compare = CompareFunction.Always }, // Configure stencil if needed
                 StencilBack = new StencilFaceState { Compare = CompareFunction.Always }
@@ -317,7 +317,7 @@ public class PbrPipeline : IDisposable
                 View = depthStencil.View,
                 DepthLoadOp = load ? LoadOp.Load : LoadOp.Clear,
                 DepthStoreOp = StoreOp.Store,
-                DepthClearValue = 1.0f,
+                DepthClearValue = 0.0f,
                 DepthReadOnly = false,
                 // The depth format has no stencil aspect, so the stencil load and store ops stay undefined.
                 StencilReadOnly = true,

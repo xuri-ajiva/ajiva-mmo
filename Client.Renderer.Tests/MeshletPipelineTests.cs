@@ -16,7 +16,7 @@ namespace Client.Renderer.Tests;
 public sealed class MeshletPipelineTests
 {
     private static readonly Matrix4x4 ViewProjection =
-        Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3, 1, 0.1f, 100);
+        ReversedProjection.CreatePerspectiveFieldOfView(MathF.PI / 3, 1, 0.1f, 100);
 
     [Fact]
     public async Task Draws_hold_the_triangles_in_view_of_each_bucket()
@@ -94,7 +94,9 @@ public sealed class MeshletPipelineTests
         // The triangles of the early and late draws, with the depth buffer as if a wall were drawn in between.
         async Task<(uint Early, uint Late)> FrameAsync(float? wallAt)
         {
-            var wall = wallAt is { } distance ? Vector4.Transform(new Vector4(0, 0, -distance, 1), ViewProjection) : Vector4.One;
+            var wall = wallAt is { } distance
+                ? Vector4.Transform(new Vector4(0, 0, -distance, 1), ViewProjection)
+                : new Vector4(0, 0, 0, 1);
             using (var commands = gpu.Device.CreateCommandEncoder())
             {
                 pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), (100, 60), null);

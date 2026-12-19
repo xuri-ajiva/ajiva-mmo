@@ -105,7 +105,7 @@ public partial class VisibilityBitmaskShader
         var texel = vec2i(floor(v.Position.xy));
         var coord = texel * 2;
         var depth = textureLoad(uDepth, coord, 0);
-        if (depth >= 1.0f)
+        if (depth <= 0.0f)
         {
             return vec4(0.0f, 0.0f, 0.0f, 1.0f);
         }
@@ -166,7 +166,7 @@ public partial class VisibilityBitmaskShader
 
                     var sampleCoord = vec2i(floor(samplePixel));
                     var sampleDepth = textureLoad(uDepth, sampleCoord, 0);
-                    if (sampleDepth >= 1.0f)
+                    if (sampleDepth <= 0.0f)
                     {
                         continue;
                     }
