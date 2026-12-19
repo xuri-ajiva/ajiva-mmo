@@ -51,7 +51,7 @@ public sealed class RenderSettingsWidgets(
             RenderPathSettings();
             RenderSun();
             RenderSunShadows();
-            RenderAmbient();
+            RenderSky();
             RenderIndirectLight();
             RenderTransparency();
             RenderGizmos();
@@ -151,7 +151,7 @@ public sealed class RenderSettingsWidgets(
         Tooltip("Where the sun comes up, around the up axis: 0 is +X, 90 is +Z.");
         if (ImGui.Button("Reset##sun")) sun = new Sun();
         if (!ReferenceEquals(sun, renderer.Sun)) renderer.Sun = sun;
-        ImGui.TextColored(Muted, "The ambient light stays the same until there is a sky.");
+        ImGui.TextColored(Muted, "The sky follows it.");
     }
 
     private void RenderSunShadows()
@@ -218,14 +218,23 @@ public sealed class RenderSettingsWidgets(
             : "Not with deferred.");
     }
 
-    private void RenderAmbient()
+    private void RenderSky()
     {
-        if (!Section("Ambient light", "ambient", null)) return;
+        if (!Section("Sky", "sky", Time(RenderPassNames.Sky))) return;
+
+        var settings = renderer.SkyLight;
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled", ref enabled)) settings = settings with { Enabled = enabled };
+        var brightness = settings.Brightness;
+        if (ImGui.SliderFloat("Brightness", ref brightness, 0f, 4f)) settings = settings with { Brightness = brightness };
+        Tooltip("Scales the background, the light from the sky and what surfaces reflect of it. 1 fits the sun.");
+        if (settings != renderer.SkyLight) renderer.SkyLight = settings;
 
         var ambient = renderer.AmbientColor;
-        if (ImGui.ColorEdit3("Color", ref ambient, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr))
+        if (ImGui.ColorEdit3("Extra light", ref ambient, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr))
             renderer.AmbientColor = Vector3.Max(ambient, Vector3.Zero);
-        ImGui.TextColored(Muted, "Linear light from every direction, until image-based lighting replaces it.");
+        Tooltip("Linear light from every direction alike, on top of the sky's.");
+        ImGui.TextColored(Muted, "Clear sky for where the sun stands; calculated again only when that changes.");
     }
 
     private void RenderIndirectLight()
@@ -242,7 +251,7 @@ public sealed class RenderSettingsWidgets(
         var aoStrength = settings.AoStrength;
         if (ImGui.SliderFloat("AO strength", ref aoStrength, 0f, 4f))
             settings = settings with { AoStrength = aoStrength };
-        Tooltip("0 removes the occlusion, 1 is physically based, higher darkens corners further. Ambient light only.");
+        Tooltip("0 removes the occlusion, 1 is physically based, higher darkens corners further. Applies to the sky's and extra light.");
         var indirectStrength = settings.IndirectStrength;
         if (ImGui.SliderFloat("Indirect strength", ref indirectStrength, 0f, 4f))
             settings = settings with { IndirectStrength = indirectStrength };

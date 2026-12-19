@@ -11,7 +11,8 @@ using static BuiltIn;
 
 /// <summary>
 /// Puts the transparent layer over the lit scene in linear light, tone maps it, encodes sRGB for the screen, and then
-/// blends it over the background and puts the overlay on top, whose colors are already meant for the screen.
+/// blends it over the background and puts the overlay on top, whose colors are already meant for the screen. The sky is
+/// part of the scene's light; without it the background is a checkerboard in screen colors.
 /// </summary>
 /// <remarks>
 /// The lit scene is premultiplied: its alpha is how much of the pixel geometry covers (0 or 1 for deferred, the
@@ -26,6 +27,16 @@ public partial class CompositorShader
     );
 
     public partial struct Uniforms(
+        // The view direction at the middle of the screen, and what going to its right and top edge adds to it.
+        vec4 forward,
+        vec4 right,
+        vec4 up,
+        vec3 toSun,
+        // Half the angle the sun spans, in radians.
+        f32 sunRadius,
+        vec3 sunRadiance,
+        // 1 puts the sky behind the scene, 0 a checkerboard.
+        u32 skyEnabled,
         f32 exposure,
         u32 toneMapper,
         u32 padding1,
@@ -39,6 +50,10 @@ public partial class CompositorShader
     [Group(0)] private readonly texture_2d<f32> uAccum = null!;
     [Group(0)] private readonly texture_2d<f32> uRevea = null!;
     [Group(0)] private readonly texture_2d<f32> uOverlay = null!;
+    [Group(0)] private readonly texture_cube<f32> uSky = null!;
+
+    [Group(0), BindingMode(BindingType.Filtering)]
+    private readonly sampler uSkySampler = null!;
 
     [VertexShader]
     public CompositeVaryings vs_main([Builtin("vertex_index")] u32 vertexIndex)
@@ -125,6 +140,17 @@ public partial class CompositorShader
         return vec3(SrgbEncode(mapped.r), SrgbEncode(mapped.g), SrgbEncode(mapped.b));
     }
 
+    /// <summary>The sky and the sun behind a point of the screen.</summary>
+    private vec3 Sky(vec2 ndc)
+    {
+        var direction = normalize(ub.Forward.xyz + ub.Right.xyz * ndc.x + ub.Up.xyz * ndc.y);
+        // The chord is as good as the angle for something this small, and more precise than its cosine.
+        var fromSun = length(direction - ub.ToSun);
+        var disc = clamp((ub.SunRadius - fromSun) / max(fwidth(fromSun), 1e-6f) + 0.5f, 0.0f, 1.0f);
+        return textureSampleLevel(uSky, uSkySampler, direction, 0.0f).rgb +
+               ub.SunRadiance * (disc * step(0.0f, direction.y));
+    }
+
     [FragmentShader]
     public vec4 fs_main(CompositeVaryings v)
     {
@@ -140,6 +166,13 @@ public partial class CompositorShader
         // Transparent over opaque, both premultiplied; coverage is what of the pixel either covers.
         var lit = avgTransparentColor * totalOpacity + color.rgb * (1.0f - totalOpacity);
         var coverage = totalOpacity + color.a * (1.0f - totalOpacity);
+
+        var sky = Sky(v.TexCoord * 2.0f - 1.0f);
+        if (ub.SkyEnabled != 0u)
+        {
+            lit += sky * (1.0f - coverage);
+            coverage = 1.0f;
+        }
 
         var checker = (fract(v.Position.x / 20.0f) < 0.5f) != (fract(v.Position.y / 20.0f) < 0.5f);
         var checkerValue = select(0.0f, 0.25f, checker);

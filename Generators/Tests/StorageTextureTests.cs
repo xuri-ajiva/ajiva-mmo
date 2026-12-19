@@ -22,6 +22,7 @@ public sealed class StorageTextureTests
                                       [Group(0)] private readonly sampler uSampler = null!;
                                       [Group(0)] private readonly texture_storage_2d<r32float, write> result = null!;
                                       [Group(0)] private readonly texture_multisampled_2d<u32> samples = null!;
+                                      [Group(0)] private readonly texture_storage_2d_array<rgba16float, write> layers = null!;
 
                                       [ComputeShader]
                                       [WorkgroupSize(8, 8)]
@@ -29,6 +30,7 @@ public sealed class StorageTextureTests
                                       {
                                           var half = textureSampleLevel(sampled, uSampler, vec2(0.5f), 0.0f);
                                           textureStore(result, id.xy, textureLoad(source, id.xy, 0) + half * f32(textureLoad(samples, id.xy, 1u).x));
+                                          textureStore(layers, id.xy, id.z, half);
                                       }
                                   }
                                   """;
@@ -44,6 +46,8 @@ public sealed class StorageTextureTests
         var generated = run.Generated(ShaderFile);
         Assert.Contains("StorageTextureAccess.WriteOnly, Format = global::WebGpuSharp.TextureFormat.R32Float", generated);
         Assert.Contains("TextureView resultView", generated);
+        Assert.Contains("var layers: texture_storage_2d_array<rgba16float, write>;", wgsl);
+        Assert.Matches(@"TextureFormat\.RGBA16Float, ViewDimension = global::WebGpuSharp\.TextureViewDimension\.D2Array", generated);
     }
 
     [Fact]

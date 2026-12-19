@@ -8,7 +8,7 @@ using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.Renderer.Pipelines
 {
-    public class CompositorPipeline : IDisposable
+    internal sealed class CompositorPipeline : IDisposable
     {
         private readonly ResourceManager _loader;
         private readonly RenderPipeline _pipeline;
@@ -72,12 +72,13 @@ namespace Client.Renderer.Pipelines
         }
 
         /// <param name="inColor">Lit scene in linear light, premultiplied by coverage.</param>
-        public void Apply(Queue queue, ColorGrading grading, TextureView inColor, TextureView output,
+        /// <param name="background">What lies behind the scene; only its exposure and tone mapper are filled in here.</param>
+        public void Apply(Queue queue, ColorGrading grading, Uniforms background, SkyPipeline sky, TextureView inColor, TextureView output,
             TextureView inAccum, TextureView inReveal, TextureView inOverlay, PassTimestampWrites? timestamps)
         {
             if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
 
-            var uniforms = new Uniforms
+            var uniforms = background with
             {
                 Exposure = grading.Exposure,
                 ToneMapper = (u32)grading.ToneMapper,
@@ -86,7 +87,7 @@ namespace Client.Renderer.Pipelines
             queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));
             _textureBindGroup =
                 _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout, _uniformBuffer, inColor,
-                    inAccum, inReveal, inOverlay);
+                    inAccum, inReveal, inOverlay, sky.View, sky.Sampler);
 
             using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
             {

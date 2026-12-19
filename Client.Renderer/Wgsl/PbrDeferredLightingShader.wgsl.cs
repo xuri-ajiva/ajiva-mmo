@@ -26,7 +26,7 @@ public partial class PbrDeferredLightingShader
         vec3 cameraPositionWorld,
         u32 lightCount,
         vec3 ambientColor,
-        f32 iblIntensity
+        u32 padding0
     );
 
     public partial struct LightData(
@@ -42,11 +42,33 @@ public partial class PbrDeferredLightingShader
     );
 
 
+    /// <summary>The sky's light on matt surfaces; see <see cref="SkyIrradianceShader"/>, which writes it.</summary>
+    public partial struct SkyDiffuseUniforms(
+        vec4 c0,
+        vec4 c1,
+        vec4 c2,
+        vec4 c3,
+        vec4 c4,
+        vec4 c5,
+        vec4 c6,
+        vec4 c7,
+        vec4 c8
+    );
+
     [Group(0), BindingMode(BindingType.Uniform)]
     private SceneUniforms ubScene;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private LightsBuffer lightsBuffer;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private SkyDiffuseUniforms ubSky;
+
+    // The sky as surfaces reflect it, from SkyPipeline: the rougher, the higher the level.
+    [Group(0)] private readonly texture_cube<f32> uSkyReflection = null!;
+
+    [Group(0), BindingMode(BindingType.Filtering)]
+    private readonly sampler uSkySampler = null!;
 
     // G-Buffer Inputs
     [Group(1)] private readonly texture_2d<f32> uBaseColorAlpha = null!;
@@ -124,6 +146,26 @@ public partial class PbrDeferredLightingShader
         return new Varyings(pos, uv);
     }
 
+
+    /// <summary>The sky's light a white matt surface reflects.</summary>
+    private vec3 SkyDiffuse(vec3 N)
+    {
+        var light = ubSky.C0 + ubSky.C1 * N.y + ubSky.C2 * N.z + ubSky.C3 * N.x + ubSky.C4 * (N.x * N.y) +
+                    ubSky.C5 * (N.y * N.z) + ubSky.C6 * (3.0f * N.z * N.z - 1.0f) + ubSky.C7 * (N.x * N.z) +
+                    ubSky.C8 * (N.x * N.x - N.y * N.y);
+        return max(light.rgb, vec3(0.0f));
+    }
+
+    /// <summary>
+    /// The share of light from all around that GGX reflects to the viewer: F0 times x plus y (Karis, "Physically Based
+    /// Shading on Mobile", 2014).
+    /// </summary>
+    private vec2 ReflectedShare(f32 NdotV, f32 roughness)
+    {
+        var r = roughness * vec4(-1.0f, -0.0275f, -0.572f, 0.022f) + vec4(1.0f, 0.0425f, 1.04f, -0.04f);
+        var a = min(r.x * r.x, exp2(-9.28f * NdotV)) * r.x + r.y;
+        return vec2(-1.04f * a + r.z, 1.04f * a + r.w);
+    }
 
     [FragmentShader]
     public vec4 fs_main(Varyings v)
@@ -239,8 +281,14 @@ public partial class PbrDeferredLightingShader
             Lo += radiance;
         } // End light loop
 
-        // PROTOTYPE: one constant ambient light from every direction. A real version samples image-based lighting.
-        Lo += ubScene.AmbientColor * baseColor * ao;
+        const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
+        var reflectedShare = ReflectedShare(clamp(dot(N, V), 0.0f, 1.0f), roughness);
+        var skyReflection = textureSampleLevel(uSkyReflection, uSkySampler, reflect(-V, N), roughness * lastSkyLevel).rgb +
+                            ubScene.AmbientColor;
+        Lo += skyReflection * (F0 * reflectedShare.x + reflectedShare.y) * ao;
+        // What a surface mirrors can't light the matt part below; metals have none.
+        Lo += (SkyDiffuse(N) + ubScene.AmbientColor) * baseColor *
+              (ao * (1.0f - metallic) * (1.0f - 0.04f * reflectedShare.x - reflectedShare.y));
 
         // Linear scene light; the compositor tone maps it.
         return new vec4(Lo, 1.0f);

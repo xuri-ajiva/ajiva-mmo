@@ -34,6 +34,9 @@ public sealed record Sun(f32 TimeOfDay = 10.2933f, f32 SunriseHeading = 0f)
         }
     }
 
+    /// <summary>Its light before any air is in the way, linear.</summary>
+    public static Vector3 ColorAboveAir { get; } = HighColor * Vector3.Exp(Extinction * ReferenceAirMass);
+
     /// <summary>Its light at the ground, linear: redder and weaker the lower it is, none below the horizon.</summary>
     public Vector3 Color
     {

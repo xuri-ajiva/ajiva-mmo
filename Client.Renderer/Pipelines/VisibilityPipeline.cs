@@ -56,7 +56,7 @@ internal sealed class VisibilityPipeline : IDisposable
     // A sample's 32-bit id in two halves: no 32-bit integer format can be multisampled.
     private const TextureFormat IdFormat = TextureFormat.RG16Uint;
     private const TextureFormat DepthFormat = TextureFormat.Depth32Float;
-    private const TextureFormat DirectLightFormat = TextureFormat.RGBA16Float;
+    private const TextureFormat LightFormat = TextureFormat.RGBA16Float;
 
     private readonly ResourceManager _loader;
     private readonly VisibilityShaders _shaders;
@@ -75,8 +75,8 @@ internal sealed class VisibilityPipeline : IDisposable
     private readonly GpuScratchBuffer _bucketSets, _unsorted, _sorted, _totals, _arguments;
 
     private readonly List<BindGroup> _frameGroups = []; // Of the last frame; retired when the next one makes its own.
-    private Texture? _ids, _depth, _surfaces, _directLight;
-    private TextureView? _idsView, _depthView, _surfacesView, _directLightView;
+    private Texture? _ids, _depth, _surfaces, _directLight, _mirroredSky;
+    private TextureView? _idsView, _depthView, _surfacesView, _directLightView, _mirroredSkyView;
     private (u32 Width, u32 Height) _size;
 
     public VisibilityPipeline(ResourceManager loader, VisibilityShaders shaders, PbrPipeline materials,
@@ -132,7 +132,8 @@ internal sealed class VisibilityPipeline : IDisposable
         {
             _materialPipeline = CreateRenderPipeline("Visibility_Material", layout, module,
                 shaders.Material.VertexEntryPoint, shaders.Material.FragmentEntryPoint, CullMode.None,
-                [Added(DirectLightFormat), Added(gBuffer.BaseColorAlphaFormat), Added(gBuffer.WorldNormalFormat)], null, 1);
+                [Added(LightFormat), Added(gBuffer.BaseColorAlphaFormat), Added(gBuffer.WorldNormalFormat),
+                    Added(LightFormat)], null, 1);
         }
 
         _compositeLayout = shaders.Composite.CreateBindGroupLayout0(device);
@@ -252,7 +253,8 @@ internal sealed class VisibilityPipeline : IDisposable
     /// most once per submission, after all draws of <paramref name="view"/> and before another view is culled.
     /// </summary>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
-    public void Shade(CommandEncoder commands, Queue queue, MeshletView view, SunShadowPipeline shadows, GpuTimer? timer)
+    public void Shade(CommandEncoder commands, Queue queue, MeshletView view, SunShadowPipeline shadows, SkyPipeline sky,
+        GpuTimer? timer)
     {
         foreach (var group in _frameGroups) _loader.Retire(group);
         _frameGroups.Clear();
@@ -270,7 +272,7 @@ internal sealed class VisibilityPipeline : IDisposable
         {
             Label = "Visibility_Material",
             TimestampWrites = timer?.Pass(RenderPassNames.MaterialShading),
-            ColorAttachments = [Cleared(_directLightView!), Cleared(albedo.View), Cleared(normal.View)],
+            ColorAttachments = [Cleared(_directLightView!), Cleared(albedo.View), Cleared(normal.View), Cleared(_mirroredSkyView!)],
         });
         if (!view.Drawable) return;
 
@@ -279,8 +281,8 @@ internal sealed class VisibilityPipeline : IDisposable
         pass.SetPipeline(_materialPipeline);
         pass.SetBindGroup(0, Keep(_shaders.Material.CreateBindGroup0(device, _materialLayout,
             _lighting.SceneUniforms.Buffer, lights, _lighting.ClusterLights, shadows.ReceiverUniforms.Buffer,
-            shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, _surfacesView!,
-            _sorted.Ensure(0),
+            shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
+            sky.ReflectionView, sky.Sampler, _surfacesView!, _sorted.Ensure(0),
             ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size,
             lightsBufferSize: lightsSize, ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes,
             ubShadowSize: shadows.ReceiverUniforms.Size)));
@@ -297,11 +299,12 @@ internal sealed class VisibilityPipeline : IDisposable
             { View = target, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0) };
     }
 
-    /// <summary>Records adding ambient and indirect light to the result of <see cref="Shade"/>, into the lit color.</summary>
+    /// <summary>Records adding the sky's and indirect light to the result of <see cref="Shade"/>, into the lit color.</summary>
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
-    public void AddIndirectLight(CommandEncoder commands, TextureView indirectLight, PassTimestampWrites? timestamps)
+    public void AddIndirectLight(CommandEncoder commands, TextureView indirectLight, SkyPipeline sky,
+        PassTimestampWrites? timestamps)
     {
-        if (!_gBuffer.TryGetPbrGBufferPassViews(out var albedo, out _, out _, out var color, out _, out _)) return;
+        if (!_gBuffer.TryGetPbrGBufferPassViews(out var albedo, out var normal, out _, out var color, out _, out _)) return;
         using var pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = "Visibility_IndirectComposite",
@@ -313,7 +316,8 @@ internal sealed class VisibilityPipeline : IDisposable
         });
         pass.SetPipeline(_compositePipeline);
         pass.SetBindGroup(0, Keep(_shaders.Composite.CreateBindGroup0(_loader.Gpu.Device, _compositeLayout,
-            _lighting.SceneUniforms.Buffer, _directLightView!, albedo.View, indirectLight,
+            _lighting.SceneUniforms.Buffer, sky.Diffuse, _directLightView!, albedo.View, normal.View, _mirroredSkyView!,
+            indirectLight,
             ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size)));
         pass.Draw(3, 1, 0, 0);
     }
@@ -404,10 +408,12 @@ internal sealed class VisibilityPipeline : IDisposable
         ReleaseTargets();
         _ids = Create("Visibility Ids", IdFormat, SampleCount);
         _depth = Create("Visibility Depth", DepthFormat, SampleCount);
-        _directLight = Create("Visibility Direct Light", DirectLightFormat, 1);
+        _directLight = Create("Visibility Direct Light", LightFormat, 1);
+        _mirroredSky = Create("Visibility Mirrored Sky", LightFormat, 1);
         _surfaces = Create("Visibility Surfaces", TextureFormat.RG32Uint, 1, TextureUsage.StorageBinding);
         (_idsView, _depthView) = (_ids.CreateView(), _depth.CreateView());
         (_surfacesView, _directLightView) = (_surfaces.CreateView(), _directLight.CreateView());
+        _mirroredSkyView = _mirroredSky.CreateView();
         _size = (width, height);
 
         Texture Create(string label, TextureFormat format, u32 samples,
@@ -430,10 +436,12 @@ internal sealed class VisibilityPipeline : IDisposable
         _loader.Retire(_depthView!);
         _loader.Retire(_surfacesView!);
         _loader.Retire(_directLightView!);
+        _loader.Retire(_mirroredSkyView!);
         _loader.Retire(_ids);
         _loader.Retire(_depth!);
         _loader.Retire(_surfaces!);
         _loader.Retire(_directLight!);
+        _loader.Retire(_mirroredSky!);
         _ids = null;
     }
 

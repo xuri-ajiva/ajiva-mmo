@@ -3,6 +3,7 @@ namespace Client.Renderer.Profiling;
 /// <summary>The labels the renderer times its passes under on its <see cref="GpuTimer"/>; tools group times by them.</summary>
 public static class RenderPassNames
 {
+    public const string Sky = "Sky";
     public const string GeometryCulling = "Geometry culling";
     public const string DepthPyramid = "Depth pyramid";
     public const string GBuffer = "G-buffer";

@@ -173,10 +173,12 @@ public partial class PbrMaterialShader
     public partial struct MaterialTargets(
         // Everything but ambient and indirect light, which IndirectCompositeShader adds.
         vec4 directLight,
-        // The share of ambient and indirect light the surface reflects.
+        // The share of indirect light the surface reflects; how metallic it is in alpha, which of the sky only mirrors.
         vec4 albedo,
         // Of the main surface, encoded as in the G-buffer.
-        vec4 worldNormal
+        vec4 worldNormal,
+        // What the surface would mirror of the sky if nothing stood in front of it; its roughness in alpha.
+        vec4 skyReflection
     );
 
     /// <summary>A point on a triangle: the weights of its corners, and those one pixel to the right and one below.</summary>
@@ -211,6 +213,12 @@ public partial class PbrMaterialShader
 
     [Group(0), BindingMode(BindingType.Filtering)]
     private readonly sampler uGlassSampler = null!;
+
+    // The sky as surfaces reflect it, from SkyPipeline: the rougher, the higher the level.
+    [Group(0)] private readonly texture_cube<f32> uSkyReflection = null!;
+
+    [Group(0), BindingMode(BindingType.Filtering)]
+    private readonly sampler uSkySampler = null!;
 
     // From SurfaceClassifyShader: per pixel the main surface's triangle and how many samples it covers.
     [Group(0)] private readonly texture_2d<u32> uSurfaces = null!;
@@ -277,6 +285,17 @@ public partial class PbrMaterialShader
     private vec3 FresnelSchlick(f32 cosTheta, vec3 F0)
     {
         return F0 + (vec3(1.0f) - F0) * pow(clamp(1.0f - cosTheta, 0.0f, 1.0f), 5.0f);
+    }
+
+    /// <summary>
+    /// The share of light from all around that GGX reflects to the viewer: F0 times x plus y (Karis, "Physically Based
+    /// Shading on Mobile", 2014).
+    /// </summary>
+    private vec2 ReflectedShare(f32 NdotV, f32 roughness)
+    {
+        var r = roughness * vec4(-1.0f, -0.0275f, -0.572f, 0.022f) + vec4(1.0f, 0.0425f, 1.04f, -0.04f);
+        var a = min(r.x * r.x, exp2(-9.28f * NdotV)) * r.x + r.y;
+        return vec2(-1.04f * a + r.z, 1.04f * a + r.w);
     }
 
     /// <summary>Cook-Torrance GGX specular plus energy-conserving Lambert diffuse, for one light.</summary>
@@ -767,7 +786,15 @@ public partial class PbrMaterialShader
             color += Shade(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
         }
 
-        return new MaterialTargets(vec4(color, 1.0f), vec4(baseColor.rgb * ao, 1.0f), vec4(N * 0.5f + 0.5f, 1.0f));
+        const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
+        var reflectedShare = ReflectedShare(clamp(dot(N, V), 0.0f, 1.0f), roughness);
+        var mirrored = mix(vec3(0.04f), baseColor.rgb, metallic) * reflectedShare.x + reflectedShare.y;
+        // What a surface mirrors can't light the matt part below; metals have none.
+        var albedo = baseColor.rgb * (ao * mix(1.0f - 0.04f * reflectedShare.x - reflectedShare.y, 1.0f, metallic));
+        var skyReflection = (textureSampleLevel(uSkyReflection, uSkySampler, reflect(-V, N), roughness * lastSkyLevel).rgb +
+                             ubScene.AmbientColor) * mirrored * ao;
+        return new MaterialTargets(vec4(color, 1.0f), vec4(albedo, metallic), vec4(N * 0.5f + 0.5f, 1.0f),
+            vec4(skyReflection, roughness));
     }
 
     [VertexShader]
@@ -818,7 +845,7 @@ public partial class PbrMaterialShader
             if (id == 0u || visibleMeshlets.Items[(id - 1u) >> 8].Bucket != v.BucketOrCoverage)
             {
                 // Another bucket's draw shades it.
-                return new MaterialTargets(vec4(0.0f), vec4(0.0f), vec4(0.0f));
+                return new MaterialTargets(vec4(0.0f), vec4(0.0f), vec4(0.0f), vec4(0.0f));
             }
         }
 
@@ -830,6 +857,7 @@ public partial class PbrMaterialShader
             worldNormal = shaded.WorldNormal;
         }
 
-        return new MaterialTargets(shaded.DirectLight * share, shaded.Albedo * share, worldNormal);
+        return new MaterialTargets(shaded.DirectLight * share, shaded.Albedo * share, worldNormal,
+            shaded.SkyReflection * share);
     }
 }

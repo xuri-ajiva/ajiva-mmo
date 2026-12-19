@@ -13,5 +13,10 @@ public enum ToneMapper : u32
     AgX = 2,
 }
 
-/// <param name="Exposure">Multiplies the scene light before tone mapping.</param>
-public sealed record ColorGrading(f32 Exposure = 1, ToneMapper ToneMapper = ToneMapper.PbrNeutral);
+/// <param name="Exposure">
+/// Multiplies the scene light before tone mapping. At the default a white matt surface facing the morning sun is just white.
+/// </param>
+public sealed record ColorGrading(f32 Exposure = ColorGrading.DefaultExposure, ToneMapper ToneMapper = ToneMapper.PbrNeutral)
+{
+    public const f32 DefaultExposure = 1.6f;
+}

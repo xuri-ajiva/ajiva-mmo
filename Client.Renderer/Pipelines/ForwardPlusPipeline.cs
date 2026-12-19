@@ -297,7 +297,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
     internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, SunShadowPipeline shadows,
-        PassTimestampWrites? timestamps, out RenderPassEncoder pass)
+        SkyPipeline sky, PassTimestampWrites? timestamps, out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _, out _) || _lights is null)
         {
@@ -306,7 +306,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         }
 
         if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
-        _litSceneBindGroup = CreateLitSceneGroup(indirectLight, shadows);
+        _litSceneBindGroup = CreateLitSceneGroup(indirectLight, shadows, sky);
 
         var (colorView, depthView) = EnsureMultisampledTargets(color.Tex.GetWidth(), color.Tex.GetHeight());
         pass = commands.BeginRenderPass(new RenderPassDescriptor
@@ -335,15 +335,16 @@ public sealed class ForwardPlusPipeline : IDisposable
     }
 
     /// <summary>
-    /// Binds what lights a surface this frame: camera, lights, clusters and shadows. <see cref="CullLights"/> must have
+    /// Binds what lights a surface this frame: camera, lights, clusters, shadows and sky. <see cref="CullLights"/> must have
     /// run; the caller retires the group.
     /// </summary>
-    internal BindGroup CreateLitSceneGroup(TextureView indirectLight, SunShadowPipeline shadows)
+    internal BindGroup CreateLitSceneGroup(TextureView indirectLight, SunShadowPipeline shadows, SkyPipeline sky)
     {
         var (lights, lightsSize) = Lights;
         return _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
             lights, _clusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
-            shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
+            shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, sky.Diffuse, sky.ReflectionView, sky.Sampler,
+            ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
             lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes,
             ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size);
     }

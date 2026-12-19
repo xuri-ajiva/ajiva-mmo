@@ -338,7 +338,8 @@ public class PbrPipeline : IDisposable
         DrawView(pass, view, phases, _gBufferPipelineFor);
     }
 
-    public void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount, PassTimestampWrites? timestamps)
+    internal void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount, SkyPipeline sky,
+        PassTimestampWrites? timestamps)
     {
         // Get G-Buffer views needed as input for the lighting pass
         if (!_gBuffer.TryGetPbrDeferredInputViews(out var baseColor, out var normal, out var mrao,
@@ -353,13 +354,13 @@ public class PbrPipeline : IDisposable
 
         // Create BindGroup 0 (Scene Uniforms, Lights)
         _deferredSceneBindGroup = _deferredShader.CreateBindGroup0(_loader.Gpu.Device, _deferredSceneLayout,
-            _deferredSceneUniformBuffer.Buffer, lightsBuffer, ubSceneOffset: _deferredSceneUniformBuffer.OffsetBytes,
-            ubSceneSize: _deferredSceneUniformBuffer.Size,
+            _deferredSceneUniformBuffer.Buffer, lightsBuffer, sky.Diffuse, sky.ReflectionView, sky.Sampler,
+            ubSceneOffset: _deferredSceneUniformBuffer.OffsetBytes, ubSceneSize: _deferredSceneUniformBuffer.Size,
             lightsBufferSize: (u64)Marshal.SizeOf<PbrDeferredLightingShader.LightData>() * lightCount);
 
         // Create BindGroup 1 (G-Buffer Textures + Sampler)
         _deferredTextureBindGroup = _deferredShader.CreateBindGroup1(_loader.Gpu.Device, _deferredTextureLayout,
-            baseColor.View, normal.View, mrao.View, depth.View // Pass IBL textures here if used
+            baseColor.View, normal.View, mrao.View, depth.View
         );
 
         using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor

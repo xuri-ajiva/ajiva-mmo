@@ -185,6 +185,19 @@ public partial class PbrForwardShader
         [Builtin("sample_mask")] u32 coverage
     );
 
+    /// <summary>The sky's light on matt surfaces; see <see cref="SkyIrradianceShader"/>, which writes it.</summary>
+    public partial struct SkyDiffuseUniforms(
+        vec4 c0,
+        vec4 c1,
+        vec4 c2,
+        vec4 c3,
+        vec4 c4,
+        vec4 c5,
+        vec4 c6,
+        vec4 c7,
+        vec4 c8
+    );
+
     [Group(0), BindingMode(BindingType.Uniform)]
     private SceneUniform ubScene;
 
@@ -211,6 +224,15 @@ public partial class PbrForwardShader
 
     [Group(0), BindingMode(BindingType.Filtering)]
     private readonly sampler uGlassSampler = null!;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private SkyDiffuseUniforms ubSky;
+
+    // The sky as surfaces reflect it, from SkyPipeline: the rougher, the higher the level.
+    [Group(0)] private readonly texture_cube<f32> uSkyReflection = null!;
+
+    [Group(0), BindingMode(BindingType.Filtering)]
+    private readonly sampler uSkySampler = null!;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private MaterialsBuffer materials;
@@ -271,6 +293,36 @@ public partial class PbrForwardShader
     private vec3 FresnelSchlick(f32 cosTheta, vec3 F0)
     {
         return F0 + (vec3(1.0f) - F0) * pow(clamp(1.0f - cosTheta, 0.0f, 1.0f), 5.0f);
+    }
+
+    /// <summary>The sky's light a white matt surface reflects.</summary>
+    private vec3 SkyDiffuse(vec3 N)
+    {
+        var light = ubSky.C0 + ubSky.C1 * N.y + ubSky.C2 * N.z + ubSky.C3 * N.x + ubSky.C4 * (N.x * N.y) +
+                    ubSky.C5 * (N.y * N.z) + ubSky.C6 * (3.0f * N.z * N.z - 1.0f) + ubSky.C7 * (N.x * N.z) +
+                    ubSky.C8 * (N.x * N.x - N.y * N.y);
+        return max(light.rgb, vec3(0.0f));
+    }
+
+    /// <summary>
+    /// The share of light from all around that GGX reflects to the viewer: F0 times x plus y (Karis, "Physically Based
+    /// Shading on Mobile", 2014).
+    /// </summary>
+    private vec2 ReflectedShare(f32 NdotV, f32 roughness)
+    {
+        var r = roughness * vec4(-1.0f, -0.0275f, -0.572f, 0.022f) + vec4(1.0f, 0.0425f, 1.04f, -0.04f);
+        var a = min(r.x * r.x, exp2(-9.28f * NdotV)) * r.x + r.y;
+        return vec2(-1.04f * a + r.z, 1.04f * a + r.w);
+    }
+
+    /// <summary>
+    /// How much of the sky a reflection sees where <paramref name="visibility"/> of it lights the surface: smooth
+    /// surfaces look past nearby occluders (Lagarde and de Rousiers, "Moving Frostbite to Physically Based Rendering",
+    /// 2014).
+    /// </summary>
+    private f32 ReflectionVisibility(f32 NdotV, f32 visibility, f32 roughness)
+    {
+        return clamp(pow(NdotV + visibility, exp2(-16.0f * roughness - 1.0f)) - 1.0f + visibility, 0.0f, 1.0f);
     }
 
     /// <summary>Cook-Torrance GGX specular plus energy-conserving Lambert diffuse, for one light.</summary>
@@ -602,6 +654,7 @@ public partial class PbrForwardShader
         const u32 TEX_OCCLUSION = 16u;
         const u32 clusterStride = 64u;
         const u32 sampleCount = 4u; // ForwardPlusPipeline.SampleCount
+        const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
         var material = materials.Items[v.MaterialIndex];
         var flags = material.TextureFlags;
 
@@ -694,8 +747,7 @@ public partial class PbrForwardShader
 
         var P = v.WorldPosition.xyz;
         var V = normalize(ubScene.CameraPosition - P);
-        // PROTOTYPE: one constant ambient light from every direction, through the sky share the bitmask pass found.
-        // A real version samples image-based lighting there.
+        // Bounced light in rgb, the visible share of the sky in alpha.
         var indirectLight = textureLoad(uIndirectLight, vec2i(floor(v.Position.xy)), 0);
         if (material.AlphaMode == 2u /* Blend */)
         {
@@ -703,7 +755,16 @@ public partial class PbrForwardShader
             indirectLight = vec4(0.0f, 0.0f, 0.0f, 1.0f);
         }
 
-        var color = emissive + (ubScene.AmbientColor * indirectLight.a + indirectLight.rgb) * baseColor.rgb * ao;
+        var NdotV = clamp(dot(N, V), 0.0f, 1.0f);
+        var reflectedShare = ReflectedShare(NdotV, roughness);
+        var mirrored = mix(vec3(0.04f), baseColor.rgb, metallic) * reflectedShare.x + reflectedShare.y;
+        // What a surface mirrors can't light the matt part below; metals have none.
+        var albedo = baseColor.rgb * (ao * mix(1.0f - 0.04f * reflectedShare.x - reflectedShare.y, 1.0f, metallic));
+        var skyReflection = (textureSampleLevel(uSkyReflection, uSkySampler, reflect(-V, N), roughness * lastSkyLevel).rgb +
+                             ubScene.AmbientColor) *
+                            mirrored * (ao * ReflectionVisibility(NdotV, indirectLight.a, roughness));
+        var skyDiffuse = (SkyDiffuse(N) + ubScene.AmbientColor) * (indirectLight.a * (1.0f - metallic));
+        var color = emissive + (skyDiffuse + indirectLight.rgb) * albedo;
 
         var viewDepth = -(ubScene.View * vec4(P, 1.0f)).z;
         var start = ClusterOf(v.Position, P) * clusterStride;
@@ -741,10 +802,13 @@ public partial class PbrForwardShader
         if (material.AlphaMode == 2u /* Blend */)
         {
             const f32 brightest = 200.0f; // See BlendWeight.
-            var opacity = clamp(baseColor.a, 0.0f, 1.0f);
+            // What glass mirrors doesn't pass through it, however clear it is.
+            var alpha = clamp(baseColor.a, 0.0f, 1.0f);
+            var opacity = mix(alpha, 1.0f, clamp(max(mirrored.r, max(mirrored.g, mirrored.b)), 0.0f, 1.0f));
+            color = (color * alpha + skyReflection) / max(opacity, 1e-4f);
             return new LitTarget(vec4(min(color, vec3(brightest)), 1.0f) * (opacity * BlendWeight(viewDepth)), opacity, coverage);
         }
 
-        return new LitTarget(vec4(color, 1.0f), 1.0f, coverage);
+        return new LitTarget(vec4(color + skyReflection, 1.0f), 1.0f, coverage);
     }
 }

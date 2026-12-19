@@ -60,6 +60,7 @@ public class Instanced3dDeferredRenderer(
     private readonly ViewDrawList _cameraDraws = new();
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
+    private SkyPipeline? _skyPipeline;
     private GizmoPipeline? _gizmoPipeline;
     private bool _enabled = true;
     internal GizmoShader.SceneUniform GizmoUniform = new() { GizmoPixelSize = 5f };
@@ -100,11 +101,11 @@ public class Instanced3dDeferredRenderer(
     /// </summary>
     public GpuTimer? GpuTimer { get; set; }
 
-    /// <summary>
-    /// Linear light arriving from every direction alike; read every frame.
-    /// PROTOTYPE: until image-based lighting replaces it.
-    /// </summary>
-    public Vector3 AmbientColor { get; set; } = new(0.2f);
+    /// <summary>The sky behind the scene and its light; read every frame.</summary>
+    public SkyLight SkyLight { get; set; } = new();
+
+    /// <summary>Linear light arriving from every direction alike, on top of the sky's; read every frame.</summary>
+    public Vector3 AmbientColor { get; set; }
 
     public void Initiallize()
     {
@@ -215,6 +216,13 @@ public class Instanced3dDeferredRenderer(
                 _sceneGBuffer!);
         }
 
+        var skyShaders = SkyShaders.From(_shaderManager);
+        if (_skyPipeline?.IsUpToDate(skyShaders) != true)
+        {
+            _skyPipeline?.Dispose();
+            _skyPipeline = new SkyPipeline(_loader, skyShaders);
+        }
+
         if (_compositorPipeline?.IsUpToDate(compositor) != true)
         {
             _compositorPipeline?.Dispose();
@@ -257,6 +265,7 @@ public class Instanced3dDeferredRenderer(
         UpdateScene(target.Queue, DynamicInstances);
 
         GpuTimer?.Begin();
+        _skyPipeline!.Update(target.Queue, Sun, SkyLight, GpuTimer);
         _depthPyramidIsCurrent = false;
         switch (RenderPath)
         {
@@ -358,7 +367,7 @@ public class Instanced3dDeferredRenderer(
                 using (late) _visibilityPipeline.Draw(late, _cameraView!, MeshletPhases.Late);
             }
 
-            _visibilityPipeline.Shade(commands, queue, _cameraView!, _sunShadowPipeline!, GpuTimer);
+            _visibilityPipeline.Shade(commands, queue, _cameraView!, _sunShadowPipeline!, _skyPipeline!, GpuTimer);
             commands.FinishAndSubmit(queue);
         }
 
@@ -367,7 +376,8 @@ public class Instanced3dDeferredRenderer(
 
         using (var commands = CreateEncoder("Visibility_Composite_Encoder"))
         {
-            _visibilityPipeline.AddIndirectLight(commands, indirectLight, GpuTimer?.Pass(RenderPassNames.IndirectComposite));
+            _visibilityPipeline.AddIndirectLight(commands, indirectLight, _skyPipeline!,
+                GpuTimer?.Pass(RenderPassNames.IndirectComposite));
             commands.FinishAndSubmit(queue);
         }
     }
@@ -394,7 +404,7 @@ public class Instanced3dDeferredRenderer(
 
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
         {
-            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!,
+            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!, _skyPipeline!,
                     GpuTimer?.Pass(RenderPassNames.ForwardLit), out var litPass))
                 return;
             using (litPass) _forwardPipeline.Draw(litPass, _cameraView!, MeshletPhases.All, prepass: false);
@@ -500,7 +510,7 @@ public class Instanced3dDeferredRenderer(
         _meshletPipeline!.Cull(commands, queue, _transparentView, new Frustum(_camera.ViewProjectionMatrix),
             new Vector4(_camera.Position, 1), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
-        _transparentPipeline!.Draw(commands, _transparentView, _sunShadowPipeline!,
+        _transparentPipeline!.Draw(commands, _transparentView, _sunShadowPipeline!, _skyPipeline!,
             GpuTimer?.Pass(RenderPassNames.Transparent));
         commands.FinishAndSubmit(queue);
     }
@@ -584,10 +594,29 @@ public class Instanced3dDeferredRenderer(
             ApplyDeferredLighting(queue, invViewProjection, invView);
         }
 
-        _compositorPipeline.Apply(queue, ColorGrading, emissive.View, colorOutput.View, accum.View, reveal.View,
+        _compositorPipeline.Apply(queue, ColorGrading, SkyBackground(), _skyPipeline!, emissive.View, colorOutput.View, accum.View, reveal.View,
             overlay.View, GpuTimer?.Pass(RenderPassNames.Compositor));
 
         return colorOutput;
+    }
+
+    private CompositorShader.Uniforms SkyBackground()
+    {
+        // System.Numerics keeps the camera's axes in the columns of the view matrix, and the x and y scale of a
+        // perspective projection in M11 and M22.
+        var view = _camera.ViewMatrix;
+        var projection = _camera.ProjectionMatrix;
+        var sunRadius = f32.DegreesToRadians(SunShadows.SunAngle) / 2f;
+        return new CompositorShader.Uniforms
+        {
+            ForwardRef = new Vector4(-view.M13, -view.M23, -view.M33, 0),
+            RightRef = new Vector4(view.M11, view.M21, view.M31, 0) / projection.M11,
+            UpRef = new Vector4(view.M12, view.M22, view.M32, 0) / projection.M22,
+            ToSunRef = Sun.ToSun,
+            SunRadius = sunRadius,
+            SunRadianceRef = sunRadius > 0 ? Sun.Color / (MathF.PI * sunRadius * sunRadius) : Vector3.Zero,
+            SkyEnabled = SkyLight.Enabled ? 1u : 0u,
+        };
     }
 
     private void ApplyDeferredLighting(Queue queue, Matrix4x4 invViewProjection, Matrix4x4 invView)
@@ -599,10 +628,9 @@ public class Instanced3dDeferredRenderer(
             CameraPositionWorldRef = _camera.Position,
             LightCount = _sceneLights.LightCount,
             AmbientColorRef = AmbientColor,
-            IblIntensity = 1f,
         });
 
-        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Buffer, _sceneLights.LightCount,
+        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Buffer, _sceneLights.LightCount, _skyPipeline!,
             GpuTimer?.Pass(RenderPassNames.DeferredLighting));
     }
 
@@ -625,6 +653,7 @@ public class Instanced3dDeferredRenderer(
         _sunShadowPipeline?.Dispose();
         _samplingPipeline?.Dispose();
         _transparentPipeline?.Dispose();
+        _skyPipeline?.Dispose();
         _gizmoPipeline?.Dispose();
 
         _lightsBuffer.Dispose();
