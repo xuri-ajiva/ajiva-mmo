@@ -28,5 +28,20 @@ public sealed class CompiledShaderManagerTests
     public void ThrowsForAShaderItDoesNotHave() =>
         Assert.Throws<InvalidOperationException>(() => _shaders.GetCurrentShader<IUnknownShader>());
 
+    [Fact]
+    public void Forward_plus_and_the_visibility_buffer_shade_shadows_alike()
+    {
+        Assert.Equal(Shadows(_shaders.GetCurrentShader<IPbrForwardShader>()),
+            Shadows(_shaders.GetCurrentShader<IPbrMaterialShader>()));
+
+        static string Shadows(IWgslShader shader)
+        {
+            var source = shader.ShaderSource;
+            var start = source.IndexOf("fn SampleCascade(", StringComparison.Ordinal);
+            var last = source.IndexOf("fn SunShadow(", start, StringComparison.Ordinal);
+            return source[start..source.IndexOf("\n}", last, StringComparison.Ordinal)];
+        }
+    }
+
     public interface IUnknownShader : IWgslShader;
 }

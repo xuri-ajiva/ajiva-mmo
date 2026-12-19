@@ -167,8 +167,16 @@ public sealed class RenderSettingsWidgets(
             settings = settings with { NormalOffset = normalOffset };
         Tooltip("Raise both if lit surfaces show stripes (acne); lower them if shadows come loose from their casters.");
         var filter = (i32)settings.FilterRadius;
-        if (ImGui.SliderInt("Filter radius (texels)", ref filter, 0, 4))
+        if (ImGui.SliderInt("Least blur (texels)", ref filter, 0, 4))
             settings = settings with { FilterRadius = (u32)filter };
+        var sunAngle = settings.SunAngle;
+        if (ImGui.SliderFloat("Sun width (degrees)", ref sunAngle, 0f, 5f))
+            settings = settings with { SunAngle = sunAngle };
+        Tooltip("Softens edges with the distance to what casts them. The real sun is 0.53 wide; 0 turns it off.");
+        var colored = settings.ColoredGlass;
+        if (ImGui.Checkbox("Colored light through glass", ref colored))
+            settings = settings with { ColoredGlass = colored };
+        Tooltip("Transparent meshes tint the sunlight behind them. Off, they let all of it through.");
         var blend = settings.BlendFraction;
         if (ImGui.SliderFloat("Cascade blend", ref blend, 0f, 0.5f))
             settings = settings with { BlendFraction = blend };
@@ -186,7 +194,7 @@ public sealed class RenderSettingsWidgets(
 
         if (!ReferenceEquals(settings, renderer.SunShadows)) renderer.SunShadows = settings;
         ImGui.TextColored(Muted, available
-            ? "Stable cascaded shadow maps for the first directional light, PCF filtered."
+            ? "Stable cascaded shadow maps for the first directional light, soft by distance."
             : "Not with deferred.");
     }
 

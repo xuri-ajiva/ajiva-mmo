@@ -11,11 +11,18 @@ namespace Client.Renderer;
 /// <param name="NormalOffset">
 /// How far receivers move along their normal before the test, in texels, scaled by how steeply the light grazes them.
 /// </param>
-/// <param name="FilterRadius">PCF radius in texels: (2r+1)² filtered taps; 0 is a single hardware-filtered tap.</param>
+/// <param name="FilterRadius">The least blur of an edge, in texels.</param>
 /// <param name="BlendFraction">The share of each cascade, at its far end, that fades into the next one.</param>
 /// <param name="CacheMargin">
 /// How much larger than its slice each cascade is, as a share of its radius: the camera can move that far before the
 /// cascade moves and its cached map is drawn again, at the price of that much resolution.
+/// </param>
+/// <param name="SunAngle">
+/// How wide the sun looks, in degrees: edges get softer the further their caster is. 0 makes all of them equally sharp;
+/// the real sun spans 0.53.
+/// </param>
+/// <param name="ColoredGlass">
+/// Transparent meshes tint the sunlight that passes through them. Costs one small map per cascade they reach.
 /// </param>
 public sealed record SunShadows(
     bool Enabled = true,
@@ -27,4 +34,6 @@ public sealed record SunShadows(
     f32 NormalOffset = 1.5f,
     u32 FilterRadius = 1,
     f32 BlendFraction = 0.15f,
-    f32 CacheMargin = 0.1f);
+    f32 CacheMargin = 0.1f,
+    f32 SunAngle = 0.53f,
+    bool ColoredGlass = true);

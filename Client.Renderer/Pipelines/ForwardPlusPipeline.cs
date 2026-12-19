@@ -343,7 +343,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         var (lights, lightsSize) = Lights;
         return _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
             lights, _clusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
-            shadows.ShadowSampler, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
+            shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
             lightsBufferSize: lightsSize, clusterLightsSize: ClusterLightsBytes,
             ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size);
     }

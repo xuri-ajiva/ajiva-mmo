@@ -29,11 +29,19 @@ public readonly record struct ShadowCascadeStats(bool Rendered, i32 Draws, i32 C
 /// changed (<see cref="StaticSignature"/>). Dynamic casters, when a frame has any, go on a live copy of the static maps,
 /// which the lit pass then samples. While shadows are off the uniforms stay bound and say so, and the lit pass never
 /// samples the maps.
+/// <para>
+/// Glass goes into color maps of half the size, holding what it lets through. They need no depth test: where an opaque
+/// caster is in the way there is no light to tint. A single height per texel means that something between two panes is
+/// tinted by both.
+/// </para>
 /// </remarks>
 [ExcludeFromInterception] // The draw loop is hot: no per-call instrumentation.
 public sealed class SunShadowPipeline : IDisposable
 {
     public const TextureFormat DepthFormat = TextureFormat.Depth32Float;
+
+    /// <summary>Light let through, multiplied up, and the height of the highest glass.</summary>
+    private const TextureFormat GlassFormat = TextureFormat.RGBA16Float;
 
     private readonly ResourceManager _loader;
     private readonly IShadowDepthShader _shader;
@@ -46,9 +54,12 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly RenderPipeline _opaqueDoubleSidedPipeline; // Same, without back-face culling
     private readonly RenderPipeline _maskedPipeline;
     private readonly RenderPipeline _maskedDoubleSidedPipeline;
-    private readonly Func<MeshletBucket, RenderPipeline> _pipelineFor;
+    private readonly RenderPipeline _glassPipeline;
+    private readonly RenderPipeline _glassDoubleSidedPipeline;
+    private readonly Func<MeshletBucket, RenderPipeline> _pipelineFor, _glassPipelineFor;
     private readonly MeshletView[] _staticViews = new MeshletView[ShadowCascades.MaxCount];
     private readonly MeshletView[] _dynamicViews = new MeshletView[ShadowCascades.MaxCount];
+    private readonly MeshletView[] _glassViews = new MeshletView[ShadowCascades.MaxCount];
     private readonly BindGroupLayout _casterLayout;
     private readonly AjivaBuffer<ShadowDepthShader.CasterUniforms>[] _casterUniforms;
     private readonly BindGroup[] _casterBindGroups;
@@ -60,9 +71,16 @@ public sealed class SunShadowPipeline : IDisposable
     // Whether each static layer holds the static casters for its cascade's current placement.
     private readonly bool[] _staticValid = new bool[ShadowCascades.MaxCount];
     private i32 _staticSignature;
+    // The same for the glass layers, which hold static and dynamic glass alike.
+    private readonly bool[] _glassValid = new bool[ShadowCascades.MaxCount];
+    private i32 _glassSignature;
+    private readonly bool[] _hadDynamicGlass = new bool[ShadowCascades.MaxCount];
+    private u32 _glassCascades; // Bit n: cascade n has glass this frame.
 
     private CascadeMaps? _static;
     private CascadeMaps? _live;
+    private CascadeMaps? _glass;
+    private readonly CascadeMaps _noGlass;
     private bool _sampleLive;
     private u32 _mapSize;
 
@@ -92,6 +110,9 @@ public sealed class SunShadowPipeline : IDisposable
         _maskedPipeline = CreatePipeline("SunShadow_Masked", maskedLayout, CullMode.Back, alphaTest: true);
         _maskedDoubleSidedPipeline =
             CreatePipeline("SunShadow_Masked_DoubleSided", maskedLayout, CullMode.None, alphaTest: true);
+        _glassPipeline = CreateGlassPipeline("SunShadow_Glass", CullMode.Back);
+        _glassDoubleSidedPipeline = CreateGlassPipeline("SunShadow_Glass_DoubleSided", CullMode.None);
+        _glassPipelineFor = bucket => bucket.DoubleSided ? _glassDoubleSidedPipeline : _glassPipeline;
         _pipelineFor = bucket => (bucket.Masked, bucket.DoubleSided) switch
         {
             (false, false) => _opaquePipeline,
@@ -106,6 +127,7 @@ public sealed class SunShadowPipeline : IDisposable
         {
             _staticViews[i] = new MeshletView(loader, $"Sun Shadow Static {i}");
             _dynamicViews[i] = new MeshletView(loader, $"Sun Shadow Dynamic {i}");
+            _glassViews[i] = new MeshletView(loader, $"Sun Shadow Glass {i}");
             _casterUniforms[i] = loader.CreateBuffer<ShadowDepthShader.CasterUniforms>(
                 BufferUsage.Uniform | BufferUsage.CopyDst, 1, $"Sun Shadow Caster Uniforms {i}");
             _casterBindGroups[i] = shader.CreateBindGroup0(device, _casterLayout, _casterUniforms[i].Buffer,
@@ -128,7 +150,60 @@ public sealed class SunShadowPipeline : IDisposable
             LodMaxClamp = 1,
             Compare = CompareFunction.LessEqual,
         }) ?? throw new InvalidOperationException("Dawn could not create the shadow sampler.");
+        GlassSampler = device.CreateSampler(new SamplerDescriptor
+        {
+            Label = "Sun Shadow Glass Sampler",
+            AddressModeU = AddressMode.ClampToEdge,
+            AddressModeV = AddressMode.ClampToEdge,
+            AddressModeW = AddressMode.ClampToEdge,
+            MagFilter = FilterMode.Linear,
+            MinFilter = FilterMode.Linear,
+            MipmapFilter = MipmapFilterMode.Nearest,
+            LodMinClamp = 0,
+            LodMaxClamp = 1,
+            MaxAnisotropy = 1,
+        }) ?? throw new InvalidOperationException("Dawn could not create the glass sampler.");
+        _noGlass = new CascadeMaps(loader, 1, "Sun Shadow No Glass", GlassFormat, TextureUsage.None);
         EnsureMaps(new SunShadows().MapSize);
+
+        RenderPipeline CreateGlassPipeline(string label, CullMode cullMode) =>
+            device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+            {
+                Label = label,
+                Layout = maskedLayout,
+                Vertex = new VertexState { Module = module, EntryPoint = shader.VertexEntryPoint },
+                Primitive = new PrimitiveState
+                {
+                    Topology = PrimitiveTopology.TriangleList,
+                    FrontFace = FrontFace.CCW,
+                    CullMode = cullMode,
+                },
+                Multisample = new MultisampleState { Count = 1, Mask = u32.MaxValue },
+                Fragment = new FragmentState
+                {
+                    Module = module,
+                    EntryPoint = shader.FragmentEntryPoint,
+                    Targets =
+                    [
+                        new ColorTargetState
+                        {
+                            Format = GlassFormat,
+                            WriteMask = ColorWriteMask.All,
+                            Blend = new BlendState
+                            {
+                                Color = new BlendComponent
+                                {
+                                    Operation = BlendOperation.Add, SrcFactor = BlendFactor.Dst, DstFactor = BlendFactor.Zero,
+                                },
+                                Alpha = new BlendComponent
+                                {
+                                    Operation = BlendOperation.Max, SrcFactor = BlendFactor.One, DstFactor = BlendFactor.One,
+                                },
+                            },
+                        },
+                    ],
+                },
+            });
 
         RenderPipeline CreatePipeline(string label, PipelineLayout layout, CullMode cullMode, bool alphaTest) =>
             device.CreateRenderPipelineSync(new RenderPipelineDescriptor
@@ -170,6 +245,11 @@ public sealed class SunShadowPipeline : IDisposable
 
     public Sampler ShadowSampler { get; }
 
+    /// <summary>All cascades' glass as one array view; a single empty texel each while no cascade has any.</summary>
+    public TextureView GlassMapView => (_glassCascades != 0 ? _glass! : _noGlass).ArrayView;
+
+    public Sampler GlassSampler { get; }
+
     /// <summary>
     /// A cheap fingerprint of the static casters: which draws there are and anything that changes what they cast
     /// (their mesh, textures, instances). A different value redraws every cached cascade.
@@ -199,10 +279,12 @@ public sealed class SunShadowPipeline : IDisposable
     /// </summary>
     /// <param name="light">The directional light the shadows follow: its index in the lights buffer and the direction
     /// its light travels; none to turn shadows off.</param>
-    /// <param name="staticSignature">This frame's <see cref="StaticSignature"/>.</param>
+    /// <param name="drawPending">Whether static casters whose mesh is still a placeholder cast too.</param>
     public void Prepare(Queue queue, SunShadows settings, Matrix4x4 view, Matrix4x4 projection,
-        (u32 Index, Vector3 Direction)? light, i32 staticSignature)
+        (u32 Index, Vector3 Direction)? light, IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
+        IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters)
     {
+        var staticSignature = StaticSignature(staticCasters, drawPending);
         EnsureMaps(Math.Clamp(settings.MapSize, 256u, 8192u));
         CascadeCount = settings.Enabled && light is not null
             ? ShadowCascades.Update(view, projection, light.Value.Direction, settings, _cascades, _placed)
@@ -220,6 +302,8 @@ public sealed class SunShadowPipeline : IDisposable
             queue.WriteBuffer(_casterUniforms[i].Buffer, _casterUniforms[i].OffsetBytes,
                 new ReadOnlySpan<ShadowDepthShader.CasterUniforms>(ref caster));
         }
+
+        ListGlass(settings, staticCasters, drawPending, dynamicCasters);
 
         var last = _cascades[Math.Max(CascadeCount - 1, 0)];
         var receiver = new PbrForwardShader.ShadowUniforms
@@ -240,11 +324,94 @@ public sealed class SunShadowPipeline : IDisposable
             SplitFar = new vec4(Cascade(0).SplitFar, Cascade(1).SplitFar, Cascade(2).SplitFar, Cascade(3).SplitFar),
             TexelWorldSize = new vec4(Cascade(0).TexelWorldSize, Cascade(1).TexelWorldSize,
                 Cascade(2).TexelWorldSize, Cascade(3).TexelWorldSize),
+            DepthRange = new vec4(Cascade(0).DepthRange, Cascade(1).DepthRange, Cascade(2).DepthRange,
+                Cascade(3).DepthRange),
+            SunTangent = MathF.Tan(f32.DegreesToRadians(Math.Clamp(settings.SunAngle, 0f, 20f)) * 0.5f),
+            GlassCascades = _glassCascades,
         };
         queue.WriteBuffer(_receiverUniforms.Buffer, _receiverUniforms.OffsetBytes,
             new ReadOnlySpan<PbrForwardShader.ShadowUniforms>(ref receiver));
 
         ShadowCascade Cascade(i32 i) => i < CascadeCount ? _cascades[i] : last;
+    }
+
+    /// <summary>Lists the glass of each cascade and decides which glass layers must be drawn again.</summary>
+    private void ListGlass(SunShadows settings, IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
+        IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters)
+    {
+        _glassCascades = 0;
+        var signature = settings.ColoredGlass ? GlassSignature(staticCasters, drawPending) : 0;
+        if (signature != _glassSignature)
+        {
+            Array.Clear(_glassValid);
+            _glassSignature = signature;
+        }
+
+        for (var i = 0; i < CascadeCount; i++)
+        {
+            var draws = _glassViews[i].Draws;
+            draws.Clear();
+            if (_placed[i]) _glassValid[i] = false;
+            if (!settings.ColoredGlass) continue;
+
+            Add(staticCasters, drawPending);
+            var dynamicFrom = draws.Batches.Length;
+            Add(dynamicCasters, drawPending: true);
+            if (draws.Batches.IsEmpty) continue;
+
+            _glassCascades |= 1u << i;
+            // Dynamic glass moves, and where it was last frame must be drawn over too.
+            var hasDynamic = draws.Batches.Length > dynamicFrom;
+            if (hasDynamic || _hadDynamicGlass[i]) _glassValid[i] = false;
+            _hadDynamicGlass[i] = hasDynamic;
+
+            void Add(IReadOnlyList<PbrInstancedMeshBuffer> casters, bool drawPending)
+            {
+                foreach (var caster in casters)
+                {
+                    if (!caster.Transparent || (caster.MeshPending && !drawPending)) continue;
+                    if (caster.WorldBounds is var (min, max) && !ShadowCascades.Overlaps(_cascades[i], min, max)) continue;
+                    draws.Add(caster, opaqueTextures: true);
+                }
+            }
+        }
+
+        if (_glassCascades != 0)
+            _glass ??= new CascadeMaps(_loader, Math.Max(_mapSize / 2, 1), "Sun Shadow Glass", GlassFormat, TextureUsage.None);
+    }
+
+    /// <summary>Like <see cref="StaticSignature"/>, for the colors of glass.</summary>
+    private static i32 GlassSignature(IReadOnlyList<PbrInstancedMeshBuffer> meshes, bool drawPending)
+    {
+        var hash = new HashCode();
+        hash.Add(StaticSignature(meshes, drawPending));
+        foreach (var mesh in meshes)
+            if (mesh.Transparent) hash.Add(mesh.Material.BaseColorFactorRef);
+        return hash.ToHashCode();
+    }
+
+    /// <summary>Draws the glass of <paramref name="cascade"/> into its layer, unless that still holds.</summary>
+    internal void DrawGlass(CommandEncoder commands, Queue queue, i32 cascade, GpuTimer? timer)
+    {
+        if ((_glassCascades & (1u << cascade)) == 0 || _glassValid[cascade]) return;
+        _glassValid[cascade] = true;
+        var view = _glassViews[cascade];
+        CullMeshlets(commands, queue, cascade, view, timer);
+        using var pass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = $"SunShadow_Glass{cascade}",
+            TimestampWrites = timer?.Pass(RenderPassNames.SunShadows),
+            ColorAttachments =
+            [
+                new RenderPassColorAttachment
+                {
+                    View = _glass!.Layers[cascade], LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store,
+                    ClearValue = new Color(1, 1, 1, 0),
+                },
+            ],
+        });
+        pass.SetBindGroup(0, _casterBindGroups[cascade]);
+        _materials.DrawView(pass, view, MeshletPhases.Early, _glassPipelineFor);
     }
 
     /// <summary>
@@ -268,7 +435,7 @@ public sealed class SunShadowPipeline : IDisposable
     internal void DrawDynamic(CommandEncoder commands, Queue queue, i32 cascade,
         IReadOnlyList<PbrInstancedMeshBuffer> casters, GpuTimer? timer)
     {
-        _live ??= new CascadeMaps(_loader, _mapSize, "Sun Shadow Map (live)", TextureUsage.CopyDst);
+        _live ??= new CascadeMaps(_loader, _mapSize, "Sun Shadow Map (live)", DepthFormat, TextureUsage.CopyDst);
         _sampleLive = true;
         Cull(commands, queue, cascade, _dynamicViews[cascade], casters, drawPending: true, timer);
         commands.CopyTextureToTexture(new TexelCopyTextureInfo { Texture = _static!.Texture, Origin = new Origin3D(0, 0, (u32)cascade) },
@@ -326,6 +493,11 @@ public sealed class SunShadowPipeline : IDisposable
         var stats = _stats[cascade];
         _stats[cascade] = stats with { Draws = stats.Draws + draws, Culled = stats.Culled + culled };
 
+        CullMeshlets(commands, queue, cascade, view, timer);
+    }
+
+    private void CullMeshlets(CommandEncoder commands, Queue queue, i32 cascade, MeshletView view, GpuTimer? timer)
+    {
         // Casters between the light and the cascade still cast into it.
         var frustum = new Frustum(_cascades[cascade].ViewProjection).WithoutNear();
         _meshlets.Cull(commands, queue, view, frustum, new Vector4(_cascades[cascade].Direction, 0), null,
@@ -346,9 +518,12 @@ public sealed class SunShadowPipeline : IDisposable
         _live?.Dispose();
         _live = null;
         _sampleLive = false;
-        _static = new CascadeMaps(_loader, size, "Sun Shadow Map", TextureUsage.CopySrc);
+        _glass?.Dispose();
+        _glass = null;
+        _static = new CascadeMaps(_loader, size, "Sun Shadow Map", DepthFormat, TextureUsage.CopySrc);
         _mapSize = size;
         Array.Clear(_staticValid);
+        Array.Clear(_glassValid);
     }
 
     public bool IsUpToDate(IShadowDepthShader shader) => _shader == shader;
@@ -357,25 +532,31 @@ public sealed class SunShadowPipeline : IDisposable
     {
         _static?.Dispose();
         _live?.Dispose();
+        _glass?.Dispose();
+        _noGlass.Dispose();
         foreach (var view in _staticViews) view.Dispose();
+        foreach (var view in _glassViews) view.Dispose();
         foreach (var view in _dynamicViews) view.Dispose();
         foreach (var bindGroup in _casterBindGroups) _loader.Retire(bindGroup);
         foreach (var buffer in _casterUniforms) buffer.Dispose();
         _receiverUniforms.Dispose();
         _loader.Retire(ShadowSampler);
+        _loader.Retire(GlassSampler);
         _loader.Retire(_opaquePipeline);
         _loader.Retire(_opaqueDoubleSidedPipeline);
         _loader.Retire(_maskedPipeline);
         _loader.Retire(_maskedDoubleSidedPipeline);
+        _loader.Retire(_glassPipeline);
+        _loader.Retire(_glassDoubleSidedPipeline);
         _loader.Retire(_casterLayout);
     }
 
-    /// <summary>A depth texture array with a layer per cascade, its array view and a view per layer.</summary>
+    /// <summary>A texture array with a layer per cascade, its array view and a view per layer.</summary>
     private sealed class CascadeMaps : IDisposable
     {
         private readonly ResourceManager _loader;
 
-        public CascadeMaps(ResourceManager loader, u32 size, string label, TextureUsage extraUsage)
+        public CascadeMaps(ResourceManager loader, u32 size, string label, TextureFormat format, TextureUsage extraUsage)
         {
             _loader = loader;
             Texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
@@ -384,7 +565,7 @@ public sealed class SunShadowPipeline : IDisposable
                 Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding | extraUsage,
                 Dimension = TextureDimension.D2,
                 Size = new Extent3D(size, size, ShadowCascades.MaxCount),
-                Format = DepthFormat,
+                Format = format,
                 MipLevelCount = 1,
                 SampleCount = 1,
             });
@@ -394,10 +575,10 @@ public sealed class SunShadowPipeline : IDisposable
             for (var i = 0; i < Layers.Length; i++)
                 Layers[i] = Texture.CreateView(View($"{label} - Cascade {i}", TextureViewDimension.D2, (u32)i, 1));
 
-            static TextureViewDescriptor View(string label, TextureViewDimension dimension, u32 layer, u32 count) => new()
+            TextureViewDescriptor View(string label, TextureViewDimension dimension, u32 layer, u32 count) => new()
             {
                 Label = label,
-                Format = DepthFormat,
+                Format = format,
                 Dimension = dimension,
                 Aspect = TextureAspect.All,
                 BaseMipLevel = 0,

@@ -128,6 +128,8 @@ public partial class PbrMaterialShader
         mat4 cascade3,
         vec4 splitFar,
         vec4 texelWorldSize,
+        // Metres from each map's near plane to its far one.
+        vec4 depthRange,
         u32 enabled,
         u32 lightIndex,
         u32 cascadeCount,
@@ -135,7 +137,13 @@ public partial class PbrMaterialShader
         f32 depthBias,
         f32 normalOffset,
         f32 blendFraction,
-        f32 inverseMapSize
+        f32 inverseMapSize,
+        // Of half the angle the sun spans; 0 gives every edge the same filter radius.
+        f32 sunTangent,
+        // Bit n is set when cascade n has glass in uGlassMap.
+        u32 glassCascades,
+        u32 padding0,
+        u32 padding1
     );
 
     /// <summary>
@@ -197,6 +205,12 @@ public partial class PbrMaterialShader
 
     [Group(0), BindingMode(BindingType.Comparison)]
     private readonly sampler_comparison uShadowSampler = null!;
+
+    // One layer per cascade, written by ShadowDepthShader's fragments: what glass lets through and how high it is.
+    [Group(0)] private readonly texture_2d_array<f32> uGlassMap = null!;
+
+    [Group(0), BindingMode(BindingType.Filtering)]
+    private readonly sampler uGlassSampler = null!;
 
     // From SurfaceClassifyShader: per pixel the main surface's triangle and how many samples it covers.
     [Group(0)] private readonly texture_2d<u32> uSurfaces = null!;
@@ -354,12 +368,23 @@ public partial class PbrMaterialShader
     }
 
     /// <summary>
-    /// The share of light reaching <paramref name="P"/> in one cascade, PCF-filtered. The receiver moves toward the
-    /// light and, the more the light grazes it, along its normal, both in texels of the cascade, against acne.
+    /// The share of the sun's light that reaches <paramref name="P"/> in one cascade, per color. The receiver moves
+    /// toward the light and, the more the light grazes it, along its normal, both in texels of the cascade, against acne.
     /// </summary>
-    private f32 SampleCascade(u32 cascade, vec3 P, vec3 geometricNormal, vec3 L)
+    /// <remarks>
+    /// The further a caster is, the softer its edge (Fernando, "Percentage-Closer Soft Shadows"): the casters around the
+    /// receiver are averaged first, and their distance sets the radius of the filter.
+    /// </remarks>
+    /// <param name="turn">Turns the sample pattern, differently for each pixel.</param>
+    private vec3 SampleCascade(u32 cascade, vec3 P, vec3 geometricNormal, vec3 L, f32 turn)
     {
+        // Each sample lies this much further around the centre than the last (Vogel's spiral).
+        const f32 goldenAngle = 2.39996323f;
+        const f32 widest = 24.0f; // Texels; wider needs more samples than it is worth.
+        const f32 steepest = 2.0f;
+        const f32 searchCount = 16.0f;
         var texel = ForCascade(ubShadow.TexelWorldSize, cascade);
+        var range = ForCascade(ubShadow.DepthRange, cascade);
         var cosine = clamp(dot(geometricNormal, L), 0.0f, 1.0f);
         var sine = sqrt(1.0f - cosine * cosine);
         var receiver = P + geometricNormal * (ubShadow.NormalOffset * texel * sine) + L * (ubShadow.DepthBias * texel);
@@ -368,31 +393,126 @@ public partial class PbrMaterialShader
         var uv = clip.xy * vec2(0.5f, -0.5f) + 0.5f;
         var depth = min(clip.z, 1.0f);
 
-        var radius = i32(ubShadow.FilterRadius);
-        var sum = 0.0f;
-        for (var y = -radius; y <= radius; y++)
+        // How the depth of the receiver's plane changes over the map, so that samples away from its centre compare
+        // against the plane there. In metres per metre first: the normal in the light's view, whose z faces the light.
+        var width = texel / ubShadow.InverseMapSize;
+        var lightNormal = (CascadeMatrix(cascade) * vec4(geometricNormal, 0.0f)).xyz * vec3(width * 0.5f, width * 0.5f, -range);
+        var slope = lightNormal.xy / max(lightNormal.z, 1e-3f);
+        slope = slope * min(1.0f, steepest / max(length(slope), 1e-4f));
+        var depthPerUv = slope * vec2(1.0f, -1.0f) * (width / range);
+
+        var radius = f32(ubShadow.FilterRadius) + 0.5f;
+        var reached = 1.0f;
+        if (ubShadow.SunTangent > 0.0f)
         {
-            for (var x = -radius; x <= radius; x++)
+            var search = clamp(ubShadow.SunTangent * depth * range / texel, radius, widest);
+            var size = i32(round(1.0f / ubShadow.InverseMapSize));
+            var distanceSum = 0.0f;
+            var blockers = 0.0f;
+            for (var i = 0.5f; i < searchCount; i += 1.0f)
             {
-                var offset = vec2f(f32(x), f32(y)) * ubShadow.InverseMapSize;
-                sum += textureSampleCompareLevel(uShadowMap, uShadowSampler, uv + offset, cascade, depth);
+                var angle = i * goldenAngle + turn;
+                var offset = vec2(cos(angle), sin(angle)) * (i / searchCount * search * ubShadow.InverseMapSize);
+                var at = clamp(vec2i(floor((uv + offset) * f32(size))), vec2i(0), vec2i(size - 1));
+                var centre = (vec2f(at) + 0.5f) * ubShadow.InverseMapSize;
+                var above = depth + dot(depthPerUv, centre - uv) - textureLoad(uShadowMap, at, cascade, 0);
+                if (above > 0.0f)
+                {
+                    distanceSum += above;
+                    blockers += 1.0f;
+                }
+            }
+
+            if (blockers == searchCount)
+            {
+                return vec3(0.0f);
+            }
+
+            reached = 1.0f - min(blockers, 1.0f);
+            radius = clamp(ubShadow.SunTangent * distanceSum / max(blockers, 1.0f) * range / texel, radius, widest);
+        }
+        else
+        {
+            reached = 0.0f;
+        }
+
+        if (reached == 0.0f)
+        {
+            var count = floor(clamp(radius * 5.0f, 9.0f, 40.0f));
+            var sum = 0.0f;
+            for (var i = 0.5f; i < count; i += 1.0f)
+            {
+                var angle = i * goldenAngle + turn;
+                var offset = vec2(cos(angle), sin(angle)) * (sqrt(i / count) * radius * ubShadow.InverseMapSize);
+                sum += textureSampleCompareLevel(uShadowMap, uShadowSampler, uv + offset, cascade, depth + dot(depthPerUv, offset));
+            }
+
+            reached = sum / count;
+        }
+
+        var light = vec3(reached);
+        if (reached > 0.0f && (ubShadow.GlassCascades & (1u << (i32)cascade)) != 0u)
+        {
+            // Alpha is how far the glass nearest to the sun is above the map's far end. The bias keeps glass from
+            // tinting itself: its own texels are twice as wide, and the height is a 16-bit float.
+            const f32 glassSearchCount = 8.0f;
+            const f32 glassCount = 12.0f;
+            var height = 1.0f - depth;
+            var lowest = height * 1.001f + texel * 2.0f * (1.0f + length(slope)) / range;
+            var highest = 0.0f;
+            // Everything the search finds; where that is all the same there is no edge to soften.
+            var least = vec4(1.0f);
+            var most = vec4(0.0f);
+            var search = clamp(ubShadow.SunTangent * depth * range / texel, radius, widest);
+            for (var i = 0.5f; i < glassSearchCount; i += 1.0f)
+            {
+                var angle = i * goldenAngle + turn;
+                var offset = vec2(cos(angle), sin(angle)) * (i / glassSearchCount * search * ubShadow.InverseMapSize);
+                var glass = textureSampleLevel(uGlassMap, uGlassSampler, uv + offset, cascade, 0.0f);
+                highest = max(highest, glass.a);
+                least = min(least, glass);
+                most = max(most, glass);
+            }
+
+            if (least.a > lowest && length(most.rgb - least.rgb) < 0.004f)
+            {
+                light = light * most.rgb;
+            }
+            else if (highest > lowest)
+            {
+                var glassRadius = clamp(ubShadow.SunTangent * (highest - height) * range / texel, 2.0f, widest);
+                var tint = vec3(0.0f);
+                for (var i = 0.5f; i < glassCount; i += 1.0f)
+                {
+                    var angle = i * goldenAngle + turn;
+                    var offset = vec2(cos(angle), sin(angle)) * (sqrt(i / glassCount) * glassRadius * ubShadow.InverseMapSize);
+                    var glass = textureSampleLevel(uGlassMap, uGlassSampler, uv + offset, cascade, 0.0f);
+                    if (glass.a > lowest)
+                    {
+                        tint = tint + glass.rgb;
+                        continue;
+                    }
+
+                    tint = tint + vec3(1.0f);
+                }
+
+                light = light * tint / glassCount;
             }
         }
 
-        var side = f32(2 * radius + 1);
-        return sum / (side * side);
+        return light;
     }
 
     /// <summary>
     /// The share of the sun's light reaching <paramref name="P"/>: from the first cascade whose slice holds the
     /// view depth, faded into the next cascade (or into full light after the last) over the end of its slice.
     /// </summary>
-    private f32 SunShadow(vec3 P, vec3 geometricNormal, vec3 L, f32 viewDepth)
+    private vec3 SunShadow(vec3 P, vec3 geometricNormal, vec3 L, f32 viewDepth, vec2 pixel)
     {
         var count = ubShadow.CascadeCount;
         if (ubShadow.Enabled == 0u)
         {
-            return 1.0f;
+            return vec3(1.0f);
         }
 
         var cascade = count;
@@ -406,7 +526,7 @@ public partial class PbrMaterialShader
 
         if (cascade == count)
         {
-            return 1.0f;
+            return vec3(1.0f);
         }
 
         var sliceStart = 0.0f;
@@ -415,15 +535,17 @@ public partial class PbrMaterialShader
             sliceStart = ForCascade(ubShadow.SplitFar, cascade - 1u);
         }
 
+        // Interleaved gradient noise (Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare").
+        var turn = 6.28318530718f * fract(52.9829189f * fract(dot(pixel, vec2(0.06711056f, 0.00583715f))));
         var sliceEnd = ForCascade(ubShadow.SplitFar, cascade);
-        var shadow = SampleCascade(cascade, P, geometricNormal, L);
+        var shadow = SampleCascade(cascade, P, geometricNormal, L, turn);
         var fade = (sliceEnd - viewDepth) / max((sliceEnd - sliceStart) * ubShadow.BlendFraction, 1e-4f);
         if (fade < 1.0f)
         {
-            var next = 1.0f;
+            var next = vec3(1.0f);
             if (cascade + 1u < count)
             {
-                next = SampleCascade(cascade + 1u, P, geometricNormal, L);
+                next = SampleCascade(cascade + 1u, P, geometricNormal, L, turn);
             }
 
             shadow = mix(next, shadow, clamp(fade, 0.0f, 1.0f));
@@ -622,10 +744,10 @@ public partial class PbrMaterialShader
             if (light.Type == 0u)
             {
                 var L = normalize(-light.Position);
-                var shadow = 1.0f;
-                if (lightIndex == ubShadow.LightIndex)
+                var shadow = vec3(1.0f);
+                if (lightIndex == ubShadow.LightIndex && dot(N, L) > 0.0f)
                 {
-                    shadow = SunShadow(P, geometricNormal, L, viewDepth);
+                    shadow = SunShadow(P, geometricNormal, L, viewDepth, fragCoord.xy);
                 }
 
                 color += Shade(N, V, L, light.Color * shadow, baseColor.rgb, metallic, roughness);

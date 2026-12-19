@@ -415,14 +415,15 @@ public class Instanced3dDeferredRenderer(
         var drawPending = _scene.DrawPendingMeshes;
         // The deferred lighting has no shadows, so transparent meshes get none there either.
         var settings = RenderPath == RenderPath.Deferred ? SunShadows with { Enabled = false } : SunShadows;
-        shadows.Prepare(queue, settings, _camera.ViewMatrix, _camera.ProjectionMatrix, sun,
-            SunShadowPipeline.StaticSignature(staticMeshes, drawPending));
+        shadows.Prepare(queue, settings, _camera.ViewMatrix, _camera.ProjectionMatrix, sun, staticMeshes,
+            drawPending, DynamicInstances.Meshes);
         if (shadows.CascadeCount == 0) return;
 
         using var commands = CreateEncoder("SunShadow_Encoder");
         for (var cascade = 0; cascade < shadows.CascadeCount; cascade++)
         {
             shadows.DrawStatic(commands, queue, cascade, staticMeshes, drawPending, GpuTimer);
+            shadows.DrawGlass(commands, queue, cascade, GpuTimer);
         }
 
         if (DynamicInstances.Meshes.Count == 0)

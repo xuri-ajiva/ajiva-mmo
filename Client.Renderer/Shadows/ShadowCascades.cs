@@ -8,23 +8,34 @@ namespace Client.Renderer.Shadows;
 /// <param name="TexelWorldSize">Width of one shadow-map texel in metres.</param>
 /// <param name="Centre">The box's centre in the light's rotation-only view space (x and y on the texel grid).</param>
 /// <param name="HalfExtent">Half the box's width and height in metres: the padded sphere plus one texel.</param>
-/// <param name="DepthHalf">Half the box's depth range in metres: the padded sphere.</param>
+/// <param name="DepthHalf">The padded sphere's radius in metres; the box reaches further toward the light.</param>
 /// <param name="Radius">The unpadded radius of the slice's bounding sphere it was placed for.</param>
 /// <param name="Direction">The light direction it was placed for.</param>
 /// <param name="MapSize">The map size it was placed for.</param>
 public readonly record struct ShadowCascade(Matrix4x4 ViewProjection, f32 SplitFar, f32 TexelWorldSize,
-    Vector3 Centre, f32 HalfExtent, f32 DepthHalf, f32 Radius, Vector3 Direction, u32 MapSize);
+    Vector3 Centre, f32 HalfExtent, f32 DepthHalf, f32 Radius, Vector3 Direction, u32 MapSize)
+{
+    /// <summary>Metres from the box's near plane to its far one.</summary>
+    public f32 DepthRange => 2 * DepthHalf + ShadowCascades.CasterReach;
+}
 
 /// <summary>
 /// Fits stable cascades to the camera: each covers the bounding sphere of its slice of the view frustum, so its size
 /// doesn't change when the camera turns, and moves only in whole texels, so shadow edges don't shimmer. A cascade's
 /// box is padded by <see cref="SunShadows.CacheMargin"/> and stays where it is while the slice's sphere still fits
-/// inside, so its map can be reused frame after frame. Casters between the light and a cascade are kept by the
-/// shadow pass (pancaking), so the depth range only has to hold the sphere.
+/// inside, so its map can be reused frame after frame. The depth range reaches <see cref="CasterReach"/> beyond the
+/// sphere toward the light, so receivers know how far their casters are; casters still nearer to the light are kept by the
+/// shadow pass (pancaking).
 /// </summary>
 public static class ShadowCascades
 {
     public const i32 MaxCount = 4;
+
+    /// <summary>
+    /// How far above a cascade, in metres, casters keep their real depth. A wider soft edge than one from this distance
+    /// isn't possible.
+    /// </summary>
+    public const f32 CasterReach = 100f;
 
     /// <summary>Where the first cascade starts; the camera's near plane would waste resolution on nothing.</summary>
     public const f32 SplitNear = 0.1f;
@@ -87,7 +98,7 @@ public static class ShadowCascades
             var x = MathF.Floor(centre.X / texel) * texel;
             var y = MathF.Floor(centre.Y / texel) * texel;
             var projectionToMap = Matrix4x4.CreateOrthographicOffCenter(x - halfExtent, x + halfExtent,
-                y - halfExtent, y + halfExtent, -centre.Z - padded, -centre.Z + padded);
+                y - halfExtent, y + halfExtent, -centre.Z - padded - CasterReach, -centre.Z + padded);
 
             cascades[i] = new ShadowCascade(lightView * projectionToMap, far, texel, new Vector3(x, y, centre.Z),
                 halfExtent, padded, radius, direction, mapSize);

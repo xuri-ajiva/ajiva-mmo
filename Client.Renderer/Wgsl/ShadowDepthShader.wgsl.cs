@@ -10,7 +10,8 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Renders opaque meshes into one shadow cascade: depth only, with the alpha test of masked materials. Casters between
+/// Renders opaque meshes into one shadow cascade: depth only, with the alpha test of masked materials. Transparent ones
+/// go into a map of their own, which takes the fragment shader's color. Casters between
 /// the light and the cascade's near plane are clamped onto it (pancaking), so they still cast shadows although the
 /// cascade's depth range only holds what it covers.
 /// </summary>
@@ -144,8 +145,12 @@ public partial class ShadowDepthShader
             i.MaterialIndex);
     }
 
+    /// <returns>
+    /// For transparent materials: the share of light let through in rgb, to be multiplied with that of others, and the
+    /// height above the map's far end in alpha, of which the highest counts. Passes without a color target ignore it.
+    /// </returns>
     [FragmentShader]
-    public void fs_main(Varyings v)
+    public vec4 fs_main(Varyings v)
     {
         const u32 TEX_BASECOLOR = 1u;
         var material = materials.Items[v.MaterialIndex];
@@ -157,18 +162,20 @@ public partial class ShadowDepthShader
 
         // Sampled before any branch on the material: WGSL allows derivatives only where control flow is uniform.
         var texel = textureSample(uBaseColorTexture, uSampler, uv);
-        if (material.AlphaMode == 1u /* Mask */)
+        var baseColor = material.BaseColorFactor;
+        if ((material.TextureFlags & TEX_BASECOLOR) != 0u)
         {
-            var alpha = material.BaseColorFactor.a;
-            if ((material.TextureFlags & TEX_BASECOLOR) != 0u)
-            {
-                alpha = alpha * texel.a;
-            }
-
-            if (alpha < material.AlphaCutoff)
-            {
-                discard();
-            }
+            baseColor = baseColor * texel;
         }
+
+        if (material.AlphaMode == 1u /* Mask */ && baseColor.a < material.AlphaCutoff)
+        {
+            discard();
+        }
+
+        // Opacity says how much light is kept back, not how it is colored. Glass tints it fully from half opacity on.
+        var opacity = clamp(baseColor.a, 0.0f, 1.0f);
+        var tint = mix(vec3(1.0f), clamp(baseColor.rgb, vec3(0.0f), vec3(1.0f)), min(opacity * 2.0f, 1.0f));
+        return vec4(tint * (1.0f - opacity), 1.0f - v.Position.z);
     }
 }

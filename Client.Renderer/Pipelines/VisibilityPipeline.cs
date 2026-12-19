@@ -279,7 +279,8 @@ internal sealed class VisibilityPipeline : IDisposable
         pass.SetPipeline(_materialPipeline);
         pass.SetBindGroup(0, Keep(_shaders.Material.CreateBindGroup0(device, _materialLayout,
             _lighting.SceneUniforms.Buffer, lights, _lighting.ClusterLights, shadows.ReceiverUniforms.Buffer,
-            shadows.MapView, shadows.ShadowSampler, _surfacesView!, _sorted.Ensure(0),
+            shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, _surfacesView!,
+            _sorted.Ensure(0),
             ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size,
             lightsBufferSize: lightsSize, ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes,
             ubShadowSize: shadows.ReceiverUniforms.Size)));

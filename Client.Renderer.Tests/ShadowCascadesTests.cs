@@ -173,6 +173,23 @@ public sealed class ShadowCascadesTests
     }
 
     [Fact]
+    public void Casters_up_to_the_reach_keep_their_distance_in_the_map()
+    {
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        var count = Compute(View(Vector3.Zero, 0f), Projection, Sun, new SunShadows(), cascades);
+        var receiver = new Vector3(2, -0.4f, 0);
+        var caster = receiver - Sun * ShadowCascades.CasterReach;
+
+        foreach (var cascade in cascades[..count])
+        {
+            var (low, high) = (Vector3.Transform(receiver, cascade.ViewProjection).Z,
+                Vector3.Transform(caster, cascade.ViewProjection).Z);
+            Assert.InRange(high, 0f, 1f);
+            Assert.Equal(ShadowCascades.CasterReach, (low - high) * cascade.DepthRange, 0.01f);
+        }
+    }
+
+    [Fact]
     public void Turning_the_camera_keeps_the_cascade_sizes()
     {
         Span<ShadowCascade> a = stackalloc ShadowCascade[ShadowCascades.MaxCount];
