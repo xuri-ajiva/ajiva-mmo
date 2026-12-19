@@ -175,6 +175,37 @@ internal static class ResourceGenerator
         }
     }
 
+    /// <summary>A square rose window: rings of half-transparent colored panes between opaque lead.</summary>
+    public static void GenerateStainedGlass(Span<Rgba32> data, i32 size)
+    {
+        ReadOnlySpan<Rgba32> panes =
+        [
+            new(225, 45, 35, 128), new(45, 95, 230, 128), new(245, 185, 40, 128), new(50, 190, 85, 128),
+            new(160, 60, 215, 128), new(45, 195, 215, 128),
+        ];
+        var lead = new Rgba32(18, 18, 20, 255);
+        const i32 rings = 4, petals = 12;
+        const f32 leadWidth = 0.018f; // Of the window's half width, like the radius.
+
+        for (var y = 0; y < size; y++)
+        {
+            for (var x = 0; x < size; x++)
+            {
+                var (u, v) = ((x + 0.5f) / size * 2 - 1, (y + 0.5f) / size * 2 - 1);
+                var radius = MathF.Sqrt(u * u + v * v);
+                var ring = radius * rings;
+                // Every other ring is turned by half a petal; the innermost is one round pane.
+                var petal = (MathF.Atan2(v, u) / MathF.Tau + 1) * petals + (i32)ring % 2 * 0.5f;
+                var toRing = MathF.Abs(ring - MathF.Round(ring)) / rings;
+                var toPetal = ring < 1 ? 1 : MathF.Abs(petal - MathF.Round(petal)) / petals * MathF.Tau * radius;
+                var toFrame = 1 - MathF.Max(MathF.Abs(u), MathF.Abs(v));
+                var isLead = MathF.Min(MathF.Min(toRing, toPetal), toFrame * 0.5f) < leadWidth;
+                var pane = ring < 1 ? 2 : ((i32)ring * 2 + (i32)petal % petals) % panes.Length;
+                data[y * size + x] = isLead ? lead : panes[pane];
+            }
+        }
+    }
+
     public static void GenerateNormalMap(Span<Rgba32> data, i32 width, i32 height)
     {
         if (width <= 0 || height <= 0)

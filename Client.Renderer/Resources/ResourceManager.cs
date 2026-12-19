@@ -61,12 +61,13 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     internal AjivaTexture DefaultRoughness = null!;
     internal AjivaTexture DefaultMetallicRoughnessAo = null!;
     internal AjivaTexture DefaultEmissive = null!;
+    internal AjivaTexture StainedGlassTexture = null!;
     internal PbrMesh DefaultPbrCubeMesh = null!;
     internal AjivaMesh<GizmoShader.Attributes> DefaultGizmoCubeMesh = null!;
 
     /// <summary>The built-in textures, for tools. The handles stay owned by the manager.</summary>
     public IReadOnlyList<AjivaTexture> BuiltInTextures =>
-        [DefaultTexture, DefaultNormal, DefaultRoughness, DefaultMetallicRoughnessAo, DefaultEmissive];
+        [DefaultTexture, DefaultNormal, DefaultRoughness, DefaultMetallicRoughnessAo, DefaultEmissive, StainedGlassTexture];
 
     /// <summary>The built-in meshes' names and GPU sizes, for tools.</summary>
     public IReadOnlyList<(string Name, u64 VertexBytes, u64 IndexBytes)> BuiltInMeshes =>
@@ -116,6 +117,14 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         metallicRoughnessTex.WriteTexture<Rgba32>(data, extent3D);
         var defaultMetallicRoughnessAo = AjivaTexture.FromData(metallicRoughnessTex);
 
+        var glassExtent = new Extent3D(512, 512, 1);
+        var glassTex = CreateTexture(TextureUsage.TextureBinding, "StainedGlass", 1, glassExtent,
+            TextureFormat.RGBA8UnormSrgb, TextureAspect.All);
+        var glassData = new Rgba32[glassExtent.Width * glassExtent.Height];
+        ResourceGenerator.GenerateStainedGlass(glassData, (i32)glassExtent.Width);
+        glassTex.WriteTexture<Rgba32>(glassData, glassExtent);
+        var stainedGlass = AjivaTexture.FromData(glassTex);
+
         const i32 cubeVerticesCount = 6 * 4;
         Span<SceneVertex> cubeVerticesPbr = stackalloc SceneVertex[cubeVerticesCount];
         Span<u32> indices = stackalloc u32[6 * 6];
@@ -158,6 +167,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             defaultRoughness,
             defaultMetallicRoughnessAo,
             defaultEmissive,
+            stainedGlass,
             defaultPbrCubeMesh,
             defaultGizmoCubeMesh
         ];
@@ -165,6 +175,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         DefaultNormal = defaultNormal.Clone("defensive_copy");
         DefaultRoughness = defaultRoughness.Clone("defensive_copy");
         DefaultEmissive = defaultEmissive.Clone("defensive_copy");
+        StainedGlassTexture = stainedGlass.Clone("defensive_copy");
         DefaultMetallicRoughnessAo = defaultMetallicRoughnessAo.Clone("defensive_copy");
         DefaultPbrCubeMesh = defaultPbrCubeMesh.Clone("defensive_copy");
         DefaultGizmoCubeMesh = defaultGizmoCubeMesh.Clone("defensive_copy");
@@ -356,7 +367,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     {
         IAjivaVersionedObject[] defensiveCopies =
         [
-            DefaultTexture, DefaultNormal, DefaultRoughness, DefaultEmissive, DefaultMetallicRoughnessAo,
+            DefaultTexture, DefaultNormal, DefaultRoughness, DefaultEmissive, DefaultMetallicRoughnessAo, StainedGlassTexture,
             DefaultPbrCubeMesh, DefaultGizmoCubeMesh
         ];
         foreach (var copy in defensiveCopies)

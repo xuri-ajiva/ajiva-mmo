@@ -109,7 +109,7 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         _services.GetRequiredService<GpuRetireQueue>().Flush();
     }
 
-    // Without the glass cubes every level gets.
+    // Without the demo glass every level gets.
     private float[] DrawnRed() => [.. _scene.RenderableInstances.Meshes
         .Where(draw => !draw.Transparent).Select(draw => draw.Material.BaseColorFactorRef.X).Order()];
 

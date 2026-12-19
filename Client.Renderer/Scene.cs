@@ -90,14 +90,14 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     }
 
     /// <summary>
-    /// Loads a level built in code (a floor, a grid of PBR cubes, the transparent cubes and the gizmo), for hosts
+    /// Loads a level built in code (a floor, a grid of PBR cubes, the demo glass and the gizmo), for hosts
     /// without an asset server.
     /// </summary>
     public void LoadProceduralLevel()
     {
         var newCollection = new RenderableInstanceCollection();
         newCollection.Meshes.AddRange(CreateProceduralCubes());
-        newCollection.Meshes.AddRange(CreateTransparentCubes());
+        newCollection.Meshes.AddRange(CreateDemoGlass());
         newCollection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         Replace(newCollection);
     }
@@ -362,7 +362,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     {
         var collection = new RenderableInstanceCollection();
         collection.Meshes.AddRange(level.Buffers);
-        collection.Meshes.AddRange(CreateTransparentCubes());
+        collection.Meshes.AddRange(CreateDemoGlass());
         collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         return collection;
     }
@@ -627,29 +627,37 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         ];
     }
 
-    /// <summary>A grid of glass cubes above the origin, one material per color.</summary>
-    private PbrInstancedMeshBuffer[] CreateTransparentCubes()
+    /// <summary>
+    /// Glass above the origin: a stained-glass pane lying flat and colored cubes around it, far enough apart that their
+    /// light doesn't overlap.
+    /// </summary>
+    private PbrInstancedMeshBuffer[] CreateDemoGlass()
     {
-        const f32 size = 2;
-        ReadOnlySpan<vec3> colors =
+        const f32 height = 8;
+        var pane = Create(new vec4(1), Matrix4x4.CreateScale(3, 0.03f, 3) * Matrix4x4.CreateTranslation(4, height, 4));
+        SetTexture(pane, TextureSlot.BaseColor, _loader.StainedGlassTexture.Reference());
+        return
         [
-            new(1, 0, 0), new(0, 1, 0), new(0, 0, 1), new(1, 1, 0), new(1, 0, 1), new(0, 1, 1), new(1, 0.5f, 0),
-            new(0.5f, 1, 0), new(0, 0.5f, 1),
+            pane,
+            Create(new vec4(1, 0.25f, 0.2f, 0.5f), Cube(-5, -5)),
+            Create(new vec4(0.3f, 1, 0.35f, 0.5f), Cube(13, -5)),
+            Create(new vec4(0.25f, 0.4f, 1, 0.5f), Cube(-5, 13)),
+            Create(new vec4(1, 0.7f, 0.2f, 0.5f), Cube(13, 13)),
         ];
-        var cubes = new PbrInstancedMeshBuffer[colors.Length];
-        for (var i = 0; i < cubes.Length; i++)
-        {
-            var position = new Vector3(i % 3 * 4, 8, i / 3 * 4);
-            var instance = new PbrGBufferShader.Instance();
-            instance.SetTransform(Matrix4x4.CreateScale(size) * Matrix4x4.CreateTranslation(position));
-            var glass = new PbrGBufferShader.PbrMaterial(
-                baseColorFactor: new vec4(colors[i].x, colors[i].y, colors[i].z, 0.5f), metallicFactor: 0,
-                roughnessFactor: 0.1f, occlusionStrength: 1, objectId: 0, materialId: 4, emissiveFactor: new vec3(0),
-                normalScale: 1, textureFlags: 0, alphaCutoff: 0.5f, alphaMode: (u32)AlphaMode.Blend);
-            cubes[i] = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), glass, instance);
-        }
 
-        return cubes;
+        static Matrix4x4 Cube(f32 x, f32 z) =>
+            Matrix4x4.CreateScale(1.5f) * Matrix4x4.CreateTranslation(x, height, z);
+
+        PbrInstancedMeshBuffer Create(vec4 color, Matrix4x4 transform)
+        {
+            var instance = new PbrGBufferShader.Instance();
+            instance.SetTransform(transform);
+            var glass = new PbrGBufferShader.PbrMaterial(
+                baseColorFactor: color, metallicFactor: 0, roughnessFactor: 0.1f, occlusionStrength: 1, objectId: 0,
+                materialId: 4, emissiveFactor: new vec3(0), normalScale: 1, textureFlags: 0, alphaCutoff: 0.5f,
+                alphaMode: (u32)AlphaMode.Blend);
+            return new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), glass, instance);
+        }
     }
 
     private SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance>
