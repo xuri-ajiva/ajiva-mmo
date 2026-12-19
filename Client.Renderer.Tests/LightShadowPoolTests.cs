@@ -113,6 +113,26 @@ public sealed class LightShadowPoolTests
         Assert.Equal(1, pool.Brightness(2));
     }
 
+    [Fact]
+    public void A_light_that_gave_up_its_map_stays_on_whenever_it_is_to_have_one_again()
+    {
+        for (var frames = 1; frames < 20; frames++)
+        {
+            var pool = new LightShadowPool(Few with { FacesPerFrame = 6 });
+            ShadowLight[] lights = [At(1, 5), At(2, 20)];
+            Step(pool, lights);
+            // Now too small for a map, and others take all of them.
+            lights = [At(1, 5), At(2, 200), .. Enumerable.Range(3, 6).Select(i => At((ulong)i, 5 + i))];
+            Step(pool, lights, frames: frames);
+            var before = pool.Brightness(2);
+
+            lights[1] = At(2, 3);
+            Step(pool, lights);
+
+            Assert.True(pool.Brightness(2) >= before, $"After {frames} frames it went from {before} to {pool.Brightness(2)}.");
+        }
+    }
+
     [Theory]
     [InlineData(1, 1, 0, 0)]
     [InlineData(16, 1, 4, 11)]
@@ -251,6 +271,35 @@ public sealed class LightShadowPoolTests
 
             Assert.True(pool.Draws.IsEmpty, $"Seed {seed} still draws {pool.Draws.Length} maps.");
             Assert.Equal(0, pool.Waiting);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void A_light_that_shines_in_view_never_gets_darker(int seed)
+    {
+        // Far more lights than maps, many of them moving, so lights win and lose maps all the time.
+        var pool = new LightShadowPool(Few);
+        var random = new Random(seed);
+        var lights = Enumerable.Range(0, 80).Select(i => new ShadowLight((ulong)i,
+            new Vector3(random.NextSingle() * 40 - 20, 0, -random.NextSingle() * 40), 3)).ToArray();
+        var before = new float[lights.Length];
+        for (var frame = 0; frame < 3000; frame++)
+        {
+            for (var i = 0; i < lights.Length; i += 2)
+                lights[i] = lights[i] with { Position = lights[i].Position + new Vector3(MathF.Sin(frame * 0.05f + i), 0, MathF.Cos(frame * 0.05f + i)) * 0.3f };
+            var position = new Vector3(0, 0, 10 + 5 * MathF.Sin(frame * 0.03f));
+            var view = LookingAlong(position, -Vector3.UnitZ);
+            pool.Update(lights, view, position, PixelsPerRadian, Frame);
+            foreach (var light in lights)
+            {
+                var visible = view.Intersects(light.Position - new Vector3(light.Radius), light.Position + new Vector3(light.Radius));
+                var brightness = pool.Brightness(light.Id);
+                if (visible) Assert.True(brightness >= before[light.Id], $"Light {light.Id} went from {before[light.Id]} to {brightness} in frame {frame}.");
+                before[light.Id] = visible ? brightness : 0;
+            }
         }
     }
 

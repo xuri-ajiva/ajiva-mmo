@@ -37,8 +37,8 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>Samples per pixel of the lit pass; <c>sampleCount</c> in <see cref="PbrForwardShader"/>.</summary>
     public const u32 SampleCount = 4;
 
-    /// <summary>u32 entries per cluster in the light list buffer; <c>clusterStride</c> in both shaders.</summary>
-    private const u32 ClusterStride = 64;
+    /// <summary>u32 entries per cluster in the light list buffer; <c>clusterStride</c> in the shaders.</summary>
+    private const u32 ClusterStride = 256;
 
     /// <summary>
     /// The view depths the slices span, in metres. Points nearer fall into the first slice, further ones into the

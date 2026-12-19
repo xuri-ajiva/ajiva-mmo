@@ -16,7 +16,7 @@ namespace Client.Renderer.Tests;
 /// <summary>Runs <see cref="ClusterLightCullingShader"/> on the GPU and checks which clusters each light lands in.</summary>
 public sealed class ClusterLightCullingTests
 {
-    private const uint Stride = 64;
+    private const uint Stride = 256;
     private const float SliceNear = 0.1f, SliceFar = 400f;
     private static readonly uvec3 Counts = ForwardPlusPipeline.ClusterCounts;
 
@@ -50,6 +50,8 @@ public sealed class ClusterLightCullingTests
                 new() { Position = new vec3(0, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, // straight ahead, 9 to 11 m away
                 new() { Position = new vec3(0, 0, 10), Type = 1, Color = new vec3(1), Radius = 1 }, // behind the camera
                 new() { Position = new vec3(1000, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, // far off to the side
+                .. Enumerable.Repeat(new ClusterLightCullingShader.LightData
+                    { Position = new vec3(0, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, 200), // crowded
             ];
             var entries = await CullAsync(host.Services.GetRequiredService<ResourceManager>(), lights, cancellationToken);
 
@@ -67,6 +69,7 @@ public sealed class ClusterLightCullingTests
             Assert.Equal(total, clustersOf[0].Count);
             Assert.Empty(clustersOf[2]);
             Assert.Empty(clustersOf[3]);
+            Assert.All(clustersOf[4..], clusters => Assert.Equal(clustersOf[1], clusters));
 
             // 9 to 11 m lies inside slice 13 (8.9 to 12.6 m). The sphere covers the two middle tiles across and, as
             // tall tiles are narrower in NDC, at most the middle three down.

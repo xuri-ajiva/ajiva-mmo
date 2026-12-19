@@ -14,7 +14,6 @@ public class ViewPortRenderer(Instanced3dDeferredRenderer renderer) : IRenderLay
 
     public void Update(UpdateInfo info)
     {
-        renderer.Update(info);
     }
 
 

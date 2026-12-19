@@ -14,7 +14,12 @@ using static Client.Wgsl.PbrDeferredLightingShader;
 [ExcludeFromInterception] // Runs over every light each frame.
 internal class SceneLights
 {
-    private const f32 ExtraRadius = 6, ExtraIntensity = 4;
+    /// <summary>At the full radius; smaller lights are dimmer, so the same place gets about as much light.</summary>
+    private const f32 ExtraIntensity = 4;
+
+    /// <summary>In metres, unless more than <see cref="MostOverlap"/> extra lights would then reach an average place.</summary>
+    private const f32 MostExtraRadius = 6;
+    private const i32 MostOverlap = 48;
 
     public u32 LightCount => (u32)_lightData.Count;
 
@@ -31,6 +36,7 @@ internal class SceneLights
     private readonly List<LightData> _lightData = [];
     private readonly List<(Vector3 Center, f32 Speed)> _extra = [];
     private (i32 Count, Vector3 Min, Vector3 Max) _strewn;
+    private f32 _extraRadius;
 
     public SceneLights() => Animate(0);
 
@@ -41,12 +47,13 @@ internal class SceneLights
         _points.Clear();
         _colors.Clear();
         AddDemoLights();
+        var scale = _extraRadius / MostExtraRadius;
         for (var i = 0; i < _extra.Count; i++)
         {
             var (center, speed) = _extra[i];
             var (sin, cos) = MathF.SinCos(_time * speed);
             var position = speed == 0 ? center : center + new Vector3(cos, 0, sin);
-            Add(position, HueColor(i * 0.61803399f) * ExtraIntensity, ExtraRadius);
+            Add(position, HueColor(i * 0.61803399f) * (ExtraIntensity * scale * scale), _extraRadius);
         }
     }
 
@@ -67,6 +74,7 @@ internal class SceneLights
         _extra.Clear();
         var random = new Random(1);
         var size = new Vector3(max.X - min.X, Math.Clamp(max.Y - min.Y - 1, 0, 5), max.Z - min.Z);
+        _extraRadius = MathF.Min(MostExtraRadius, MathF.Sqrt(size.X * size.Z * MostOverlap / (MathF.PI * Math.Max(count, 1))));
         for (var i = 0; i < count; i++)
         {
             var place = new Vector3(random.NextSingle(), random.NextSingle(), random.NextSingle());

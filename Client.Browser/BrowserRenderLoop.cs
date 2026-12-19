@@ -266,8 +266,6 @@ internal sealed class BrowserRenderLoop(
 
     private void RenderFrame(UpdateInfo info, GpuContext context, GpuSurface surface, JSObject canvas)
     {
-        renderer.Update(info);
-
         var width = (u32)PageInterop.PixelWidth(canvas);
         var height = (u32)PageInterop.PixelHeight(canvas);
         if (!surface.TryAcquireFrame(width, height, out var frame)) return;

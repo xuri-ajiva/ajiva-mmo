@@ -223,6 +223,8 @@ public sealed class LightShadowPool
             Release(ref holder.Map);
             Release(ref holder.NextMap);
             _gone.Add(id);
+            // It shines on without a holder, so it must not go dark if it is wanted again.
+            if (holder.SeenAt == _frame && holder.Visible) _shining.Add(id);
         }
 
         foreach (var id in _gone) _holders.Remove(id);

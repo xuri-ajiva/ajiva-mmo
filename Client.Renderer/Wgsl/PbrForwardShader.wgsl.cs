@@ -724,7 +724,7 @@ public partial class PbrForwardShader
         const u32 TEX_METALLIC_ROUGHNESS = 4u;
         const u32 TEX_EMISSIVE = 8u;
         const u32 TEX_OCCLUSION = 16u;
-        const u32 clusterStride = 64u;
+        const u32 clusterStride = 256u;
         const u32 sampleCount = 4u; // ForwardPlusPipeline.SampleCount
         const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
         var material = materials.Items[v.MaterialIndex];

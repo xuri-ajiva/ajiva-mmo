@@ -274,15 +274,10 @@ public class Instanced3dDeferredRenderer(
         }
     }
 
-    public void Update(UpdateInfo info)
-    {
-        if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
-        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0);
-    }
-
     [TraceInterception]
     public void Render(UpdateInfo info, RenderTarget target, Extent3D sceneViewport)
     {
+        if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
         UniformUpdate(info, target, sceneViewport);
 
         _renderBuilder.PrepareDrawEntities(DynamicInstances);
@@ -373,6 +368,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Chooses the lights' shadow maps and writes the lights with them.</summary>
     private void UpdateLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
+        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0);
         _sceneLights.Scatter(ExtraLights, _sceneRenderCollection!.Meshes);
         var shadows = _lightShadowPipeline!;
         var settings = RenderPath == RenderPath.Deferred ? LightShadows with { Enabled = false } : LightShadows;

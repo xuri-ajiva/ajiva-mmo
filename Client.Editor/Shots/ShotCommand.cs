@@ -410,7 +410,6 @@ internal static class ShotCommand
         {
             var info = new UpdateInfo(++_frame, 0, 0);
             uploads.RunFrame();
-            renderer.Update(info);
             camera.Update(info);
             var color = renderer.Render(info, new RenderTarget(gpu.Queue), shot.Width, shot.Height, false);
             retire.Flush();

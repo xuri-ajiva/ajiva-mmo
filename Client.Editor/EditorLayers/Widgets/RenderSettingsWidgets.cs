@@ -256,7 +256,7 @@ public sealed class RenderSettingsWidgets(
 
         var settings = renderer.SkyLight;
         var enabled = settings.Enabled;
-        if (ImGui.Checkbox("Enabled", ref enabled)) settings = settings with { Enabled = enabled };
+        if (ImGui.Checkbox("Enabled##sky", ref enabled)) settings = settings with { Enabled = enabled };
         var brightness = settings.Brightness;
         if (ImGui.SliderFloat("Brightness", ref brightness, 0f, 4f)) settings = settings with { Brightness = brightness };
         Tooltip("Scales the background, the light from the sky and what surfaces reflect of it. 1 fits the sun.");
@@ -279,7 +279,7 @@ public sealed class RenderSettingsWidgets(
 
         ImGui.BeginDisabled(!available);
         var enabled = settings.Enabled;
-        if (ImGui.Checkbox("Enabled", ref enabled)) settings = settings with { Enabled = enabled };
+        if (ImGui.Checkbox("Enabled##indirect", ref enabled)) settings = settings with { Enabled = enabled };
         var aoStrength = settings.AoStrength;
         if (ImGui.SliderFloat("AO strength", ref aoStrength, 0f, 4f))
             settings = settings with { AoStrength = aoStrength };

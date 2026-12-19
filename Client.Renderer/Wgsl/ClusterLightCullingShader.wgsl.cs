@@ -12,7 +12,7 @@ using static BuiltIn;
 /// <summary>
 /// Sorts the lights into view-space clusters for <see cref="PbrForwardShader"/>: one thread per cluster tests every
 /// light against the cluster's box and writes the indices of the ones that reach it. Each cluster owns a fixed run of
-/// 64 entries (a count, then up to 63 indices), so threads never share memory and need no atomics. The run length is
+/// 256 entries (a count, then up to 255 indices), so threads never share memory and need no atomics. The run length is
 /// <c>clusterStride</c> here, in <see cref="PbrForwardShader"/> and in the pipeline.
 /// </summary>
 /// <remarks>
@@ -78,7 +78,7 @@ public partial class ClusterLightCullingShader
     [WorkgroupSize(64)]
     public void main([Builtin("global_invocation_id")] uvec3 id)
     {
-        const u32 clusterStride = 64u;
+        const u32 clusterStride = 256u;
         var counts = ubCull.ClusterCounts;
         var cluster = id.x;
         if (cluster < counts.x * counts.y * counts.z)

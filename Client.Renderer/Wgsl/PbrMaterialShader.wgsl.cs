@@ -708,7 +708,7 @@ public partial class PbrMaterialShader
         const u32 TEX_METALLIC_ROUGHNESS = 4u;
         const u32 TEX_EMISSIVE = 8u;
         const u32 TEX_OCCLUSION = 16u;
-        const u32 clusterStride = 64u;
+        const u32 clusterStride = 256u;
         var meshlet = visibleMeshlets.Items[index >> 8];
         var corners = CornersOf(meshlet, index & 255u);
         var v0 = corners.x;
