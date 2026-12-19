@@ -364,10 +364,10 @@ public class WgslShaderGenerator : IIncrementalGenerator
                     break;
                 case BindingType.Texture:
                 {
-                    // Add multisampled parameter for textures
                     parameters.Add(Parameter(Identifier($"{entry.Name}Multisampled"))
                         .WithType(ParseTypeName("bool"))
-                        .WithDefault(EqualsValueClause(ParseExpression("false"))));
+                        .WithDefault(EqualsValueClause(ParseExpression(
+                            entry.TypeName.Contains("multisampled") ? "true" : "false"))));
 
                     parameters.Add(Parameter(Identifier($"{entry.Name}ViewDimension"))
                         .WithType(ParseTypeName(api.TextureViewDimension))

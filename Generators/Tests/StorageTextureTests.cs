@@ -21,13 +21,14 @@ public sealed class StorageTextureTests
                                       [Group(0)] private readonly texture_2d<f32> sampled = null!;
                                       [Group(0)] private readonly sampler uSampler = null!;
                                       [Group(0)] private readonly texture_storage_2d<r32float, write> result = null!;
+                                      [Group(0)] private readonly texture_multisampled_2d<u32> samples = null!;
 
                                       [ComputeShader]
                                       [WorkgroupSize(8, 8)]
                                       public void main([Builtin("global_invocation_id")] uvec3 id)
                                       {
                                           var half = textureSampleLevel(sampled, uSampler, vec2(0.5f), 0.0f);
-                                          textureStore(result, id.xy, textureLoad(source, id.xy, 0) + half);
+                                          textureStore(result, id.xy, textureLoad(source, id.xy, 0) + half * f32(textureLoad(samples, id.xy, 1u).x));
                                       }
                                   }
                                   """;
@@ -43,6 +44,14 @@ public sealed class StorageTextureTests
         var generated = run.Generated(ShaderFile);
         Assert.Contains("StorageTextureAccess.WriteOnly, Format = global::WebGpuSharp.TextureFormat.R32Float", generated);
         Assert.Contains("TextureView resultView", generated);
+    }
+
+    [Fact]
+    public void Multisampled_textures_are_bound_as_such()
+    {
+        var generated = ShaderHarness.Run("WebGpuSharp", Shader).Generated(ShaderFile);
+        Assert.Contains("bool samplesMultisampled = true", generated);
+        Assert.Contains("bool sourceMultisampled = false", generated);
     }
 
     [Fact]

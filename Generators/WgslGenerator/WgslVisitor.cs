@@ -812,6 +812,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     {
         "r32float" => "R32Float",
         "r32uint" => "R32Uint",
+        "rg32uint" => "RG32Uint",
         "rgba8unorm" => "RGBA8Unorm",
         "rgba16float" => "RGBA16Float",
         "rgba32float" => "RGBA32Float",
@@ -965,7 +966,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         var variableName = variable.Identifier.Text;
 
         var updated = node.Parent!.DescendantNodes().OfType<AssignmentExpressionSyntax>()
-            .Any(a => a.Left.ToString() == variableName);
+            .Any(a => (a.Left is ElementAccessExpressionSyntax element ? element.Expression : a.Left).ToString() == variableName);
 
         // ((IdentifierNameSyntax)((InvocationExpressionSyntax)variable.Initializer.Value).Expression).Identifier.Text
         updated |= variable.Initializer is
@@ -1076,7 +1077,11 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         Write(' ');
         Write(node.OperatorToken.Text);
         Write(' ');
-        Visit(node.Right);
+        // C# shifts by an int and WGSL by a u32, so a cast to int there only satisfies C#.
+        Visit(node.OperatorToken.Kind() is SyntaxKind.LessThanLessThanToken or SyntaxKind.GreaterThanGreaterThanToken &&
+              node.Right is CastExpressionSyntax { Type: var type, Expression: var shift } && type.ToString() is "i32" or "int"
+            ? shift
+            : node.Right);
     }
 
 
