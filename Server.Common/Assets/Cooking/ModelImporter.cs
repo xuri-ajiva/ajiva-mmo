@@ -7,7 +7,9 @@ using AssimpScene = Silk.NET.Assimp.Scene;
 namespace Server.Common.Assets.Cooking;
 
 /// <param name="BaseColorTexture">Path as written in the model file; resolve it with a <see cref="SourceFiles"/>.</param>
-public sealed record ImportedMaterial(string Name, Vector4 BaseColor, string? BaseColorTexture, string? NormalTexture);
+/// <param name="Transparent">Whether the file wants the material blended: its opacity is below 1, or glTF says so.</param>
+public sealed record ImportedMaterial(string Name, Vector4 BaseColor, string? BaseColorTexture, string? NormalTexture,
+    bool Transparent = false);
 
 /// <param name="Transform">Model to world, row vectors, with the import scale applied.</param>
 public readonly record struct ImportedInstance(i32 Mesh, Matrix4x4 Transform);
@@ -143,6 +145,8 @@ public static unsafe class ModelImporter
     {
         string? name = null, diffuse = null, normal = null;
         var baseColor = Vector4.One;
+        var opacity = 1f;
+        string? alphaMode = null;
         for (var i = 0; i < material->MNumProperties; i++)
         {
             var property = material->MProperties[i];
@@ -156,6 +160,12 @@ public static unsafe class ModelImporter
                     var rgb = MemoryMarshal.Cast<u8, f32>(data);
                     baseColor = new Vector4(rgb[0], rgb[1], rgb[2], data.Length >= 16 ? rgb[3] : 1);
                     break;
+                case "$mat.opacity" when data.Length >= 4:
+                    opacity = MemoryMarshal.Read<f32>(data);
+                    break;
+                case "$mat.gltf.alphaMode":
+                    alphaMode = ReadString(data);
+                    break;
                 case "$tex.file" when property->MSemantic == TextureTypeDiffuse && property->MIndex == 0:
                     diffuse = ReadString(data);
                     break;
@@ -165,7 +175,10 @@ public static unsafe class ModelImporter
             }
         }
 
-        return new ImportedMaterial(name ?? $"material{index}", baseColor, diffuse, normal);
+        // glTF has a mode, and its opacity is the base color's alpha again. Other formats only have the opacity.
+        if (alphaMode is null) baseColor.W *= opacity;
+        var transparent = alphaMode is null ? baseColor.W < 1 : alphaMode == "BLEND";
+        return new ImportedMaterial(name ?? $"material{index}", baseColor, diffuse, normal, transparent);
 
         // aiString property data: u32 length, then UTF-8 bytes.
         static string ReadString(ReadOnlySpan<u8> data) =>

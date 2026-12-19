@@ -19,6 +19,7 @@ public sealed record UnityMaterial(
     Vector2 AORemap,
     string? EmissiveColorMap,
     Vector3 EmissiveColor,
+    bool Transparent,
     bool AlphaCutoffEnabled,
     f32 AlphaCutoff,
     bool DoubleSided);
@@ -122,6 +123,7 @@ public sealed partial class UnityMaterialLibrary
             new Vector2(floats.GetValueOrDefault("_AORemapMin", 0), floats.GetValueOrDefault("_AORemapMax", 1)),
             textures.GetValueOrDefault("_EmissiveColorMap"),
             colors.TryGetValue("_EmissiveColor", out var emissive) ? new Vector3(emissive.X, emissive.Y, emissive.Z) : Vector3.Zero,
+            floats.GetValueOrDefault("_SurfaceType", 0) > 0,
             floats.GetValueOrDefault("_AlphaCutoffEnable", 0) > 0,
             floats.GetValueOrDefault("_AlphaCutoff", 0.5f),
             floats.GetValueOrDefault("_DoubleSidedEnable", 0) > 0);

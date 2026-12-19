@@ -45,7 +45,7 @@ public sealed class MaterialDataTests
     {
         var material = new UnityMaterial("m", Vector4.One, null, null, 1, "mask", Metallic: 1, Smoothness: 1,
             MetallicRemap: new Vector2(0, 1), SmoothnessRemap: new Vector2(0.2f, 1), AORemap: new Vector2(0.5f, 1),
-            null, Vector3.Zero, false, 0.5f, false);
+            null, Vector3.Zero, Transparent: false, AlphaCutoffEnabled: false, 0.5f, false);
         u8[] texel = [255, 0, 77, 255]; // metallic 1, occlusion 0, detail mask (ignored), smoothness 1
 
         HdrpMaskMap.ToOrm(texel, material);

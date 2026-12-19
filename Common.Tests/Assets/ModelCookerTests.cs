@@ -14,6 +14,24 @@ public sealed class ModelCookerTests : IDisposable
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     [Theory]
+    [InlineData("d 0.25", 0.25f, AlphaMode.Blend)]
+    [InlineData("d 1", 1f, AlphaMode.Opaque)]
+    [InlineData("", 1f, AlphaMode.Opaque)]
+    public void A_material_that_isnt_fully_opaque_is_blended(string opacity, f32 alpha, AlphaMode mode)
+    {
+        File.WriteAllText(Path.Combine(_folder, "pane.mtl"), $"newmtl Glass\nKd 0.5 1 1\n{opacity}\n");
+        File.WriteAllText(Path.Combine(_folder, "pane.obj"),
+            "mtllib pane.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nusemtl Glass\nf 1//1 2//1 3//1\n");
+
+        var material = Assert.Single(ModelImporter.Import(Path.Combine(_folder, "pane.obj")).Materials,
+            material => material.Name == "Glass");
+
+        Assert.Equal(alpha, material.BaseColor.W);
+        Assert.Equal(mode == AlphaMode.Blend, material.Transparent);
+        Assert.Equal(mode, CookMaterial("pane.obj").AlphaMode);
+    }
+
+    [Theory]
     [InlineData(0, AlphaMode.Mask, true)]
     [InlineData(255, AlphaMode.Opaque, false)]
     public void A_model_without_alpha_modes_gets_cutouts_from_its_texture(u8 alpha, AlphaMode mode, bool doubleSided)
@@ -24,10 +42,18 @@ public sealed class ModelCookerTests : IDisposable
         File.WriteAllText(Path.Combine(_folder, "plant.mtl"), "newmtl Leaf\nKd 1 1 1\nmap_Kd leaf.tga\n");
         File.WriteAllText(Path.Combine(_folder, "plant.obj"),
             "mtllib plant.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nusemtl Leaf\nf 1/1/1 2/2/1 3/3/1\n");
-        var session = new CookSession(new MemoryBlobStore());
 
+        var material = CookMaterial("plant.obj");
+
+        Assert.Equal((mode, doubleSided), (material.AlphaMode, material.DoubleSided));
+    }
+
+    /// <summary>Cooks a model with one material and returns that.</summary>
+    private MaterialData CookMaterial(string model)
+    {
+        var session = new CookSession(new MemoryBlobStore());
         new ModelCooker(session, new SourceFiles(_folder), null, NullLogger.Instance).Cook(
-            Path.Combine(_folder, "plant.obj"), new ModelCookOptions("plant", new VertexLayout(12, [
+            Path.Combine(_folder, model), new ModelCookOptions("model", new VertexLayout(12, [
                 new VertexElement("Position", VertexElementFormat.Float32x3, 0),
             ])));
 
@@ -35,8 +61,7 @@ public sealed class ModelCookerTests : IDisposable
         using var stream = session.Store.OpenRead(blob.Hash)!;
         var bytes = new u8[blob.Size];
         stream.ReadExactly(bytes);
-        var material = MemoryPackSerializer.Deserialize<MaterialData>(bytes)!;
-        Assert.Equal((mode, doubleSided), (material.AlphaMode, material.DoubleSided));
+        return MemoryPackSerializer.Deserialize<MaterialData>(bytes)!;
     }
 
     [Fact]
