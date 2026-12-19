@@ -108,8 +108,9 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             BaseColorTexture = baseColor,
             AlphaMode = material.Transparent ? AlphaMode.Blend : cutout ? AlphaMode.Mask : AlphaMode.Opaque,
             DoubleSided = cutout,
-            MetallicFactor = 0,
-            RoughnessFactor = 0.5f,
+            MetallicFactor = material.Metallic ?? 0,
+            RoughnessFactor = material.Roughness ?? 0.5f,
+            MetallicRoughnessTexture = Texture(material.MetallicRoughnessTexture, modelDirectory, TextureKind.Data, options),
             NormalTexture = Texture(material.NormalTexture, modelDirectory, TextureKind.Normal, options),
         };
     }

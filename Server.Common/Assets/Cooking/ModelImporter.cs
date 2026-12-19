@@ -8,8 +8,11 @@ namespace Server.Common.Assets.Cooking;
 
 /// <param name="BaseColorTexture">Path as written in the model file; resolve it with a <see cref="SourceFiles"/>.</param>
 /// <param name="Transparent">Whether the file wants the material blended: its opacity is below 1, or glTF says so.</param>
+/// <param name="Metallic">Null if the file doesn't say.</param>
+/// <param name="Roughness">Null if the file doesn't say.</param>
+/// <param name="MetallicRoughnessTexture">Multiplies the two above: roughness in green, metalness in blue.</param>
 public sealed record ImportedMaterial(string Name, Vector4 BaseColor, string? BaseColorTexture, string? NormalTexture,
-    bool Transparent = false);
+    bool Transparent = false, f32? Metallic = null, f32? Roughness = null, string? MetallicRoughnessTexture = null);
 
 /// <param name="Transform">Model to world, row vectors, with the import scale applied.</param>
 public readonly record struct ImportedInstance(i32 Mesh, Matrix4x4 Transform);
@@ -30,6 +33,7 @@ public static unsafe class ModelImporter
     // Assimp texture types used in $tex.file property semantics.
     private const u32 TextureTypeDiffuse = 1;
     private const u32 TextureTypeNormals = 6;
+    private const u32 TextureTypeGltfMetallicRoughness = 27;
 
     /// <param name="scale">Applied to every instance, for example 0.01 for a model authored in centimetres.</param>
     public static ImportedModel Import(string path, f32 scale = 1f)
@@ -143,7 +147,8 @@ public static unsafe class ModelImporter
 
     private static ImportedMaterial ReadMaterial(Material* material, i32 index)
     {
-        string? name = null, diffuse = null, normal = null;
+        string? name = null, diffuse = null, normal = null, metallicRoughness = null;
+        f32? metallic = null, roughness = null;
         var baseColor = Vector4.One;
         var opacity = 1f;
         string? alphaMode = null;
@@ -163,6 +168,12 @@ public static unsafe class ModelImporter
                 case "$mat.opacity" when data.Length >= 4:
                     opacity = MemoryMarshal.Read<f32>(data);
                     break;
+                case "$mat.metallicFactor" when data.Length >= 4:
+                    metallic = MemoryMarshal.Read<f32>(data);
+                    break;
+                case "$mat.roughnessFactor" when data.Length >= 4:
+                    roughness = MemoryMarshal.Read<f32>(data);
+                    break;
                 case "$mat.gltf.alphaMode":
                     alphaMode = ReadString(data);
                     break;
@@ -172,13 +183,17 @@ public static unsafe class ModelImporter
                 case "$tex.file" when property->MSemantic == TextureTypeNormals && property->MIndex == 0:
                     normal = ReadString(data);
                     break;
+                case "$tex.file" when property->MSemantic == TextureTypeGltfMetallicRoughness && property->MIndex == 0:
+                    metallicRoughness = ReadString(data);
+                    break;
             }
         }
 
         // glTF has a mode, and its opacity is the base color's alpha again. Other formats only have the opacity.
         if (alphaMode is null) baseColor.W *= opacity;
         var transparent = alphaMode is null ? baseColor.W < 1 : alphaMode == "BLEND";
-        return new ImportedMaterial(name ?? $"material{index}", baseColor, diffuse, normal, transparent);
+        return new ImportedMaterial(name ?? $"material{index}", baseColor, diffuse, normal, transparent, metallic,
+            roughness, metallicRoughness);
 
         // aiString property data: u32 length, then UTF-8 bytes.
         static string ReadString(ReadOnlySpan<u8> data) =>

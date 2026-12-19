@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Common.Assets;
 using MemoryPack;
 using Microsoft.Extensions.Logging;
@@ -46,6 +47,47 @@ public sealed class ModelCookerTests : IDisposable
         var material = CookMaterial("plant.obj");
 
         Assert.Equal((mode, doubleSided), (material.AlphaMode, material.DoubleSided));
+    }
+
+    [Theory]
+    [InlineData("Pm 1\nPr 0.25", 1f, 0.25f)]
+    [InlineData("", 0f, 0.5f)]
+    public void A_model_is_plain_plastic_unless_it_says_otherwise(string pbr, f32 metallic, f32 roughness)
+    {
+        File.WriteAllText(Path.Combine(_folder, "bowl.mtl"), $"newmtl Bowl\nKd 1 1 1\n{pbr}\n");
+        File.WriteAllText(Path.Combine(_folder, "bowl.obj"),
+            "mtllib bowl.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nusemtl Bowl\nf 1//1 2//1 3//1\n");
+
+        var material = CookMaterial("bowl.obj");
+
+        Assert.Equal((metallic, roughness), (material.MetallicFactor, material.RoughnessFactor));
+    }
+
+    [Fact]
+    public void A_gltf_model_keeps_its_metalness_and_roughness()
+    {
+        WriteRgbaTga(Path.Combine(_folder, "mr.tga"), 8, 8, (_, _) => ((u8)0, (u8)128, (u8)255, (u8)255));
+        var positions = new u8[36];
+        BinaryPrimitives.WriteSingleLittleEndian(positions.AsSpan(12), 1);
+        BinaryPrimitives.WriteSingleLittleEndian(positions.AsSpan(28), 1);
+        File.WriteAllText(Path.Combine(_folder, "bowl.gltf"), $$"""
+            {
+              "asset": { "version": "2.0" },
+              "scene": 0, "scenes": [{ "nodes": [0] }], "nodes": [{ "mesh": 0 }],
+              "meshes": [{ "primitives": [{ "attributes": { "POSITION": 0 }, "material": 0 }] }],
+              "materials": [{ "name": "Bowl", "pbrMetallicRoughness": {
+                "metallicFactor": 0.75, "roughnessFactor": 0.25, "metallicRoughnessTexture": { "index": 0 } } }],
+              "textures": [{ "source": 0 }], "images": [{ "uri": "mr.tga" }],
+              "buffers": [{ "byteLength": 36, "uri": "data:application/octet-stream;base64,{{Convert.ToBase64String(positions)}}" }],
+              "bufferViews": [{ "buffer": 0, "byteLength": 36 }],
+              "accessors": [{ "bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0, 0, 0], "max": [1, 1, 0] }]
+            }
+            """);
+
+        var material = CookMaterial("bowl.gltf");
+
+        Assert.Equal((0.75f, 0.25f), (material.MetallicFactor, material.RoughnessFactor));
+        Assert.NotEqual(default, material.MetallicRoughnessTexture);
     }
 
     /// <summary>Cooks a model with one material and returns that.</summary>
