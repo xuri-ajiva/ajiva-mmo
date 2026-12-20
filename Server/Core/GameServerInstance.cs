@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Net;
 using Common;
+using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using Server.Management;
@@ -93,12 +94,19 @@ public class GameServerInstance(
         logger.LogInformation("Game server instance {ServerId} initialized", config.Id);
     }
 
+    /// <summary>
+    /// How many connections a traced tick passes its trace to. Without a limit every player's client would join the
+    /// trace with the chunks it was sent.
+    /// </summary>
+    private const i32 TracedTickConnections = 16;
+
     private void RunTick(UpdateInfo info)
     {
         if (_traceNextTick is { } parent)
         {
             _traceNextTick = null;
             using var trace = instrumentation.BeginTrace($"{config.Id} tick {info.Ticks}", parent);
+            RpcTraceContext.LimitConnections(trace.Activity, TracedTickConnections);
             systemManager.Tick(info);
         }
         else

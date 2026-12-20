@@ -224,7 +224,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 : _sendBuffer;
             _outbound[descriptor.SystemType] = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
                 sendBuffer, OnSendBufferFull, new LinkChannelCounters(descriptor, LinkDirection.Transmit),
-                descriptor.MaxPayloadBytes);
+                descriptor.MaxPayloadBytes, connection: this);
         }
     }
 

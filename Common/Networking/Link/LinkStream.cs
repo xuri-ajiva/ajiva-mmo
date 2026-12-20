@@ -83,6 +83,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     private readonly LinkSendBuffer _sendBuffer;
     private readonly i32 _maxPayloadBytes;
     private readonly CancellationToken _token;
+    private readonly object _traceKey;
     private readonly Pipe? _outbound, _inbound;
     private readonly Lock _writeLock = new();
     private readonly Task _writerTask = Task.CompletedTask, _readerTask = Task.CompletedTask;
@@ -100,10 +101,16 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// </param>
     /// <param name="counters">Counts every message written, under the write lock.</param>
     /// <param name="maxPayloadBytes">Largest payload <see cref="WriteMessage"/> accepts, the system's limit.</param>
+    /// <param name="connection">
+    /// The connection this stream belongs to, which <see cref="RpcTraceContext.LimitConnections"/> counts; this
+    /// stream alone if <c>null</c>.
+    /// </param>
     internal LinkStream(LinkTransportStream stream, ILogger logger, Action<LinkStream, Exception?> onTerminated,
         CancellationToken token, LinkSendBuffer? sendBuffer = null, Action<LinkStream>? onSendBufferFull = null,
-        LinkChannelCounters? counters = null, i32 maxPayloadBytes = RpcLimits.DefaultMaxPayloadBytes)
+        LinkChannelCounters? counters = null, i32 maxPayloadBytes = RpcLimits.DefaultMaxPayloadBytes,
+        object? connection = null)
     {
+        _traceKey = connection ?? this;
         Counters = counters;
         _transport = stream;
         _logger = logger;
@@ -139,12 +146,12 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// <summary>
     /// Queues one framed call. Never blocks. Thread safe. Throws <see cref="RpcConnectionClosedException"/> when the
     /// stream is closed or when queuing it would exceed the send buffer limit (which also closes the stream). Carries
-    /// <see cref="RpcTraceContext.Current"/>, if there is one.
+    /// <see cref="RpcTraceContext.Current"/>, if there is one and <see cref="RpcTraceContext.LimitConnections"/> lets it.
     /// </summary>
     public void WriteMessage(u16 methodId, scoped ref SerializedMessage message)
     {
         CheckCall(methodId, message.Length);
-        var trace = RpcTraceContext.Current;
+        var trace = RpcTraceContext.For(_traceKey);
         var frameBytes = FrameBytes(trace, (i64)message.Length);
         bool fits;
         using (_writeLock.EnterScope())
@@ -176,7 +183,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     public void WriteMessages(ReadOnlySpan<RpcCall> calls)
     {
         if (calls.IsEmpty) return;
-        var trace = RpcTraceContext.Current;
+        var trace = RpcTraceContext.For(_traceKey);
         var bytes = 0L;
         foreach (ref readonly var call in calls)
         {

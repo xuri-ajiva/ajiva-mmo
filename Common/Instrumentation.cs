@@ -30,14 +30,14 @@ public class Instrumentation : IDisposable
     public Activity? StartActivity(ActivityKind? kind = null, IEnumerable<KeyValuePair<string, object?>>? tags = null,
         DateTimeOffset startTime = default, [CallerMemberName] string name = "")
         => ActivitySource.StartActivity(name, kind ?? Activity.Current?.Kind ?? ActivityKind.Internal,
-            parentContext: Activity.Current?.Context ?? default, tags: tags,
+            parentContext: default, tags: tags, // default: Activity.Current, linked as Parent (an explicit context isn't)
             startTime: startTime);
 
     [DebuggerStepThrough, DebuggerHidden, DebuggerNonUserCode]
     public Activity? StartNamedActivity(string name, ActivityKind? kind = null,
         IEnumerable<KeyValuePair<string, object?>>? tags = null, DateTimeOffset startTime = default)
         => ActivitySource.StartActivity(name, kind ?? Activity.Current?.Kind ?? ActivityKind.Internal,
-            parentContext: Activity.Current?.Context ?? default, tags: tags,
+            parentContext: default, tags: tags, // default: Activity.Current, linked as Parent (an explicit context isn't)
             startTime: startTime);
 
     [DebuggerStepThrough, DebuggerHidden, DebuggerNonUserCode]

@@ -70,6 +70,34 @@ public sealed class LinkTracingTests : IDisposable
         Assert.Null(seen.Instrumentation);
     }
 
+    [Fact]
+    public async Task ALimitedTraceReachesOnlyAsManyConnectionsAsItAllows()
+    {
+        using var timeout = LinkTestPeer.TestDeadline();
+        var first = new TaskCompletionSource<Seen>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var second = new TaskCompletionSource<Seen>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var a = await ConnectAsync(first, timeout.Token);
+        await using var b = await ConnectAsync(second, timeout.Token);
+
+        ActivityTraceId traceId;
+        using (var root = _client.BeginTrace("tick"))
+        {
+            traceId = root.Activity!.TraceId;
+            RpcTraceContext.LimitConnections(root.Activity, 1);
+            // The limit holds for spans below the one it was set on.
+            using (Instrumentation.NamedTrace("send"))
+            {
+                a.Proxy.Ping(1);
+                b.Proxy.Ping(1);
+            }
+        }
+
+        Assert.Equal(traceId, (await first.Task.WaitAsync(timeout.Token)).TraceId);
+        var untraced = await second.Task.WaitAsync(timeout.Token);
+        Assert.Equal(default, untraced.TraceId);
+        Assert.Null(untraced.Instrumentation);
+    }
+
     private async Task<Connection> ConnectAsync(TaskCompletionSource<Seen> received, CancellationToken token)
     {
         var server = new LinkTestPeer([], [], instrumentation: _server);
