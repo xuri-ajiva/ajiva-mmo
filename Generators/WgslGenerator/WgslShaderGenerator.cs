@@ -346,10 +346,10 @@ public class WgslShaderGenerator : IIncrementalGenerator
                 .AddMembers(generatedStructs.ToArray()));
 
             context.AddSource($"I{className}.g.cs",
-                SourceText.From(interfaceClass.NormalizeWhitespace().ToFullString(), Encoding.UTF8));
+                GeneratedFile(interfaceClass));
 
             context.AddSource($"{className}.g.cs",
-                SourceText.From(partialClass.NormalizeWhitespace().ToFullString(), Encoding.UTF8));
+                GeneratedFile(partialClass));
         }
     }
 
@@ -502,7 +502,7 @@ public class WgslShaderGenerator : IIncrementalGenerator
             .AddMembers(generatedType);
 
         context.AddSource($"{name}.g.cs",
-            SourceText.From(unit.NormalizeWhitespace().ToFullString(), Encoding.UTF8));
+            GeneratedFile(unit));
 
         return new WgslImportInfo
         {
@@ -627,6 +627,10 @@ public class WgslShaderGenerator : IIncrementalGenerator
             $"public static global::{VertexLayoutType} Layout {{ get; }} = " +
             $"new((uint)Marshal.SizeOf<{layoutType}>(), [{string.Join(", ", elements)}]);")!;
     }
+
+    /// <summary>Generated files don't take over the project's nullable setting.</summary>
+    private static SourceText GeneratedFile(CompilationUnitSyntax unit) =>
+        SourceText.From("#nullable enable\r\n" + unit.NormalizeWhitespace().ToFullString(), Encoding.UTF8);
 
     /// <summary>
     /// FNV-1a over the tokens of the generated layout code. Equal hashes mean the generated C# fits either WGSL text,

@@ -68,7 +68,7 @@ public class EntityWidgets(
                     ImGui.Text($"Network ID: {netState.Id}");
                     ImGui.Text($"CreatedTick: {netState.CreatedTick}");
                     ImGui.Text($"DeletedTick: {netState.DeletedTick}");
-                    ImGui.Text($"GhostChunk: {netState.GhostChunk}");
+                    ImGui.Text(netState.GhostChunk is { } ghosts ? $"GhostChunk: {ghosts.Entities.Length} entities" : "GhostChunk: none");
                 }
                 else
                 {

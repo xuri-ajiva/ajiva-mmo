@@ -9,6 +9,7 @@ using static BuiltIn;
 // ReSharper disable InconsistentNaming
 // ReSharper disable ConvertToCompoundAssignment
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
+#pragma warning disable CS0169 // Field is never used: group 1 has to declare all of PbrPipeline.SceneDataLayout
 
 /// <summary>
 /// Brings the visibility buffer's first sample to the single-sampled targets that transparency, gizmos, picking and

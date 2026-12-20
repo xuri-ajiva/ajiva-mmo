@@ -507,7 +507,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         }
         catch when (!token.IsCancellationRequested)
         {
+#pragma warning disable ERP022 // The caller gets what every load failed with, not only the first.
             return [.. loads.Where(load => load.IsFaulted).Select(load => load.Exception!.InnerException!)];
+#pragma warning restore ERP022
         }
     }
 
