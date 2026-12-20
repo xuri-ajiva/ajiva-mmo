@@ -191,7 +191,7 @@ internal sealed class RecordingListener(Recorder recorder) : QServerEventListene
 
 /// <summary>
 /// Automated end-to-end checks over a real transport on loopback. Run with <c>--selftest [scheme]</c>, where the scheme
-/// is <c>quic</c> (default), <c>tcp</c> or <c>tcp+tls</c>.
+/// is <c>quic</c> (default), <c>tcp</c>, <c>tcp+tls</c> or <c>ws</c>.
 /// </summary>
 public static class SelfTest
 {
@@ -201,6 +201,10 @@ public static class SelfTest
 
     /// <summary>Shared by the self-test's server and clients, like the key Aspire hands to every process.</summary>
     private static readonly string TokenKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    /// <summary>Every scheme the self-test can run on.</summary>
+    private static LinkBuilder AddTransports(LinkBuilder link) => link.AddQuic().AddTcp(TcpSecurity.Plain)
+        .AddTcp(TcpSecurity.Tls).AddTransport(new SelfTestWebSocketTransport());
 
     private static ServiceProvider ServerServices(Recorder recorder) => new ServiceCollection()
         .AddLogging(b => b.AddSimpleConsole(o => o.SingleLine = true).SetMinimumLevel(LogLevel.Warning))
@@ -213,7 +217,7 @@ public static class SelfTest
         .AddAsRpcSystem<IDebugSystem, AccessSide>()
         .AddEchoReplySystemProxy()
         .AddSingleton<RpcSystemRegistry>()
-        .AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls).UseTokenKey(TokenKey))
+        .AddLink(link => AddTransports(link).UseTokenKey(TokenKey))
         .BuildServiceProvider();
 
     private static ServiceProvider ClientServices(Recorder recorder) => new ServiceCollection()
@@ -229,7 +233,7 @@ public static class SelfTest
         .AddDebugSystemProxy()
         .AddAsRpcSystem<IEchoReplySystem, ClientSide>()
         .AddSingleton<RpcSystemRegistry>()
-        .AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls).UseTokenKey(TokenKey))
+        .AddLink(link => AddTransports(link).UseTokenKey(TokenKey))
         .BuildServiceProvider();
 
     public static async Task<i32> RunAsync(string scheme)
@@ -506,7 +510,7 @@ public static class SelfTest
                          .AddScoped<Recorder>()
                          .AddScoped<AccessSide>()
                          .AddScoped<IAdminSystem>(sp => sp.GetRequiredService<AccessSide>())
-                         .AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Plain).AddTcp(TcpSecurity.Tls).UseTokenKey(TokenKey))
+                         .AddLink(link => AddTransports(link).UseTokenKey(TokenKey))
                          .BuildServiceProvider())
         {
             await using var scopeA = scoped.CreateAsyncScope();
