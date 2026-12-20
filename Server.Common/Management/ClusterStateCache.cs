@@ -3,36 +3,38 @@ using Server.Common.SpacialPartitioning;
 
 namespace Server.Common.Management;
 
+/// <summary>
+/// The worker's copy of the cluster manager's maps. Every update carries the full state and replaces the map, so a
+/// server that left or a region that moved is gone from it. Readers on other threads see one map or the next,
+/// never a mix.
+/// </summary>
 public class ClusterStateCache(ILogger<ClusterStateCache> logger)
 {
-    public ClusterMap? ClusterMap { get; set; } = new();
-    public ServerMap? ServerMap { get; set; } = new();
+    private volatile ClusterMap _clusterMap = new();
+    private volatile ServerMap _serverMap = new();
+
+    public ClusterMap ClusterMap => _clusterMap;
+    public ServerMap ServerMap => _serverMap;
 
     public void UpdateClusterMap(RegionAssignment[] assignments)
     {
-        ClusterMap ??= new ClusterMap();
+        var map = new ClusterMap();
         foreach (var assignment in assignments)
-        {
-            ClusterMap.AssignRegion(assignment);
-        }
-
+            map.AssignRegion(assignment);
+        _clusterMap = map;
         logger.LogInformation("Cluster map updated with {Count} assignments", assignments.Length);
     }
 
     public void UpdateServerMap(ServerInfo[] servers)
     {
-        ServerMap ??= new ServerMap();
+        var map = new ServerMap();
         foreach (var server in servers)
-        {
-            ServerMap.RegisterServer(server);
-        }
-
+            map.RegisterServer(server);
+        _serverMap = map;
         logger.LogInformation("Server map updated with {Count} servers", servers.Length);
     }
-    
+
+    /// <summary>The servers whose regions border <paramref name="query"/>'s, as of the latest update.</summary>
     public HashSet<ServerId> GetNeighboringServers(RegionAssignment query)
-    {
-        if (ClusterMap is null || query.ServerId == ServerId.Invalid) return[] ;
-        return ClusterMap.GetNeighboringServersByRegion(query);
-    }
+        => query.ServerId == ServerId.Invalid ? [] : _clusterMap.GetNeighboringServersByRegion(query);
 }

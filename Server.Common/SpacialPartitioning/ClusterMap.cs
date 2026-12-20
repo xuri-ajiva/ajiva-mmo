@@ -134,9 +134,8 @@ public class ClusterMap
             if (serverId == myRegion.ServerId)
                 continue;
 
-            if (!myRegion.Area.IsAdjacentTo(region.Area)) continue;
-            neighbors.Add(serverId);
-            break; // No need to check other regions for this server
+            if (myRegion.Area.IsAdjacentTo(region.Area))
+                neighbors.Add(serverId);
         }
 
         return neighbors;
