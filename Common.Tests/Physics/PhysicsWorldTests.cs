@@ -108,6 +108,21 @@ public sealed class PhysicsWorldTests
 
         Assert.True(bouncyApex > 1.8f, $"restitution 1 bounced to {bouncyApex} of 2.25");
         Assert.True(deadApex < 0.35f, $"restitution 0 bounced to {deadApex}");
+
+        // A box landing flat at 40 m/s (a fall from 80 m) bounces straight up: solving its four corners one after
+        // another once made it come off spinning and sliding.
+        var flat = new PhysicsWorld();
+        Ground(flat);
+        var crate = flat.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(0.5f)))
+        {
+            Position = new Vector3(0, 1.2f, 0), LinearVelocity = new Vector3(0, -40, 0),
+            Material = new PhysicsMaterial(Friction: 0.5f, Restitution: 0.1f, Density: 600),
+        });
+        for (var i = 0; i < 3; i++) flat.Step(1 / 50f);
+        Assert.True(flat.Get(crate).AngularVelocity.Length() < 0.05f, $"spins at {flat.Get(crate).AngularVelocity}");
+        Run(flat, 2);
+        var rest = flat.Get(crate).Center;
+        Assert.True(new Vector2(rest.X, rest.Z).Length() < 0.05f, $"slid to {rest}");
     }
 
     [Fact]

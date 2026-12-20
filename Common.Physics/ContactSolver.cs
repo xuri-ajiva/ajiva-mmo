@@ -111,8 +111,22 @@ internal static class ContactSolver
     /// One pass over all contacts. With <paramref name="useBias"/> overlaps are pushed apart softly; without it
     /// (relax) only velocities are fixed, which removes the push-out speed the biased pass added.
     /// </summary>
+    /// <summary>
+    /// How often the points of one contact are solved again while one of them still changes speed by more than
+    /// <see cref="SettledSpeed"/>. One pass solves the points one after another, so in a hard landing the first point
+    /// takes all of it and tips the body, which the next substeps never fully take back: a box landing flat bounced off
+    /// spinning and sliding. Solving again until the points agree removes that; resting contacts settle in one pass.
+    /// </summary>
+    private const i32 MaxPointPasses = 8;
+
+    /// <summary>A change of a point's normal speed (m/s) below which a pass counts as settled.</summary>
+    private const f32 SettledSpeed = 0.1f;
+
     public static void Solve(Span<ContactConstraint> contacts, Body[] bodies, f32 inverseH, f32 maxPushOut, bool useBias)
     {
+        Span<f32> bias = stackalloc f32[Manifold.MaxPoints];
+        Span<f32> massScale = stackalloc f32[Manifold.MaxPoints];
+        Span<f32> impulseScale = stackalloc f32[Manifold.MaxPoints];
         foreach (ref var c in contacts)
         {
             ref var a = ref bodies[c.BodyA];
@@ -131,24 +145,34 @@ internal static class ContactSolver
                 ref var p = ref c.Points[i];
                 var moved = dp + Vector3.Transform(p.AnchorB, dqB) - Vector3.Transform(p.AnchorA, dqA);
                 var separation = Vector3.Dot(moved, normal) + p.AdjustedSeparation;
-
-                f32 bias = 0, massScale = 1, impulseScale = 0;
+                (bias[i], massScale[i], impulseScale[i]) = (0, 1, 0);
                 if (separation > 0)
-                    bias = separation * inverseH; // speculative: may close the gap, no more
+                    bias[i] = separation * inverseH; // speculative: may close the gap, no more
                 else if (useBias)
                 {
-                    bias = MathF.Max(c.Softness.BiasRate * separation, -maxPushOut);
-                    massScale = c.Softness.MassScale;
-                    impulseScale = c.Softness.ImpulseScale;
+                    bias[i] = MathF.Max(c.Softness.BiasRate * separation, -maxPushOut);
+                    massScale[i] = c.Softness.MassScale;
+                    impulseScale[i] = c.Softness.ImpulseScale;
+                }
+            }
+
+            for (var pass = 0; pass < MaxPointPasses; pass++)
+            {
+                var settled = true;
+                for (var i = 0; i < c.Count; i++)
+                {
+                    ref var p = ref c.Points[i];
+                    var vn = Vector3.Dot(RelativeVelocity(vA, wA, p.AnchorA, vB, wB, p.AnchorB), normal);
+                    var impulse = -p.NormalMass * massScale[i] * (vn + bias[i]) - impulseScale[i] * p.NormalImpulse;
+                    var total = MathF.Max(p.NormalImpulse + impulse, 0);
+                    impulse = total - p.NormalImpulse;
+                    p.NormalImpulse = total;
+                    p.MaxNormalImpulse = MathF.Max(p.MaxNormalImpulse, impulse);
+                    Apply(a, b, p.AnchorA, p.AnchorB, normal * impulse, ref vA, ref wA, ref vB, ref wB);
+                    settled &= MathF.Abs(impulse) <= SettledSpeed * p.NormalMass;
                 }
 
-                var vn = Vector3.Dot(RelativeVelocity(vA, wA, p.AnchorA, vB, wB, p.AnchorB), normal);
-                var impulse = -p.NormalMass * massScale * (vn + bias) - impulseScale * p.NormalImpulse;
-                var total = MathF.Max(p.NormalImpulse + impulse, 0);
-                impulse = total - p.NormalImpulse;
-                p.NormalImpulse = total;
-                p.MaxNormalImpulse = MathF.Max(p.MaxNormalImpulse, impulse);
-                Apply(a, b, p.AnchorA, p.AnchorB, normal * impulse, ref vA, ref wA, ref vB, ref wB);
+                if (settled || c.Count == 1) break;
             }
 
             for (var i = 0; i < c.Count; i++)
@@ -175,16 +199,23 @@ internal static class ContactSolver
             var wA = a.AngularVelocity;
             var vB = b.LinearVelocity;
             var wB = b.AngularVelocity;
-            for (var i = 0; i < c.Count; i++)
+            for (var pass = 0; pass < MaxPointPasses; pass++)
             {
-                ref var p = ref c.Points[i];
-                if (p.RelativeVelocity > -threshold || p.MaxNormalImpulse == 0) continue;
-                var vn = Vector3.Dot(RelativeVelocity(vA, wA, p.AnchorA, vB, wB, p.AnchorB), c.Normal);
-                var impulse = -p.NormalMass * (vn + c.Restitution * p.RelativeVelocity);
-                var total = MathF.Max(p.NormalImpulse + impulse, 0);
-                impulse = total - p.NormalImpulse;
-                p.NormalImpulse = total;
-                Apply(a, b, p.AnchorA, p.AnchorB, c.Normal * impulse, ref vA, ref wA, ref vB, ref wB);
+                var settled = true;
+                for (var i = 0; i < c.Count; i++)
+                {
+                    ref var p = ref c.Points[i];
+                    if (p.RelativeVelocity > -threshold || p.MaxNormalImpulse == 0) continue;
+                    var vn = Vector3.Dot(RelativeVelocity(vA, wA, p.AnchorA, vB, wB, p.AnchorB), c.Normal);
+                    var impulse = -p.NormalMass * (vn + c.Restitution * p.RelativeVelocity);
+                    var total = MathF.Max(p.NormalImpulse + impulse, 0);
+                    impulse = total - p.NormalImpulse;
+                    p.NormalImpulse = total;
+                    Apply(a, b, p.AnchorA, p.AnchorB, c.Normal * impulse, ref vA, ref wA, ref vB, ref wB);
+                    settled &= MathF.Abs(impulse) <= SettledSpeed * p.NormalMass;
+                }
+
+                if (settled) break;
             }
 
             Store(ref a, ref b, vA, wA, vB, wB);
