@@ -16,8 +16,11 @@ using static BuiltIn;
 [WgslImport(typeof(LightData))]
 [WgslImport(typeof(LightsBuffer))]
 [WgslImport(typeof(SkyDiffuseUniforms))]
+[WgslImport(typeof(ProbeData))]
+[WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
 [WgslImport(typeof(SkyDiffuseCommon))]
+[WgslImport(typeof(ProbeCommon))]
 public partial class PbrDeferredLightingShader
 {
     public partial struct Varyings(
@@ -48,6 +51,12 @@ public partial class PbrDeferredLightingShader
 
     [Group(0), BindingMode(BindingType.Filtering)]
     private readonly sampler uSkySampler = null!;
+
+    // Local room reflection and irradiance probes from ProbePipeline.
+    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
+    private ProbesBuffer probesBuffer;
+
+    [Group(0)] private readonly texture_cube_array<f32> uProbeReflections = null!;
 
     // G-Buffer Inputs
     [Group(1)] private readonly texture_2d<f32> uBaseColorAlpha = null!;
@@ -168,11 +177,32 @@ public partial class PbrDeferredLightingShader
 
         const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
         var reflectedShare = ShaderCommon.ReflectedShare(clamp(dot(N, V), 0.0f, 1.0f), roughness);
-        var skyReflection = textureSampleLevel(uSkyReflection, uSkySampler, reflect(-V, N), roughness * lastSkyLevel).rgb +
-                            ubScene.AmbientColor;
+        var reflectDir = reflect(-V, N);
+        var skyReflectionRaw = textureSampleLevel(uSkyReflection, uSkySampler, reflectDir, roughness * lastSkyLevel).rgb;
+        var skyDiffuseRaw = SkyDiffuseCommon.SkyDiffuse(ubSky, N);
+        var envReflection = vec3(0.0f);
+        var envDiffuse = vec3(0.0f);
+        var probeRemaining = 1.0f;
+        for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
+        {
+            var probe = probesBuffer.Items[pi];
+            var pw = ProbeCommon.ProbeWeight(probe, P);
+            if (pw > 0.0f)
+            {
+                var take = min(pw, probeRemaining);
+                var boxDir = ProbeCommon.BoxProjectedDirection(probe, P, reflectDir);
+                envReflection += textureSampleLevel(uProbeReflections, uSkySampler, boxDir, pi, roughness * lastSkyLevel).rgb * take;
+                envDiffuse += ProbeCommon.ProbeDiffuse(probe, N) * take;
+                probeRemaining = probeRemaining - take;
+            }
+        }
+
+        envReflection += skyReflectionRaw * probeRemaining;
+        envDiffuse += skyDiffuseRaw * probeRemaining;
+        var skyReflection = envReflection + ubScene.AmbientColor;
         Lo += skyReflection * (F0 * reflectedShare.x + reflectedShare.y) * ao;
         // What a surface mirrors can't light the matt part below; metals have none.
-        Lo += (SkyDiffuseCommon.SkyDiffuse(ubSky, N) + ubScene.AmbientColor) * baseColor *
+        Lo += (envDiffuse + ubScene.AmbientColor) * baseColor *
               (ao * (1.0f - metallic) * (1.0f - 0.04f * reflectedShare.x - reflectedShare.y));
 
         // Linear scene light; the compositor tone maps it.

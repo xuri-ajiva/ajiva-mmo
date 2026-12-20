@@ -1,0 +1,89 @@
+using Generators;
+using GlmSharp;
+
+namespace Client.Wgsl;
+
+using static BuiltIn;
+
+// ReSharper disable UnusedMember.Global
+// ReSharper disable InconsistentNaming
+
+/// <summary>
+/// Box-projected parallax-corrected reflection and spherical-harmonics irradiance sampling for local room probes,
+/// blended in descending priority order with fallback to the open sky.
+/// </summary>
+[GenerateWgsl]
+public static partial class ProbeCommon
+{
+    /// <summary>Smooth inward blend weight in [0, 1] for <paramref name="worldPos"/> inside <paramref name="probe"/>'s OBB.</summary>
+    public static f32 ProbeWeight(ProbeData probe, vec3 worldPos)
+    {
+        var center = vec3(probe.InvRotRow0.w, probe.InvRotRow1.w, probe.InvRotRow2.w);
+        var rel = worldPos - center;
+        var local = vec3(
+            dot(probe.InvRotRow0.xyz, rel),
+            dot(probe.InvRotRow1.xyz, rel),
+            dot(probe.InvRotRow2.xyz, rel));
+        var margin = probe.HalfSizeAndBlend.xyz - abs(local);
+        var minMargin = min(margin.x, min(margin.y, margin.z));
+        if (minMargin <= 0.0f)
+        {
+            return 0.0f;
+        }
+
+        var blend = probe.HalfSizeAndBlend.w;
+        if (blend <= 0.0f)
+        {
+            return 1.0f;
+        }
+
+        var t = clamp(minMargin / blend, 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    }
+
+    /// <summary>
+    /// Parallax-corrects reflection direction <paramref name="worldDir"/> against <paramref name="probe"/>'s oriented
+    /// room box so reflections of nearby walls, floors, and lamps line up with geometry.
+    /// </summary>
+    public static vec3 BoxProjectedDirection(ProbeData probe, vec3 worldPos, vec3 worldDir)
+    {
+        var center = vec3(probe.InvRotRow0.w, probe.InvRotRow1.w, probe.InvRotRow2.w);
+        var rel = worldPos - center;
+        var localP = vec3(
+            dot(probe.InvRotRow0.xyz, rel),
+            dot(probe.InvRotRow1.xyz, rel),
+            dot(probe.InvRotRow2.xyz, rel));
+        var localR = vec3(
+            dot(probe.InvRotRow0.xyz, worldDir),
+            dot(probe.InvRotRow1.xyz, worldDir),
+            dot(probe.InvRotRow2.xyz, worldDir));
+
+        var halfSize = probe.HalfSizeAndBlend.xyz;
+        var safeRx = select(localR.x, 1e-5f, abs(localR.x) < 1e-5f);
+        var safeRy = select(localR.y, 1e-5f, abs(localR.y) < 1e-5f);
+        var safeRz = select(localR.z, 1e-5f, abs(localR.z) < 1e-5f);
+        var invR = vec3(1.0f / safeRx, 1.0f / safeRy, 1.0f / safeRz);
+
+        var first = (halfSize - localP) * invR;
+        var second = (-halfSize - localP) * invR;
+        var furthest = max(first, second);
+        var dist = max(min(furthest.x, min(furthest.y, furthest.z)), 0.0f);
+        var hitLocal = localP + localR * dist;
+
+        // Transpose of invRot is the probe's world rotation.
+        var hitWorld = probe.InvRotRow0.xyz * hitLocal.x +
+                       probe.InvRotRow1.xyz * hitLocal.y +
+                       probe.InvRotRow2.xyz * hitLocal.z;
+        return normalize(hitWorld);
+    }
+
+    /// <summary>Evaluates a probe's 9-band spherical harmonics diffuse irradiance along world normal <paramref name="N"/>.</summary>
+    public static vec3 ProbeDiffuse(ProbeData probe, vec3 N)
+    {
+        var light = probe.Sh0 + probe.Sh1 * N.y + probe.Sh2 * N.z + probe.Sh3 * N.x +
+                    probe.Sh4 * (N.x * N.y) + probe.Sh5 * (N.y * N.z) +
+                    probe.Sh6 * (3.0f * N.z * N.z - 1.0f) + probe.Sh7 * (N.x * N.z) +
+                    probe.Sh8 * (N.x * N.x - N.y * N.y);
+        return max(light.rgb, vec3(0.0f));
+    }
+}

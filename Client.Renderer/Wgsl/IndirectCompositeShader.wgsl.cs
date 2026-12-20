@@ -17,8 +17,11 @@ using static BuiltIn;
 [GenerateShader]
 [WgslImport(typeof(SceneUniform))]
 [WgslImport(typeof(SkyDiffuseUniforms))]
+[WgslImport(typeof(ProbeData))]
+[WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
 [WgslImport(typeof(SkyDiffuseCommon))]
+[WgslImport(typeof(ProbeCommon))]
 public partial class IndirectCompositeShader
 {
     public partial struct FullscreenVaryings(
@@ -39,6 +42,13 @@ public partial class IndirectCompositeShader
 
     // From IndirectLightPipeline, one texel per pixel: indirect light in rgb, sky visibility in alpha.
     [Group(0)] private readonly texture_2d<f32> uIndirectLight = null!;
+
+    // Single-sample G-buffer depth for reconstructing world position when sampling local room probes.
+    [Group(0)] private readonly texture_depth_2d uDepth = null!;
+
+    // Local room irradiance probes from ProbePipeline.
+    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
+    private ProbesBuffer probesBuffer;
 
     [VertexShader]
     public FullscreenVaryings vs_main([Builtin("vertex_index")] u32 vertexIndex)
@@ -71,7 +81,36 @@ public partial class IndirectCompositeShader
         var ray = normalize(vec3(ndc / projectionScale, -1.0f));
         var NdotV = clamp(-dot((ubScene.View * vec4(N, 0.0f)).xyz, ray), 0.0f, 1.0f);
 
-        var skyDiffuse = (SkyDiffuseCommon.SkyDiffuse(ubSky, N) + ubScene.AmbientColor) * (indirectLight.a * (1.0f - metallic));
+        var depth = textureLoad(uDepth, pixel, 0);
+        var projZ = (ubScene.Projection * vec4(0.0f, 0.0f, 1.0f, 0.0f)).z;
+        var projW = (ubScene.Projection * vec4(0.0f, 0.0f, 0.0f, 1.0f)).z;
+        var viewZ = -projW / max(depth + projZ, 1e-6f);
+        var viewPos = vec3(ndc / projectionScale * (-viewZ), viewZ);
+        var viewCol0 = (ubScene.View * vec4(1.0f, 0.0f, 0.0f, 0.0f)).xyz;
+        var viewCol1 = (ubScene.View * vec4(0.0f, 1.0f, 0.0f, 0.0f)).xyz;
+        var viewCol2 = (ubScene.View * vec4(0.0f, 0.0f, 1.0f, 0.0f)).xyz;
+        var worldPos = ubScene.CameraPosition + vec3(
+            dot(viewCol0, viewPos),
+            dot(viewCol1, viewPos),
+            dot(viewCol2, viewPos));
+
+        var skyDiffuseRaw = SkyDiffuseCommon.SkyDiffuse(ubSky, N);
+        var envDiffuse = vec3(0.0f);
+        var probeRemaining = 1.0f;
+        for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
+        {
+            var probe = probesBuffer.Items[pi];
+            var pw = ProbeCommon.ProbeWeight(probe, worldPos);
+            if (pw > 0.0f)
+            {
+                var take = min(pw, probeRemaining);
+                envDiffuse += ProbeCommon.ProbeDiffuse(probe, N) * take;
+                probeRemaining = probeRemaining - take;
+            }
+        }
+
+        envDiffuse += skyDiffuseRaw * probeRemaining;
+        var skyDiffuse = (envDiffuse + ubScene.AmbientColor) * (indirectLight.a * (1.0f - metallic));
         var color = direct.rgb + (skyDiffuse + indirectLight.rgb) * albedo.rgb +
                     mirroredSky.rgb * ShaderCommon.ReflectionVisibility(NdotV, indirectLight.a, roughness);
         return vec4(color, direct.a);
