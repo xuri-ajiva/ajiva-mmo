@@ -122,7 +122,7 @@ public class DeferredPipeline : IDisposable
         _textureBindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout,
             _uniformBuffer, lightsBuf,
             inAlbedo, inNormal, inDepth,
-            lightsBufferSize: (u64)Marshal.SizeOf<LightData>() * lightCount);
+            lightsBufferSize: (u64)Marshal.SizeOf<DeferredShader.LightData>() * lightCount);
 
         using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
         {

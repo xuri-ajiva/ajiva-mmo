@@ -28,32 +28,11 @@ using static BuiltIn;
 [WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(VertexPairsBuffer))]
 [WgslImport(typeof(AtomicU32Buffer))]
+[WgslImport(typeof(TileUniforms))]
+[WgslImport(typeof(SurfaceWork))]
+[WgslImport(typeof(SurfaceWorkBuffer))]
 public partial class SurfaceClassifyShader
 {
-    public partial struct TileUniforms(
-        uvec2 tileCounts,
-        u32 bucketCount,
-        // u32s of one tile's bucket set.
-        u32 setLength
-    );
-
-    /// <summary>
-    /// Pixels to shade with one bucket: a tile, for every pixel whose main surface is the bucket's, or a single pixel's
-    /// further surface.
-    /// </summary>
-    public partial struct Work(
-        // Of the tile or pixel, y in the upper 16 bits.
-        u32 position,
-        // For a tile its bucket. For a pixel how many samples the surface covers, with the top bit set.
-        u32 bucketOrCoverage,
-        // For a pixel the surface's triangle.
-        u32 id
-    );
-
-    public partial struct WorkBuffer(
-        Work[] items
-    );
-
     /// <summary>Where a pixel looks through a triangle.</summary>
     public partial struct Surface(
         vec3 position,
@@ -87,7 +66,7 @@ public partial class SurfaceClassifyShader
     private AtomicU32Buffer bucketSets;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private WorkBuffer unsorted;
+    private SurfaceWorkBuffer unsorted;
 
     [Group(0), BindingMode(BindingType.Storage)]
     private AtomicU32Buffer totals;
@@ -166,7 +145,7 @@ public partial class SurfaceClassifyShader
                abs(dot(a.Position - b.Position, a.Normal)) < pixelSize * mostPixelsApart;
     }
 
-    private void AddWork(Work work, u32 bucket)
+    private void AddWork(SurfaceWork work, u32 bucket)
     {
         var place = atomicAdd(ref totals.Items[0], 1u);
         if (place < arrayLength(ref unsorted.Items))
@@ -259,13 +238,13 @@ public partial class SurfaceClassifyShader
                 var bit = 1u << (i32)(bucket & 31u);
                 if ((atomicOr(ref bucketSets.Items[word], bit) & bit) == 0u)
                 {
-                    AddWork(new Work(group.x | (group.y << 16), bucket, 0u), bucket);
+                    AddWork(new SurfaceWork(group.x | (group.y << 16), bucket, 0u), bucket);
                 }
             }
 
             for (var k = 1; k < count; k++)
             {
-                AddWork(new Work(pixel.x | (pixel.y << 16), coverages[k] | 2147483648u, surfaces[k]), BucketOf(surfaces[k]));
+                AddWork(new SurfaceWork(pixel.x | (pixel.y << 16), coverages[k] | 2147483648u, surfaces[k]), BucketOf(surfaces[k]));
             }
         }
     }

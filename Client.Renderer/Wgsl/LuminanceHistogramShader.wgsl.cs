@@ -14,15 +14,9 @@ using static BuiltIn;
 /// of four is enough. Bin 0 takes what is black or empty.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(ExposureState))]
 public partial class LuminanceHistogramShader
 {
-    public partial struct ExposureState(
-        f32 exposure,
-        f32 luminance,
-        f32 target,
-        f32 padding
-    );
-
     public partial struct Histogram(
         atomic<u32>[] bins
     );

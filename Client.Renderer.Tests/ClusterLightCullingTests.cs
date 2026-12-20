@@ -43,13 +43,13 @@ public sealed class ClusterLightCullingTests
         try
         {
             // The camera sits at the origin looking down -z.
-            ClusterLightCullingShader.LightData[] lights =
+            LightData[] lights =
             [
                 new() { Position = new vec3(0, -1, 0), Type = 0, Color = new vec3(1), Radius = 0 }, // directional: every cluster
                 new() { Position = new vec3(0, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, // straight ahead, 9 to 11 m away
                 new() { Position = new vec3(0, 0, 10), Type = 1, Color = new vec3(1), Radius = 1 }, // behind the camera
                 new() { Position = new vec3(1000, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, // far off to the side
-                .. Enumerable.Repeat(new ClusterLightCullingShader.LightData
+                .. Enumerable.Repeat(new LightData
                     { Position = new vec3(0, 0, -10), Type = 1, Color = new vec3(1), Radius = 1 }, 3000), // crowded
             ];
             var entries = await CullAsync(host.Services.GetRequiredService<ResourceManager>(), lights, cancellationToken);
@@ -96,7 +96,7 @@ public sealed class ClusterLightCullingTests
         }
     }
 
-    private static async Task<uint[]> CullAsync(ResourceManager loader, ClusterLightCullingShader.LightData[] lights,
+    private static async Task<uint[]> CullAsync(ResourceManager loader, LightData[] lights,
         CancellationToken cancellationToken)
     {
         var device = loader.Gpu.Device;

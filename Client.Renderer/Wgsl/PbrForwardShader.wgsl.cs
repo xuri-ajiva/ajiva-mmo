@@ -35,37 +35,15 @@ using static BuiltIn;
 [WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
+[WgslImport(typeof(LightData))]
+[WgslImport(typeof(LightsBuffer))]
+[WgslImport(typeof(ClusterLights))]
+[WgslImport(typeof(ShadowUniforms))]
+[WgslImport(typeof(SkyDiffuseUniforms))]
 [WgslImport(typeof(FogUniforms))]
 [WgslImport(typeof(FogCommon))]
 public partial class PbrForwardShader
 {
-    /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
-    public partial struct LightData(
-        vec3 position,
-        // 0 = directional (position holds the direction), 1 = point
-        u32 type,
-        vec3 color,
-        f32 radius,
-        // Where the light was when its shadow map was drawn, and how far the map reaches.
-        vec3 shadowOrigin,
-        f32 shadowReach,
-        // 1 to 3 for the cube arrays of LightShadowPipeline, 0 for none.
-        u32 shadowMap,
-        u32 shadowIndex,
-        f32 shadowStrength,
-        // How wide a texel of the map is at 1 metre.
-        f32 shadowTexel
-    );
-
-    public partial struct LightsBuffer(
-        LightData[] lights
-    );
-
-    /// <summary>Written by <see cref="ClusterLightCullingShader"/>: per cluster a count, then light indices.</summary>
-    public partial struct ClusterLights(
-        u32[] entries
-    );
-
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
         vec4 worldPosition,
@@ -80,54 +58,12 @@ public partial class PbrForwardShader
         vec4 highlightColor
     );
 
-    /// <summary>
-    /// The sun's cascades from <see cref="Client.Renderer.Shadows.ShadowCascades"/>; the shadow applies only to the
-    /// light at <c>lightIndex</c>. Biases are in texels of the cascade a receiver falls in.
-    /// </summary>
-    public partial struct ShadowUniforms(
-        mat4 cascade0,
-        mat4 cascade1,
-        mat4 cascade2,
-        mat4 cascade3,
-        vec4 splitFar,
-        vec4 texelWorldSize,
-        // Metres from each map's near plane to its far one.
-        vec4 depthRange,
-        u32 enabled,
-        u32 lightIndex,
-        u32 cascadeCount,
-        u32 filterRadius,
-        f32 depthBias,
-        f32 normalOffset,
-        f32 blendFraction,
-        f32 inverseMapSize,
-        // Of half the angle the sun spans; 0 gives every edge the same filter radius.
-        f32 sunTangent,
-        // Bit n is set when cascade n has glass in uGlassMap.
-        u32 glassCascades,
-        u32 padding0,
-        u32 padding1
-    );
-
     public partial struct LitTarget(
         // For transparent materials, the weighted sum's share: premultiplied color and opacity times the weight.
         vec4 color,
         // Only the transparent pass has a target for it.
         f32 opacity,
         [Builtin("sample_mask")] u32 coverage
-    );
-
-    /// <summary>The sky's light on matt surfaces; see <see cref="SkyIrradianceShader"/>, which writes it.</summary>
-    public partial struct SkyDiffuseUniforms(
-        vec4 c0,
-        vec4 c1,
-        vec4 c2,
-        vec4 c3,
-        vec4 c4,
-        vec4 c5,
-        vec4 c6,
-        vec4 c7,
-        vec4 c8
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]

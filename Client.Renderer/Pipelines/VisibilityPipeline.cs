@@ -49,7 +49,7 @@ internal sealed class VisibilityPipeline : IDisposable
     /// </summary>
     private const u32 WorkPerTile = 64;
 
-    private const u32 WorkSize = 3 * sizeof(u32); // SurfaceClassifyShader.Work
+    private const u32 WorkSize = 3 * sizeof(u32); // SurfaceWork
 
     private const u32 ArgumentsSize = 4 * sizeof(u32); // One draw's, and the dispatch's ahead of them
 
@@ -71,7 +71,7 @@ internal sealed class VisibilityPipeline : IDisposable
     private readonly ComputePipeline _classifyPipeline, _argumentsPipeline, _sortPipeline;
     private readonly Func<MeshletBucket, RenderPipeline> _visibilityPipelineFor;
     private readonly BindGroup _visibilityGroup;
-    private readonly AjivaBuffer<SurfaceClassifyShader.TileUniforms> _tileUniforms;
+    private readonly AjivaBuffer<TileUniforms> _tileUniforms;
     private readonly GpuScratchBuffer _bucketSets, _unsorted, _sorted, _totals, _arguments;
 
     private readonly List<BindGroup> _frameGroups = []; // Of the last frame; retired when the next one makes its own.
@@ -145,7 +145,7 @@ internal sealed class VisibilityPipeline : IDisposable
                 [new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All }], null, 1);
         }
 
-        _tileUniforms = loader.CreateBuffer<SurfaceClassifyShader.TileUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+        _tileUniforms = loader.CreateBuffer<TileUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Visibility Tile Uniforms");
         _bucketSets = new GpuScratchBuffer(loader, "Tile Bucket Sets", BufferUsage.Storage | BufferUsage.CopyDst);
         _unsorted = new GpuScratchBuffer(loader, "Surface Work", BufferUsage.Storage);
@@ -357,14 +357,14 @@ internal sealed class VisibilityPipeline : IDisposable
         var bucketCount = (u32)view.Draws.Buckets.Length;
         var tileCounts = new uvec2((_size.Width + TileSize - 1) / TileSize, (_size.Height + TileSize - 1) / TileSize);
         var tileCount = tileCounts.x * tileCounts.y;
-        var uniforms = new SurfaceClassifyShader.TileUniforms
+        var uniforms = new TileUniforms
         {
             TileCounts = tileCounts,
             BucketCount = bucketCount,
             SetLength = (bucketCount + 31) / 32,
         };
         queue.WriteBuffer(_tileUniforms.Buffer, _tileUniforms.OffsetBytes,
-            new ReadOnlySpan<SurfaceClassifyShader.TileUniforms>(ref uniforms));
+            new ReadOnlySpan<TileUniforms>(ref uniforms));
 
         var setsSize = (u64)tileCount * uniforms.SetLength * sizeof(u32);
         var totalsSize = (u64)(bucketCount + 1) * sizeof(u32);

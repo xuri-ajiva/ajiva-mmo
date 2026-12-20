@@ -15,6 +15,7 @@ using static BuiltIn;
 /// pixels don't either, or a night sky would make everything under it glow.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(ExposureState))]
 public partial class ExposureShader
 {
     public partial struct ExposureUniforms(
@@ -27,15 +28,6 @@ public partial class ExposureShader
         // How much of the way to go in this frame, up and down.
         f32 brighten,
         f32 darken,
-        f32 padding
-    );
-
-    /// <summary>The layout of <see cref="LuminanceHistogramShader.ExposureState"/>.</summary>
-    public partial struct ExposureState(
-        f32 exposure,
-        // The average of the picture without exposure.
-        f32 luminance,
-        f32 target,
         f32 padding
     );
 

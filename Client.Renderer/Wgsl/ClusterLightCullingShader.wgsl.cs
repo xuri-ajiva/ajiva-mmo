@@ -25,6 +25,9 @@ using static BuiltIn;
 /// </para>
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(LightData))]
+[WgslImport(typeof(LightsBuffer))]
+[WgslImport(typeof(ClusterLights))]
 public partial class ClusterLightCullingShader
 {
     public partial struct CullUniforms(
@@ -35,32 +38,6 @@ public partial class ClusterLightCullingShader
         vec2 projectionScale,
         f32 sliceNear,
         f32 sliceFar
-    );
-
-    /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
-    public partial struct LightData(
-        vec3 position,
-        // 0 = directional (position holds the direction), 1 = point
-        u32 type,
-        vec3 color,
-        f32 radius,
-        // Where the light was when its shadow map was drawn, and how far the map reaches.
-        vec3 shadowOrigin,
-        f32 shadowReach,
-        // 1 to 3 for the cube arrays of LightShadowPipeline, 0 for none.
-        u32 shadowMap,
-        u32 shadowIndex,
-        f32 shadowStrength,
-        // How wide a texel of the map is at 1 metre.
-        f32 shadowTexel
-    );
-
-    public partial struct LightsBuffer(
-        LightData[] lights
-    );
-
-    public partial struct ClusterLights(
-        u32[] entries
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]

@@ -16,15 +16,9 @@ using static BuiltIn;
 /// </summary>
 [GenerateShader]
 [WgslImport(typeof(U32Buffer))]
+[WgslImport(typeof(TileUniforms))]
 public partial class SurfaceArgumentsShader
 {
-    public partial struct TileUniforms(
-        uvec2 tileCounts,
-        u32 bucketCount,
-        // u32s of one tile's bucket set.
-        u32 setLength
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     private TileUniforms ub;
 

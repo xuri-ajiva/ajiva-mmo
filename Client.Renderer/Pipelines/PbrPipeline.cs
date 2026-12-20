@@ -356,7 +356,7 @@ public class PbrPipeline : IDisposable
         _deferredSceneBindGroup = _deferredShader.CreateBindGroup0(_loader.Gpu.Device, _deferredSceneLayout,
             _deferredSceneUniformBuffer.Buffer, lightsBuffer, sky.Diffuse, sky.ReflectionView, sky.Sampler,
             ubSceneOffset: _deferredSceneUniformBuffer.OffsetBytes, ubSceneSize: _deferredSceneUniformBuffer.Size,
-            lightsBufferSize: (u64)Marshal.SizeOf<PbrDeferredLightingShader.LightData>() * lightCount);
+            lightsBufferSize: (u64)Marshal.SizeOf<LightData>() * lightCount);
 
         // Create BindGroup 1 (G-Buffer Textures + Sampler)
         _deferredTextureBindGroup = _deferredShader.CreateBindGroup1(_loader.Gpu.Device, _deferredTextureLayout,

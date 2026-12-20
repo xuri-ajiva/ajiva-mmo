@@ -18,27 +18,12 @@ using static BuiltIn;
 [WgslImport(typeof(VisibleMeshlet))]
 [WgslImport(typeof(VisibleMeshletsBuffer))]
 [WgslImport(typeof(AtomicU32Buffer))]
+[WgslImport(typeof(SurfaceWork))]
+[WgslImport(typeof(SurfaceWorkBuffer))]
 public partial class SurfaceSortShader
 {
-    /// <summary>
-    /// Pixels to shade with one bucket: a tile, for every pixel whose main surface is the bucket's, or a single pixel's
-    /// further surface.
-    /// </summary>
-    public partial struct Work(
-        // Of the tile or pixel, y in the upper 16 bits.
-        u32 position,
-        // For a tile its bucket. For a pixel how many samples the surface covers, with the top bit set.
-        u32 bucketOrCoverage,
-        // For a pixel the surface's triangle.
-        u32 id
-    );
-
-    public partial struct WorkBuffer(
-        Work[] items
-    );
-
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
-    private WorkBuffer unsorted;
+    private SurfaceWorkBuffer unsorted;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private VisibleMeshletsBuffer visibleMeshlets;
@@ -47,7 +32,7 @@ public partial class SurfaceSortShader
     private AtomicU32Buffer totals;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private WorkBuffer sorted;
+    private SurfaceWorkBuffer sorted;
 
     [ComputeShader]
     [WorkgroupSize(256)]

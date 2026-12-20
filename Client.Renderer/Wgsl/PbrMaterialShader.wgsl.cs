@@ -30,81 +30,14 @@ using static BuiltIn;
 [WgslImport(typeof(VisibleMeshletsBuffer))]
 [WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(VertexPairsBuffer))]
+[WgslImport(typeof(LightData))]
+[WgslImport(typeof(LightsBuffer))]
+[WgslImport(typeof(ClusterLights))]
+[WgslImport(typeof(ShadowUniforms))]
+[WgslImport(typeof(SurfaceWork))]
+[WgslImport(typeof(SurfaceWorkBuffer))]
 public partial class PbrMaterialShader
 {
-    /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
-    public partial struct LightData(
-        vec3 position,
-        // 0 = directional (position holds the direction), 1 = point
-        u32 type,
-        vec3 color,
-        f32 radius,
-        // Where the light was when its shadow map was drawn, and how far the map reaches.
-        vec3 shadowOrigin,
-        f32 shadowReach,
-        // 1 to 3 for the cube arrays of LightShadowPipeline, 0 for none.
-        u32 shadowMap,
-        u32 shadowIndex,
-        f32 shadowStrength,
-        // How wide a texel of the map is at 1 metre.
-        f32 shadowTexel
-    );
-
-    public partial struct LightsBuffer(
-        LightData[] lights
-    );
-
-    /// <summary>Written by <see cref="ClusterLightCullingShader"/>: per cluster a count, then light indices.</summary>
-    public partial struct ClusterLights(
-        u32[] entries
-    );
-
-    /// <summary>
-    /// The sun's cascades from <see cref="Client.Renderer.Shadows.ShadowCascades"/>; the shadow applies only to the
-    /// light at <c>lightIndex</c>. Biases are in texels of the cascade a receiver falls in.
-    /// </summary>
-    public partial struct ShadowUniforms(
-        mat4 cascade0,
-        mat4 cascade1,
-        mat4 cascade2,
-        mat4 cascade3,
-        vec4 splitFar,
-        vec4 texelWorldSize,
-        // Metres from each map's near plane to its far one.
-        vec4 depthRange,
-        u32 enabled,
-        u32 lightIndex,
-        u32 cascadeCount,
-        u32 filterRadius,
-        f32 depthBias,
-        f32 normalOffset,
-        f32 blendFraction,
-        f32 inverseMapSize,
-        // Of half the angle the sun spans; 0 gives every edge the same filter radius.
-        f32 sunTangent,
-        // Bit n is set when cascade n has glass in uGlassMap.
-        u32 glassCascades,
-        u32 padding0,
-        u32 padding1
-    );
-
-    /// <summary>
-    /// Pixels to shade with one bucket: a tile, for every pixel whose main surface is the bucket's, or a single pixel's
-    /// further surface.
-    /// </summary>
-    public partial struct Work(
-        // Of the tile or pixel, y in the upper 16 bits.
-        u32 position,
-        // For a tile its bucket. For a pixel how many samples the surface covers, with the top bit set.
-        u32 bucketOrCoverage,
-        // For a pixel the surface's triangle.
-        u32 id
-    );
-
-    public partial struct WorkBuffer(
-        Work[] items
-    );
-
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
         u32 bucketOrCoverage,
@@ -174,7 +107,7 @@ public partial class PbrMaterialShader
     [Group(0)] private readonly texture_2d<u32> uSurfaces = null!;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
-    private WorkBuffer work;
+    private SurfaceWorkBuffer work;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private MaterialsBuffer materials;

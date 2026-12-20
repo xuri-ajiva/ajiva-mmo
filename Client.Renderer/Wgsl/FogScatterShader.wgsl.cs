@@ -20,64 +20,15 @@ using static BuiltIn;
 /// </remarks>
 [GenerateShader]
 [WgslImport(typeof(SceneUniform))]
+[WgslImport(typeof(LightData))]
+[WgslImport(typeof(LightsBuffer))]
+[WgslImport(typeof(ClusterLights))]
+[WgslImport(typeof(ShadowUniforms))]
+[WgslImport(typeof(SkyAverage))]
 [WgslImport(typeof(FogUniforms))]
 [WgslImport(typeof(FogCommon))]
 public partial class FogScatterShader
 {
-    /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
-    public partial struct LightData(
-        vec3 position,
-        // 0 = directional (position holds the direction), 1 = point
-        u32 type,
-        vec3 color,
-        f32 radius,
-        // Where the light was when its shadow map was drawn, and how far the map reaches.
-        vec3 shadowOrigin,
-        f32 shadowReach,
-        // 1 to 3 for the cube arrays of LightShadowPipeline, 0 for none.
-        u32 shadowMap,
-        u32 shadowIndex,
-        f32 shadowStrength,
-        f32 shadowTexel
-    );
-
-    public partial struct LightsBuffer(
-        LightData[] lights
-    );
-
-    /// <summary>See <see cref="ClusterLightCullingShader"/>.</summary>
-    public partial struct ClusterLights(
-        u32[] entries
-    );
-
-    /// <summary>The layout of <see cref="PbrForwardShader.ShadowUniforms"/>.</summary>
-    public partial struct ShadowUniforms(
-        mat4 cascade0,
-        mat4 cascade1,
-        mat4 cascade2,
-        mat4 cascade3,
-        vec4 splitFar,
-        vec4 texelWorldSize,
-        vec4 depthRange,
-        u32 enabled,
-        u32 lightIndex,
-        u32 cascadeCount,
-        u32 filterRadius,
-        f32 depthBias,
-        f32 normalOffset,
-        f32 blendFraction,
-        f32 inverseMapSize,
-        f32 sunTangent,
-        u32 glassCascades,
-        u32 padding0,
-        u32 padding1
-    );
-
-    /// <summary>The first of <see cref="PbrForwardShader.SkyDiffuseUniforms"/>: the sky's average.</summary>
-    public partial struct SkyAverage(
-        vec4 light
-    );
-
     /// <summary>Previous frame's camera and per-frame jitter for temporal reprojection of the fog grid.</summary>
     public partial struct TemporalUniforms(
         mat4 prevViewProjection,

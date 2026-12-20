@@ -29,7 +29,7 @@ internal sealed class ExposurePipeline : IDisposable
     private const u32 Bins = 256;
     private const u32 PixelsPerGroup = 16; // Groups of 8x8 that take every other pixel.
 
-    private static readonly u64 StateSize = (u64)Unsafe.SizeOf<ExposureShader.ExposureState>();
+    private static readonly u64 StateSize = (u64)Unsafe.SizeOf<ExposureState>();
 
     private readonly ResourceManager _loader;
     private readonly ExposureShaders _shaders;
@@ -75,7 +75,7 @@ internal sealed class ExposurePipeline : IDisposable
             });
     }
 
-    /// <summary>An <see cref="ExposureShader.ExposureState"/>, to bind as a uniform.</summary>
+    /// <summary>An <see cref="ExposureState"/>, to bind as a uniform.</summary>
     public Buffer State { get; }
 
     /// <summary>What the GPU chose a few frames ago, once <see cref="Read"/> was called.</summary>
@@ -87,8 +87,8 @@ internal sealed class ExposurePipeline : IDisposable
         if (settings.Enabled && _adjusts) return;
         // Starting from here also when it is switched on, so the picture doesn't jump.
         _adjusts = settings.Enabled;
-        var state = new ExposureShader.ExposureState { Exposure = manual, Target = manual };
-        queue.WriteBuffer(State, 0, new ReadOnlySpan<ExposureShader.ExposureState>(ref state));
+        var state = new ExposureState { Exposure = manual, Target = manual };
+        queue.WriteBuffer(State, 0, new ReadOnlySpan<ExposureState>(ref state));
     }
 
     /// <summary>Records measuring the picture and choosing the next frame's exposure.</summary>
@@ -142,7 +142,7 @@ internal sealed class ExposurePipeline : IDisposable
             _reading = null;
             if (reading.Result != MapAsyncStatus.Success)
                 throw new InvalidOperationException($"Mapping the exposure failed with {reading.Result}.");
-            _readback.GetConstMappedRange<ExposureShader.ExposureState>(0, 1, state =>
+            _readback.GetConstMappedRange<ExposureState>(0, 1, state =>
                 Latest = new ExposureReading(state[0].Exposure, state[0].Luminance, state[0].Target));
             _readback.Unmap();
         }

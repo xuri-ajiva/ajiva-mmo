@@ -13,7 +13,7 @@ namespace Client.Renderer.Pipelines;
 
 /// <summary>
 /// Draws the shadow maps <see cref="LightShadowPool"/> chooses, a cube per light in one array per size, and tells the
-/// lit shaders through <see cref="PbrDeferredLightingShader.LightData"/> which one belongs to which light.
+/// lit shaders through <see cref="LightData"/> which one belongs to which light.
 /// </summary>
 /// <remarks>
 /// Depth is reversed like the camera's: 1 at the near plane, 0 at the light's reach, so an empty map shadows nothing.
@@ -92,7 +92,7 @@ internal sealed class LightShadowPipeline : IDisposable
     }
 
     /// <summary>Fills in a light's shadow, and dims it while it waits for its map.</summary>
-    public void Apply(u64 id, ref PbrDeferredLightingShader.LightData light)
+    public void Apply(u64 id, ref LightData light)
     {
         if (_pool is null) return;
         light.Color *= _pool.Brightness(id);

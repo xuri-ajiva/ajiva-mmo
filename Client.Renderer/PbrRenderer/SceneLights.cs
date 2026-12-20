@@ -8,7 +8,7 @@ using GlmSharp;
 
 namespace Client.Renderer.PbrRenderer;
 
-using static Client.Wgsl.PbrDeferredLightingShader;
+using Client.Wgsl;
 
 /// <summary>The sun, a few demo lights and any number of extra ones to try out many.</summary>
 [ExcludeFromInterception] // Runs over every light each frame.

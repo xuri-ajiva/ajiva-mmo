@@ -18,6 +18,8 @@ using static BuiltIn;
 /// deferred, the resolved sample coverage for multisampled Forward+). With a sky it is 1 everywhere.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(SkyAverage))]
+[WgslImport(typeof(ExposureState))]
 [WgslImport(typeof(FogUniforms))]
 [WgslImport(typeof(FogCommon))]
 public partial class SceneMergeShader
@@ -46,21 +48,8 @@ public partial class SceneMergeShader
         u32 padding0
     );
 
-    /// <summary>The first of <see cref="PbrForwardShader.SkyDiffuseUniforms"/>: the sky's average.</summary>
-    public partial struct SkyAverage(
-        vec4 c0
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     public Uniforms ub;
-
-    /// <summary>The layout of <see cref="ExposureShader.ExposureState"/>.</summary>
-    public partial struct ExposureState(
-        f32 exposure,
-        f32 luminance,
-        f32 target,
-        f32 padding
-    );
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private ExposureState ubExposure;
@@ -111,7 +100,7 @@ public partial class SceneMergeShader
     {
         if (ub.DepthSamples == 1u)
         {
-            return FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.C0.rgb, ndc,
+            return FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.Light.rgb, ndc,
                 ub.DepthScale / (textureLoad(uDepth, pixel, 0) + ub.DepthOffset));
         }
 
@@ -127,7 +116,7 @@ public partial class SceneMergeShader
                 // Most pixels show a single surface.
                 if (abs(depth - lastDepth) > 0.02f * depth)
                 {
-                    last = FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.C0.rgb, ndc,
+                    last = FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.Light.rgb, ndc,
                         ub.DepthScale / (depth + ub.DepthOffset));
                     lastDepth = depth;
                 }
@@ -166,7 +155,7 @@ public partial class SceneMergeShader
 
             if (coverage < 1.0f)
             {
-                var skyFog = FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.C0.rgb, v.Ndc, 1e6f);
+                var skyFog = FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.Light.rgb, v.Ndc, 1e6f);
                 sky = sky * skyFog.a + skyFog.rgb;
             }
         }

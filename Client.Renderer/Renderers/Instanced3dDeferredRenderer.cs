@@ -436,7 +436,7 @@ public class Instanced3dDeferredRenderer(
             DynamicInstances.Meshes, view, _view.Position, pixelsPerRadian,
             info.DeltaTime);
         var lights = _sceneLights.Build(Sun, shadows, view);
-        var buffer = _lightsBuffer.Ensure((u64)lights.Length * (u64)Unsafe.SizeOf<PbrDeferredLightingShader.LightData>());
+        var buffer = _lightsBuffer.Ensure((u64)lights.Length * (u64)Unsafe.SizeOf<LightData>());
         queue.WriteBuffer(buffer, 0, lights);
     }
 

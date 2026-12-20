@@ -16,21 +16,9 @@ using static BuiltIn;
 /// </summary>
 [GenerateShader]
 [WgslImport(typeof(SceneUniform))]
+[WgslImport(typeof(SkyDiffuseUniforms))]
 public partial class IndirectCompositeShader
 {
-    /// <summary>The sky's light on matt surfaces; see <see cref="SkyIrradianceShader"/>, which writes it.</summary>
-    public partial struct SkyDiffuseUniforms(
-        vec4 c0,
-        vec4 c1,
-        vec4 c2,
-        vec4 c3,
-        vec4 c4,
-        vec4 c5,
-        vec4 c6,
-        vec4 c7,
-        vec4 c8
-    );
-
     public partial struct FullscreenVaryings(
         [Builtin("position")] vec4 position
     );

@@ -75,7 +75,7 @@ internal sealed class SkyPipeline : IDisposable
         {
             Label = "Sky Light On Matt Surfaces",
             Usage = BufferUsage.Storage | BufferUsage.Uniform,
-            Size = (u64)Marshal.SizeOf<PbrForwardShader.SkyDiffuseUniforms>(),
+            Size = (u64)Marshal.SizeOf<SkyDiffuseUniforms>(),
         });
         _uniforms = loader.CreateBuffer<SkyShader.SkyUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Sky Uniforms");
@@ -147,7 +147,7 @@ internal sealed class SkyPipeline : IDisposable
     /// <summary>For both cube maps.</summary>
     public Sampler Sampler { get; }
 
-    /// <summary>One <see cref="PbrForwardShader.SkyDiffuseUniforms"/>.</summary>
+    /// <summary>One <see cref="SkyDiffuseUniforms"/>.</summary>
     public Buffer Diffuse { get; }
 
     /// <summary>Calculates the sky again if the sun or the settings changed. Must run before anything that reads it.</summary>

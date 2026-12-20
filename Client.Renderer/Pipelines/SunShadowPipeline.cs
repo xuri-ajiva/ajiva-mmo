@@ -58,7 +58,7 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly BindGroupLayout _casterLayout;
     private readonly AjivaBuffer<ShadowDepthShader.CasterUniforms>[] _casterUniforms;
     private readonly BindGroup[] _casterBindGroups;
-    private readonly AjivaBuffer<PbrForwardShader.ShadowUniforms> _receiverUniforms;
+    private readonly AjivaBuffer<ShadowUniforms> _receiverUniforms;
 
     private readonly ShadowCascade[] _cascades = new ShadowCascade[ShadowCascades.MaxCount];
     private readonly ShadowCascadeStats[] _stats = new ShadowCascadeStats[ShadowCascades.MaxCount];
@@ -112,7 +112,7 @@ public sealed class SunShadowPipeline : IDisposable
                 ubCasterOffset: _casterUniforms[i].OffsetBytes, ubCasterSize: _casterUniforms[i].Size);
         }
 
-        _receiverUniforms = loader.CreateBuffer<PbrForwardShader.ShadowUniforms>(
+        _receiverUniforms = loader.CreateBuffer<ShadowUniforms>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Sun Shadow Receiver Uniforms");
         ShadowSampler = device.CreateSampler(new SamplerDescriptor
         {
@@ -190,7 +190,7 @@ public sealed class SunShadowPipeline : IDisposable
     public ReadOnlySpan<ShadowCascadeStats> Stats => _stats.AsSpan(0, CascadeCount);
 
     /// <summary>The receiver uniforms the lit pass binds as <c>ubShadow</c>.</summary>
-    public AjivaBuffer<PbrForwardShader.ShadowUniforms> ReceiverUniforms => _receiverUniforms;
+    public AjivaBuffer<ShadowUniforms> ReceiverUniforms => _receiverUniforms;
 
     /// <summary>All cascades as one array view, for the lit pass: the live maps when this frame had dynamic casters.</summary>
     public TextureView MapView => (_sampleLive ? _live! : _static!).ArrayView;
@@ -258,7 +258,7 @@ public sealed class SunShadowPipeline : IDisposable
         ListGlass(settings, staticCasters, drawPending, dynamicCasters);
 
         var last = _cascades[Math.Max(CascadeCount - 1, 0)];
-        var receiver = new PbrForwardShader.ShadowUniforms
+        var receiver = new ShadowUniforms
         {
             Enabled = CascadeCount > 0 ? 1u : 0u,
             LightIndex = light?.Index ?? u32.MaxValue,
@@ -282,7 +282,7 @@ public sealed class SunShadowPipeline : IDisposable
             GlassCascades = _glassCascades,
         };
         queue.WriteBuffer(_receiverUniforms.Buffer, _receiverUniforms.OffsetBytes,
-            new ReadOnlySpan<PbrForwardShader.ShadowUniforms>(ref receiver));
+            new ReadOnlySpan<ShadowUniforms>(ref receiver));
 
         ShadowCascade Cascade(i32 i) => i < CascadeCount ? _cascades[i] : last;
     }

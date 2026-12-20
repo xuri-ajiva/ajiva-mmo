@@ -13,6 +13,9 @@ using static BuiltIn;
 // todo     Tile-Based Lighting: In the future, look into "Clustered Deferred" or "Tiled Deferred." You divide the screen into 16x16 tiles, figure out which lights touch that tile in a Compute Shader, and the pixel shader only loops those lights. It's 10x faster for high light counts.
 
 [GenerateShader]
+[WgslImport(typeof(LightData))]
+[WgslImport(typeof(LightsBuffer))]
+[WgslImport(typeof(SkyDiffuseUniforms))]
 public partial class PbrDeferredLightingShader
 {
     public partial struct Varyings(
@@ -27,41 +30,6 @@ public partial class PbrDeferredLightingShader
         u32 lightCount,
         vec3 ambientColor,
         u32 padding0
-    );
-
-    public partial struct LightData(
-        vec3 position,
-        // (0=directional, 1=point)
-        u32 type,
-        vec3 color,
-        f32 radius,
-        // Where the light was when its shadow map was drawn, and how far the map reaches.
-        vec3 shadowOrigin,
-        f32 shadowReach,
-        // 1 to 3 for the cube arrays of LightShadowPipeline, 0 for none.
-        u32 shadowMap,
-        u32 shadowIndex,
-        f32 shadowStrength,
-        // How wide a texel of the map is at 1 metre.
-        f32 shadowTexel
-    );
-
-    public partial struct LightsBuffer(
-        LightData[] lights
-    );
-
-
-    /// <summary>The sky's light on matt surfaces; see <see cref="SkyIrradianceShader"/>, which writes it.</summary>
-    public partial struct SkyDiffuseUniforms(
-        vec4 c0,
-        vec4 c1,
-        vec4 c2,
-        vec4 c3,
-        vec4 c4,
-        vec4 c5,
-        vec4 c6,
-        vec4 c7,
-        vec4 c8
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
