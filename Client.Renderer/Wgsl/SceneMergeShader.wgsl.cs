@@ -18,6 +18,8 @@ using static BuiltIn;
 /// deferred, the resolved sample coverage for multisampled Forward+). With a sky it is 1 everywhere.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(FogUniforms))]
+[WgslImport(typeof(FogCommon))]
 public partial class SceneMergeShader
 {
     public partial struct FullscreenVaryings(
@@ -42,31 +44,6 @@ public partial class SceneMergeShader
         // How many of uSampleDepths count for a pixel; with 1 uDepth does instead.
         u32 depthSamples,
         u32 padding0
-    );
-
-    /// <summary>The layout of <see cref="FogScatterShader.FogUniforms"/>.</summary>
-    public partial struct FogUniforms(
-        vec3 cameraPosition,
-        f32 density,
-        vec3 forward,
-        // 0 while there is no fog.
-        f32 distance,
-        vec3 right,
-        f32 height,
-        vec3 up,
-        f32 inverseFalloff,
-        vec3 color,
-        f32 anisotropy,
-        vec3 toSun,
-        f32 sunStrength,
-        vec3 sunColor,
-        f32 lampStrength,
-        vec3 ambient,
-        f32 skyStrength,
-        f32 startDistance,
-        f32 fadeDistance,
-        f32 padding0,
-        f32 padding1
     );
 
     /// <summary>The first of <see cref="PbrForwardShader.SkyDiffuseUniforms"/>: the sky's average.</summary>
@@ -127,67 +104,6 @@ public partial class SceneMergeShader
     }
 
     /// <summary>
-    /// The fog up to a view depth: its light in rgb, how much gets through in alpha. Past the grid it has an exact
-    /// solution, because neither shadows nor lamps count there.
-    /// </summary>
-    private vec4 FogUpTo(vec2 ndc, f32 viewDepth)
-    {
-        // The inverse of FogScatterShader.DepthAt. A cell holds the fog up to its far end.
-        const f32 growth = 5.0f;
-        var share = log2(min(viewDepth / ubFog.Distance, 1.0f) * (exp2(growth) - 1.0f) + 1.0f) / growth;
-        var size = textureDimensions(uFog);
-        var fog = textureSampleLevel(uFog, uSkySampler,
-            vec3(ndc * vec2(0.5f, -0.5f) + 0.5f, share - 0.5f / f32(size.z)), 0.0f);
-        if (viewDepth <= ubFog.Distance)
-        {
-            return fog;
-        }
-
-        var ray = ubFog.Forward + ubFog.Right * ndc.x + ubFog.Up * ndc.y;
-        var stretch = length(ray);
-        var direction = ray / stretch;
-        var endDistance = viewDepth * stretch;
-        var startDistance = max(ubFog.Distance * stretch, ubFog.StartDistance);
-        if (endDistance <= startDistance)
-        {
-            return fog;
-        }
-
-        var startHeight = ubFog.CameraPosition.y + direction.y * startDistance;
-        var density = ubFog.Density * exp(min((ubFog.Height - startHeight) * ubFog.InverseFalloff, 4.0f));
-        // The density along the ray is density * exp(-thinning * distance).
-        var thinning = direction.y * ubFog.InverseFalloff;
-        var distance = endDistance - startDistance;
-        var depth = density * distance;
-        if (abs(thinning * distance) > 1e-3f)
-        {
-            depth = density * (1.0f - exp(clamp(-thinning * distance, -60.0f, 60.0f))) / thinning;
-        }
-
-        var rampEnd = ubFog.StartDistance + ubFog.FadeDistance;
-        if (startDistance < rampEnd && ubFog.FadeDistance > 0.0f)
-        {
-            var rampStop = min(endDistance, rampEnd);
-            var rampSpan = rampStop - startDistance;
-            var rampDepth = density * rampSpan;
-            if (abs(thinning * rampSpan) > 1e-3f)
-            {
-                rampDepth = density * (1.0f - exp(clamp(-thinning * rampSpan, -60.0f, 60.0f))) / thinning;
-            }
-
-            var avgWeight = ((startDistance + rampStop) * 0.5f - ubFog.StartDistance) / ubFog.FadeDistance;
-            depth = depth - rampDepth * (1.0f - avgWeight);
-        }
-
-        var through = exp(-min(depth, 60.0f));
-        var g = ubFog.Anisotropy;
-        var phase = (1.0f - g * g) / (12.56637061436f * pow(1.0f + g * g - 2.0f * g * dot(direction, ubFog.ToSun), 1.5f));
-        var light = ((ubSky.C0.rgb + ubFog.Ambient) * ubFog.SkyStrength +
-                     ubFog.SunColor * (phase * ubFog.SunStrength)) * ubFog.Color;
-        return vec4(fog.rgb + light * (fog.a * (1.0f - through)), fog.a * through);
-    }
-
-    /// <summary>
     /// The fog before the scene in a pixel: the average over its samples, or edges would show in fog as if they weren't
     /// multisampled.
     /// </summary>
@@ -195,7 +111,8 @@ public partial class SceneMergeShader
     {
         if (ub.DepthSamples == 1u)
         {
-            return FogUpTo(ndc, ub.DepthScale / (textureLoad(uDepth, pixel, 0) + ub.DepthOffset));
+            return FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.C0.rgb, ndc,
+                ub.DepthScale / (textureLoad(uDepth, pixel, 0) + ub.DepthOffset));
         }
 
         var sum = vec4(0.0f);
@@ -210,7 +127,8 @@ public partial class SceneMergeShader
                 // Most pixels show a single surface.
                 if (abs(depth - lastDepth) > 0.02f * depth)
                 {
-                    last = FogUpTo(ndc, ub.DepthScale / (depth + ub.DepthOffset));
+                    last = FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.C0.rgb, ndc,
+                        ub.DepthScale / (depth + ub.DepthOffset));
                     lastDepth = depth;
                 }
 
@@ -248,7 +166,7 @@ public partial class SceneMergeShader
 
             if (coverage < 1.0f)
             {
-                var skyFog = FogUpTo(v.Ndc, 1e6f);
+                var skyFog = FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.C0.rgb, v.Ndc, 1e6f);
                 sky = sky * skyFog.a + skyFog.rgb;
             }
         }

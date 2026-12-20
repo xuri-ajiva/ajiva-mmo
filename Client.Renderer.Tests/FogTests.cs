@@ -36,13 +36,13 @@ public sealed class FogTests
         const float density = 0.05f, distance = 60, light = 3;
         await using var gpu = await TestGpu.StartAsync();
         IFogIntegrateShader shader = new FogIntegrateShader();
-        var uniforms = new FogScatterShader.FogUniforms { ForwardRef = Vector3.UnitZ, Distance = distance };
+        var uniforms = new FogUniforms { ForwardRef = Vector3.UnitZ, Distance = distance };
         using var buffer = gpu.Device.CreateBuffer(new BufferDescriptor
         {
             Usage = BufferUsage.Uniform | BufferUsage.CopyDst,
-            Size = (ulong)Marshal.SizeOf<FogScatterShader.FogUniforms>(),
+            Size = (ulong)Marshal.SizeOf<FogUniforms>(),
         });
-        gpu.Queue.WriteBuffer(buffer, 0, new ReadOnlySpan<FogScatterShader.FogUniforms>(ref uniforms));
+        gpu.Queue.WriteBuffer(buffer, 0, new ReadOnlySpan<FogUniforms>(ref uniforms));
         using var cells = CreateGrid(TextureFormat.RGBA32Float, TextureUsage.CopyDst | TextureUsage.TextureBinding);
         using var fog = CreateGrid(TextureFormat.RGBA16Float, TextureUsage.CopySrc | TextureUsage.StorageBinding);
         var values = new Vector4[Depth];
@@ -107,7 +107,7 @@ public sealed class FogTests
             Color = new vec3(4, 4, 4),
             Radius = 10,
         };
-        var baseUniforms = new FogScatterShader.FogUniforms
+        var baseUniforms = new FogUniforms
         {
             Density = 0.05f,
             ForwardRef = Vector3.UnitZ,
@@ -142,7 +142,7 @@ public sealed class FogTests
         const float density = 0.05f, distance = 60f, sky = 3f, start = 10f, fade = 20f;
         await using var gpu = await TestGpu.StartAsync();
         using var harness = new FogScatterHarness(gpu);
-        var uniforms = new FogScatterShader.FogUniforms
+        var uniforms = new FogUniforms
         {
             Density = density,
             ForwardRef = Vector3.UnitZ,
@@ -179,7 +179,7 @@ public sealed class FogTests
         using var harness = new FogScatterHarness(gpu);
         // Same XY froxel angular size as a 160x90 grid at 75 deg vertical FOV, projected onto a 1x1 ray.
         const float cellWidthAt40 = 0.68f;
-        var baseUniforms = new FogScatterShader.FogUniforms
+        var baseUniforms = new FogUniforms
         {
             Density = 0.02f,
             ForwardRef = Vector3.UnitZ,
@@ -222,7 +222,7 @@ public sealed class FogTests
         var cam1 = new CameraView(new Vector3(0, 0, 0.5f),
             Matrix4x4.CreateLookAt(new Vector3(0, 0, 0.5f), new Vector3(0, 0, 1.5f), Vector3.UnitY), projection);
         var (forward, right, up) = cam0.Rays;
-        var baseUniforms = new FogScatterShader.FogUniforms
+        var baseUniforms = new FogUniforms
         {
             Density = density,
             ForwardRef = forward,
@@ -283,7 +283,7 @@ public sealed class FogTests
                 _integratePipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
                     { Layout = layout, Compute = new ComputeState { Module = module, EntryPoint = integrate.ComputeEntryPoint } });
 
-            _fogUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.FogUniforms>());
+            _fogUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogUniforms>());
             _temporalUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.TemporalUniforms>());
             _sceneUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.SceneUniform>());
             _shadowUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.ShadowUniforms>());
@@ -351,7 +351,7 @@ public sealed class FogTests
             });
         }
 
-        public async Task<Vector4[]> RunAsync(FogScatterShader.FogUniforms uniforms, Vector3 skyLight,
+        public async Task<Vector4[]> RunAsync(FogUniforms uniforms, Vector3 skyLight,
             FogScatterShader.LightData[] lights, FogScatterShader.TemporalUniforms? temporalOverride = null)
         {
             var scene = new FogScatterShader.SceneUniform
@@ -368,7 +368,7 @@ public sealed class FogTests
             uint mask = lights.Length == 0 ? 0u : (1u << lights.Length) - 1u;
             uint[] clusters = [mask != 0 ? 1u : 0u, mask];
 
-            _gpu.Queue.WriteBuffer(_fogUniforms, 0, new ReadOnlySpan<FogScatterShader.FogUniforms>(ref uniforms));
+            _gpu.Queue.WriteBuffer(_fogUniforms, 0, new ReadOnlySpan<FogUniforms>(ref uniforms));
             _gpu.Queue.WriteBuffer(_temporalUniforms, 0, new ReadOnlySpan<FogScatterShader.TemporalUniforms>(ref temporal));
             _gpu.Queue.WriteBuffer(_sceneUniforms, 0, new ReadOnlySpan<FogScatterShader.SceneUniform>(ref scene));
             _gpu.Queue.WriteBuffer(_shadowUniforms, 0, new ReadOnlySpan<FogScatterShader.ShadowUniforms>(ref shadow));

@@ -19,35 +19,10 @@ using static BuiltIn;
 /// <see cref="DepthAt"/>, which <see cref="SceneMergeShader"/> and <see cref="PbrForwardShader"/> invert.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(FogUniforms))]
+[WgslImport(typeof(FogCommon))]
 public partial class FogScatterShader
 {
-    public partial struct FogUniforms(
-        vec3 cameraPosition,
-        f32 density,
-        // The view direction at the middle of the screen, and what going to its right and top edge adds to it. Times a
-        // view depth they lead to the point there.
-        vec3 forward,
-        // 0 while there is no fog.
-        f32 distance,
-        vec3 right,
-        f32 height,
-        vec3 up,
-        f32 inverseFalloff,
-        vec3 color,
-        f32 anisotropy,
-        vec3 toSun,
-        f32 sunStrength,
-        vec3 sunColor,
-        f32 lampStrength,
-        // On top of the sky's.
-        vec3 ambient,
-        f32 skyStrength,
-        f32 startDistance,
-        f32 fadeDistance,
-        f32 padding0,
-        f32 padding1
-    );
-
     /// <summary>The layout of <see cref="PbrForwardShader.SceneUniform"/>.</summary>
     public partial struct SceneUniform(
         mat4 view,
@@ -172,20 +147,6 @@ public partial class FogScatterShader
 
     [Group(0), BindingMode(BindingType.Filtering)]
     private readonly sampler uHistorySampler = null!;
-
-    /// <summary>The view depth a share of the way through the grid, from 0 to 1.</summary>
-    private f32 DepthAt(f32 share)
-    {
-        const f32 growth = 5.0f; // The last cells are about 2^5 times as deep as the first.
-        return ub.Distance * (exp2(growth * share) - 1.0f) / (exp2(growth) - 1.0f);
-    }
-
-    /// <summary>The share of light that goes on at an angle (Henyey and Greenstein), per steradian.</summary>
-    private f32 Phase(f32 cosine)
-    {
-        var g = ub.Anisotropy;
-        return (1.0f - g * g) / (12.56637061436f * pow(1.0f + g * g - 2.0f * g * cosine, 1.5f));
-    }
 
     private mat4 CascadeMatrix(u32 cascade)
     {
@@ -330,15 +291,15 @@ public partial class FogScatterShader
             // Unjittered cell centre for temporal reprojection, so a stationary camera hits the same texel exactly.
             var baseUv = (cell.xy + 0.5f) / size.xy;
             var baseRay = ub.Forward + ub.Right * (baseUv.x * 2.0f - 1.0f) + ub.Up * (1.0f - baseUv.y * 2.0f);
-            var centerPos = ub.CameraPosition + baseRay * DepthAt((cell.z + 0.5f) / size.z);
+            var centerPos = ub.CameraPosition + baseRay * FogCommon.FogDepthAt(ub.Distance, (cell.z + 0.5f) / size.z);
 
             var uv = (cell.xy + ubTemporal.Jitter.xy) / size.xy;
             var ray = ub.Forward + ub.Right * (uv.x * 2.0f - 1.0f) + ub.Up * (1.0f - uv.y * 2.0f);
             var stretch = length(ray);
             var direction = ray / stretch;
             var xyCellPerMetre = max(length(ub.Right) / size.x, length(ub.Up) / size.y) * 2.0f / stretch;
-            var cellStart = DepthAt(cell.z / size.z);
-            var cellEnd = DepthAt((cell.z + 1.0f) / size.z);
+            var cellStart = FogCommon.FogDepthAt(ub.Distance, cell.z / size.z);
+            var cellEnd = FogCommon.FogDepthAt(ub.Distance, (cell.z + 1.0f) / size.z);
             var tStart = cellStart * stretch;
             var tEnd = cellEnd * stretch;
             if (tEnd <= ub.StartDistance)
@@ -398,7 +359,7 @@ public partial class FogScatterShader
                                 }
 
                                 skySunLight += lamp.Color * reached *
-                                               (Phase(dot(direction, -normalize(lamp.Position))) * ub.SunStrength);
+                                               (FogCommon.FogPhase(ub.Anisotropy, dot(direction, -normalize(lamp.Position))) * ub.SunStrength);
                                 continue;
                             }
 
@@ -438,7 +399,7 @@ public partial class FogScatterShader
                                 var samplePos = ub.CameraPosition + direction * t;
                                 var distSqr = perpSqr + along * along;
                                 var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distSqr) / lamp.Radius, 4.0f)), 2.0f);
-                                var phase = Phase(-sin(angle));
+                                var phase = FogCommon.FogPhase(ub.Anisotropy, -sin(angle));
                                 var weight = StartRamp(t) * exp(min((ub.Height - samplePos.y) * ub.InverseFalloff, 4.0f));
                                 lampSum += falloff * phase * LampAt(lamp, samplePos) * weight;
                             }

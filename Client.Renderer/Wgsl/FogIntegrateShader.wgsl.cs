@@ -14,44 +14,15 @@ using static BuiltIn;
 /// fog up to its far end (rgb) and how much of what is behind still gets through (alpha).
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(FogUniforms))]
+[WgslImport(typeof(FogCommon))]
 public partial class FogIntegrateShader
 {
-    /// <summary>The layout of <see cref="FogScatterShader.FogUniforms"/>.</summary>
-    public partial struct FogUniforms(
-        vec3 cameraPosition,
-        f32 density,
-        vec3 forward,
-        f32 distance,
-        vec3 right,
-        f32 height,
-        vec3 up,
-        f32 inverseFalloff,
-        vec3 color,
-        f32 anisotropy,
-        vec3 toSun,
-        f32 sunStrength,
-        vec3 sunColor,
-        f32 lampStrength,
-        vec3 ambient,
-        f32 skyStrength,
-        f32 startDistance,
-        f32 fadeDistance,
-        f32 padding0,
-        f32 padding1
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     private FogUniforms ub;
 
     [Group(0)] private readonly texture_3d<f32> uCells = null!;
     [Group(0)] private readonly texture_storage_3d<rgba16float, write> uFog = null!;
-
-    /// <summary>As in <see cref="FogScatterShader"/>.</summary>
-    private f32 DepthAt(f32 share)
-    {
-        const f32 growth = 5.0f;
-        return ub.Distance * (exp2(growth * share) - 1.0f) / (exp2(growth) - 1.0f);
-    }
 
     [ComputeShader]
     [WorkgroupSize(8, 8)]
@@ -68,7 +39,8 @@ public partial class FogIntegrateShader
             for (var z = 0u; z < counts.z; z++)
             {
                 var cell = textureLoad(uCells, vec3u(id.x, id.y, z), 0);
-                var thickness = (DepthAt(f32(z + 1u) / f32(counts.z)) - DepthAt(f32(z) / f32(counts.z))) * stretch;
+                var thickness = (FogCommon.FogDepthAt(ub.Distance, f32(z + 1u) / f32(counts.z)) -
+                                 FogCommon.FogDepthAt(ub.Distance, f32(z) / f32(counts.z))) * stretch;
                 var optical = cell.a * thickness;
                 var through = exp(-optical);
                 // The fog of a cell also dims its own light (Hillaire, "Physically Based and Unified Volumetric

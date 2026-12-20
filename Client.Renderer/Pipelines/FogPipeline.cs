@@ -33,7 +33,7 @@ internal sealed class FogPipeline : IDisposable
     private readonly FogShaders _shaders;
     private readonly BindGroupLayout _scatterLayout, _integrateLayout;
     private readonly ComputePipeline _scatterPipeline, _integratePipeline;
-    private readonly AjivaBuffer<FogScatterShader.FogUniforms> _uniforms;
+    private readonly AjivaBuffer<FogUniforms> _uniforms;
     private readonly AjivaBuffer<FogScatterShader.TemporalUniforms> _temporalUniforms;
     private readonly Texture[] _cells;
     private readonly TextureView[] _cellsViews;
@@ -63,7 +63,7 @@ internal sealed class FogPipeline : IDisposable
         using (var module = shaders.Integrate.CreateShaderModule(device))
             _integratePipeline = CreatePipeline("Fog: sum", layout, module, shaders.Integrate.ComputeEntryPoint);
 
-        _uniforms = loader.CreateBuffer<FogScatterShader.FogUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+        _uniforms = loader.CreateBuffer<FogUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Fog Uniforms");
         _temporalUniforms = loader.CreateBuffer<FogScatterShader.TemporalUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Fog Temporal Uniforms");
@@ -110,8 +110,8 @@ internal sealed class FogPipeline : IDisposable
     /// <summary>The light of the fog up to a point in rgb, and how much gets through from there in alpha.</summary>
     public TextureView View { get; }
 
-    /// <summary>One <see cref="FogScatterShader.FogUniforms"/>; its distance is 0 while there is no fog.</summary>
-    public AjivaBuffer<FogScatterShader.FogUniforms> Uniforms => _uniforms;
+    /// <summary>One <see cref="FogUniforms"/>; its distance is 0 while there is no fog.</summary>
+    public AjivaBuffer<FogUniforms> Uniforms => _uniforms;
 
     /// <summary>How far the grid reaches; 0 without fog.</summary>
     public static f32 DistanceOf(Fog settings) =>
@@ -125,7 +125,7 @@ internal sealed class FogPipeline : IDisposable
     {
         var distance = DistanceOf(settings);
         var (forward, right, up) = camera.Rays;
-        var uniforms = new FogScatterShader.FogUniforms
+        var uniforms = new FogUniforms
         {
             CameraPositionRef = camera.Position,
             Density = settings.Density,
@@ -147,7 +147,7 @@ internal sealed class FogPipeline : IDisposable
             FadeDistance = Math.Max(settings.FadeDistance, 0f),
         };
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
-            new ReadOnlySpan<FogScatterShader.FogUniforms>(ref uniforms));
+            new ReadOnlySpan<FogUniforms>(ref uniforms));
         if (distance == 0)
         {
             _hasHistory = false;
