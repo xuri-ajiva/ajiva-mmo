@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Interception;
 
 namespace Common.Physics;
 
@@ -16,7 +15,6 @@ namespace Common.Physics;
 /// put islands to sleep that have rested long enough.</para>
 /// <para>Not thread-safe. Single-threaded for now; islands and graph colouring are where it would split.</para>
 /// </remarks>
-[ExcludeFromInterception]
 public sealed class PhysicsWorld
 {
     private readonly PhysicsSettings _settings;

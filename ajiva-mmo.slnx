@@ -37,6 +37,7 @@
     <Project Path="Client.WebGpu/Client.WebGpu.csproj" />
     <Project Path="Client/Client.csproj" />
     <Project Path="ClusterManager\ClusterManager.csproj" />
+    <Project Path="Common.Physics/Common.Physics.csproj" />
     <Project Path="Common/Common.csproj" />
     <Project Path="Server.Common/Server.Common.csproj" />
     <Project Path="Server/Server.csproj" />

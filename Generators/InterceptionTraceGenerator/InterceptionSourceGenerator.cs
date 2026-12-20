@@ -15,7 +15,8 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
 {
     private const string Namespace = "Interception";
     private static readonly string[] ExcludedClasses = ["Common.Instrumentation"];
-    private static readonly string[] ExcludedNamespaces = ["System.Diagnostics", "Interception"];
+    // Common.Physics: the solver is called per body and per contact, and tracing would cost more than the work.
+    private static readonly string[] ExcludedNamespaces = ["System.Diagnostics", "Interception", "Common.Physics"];
     private static readonly string[] ExcludedAttributes = ["ExcludeFromInterception", "CompilerGenerated"];
     private static readonly string[] TracingAttributes = ["TraceInterception", "Trace"];
 

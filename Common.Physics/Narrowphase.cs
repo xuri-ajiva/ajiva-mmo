@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Interception;
 
 namespace Common.Physics;
 
@@ -67,7 +66,6 @@ internal struct Manifold
 /// While shapes are apart, a separating axis gives a distance that can be a little short near corners, so a body may
 /// stop a hair early there. That is invisible; exact distances would need GJK, which can come with triangle meshes.
 /// </remarks>
-[ExcludeFromInterception]
 internal sealed class Narrowphase
 {
     private const i32 MaxClipPoints = 64;

@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Interception;
 
 namespace Common.Physics;
 
@@ -15,7 +14,6 @@ internal readonly record struct GridRange(i32 MinX, i32 MinY, i32 MinZ, i32 MaxX
 /// Bodies spanning more than <see cref="MaxCellsPerAxis"/> cells along an axis (the ground, a castle wall) go to a
 /// separate list that every query checks, so one big body doesn't fill thousands of cells.
 /// </remarks>
-[ExcludeFromInterception]
 internal sealed class RestingGrid(f32 cellSize)
 {
     private const i32 MaxCellsPerAxis = 8;

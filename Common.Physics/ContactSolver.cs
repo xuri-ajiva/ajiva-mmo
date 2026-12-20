@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
-using Interception;
 
 namespace Common.Physics;
 
@@ -63,7 +62,6 @@ internal struct ContactConstraint
 /// The contact phases of a substep. Velocities are read and written on the bodies themselves; static and kinematic
 /// bodies have zero inverse mass, so the writes leave them unchanged.
 /// </summary>
-[ExcludeFromInterception]
 internal static class ContactSolver
 {
     public static void Prepare(Span<ContactConstraint> contacts, Body[] bodies, Softness contactSoftness, Softness staticSoftness)
