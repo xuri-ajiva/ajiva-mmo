@@ -1,3 +1,4 @@
+using System.Numerics;
 using Common.Assets;
 
 namespace Server.Common.Assets.Cooking;
@@ -14,6 +15,7 @@ public sealed class ModelSources(
 {
     private readonly ModelCooker _cooker = new(session, files, unity, logger);
     private readonly Dictionary<string, CookedModel> _cooked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<AssetId, (Vector3 Min, Vector3 Max)> _meshBounds = [];
     private readonly string _prefix = Path.GetFileName(files.Root).ToLowerInvariant();
 
     private static readonly HashSet<string> ModelExtensions =
@@ -22,13 +24,8 @@ public sealed class ModelSources(
     /// <summary>Whether <paramref name="path"/> names a model file this cooker can import.</summary>
     public static bool IsModel(string path) => ModelExtensions.Contains(Path.GetExtension(path));
 
-    /// <summary>
-    /// The asset <paramref name="part"/> names in the model at <paramref name="modelPath"/>: <c>level</c>,
-    /// <c>material/&lt;name&gt;</c>, <c>mesh/&lt;name&gt;</c>, or <c>mesh/&lt;index&gt;/&lt;name&gt;</c> when several
-    /// meshes share the name. Cooks the model first unless this session already did.
-    /// </summary>
-    /// <exception cref="InvalidDataException">The model is missing, outside the root, or has no such part.</exception>
-    public AssetId Resolve(string modelPath, string part)
+    /// <summary>Cooks <paramref name="modelPath"/> once per session and returns its cooked parts and scene.</summary>
+    public CookedModel CookModel(string modelPath)
     {
         var full = Path.GetFullPath(modelPath);
         if (!File.Exists(full)) throw new InvalidDataException($"Model {modelPath} does not exist.");
@@ -40,7 +37,26 @@ public sealed class ModelSources(
         {
             var key = $"{_prefix}/{Path.ChangeExtension(relative, null).ToLowerInvariant()}";
             _cooked[full] = model = _cooker.Cook(full, options with { KeyPrefix = key, TextureKeyPrefix = _prefix });
+            foreach (var bounds in model.Scene.Meshes) _meshBounds[bounds.Mesh] = (bounds.Min, bounds.Max);
         }
+
+        return model;
+    }
+
+    /// <summary>Model-space bounds of a mesh cooked in this session, if known.</summary>
+    public bool TryGetMeshBounds(AssetId meshId, out (Vector3 Min, Vector3 Max) bounds) =>
+        _meshBounds.TryGetValue(meshId, out bounds);
+
+    /// <summary>
+    /// The asset <paramref name="part"/> names in the model at <paramref name="modelPath"/>: <c>level</c>,
+    /// <c>material/&lt;name&gt;</c>, <c>mesh/&lt;name&gt;</c>, or <c>mesh/&lt;index&gt;/&lt;name&gt;</c> when several
+    /// meshes share the name. Cooks the model first unless this session already did.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The model is missing, outside the root, or has no such part.</exception>
+    public AssetId Resolve(string modelPath, string part)
+    {
+        var model = CookModel(modelPath);
+        var relative = files.Relative(Path.GetFullPath(modelPath));
 
         var segments = part.Split('/');
         var found = segments switch

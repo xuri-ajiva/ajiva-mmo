@@ -58,15 +58,7 @@ public sealed class PrefabCooker(
     public AssetId Cook(Stream json, string key, string? directory = null)
     {
         var references = new Dictionary<AssetId, string>();
-        var componentOptions = new JsonSerializerOptions(SourceOptions)
-        {
-            IncludeFields = true,
-            Converters =
-            {
-                new Vector3Converter(), new QuaternionConverter(),
-                new AssetIdConverter(references, reference => Resolve(key, directory, reference)),
-            },
-        };
+        var componentOptions = CreateComponentOptions(references, reference => Resolve(key, directory, reference));
 
         Source source;
         try
@@ -84,36 +76,7 @@ public sealed class PrefabCooker(
         for (var i = 0; i < entities.Length; i++)
         {
             var entity = sourceEntities[i];
-            var components = new List<PrefabComponent>();
-            foreach (var (name, value) in entity.Components ?? [])
-            {
-                ComponentType? type;
-                try
-                {
-                    type = ComponentTypes.Find(name);
-                }
-                catch (AmbiguousMatchException e)
-                {
-                    throw new InvalidDataException($"Prefab {key}, entity {i}: {e.Message}", e);
-                }
-
-                if (type is not { Serializable: true })
-                    throw new InvalidDataException(
-                        $"Prefab {key}, entity {i}: no storable component is called {name}.");
-                object component;
-                try
-                {
-                    component = value.Deserialize(type.ClrType, componentOptions)
-                                ?? throw new InvalidDataException($"Prefab {key}, entity {i}: {name} is null.");
-                }
-                catch (JsonException e)
-                {
-                    throw new InvalidDataException($"Prefab {key}, entity {i}, {name}: {e.Message}", e);
-                }
-
-                components.Add(new PrefabComponent(type.Id, type.ToData(component)));
-            }
-
+            var components = ReadComponents(entity.Components, $"Prefab {key}, entity {i}", componentOptions);
             entities[i] = new PrefabEntity(entity.Parent, components);
         }
 
@@ -125,6 +88,52 @@ public sealed class PrefabCooker(
             [session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(prefab))],
             [.. references.Select(reference => new AssetDependency(reference.Key, Channels(key, reference)))]));
         return id;
+    }
+
+    internal static JsonSerializerOptions CreateComponentOptions(
+        Dictionary<AssetId, string> references, Func<string, AssetId> resolveAsset) => new(SourceOptions)
+    {
+        IncludeFields = true,
+        Converters =
+        {
+            new Vector3Converter(), new QuaternionConverter(),
+            new AssetIdConverter(references, resolveAsset),
+        },
+    };
+
+    internal static List<PrefabComponent> ReadComponents(
+        Dictionary<string, JsonElement>? source, string context, JsonSerializerOptions componentOptions)
+    {
+        var components = new List<PrefabComponent>();
+        foreach (var (name, value) in source ?? [])
+        {
+            ComponentType? type;
+            try
+            {
+                type = ComponentTypes.Find(name);
+            }
+            catch (AmbiguousMatchException e)
+            {
+                throw new InvalidDataException($"{context}: {e.Message}", e);
+            }
+
+            if (type is not { Serializable: true })
+                throw new InvalidDataException($"{context}: no storable component is called {name}.");
+            object component;
+            try
+            {
+                component = value.Deserialize(type.ClrType, componentOptions)
+                            ?? throw new InvalidDataException($"{context}: {name} is null.");
+            }
+            catch (JsonException e)
+            {
+                throw new InvalidDataException($"{context}, {name}: {e.Message}", e);
+            }
+
+            components.Add(new PrefabComponent(type.Id, type.ToData(component)));
+        }
+
+        return components;
     }
 
     private AssetId Resolve(string key, string? directory, string reference)
