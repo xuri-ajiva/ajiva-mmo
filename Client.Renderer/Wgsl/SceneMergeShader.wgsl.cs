@@ -10,8 +10,8 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Puts the transparent layer over the lit scene and the sky behind both, in linear light: the whole picture before any
-/// post processing.
+/// Puts the transparent layer over the lit scene and the sky behind both, in linear light, and applies the exposure: the
+/// whole picture before any post processing.
 /// </summary>
 /// <remarks>
 /// The result is premultiplied, like the lit scene: its alpha is how much of the pixel geometry covers (0 or 1 for
@@ -40,6 +40,17 @@ public partial class SceneMergeShader
 
     [Group(0), BindingMode(BindingType.Uniform)]
     public Uniforms ub;
+
+    /// <summary>The layout of <see cref="ExposureShader.ExposureState"/>.</summary>
+    public partial struct ExposureState(
+        f32 exposure,
+        f32 luminance,
+        f32 target,
+        f32 padding
+    );
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private ExposureState ubExposure;
 
     [Group(0)] private readonly texture_2d<f32> uColor = null!;
     [Group(0)] private readonly texture_2d<f32> uAccum = null!;
@@ -91,6 +102,6 @@ public partial class SceneMergeShader
         }
 
         // The sun is brighter than half floats hold, and one infinite pixel would blur over the whole picture.
-        return vec4(clamp(lit, vec3(0.0f), vec3(60000.0f)), coverage);
+        return vec4(clamp(lit * ubExposure.Exposure, vec3(0.0f), vec3(60000.0f)), coverage);
     }
 }

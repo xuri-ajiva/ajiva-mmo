@@ -11,6 +11,8 @@ public sealed class CompiledShaderManager : IShaderManager
     [
         new ClusterLightCullingShader(),
         new SceneMergeShader(),
+        new LuminanceHistogramShader(),
+        new ExposureShader(),
         new BlurDownShader(),
         new BlurUpShader(),
         new CompositorShader(),

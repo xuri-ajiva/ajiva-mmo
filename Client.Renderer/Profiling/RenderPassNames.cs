@@ -23,6 +23,7 @@ public static class RenderPassNames
     public const string Transparent = "Transparent (WBOIT)";
     public const string Gizmos = "Gizmos";
     public const string SceneMerge = "Scene merge";
+    public const string Exposure = "Auto exposure";
     public const string Bloom = "Bloom";
     public const string Compositor = "Compositor";
 }

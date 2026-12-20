@@ -4,6 +4,7 @@ using Client.WebGpu;
 using Client.Wgsl;
 using Interception;
 using WebGpuSharp;
+using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.Renderer.Pipelines;
 
@@ -49,10 +50,11 @@ internal sealed class SceneMergePipeline : IDisposable
         _result = RenderTexture.Create(loader, ResultFormat, label: "Merged Scene");
     }
 
-    /// <summary>Records the pass and returns the merged scene, premultiplied by coverage.</summary>
+    /// <summary>Records the pass and returns the merged scene with the exposure applied, premultiplied by coverage.</summary>
+    /// <param name="exposure">See <see cref="ExposurePipeline.State"/>.</param>
     /// <param name="color">Lit opaque scene in linear light, premultiplied by coverage.</param>
     public TextureView Apply(CommandEncoder commands, Queue queue, SceneMergeShader.Uniforms background, SkyPipeline sky,
-        TextureView color, TextureView accum, TextureView reveal, u32 width, u32 height, PassTimestampWrites? timestamps)
+        Buffer exposure, TextureView color, TextureView accum, TextureView reveal, u32 width, u32 height, PassTimestampWrites? timestamps)
     {
         _result.EnsureSize(width, height);
         if (!_result.TryGetTargets(out var result))
@@ -61,7 +63,7 @@ internal sealed class SceneMergePipeline : IDisposable
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<SceneMergeShader.Uniforms>(ref background));
         if (_bindGroup is not null) _loader.Retire(_bindGroup);
-        _bindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _layout, _uniforms.Buffer, color, accum, reveal,
+        _bindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _layout, _uniforms.Buffer, exposure, color, accum, reveal,
             sky.View, sky.Sampler, ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size);
 
         using var pass = commands.BeginRenderPass(new RenderPassDescriptor

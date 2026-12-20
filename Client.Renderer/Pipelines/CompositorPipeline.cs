@@ -71,9 +71,9 @@ namespace Client.Renderer.Pipelines
             return new CompositorPipeline(loader, pipeline, textureBindGroupLayout, uniformBuffer, shader);
         }
 
-        /// <param name="scene">In linear light, premultiplied by coverage.</param>
+        /// <param name="scene">In linear light with the exposure applied, premultiplied by coverage.</param>
         /// <param name="bloom">The blurred scene, of any size.</param>
-        public void Apply(CommandEncoder commands, Queue queue, ColorGrading grading, f32 bloomStrength, TextureView scene,
+        public void Apply(CommandEncoder commands, Queue queue, ToneMapper toneMapper, f32 bloomStrength, TextureView scene,
             TextureView bloom, Sampler bloomSampler, TextureView overlay, TextureView output,
             PassTimestampWrites? timestamps)
         {
@@ -81,8 +81,7 @@ namespace Client.Renderer.Pipelines
 
             var uniforms = new Uniforms
             {
-                Exposure = grading.Exposure,
-                ToneMapper = (u32)grading.ToneMapper,
+                ToneMapper = (u32)toneMapper,
                 BloomStrength = bloomStrength,
             };
 

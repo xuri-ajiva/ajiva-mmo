@@ -49,6 +49,7 @@ public class Instanced3dDeferredRenderer(
     public ObjectSamplingShader.Result? PixelReadResult;
 
     private SceneMergePipeline? _sceneMergePipeline;
+    private ExposurePipeline? _exposurePipeline;
     private BlurChain? _bloomBlur;
     private CompositorPipeline? _compositorPipeline;
     private PbrPipeline? _pbrPipeline;
@@ -72,6 +73,15 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How the lit scene is turned into screen colors; read every frame.</summary>
     public ColorGrading ColorGrading { get; set; } = new();
+
+    /// <summary>Adjusts the exposure to how bright the picture is; read every frame.</summary>
+    public AutoExposure AutoExposure { get; set; } = new();
+
+    /// <summary>Whether to read the exposure back, for <see cref="CurrentExposure"/>.</summary>
+    public bool ReadExposure { get; set; }
+
+    /// <summary>The exposure a few frames ago; null unless <see cref="ReadExposure"/> is on.</summary>
+    public ExposureReading? CurrentExposure => ReadExposure ? _exposurePipeline?.Latest : null;
 
     /// <summary>The glow around bright things; read every frame.</summary>
     public Bloom Bloom { get; set; } = new();
@@ -173,7 +183,8 @@ public class Instanced3dDeferredRenderer(
     }
 
     [TraceInterception]
-    [MemberNotNull(nameof(_sceneMergePipeline), nameof(_bloomBlur), nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
+    [MemberNotNull(nameof(_sceneMergePipeline), nameof(_exposurePipeline), nameof(_bloomBlur),
+        nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
         nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView),
         nameof(_visibilityPipeline))]
@@ -260,6 +271,13 @@ public class Instanced3dDeferredRenderer(
         {
             _sceneMergePipeline?.Dispose();
             _sceneMergePipeline = new SceneMergePipeline(_loader, sceneMerge);
+        }
+
+        var exposureShaders = ExposureShaders.From(_shaderManager);
+        if (_exposurePipeline?.IsUpToDate(exposureShaders) != true)
+        {
+            _exposurePipeline?.Dispose();
+            _exposurePipeline = new ExposurePipeline(_loader, exposureShaders);
         }
 
         var blurShaders = BlurShaders.From(_shaderManager);
@@ -659,21 +677,26 @@ public class Instanced3dDeferredRenderer(
             ApplyDeferredLighting(queue, invViewProjection, invView);
         }
 
+        _exposurePipeline.Prepare(queue, AutoExposure, ColorGrading.Exposure);
         using (var commands = CreateEncoder("Post_Encoder"))
         {
-            var merged = _sceneMergePipeline.Apply(commands, queue, SkyBackground(), _skyPipeline!, emissive.View,
-                accum.View, reveal.View, width, height, GpuTimer?.Pass(RenderPassNames.SceneMerge));
+            var merged = _sceneMergePipeline.Apply(commands, queue, SkyBackground(), _skyPipeline!,
+                _exposurePipeline.State, emissive.View, accum.View, reveal.View, width, height, GpuTimer?.Pass(RenderPassNames.SceneMerge));
+            _exposurePipeline.Adjust(commands, queue, merged, width, height, AutoExposure, ColorGrading.Exposure,
+                info.DeltaTime, AutoExposure.Enabled ? GpuTimer?.Pass(RenderPassNames.Exposure) : null);
             var blurred = merged;
             if (Bloom.Enabled)
             {
-                var blur = new BlurSettings(Bloom.Levels, Bloom.Spread, Bloom.Damping * ColorGrading.Exposure);
+                var blur = new BlurSettings(Bloom.Levels, Bloom.Spread, Bloom.Damping);
                 blurred = _bloomBlur.Apply(commands, queue, merged, width, height, blur, GpuTimer, RenderPassNames.Bloom);
             }
 
-            _compositorPipeline.Apply(commands, queue, ColorGrading, Bloom.Enabled ? Bloom.Strength : 0, merged, blurred,
+            _compositorPipeline.Apply(commands, queue, ColorGrading.ToneMapper, Bloom.Enabled ? Bloom.Strength : 0, merged, blurred,
                 _bloomBlur.Sampler, overlay.View, colorOutput.View, GpuTimer?.Pass(RenderPassNames.Compositor));
             commands.FinishAndSubmit(queue);
         }
+
+        if (ReadExposure) _exposurePipeline.Read(queue);
 
         return colorOutput;
     }
@@ -724,6 +747,7 @@ public class Instanced3dDeferredRenderer(
         _transparentView?.Dispose();
         _meshletPipeline?.Dispose();
         _sceneMergePipeline?.Dispose();
+        _exposurePipeline?.Dispose();
         _bloomBlur?.Dispose();
         _compositorPipeline?.Dispose();
         _pbrPipeline?.Dispose();
@@ -746,6 +770,7 @@ public class Instanced3dDeferredRenderer(
         _transparentView = null;
         _meshletPipeline = null;
         _sceneMergePipeline = null;
+        _exposurePipeline = null;
         _bloomBlur = null;
         _compositorPipeline = null;
         _pbrPipeline = null;

@@ -10,7 +10,7 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Adds the bloom to the scene, tone maps it, encodes sRGB for the screen, and then blends it over a checkerboard, which
+/// Adds the bloom to the exposed scene, tone maps it, encodes sRGB for the screen, and then blends it over a checkerboard, which
 /// shows where there is no sky, and puts the overlay on top; the colors of both are already meant for the screen.
 /// </summary>
 /// <remarks>
@@ -25,10 +25,10 @@ public partial class CompositorShader
     );
 
     public partial struct Uniforms(
-        f32 exposure,
         u32 toneMapper,
         f32 bloomStrength,
-        u32 padding
+        u32 padding0,
+        u32 padding1
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -101,9 +101,8 @@ public partial class CompositorShader
         return select(1.055f * pow(c, 1.0f / 2.4f) - 0.055f, 12.92f * c, c <= 0.0031308f);
     }
 
-    private vec3 ToScreen(vec3 linear)
+    private vec3 ToScreen(vec3 exposed)
     {
-        var exposed = linear * ub.Exposure;
         vec3 mapped;
         if (ub.ToneMapper == 1u) // Client.Renderer.ToneMapper.PbrNeutral
         {

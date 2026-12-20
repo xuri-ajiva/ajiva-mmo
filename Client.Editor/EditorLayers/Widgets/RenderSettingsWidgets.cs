@@ -40,6 +40,7 @@ public sealed class RenderSettingsWidgets(
     {
         UpdateTimer(_windowOpen && _measure);
         renderer.CountMeshlets = _windowOpen;
+        renderer.ReadExposure = _windowOpen;
         if (!_windowOpen) return;
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
@@ -57,6 +58,7 @@ public sealed class RenderSettingsWidgets(
             RenderTransparency();
             RenderGizmos();
             RenderBloom();
+            RenderAutoExposure();
             RenderColorGrading();
             RenderAllPasses();
         }
@@ -352,6 +354,38 @@ public sealed class RenderSettingsWidgets(
         if (settings != renderer.Bloom) renderer.Bloom = settings;
     }
 
+    private void RenderAutoExposure()
+    {
+        var settings = renderer.AutoExposure;
+        if (!Section(settings.Enabled ? "Auto exposure" : "Auto exposure (off)", "autoexposure",
+                settings.Enabled ? Time(RenderPassNames.Exposure) : null)) return;
+
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled##autoexposure", ref enabled)) settings = settings with { Enabled = enabled };
+        if (renderer.CurrentExposure is { } now)
+            ImGui.Text(settings.Enabled
+                ? $"Exposure {now.Exposure:F2}, going to {now.Target:F2}; average light {now.Luminance:G2}"
+                : $"Exposure {now.Exposure:F2}");
+        ImGui.BeginDisabled(!settings.Enabled);
+        var strength = settings.Strength;
+        if (ImGui.SliderFloat("Strength##autoexposure", ref strength, 0f, 1f)) settings = settings with { Strength = strength };
+        Tooltip("1 makes every scene equally bright, so night looks like day. 0 leaves the exposure below as it is.");
+        var compensation = settings.Compensation;
+        if (ImGui.SliderFloat("Brighter (stops)", ref compensation, -4f, 4f))
+            settings = settings with { Compensation = compensation };
+        Tooltip("Each stop doubles the brightness.");
+        var (least, most) = (settings.Least, settings.Most);
+        if (ImGui.DragFloatRange2("Limits", ref least, ref most, 0.02f, 0.01f, 64f))
+            settings = settings with { Least = least, Most = most };
+        Tooltip("The exposures it may choose. A higher limit lets you see further into the dark.");
+        var (brighten, darken) = (settings.BrightenSeconds, settings.DarkenSeconds);
+        if (ImGui.SliderFloat("Into the dark (s)", ref brighten, 0f, 10f)) settings = settings with { BrightenSeconds = brighten };
+        if (ImGui.SliderFloat("Into the light (s)", ref darken, 0f, 10f)) settings = settings with { DarkenSeconds = darken };
+        Tooltip("How long getting used to it takes.");
+        ImGui.EndDisabled();
+        if (settings != renderer.AutoExposure) renderer.AutoExposure = settings;
+    }
+
     private void RenderColorGrading()
     {
         if (!Section("Color grading", "grading", Time(RenderPassNames.Compositor))) return;
@@ -360,6 +394,7 @@ public sealed class RenderSettingsWidgets(
         var exposure = grading.Exposure;
         if (ImGui.DragFloat("Exposure", ref exposure, 0.01f, 0.01f, 16f))
             renderer.ColorGrading = grading with { Exposure = exposure };
+        Tooltip("With auto exposure, where that starts from.");
         foreach (var toneMapper in Enum.GetValues<ToneMapper>())
         {
             if (toneMapper != ToneMapper.Clamp) ImGui.SameLine();
