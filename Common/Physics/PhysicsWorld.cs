@@ -1,0 +1,647 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Interception;
+
+namespace Common.Physics;
+
+/// <summary>
+/// Rigid bodies and their contacts. Knows nothing of the ECS or the network; the server and the clients each run one
+/// and copy poses in and out.
+/// </summary>
+/// <remarks>
+/// <para>A step: find pairs (awake bodies against each other with a sort along X, and against the grid of static and
+/// sleeping ones), make contact manifolds, then substeps of Box2D v3's soft step: integrate velocities, warm start,
+/// solve with push-out, integrate positions, relax. Then bounce, remember impulses for the next step's warm start, and
+/// put islands to sleep that have rested long enough.</para>
+/// <para>Not thread-safe. Single-threaded for now; islands and graph colouring are where it would split.</para>
+/// </remarks>
+[ExcludeFromInterception]
+public sealed class PhysicsWorld
+{
+    private readonly PhysicsSettings _settings;
+    private readonly RestingGrid _grid;
+    private readonly Narrowphase _narrowphase = new();
+
+    private Body[] _bodies = new Body[64];
+    private i32 _slotCount;
+    private readonly Stack<i32> _freeSlots = new();
+    private i32 _bodyCount;
+
+    private readonly List<i32> _awake = [];
+    private readonly Dictionary<i32, List<i32>> _sleepGroups = [];
+    private readonly Stack<List<i32>> _spareGroups = new();
+    private i32 _nextSleepGroup;
+
+    private ContactConstraint[] _contacts = new ContactConstraint[64];
+    private i32 _contactCount;
+    private Dictionary<u64, CachedContact> _cache = [];
+    private Dictionary<u64, CachedContact> _nextCache = [];
+
+    // Scratch, kept between steps so a step doesn't allocate once sizes have settled.
+    private readonly List<(i32 A, i32 B)> _pairs = [];
+    private readonly List<i32> _found = [];
+    private f32[] _sortKeys = [];
+    private i32[] _sorted = [];
+    private i32[] _islandParent = [];
+    private f32[] _islandRest = [];
+    private i32[] _islandGroup = [];
+    private readonly List<i32> _sleepers = [];
+
+    private readonly List<BodyId> _fellAsleep = [];
+    private List<BodyId> _wokeUp = [];
+    private List<BodyId> _wokePending = [];
+    private readonly Comparison<i32> _byIsland;
+
+    public PhysicsWorld(PhysicsSettings? settings = null)
+    {
+        _settings = settings ?? new PhysicsSettings();
+        _settings.Validate();
+        _grid = new RestingGrid(_settings.GridCellSize);
+        _byIsland = (x, y) => Find(x).CompareTo(Find(y));
+    }
+
+    public PhysicsSettings Settings => _settings;
+    public i32 BodyCount => _bodyCount;
+    public i32 AwakeCount => _awake.Count;
+    public i32 ContactCount => _contactCount;
+
+    /// <summary>Bodies that fell asleep in the last step. They need one last pose and no updates until they wake.</summary>
+    public ReadOnlySpan<BodyId> FellAsleep => CollectionsMarshal.AsSpan(_fellAsleep);
+
+    /// <summary>Bodies that woke in the last step, by a contact, or by a call made before it. Some may be destroyed since.</summary>
+    public ReadOnlySpan<BodyId> WokeUp => CollectionsMarshal.AsSpan(_wokeUp);
+
+    /// <summary>The <paramref name="index"/>th awake body, for copying poses out; indices change when bodies sleep or wake.</summary>
+    public BodyId AwakeBody(i32 index) => IdOf(_awake[index]);
+
+    public BodyId CreateBody(in BodyDesc desc)
+    {
+        ArgumentNullException.ThrowIfNull(desc.Shape);
+        if (desc.Type == BodyType.Dynamic && desc.Material.Density <= 0)
+            throw new ArgumentOutOfRangeException(nameof(desc), "A dynamic body needs a positive density.");
+
+        var index = _freeSlots.TryPop(out var free) ? free : _slotCount++;
+        if (index >= _bodies.Length) Array.Resize(ref _bodies, _bodies.Length * 2);
+
+        var mass = desc.Shape.ComputeMass(desc.Material.Density > 0 ? desc.Material.Density : 1);
+        var rotation = Quaternion.Normalize(desc.Rotation);
+        ref var body = ref _bodies[index];
+        var generation = body.Generation + 1;
+        body = new Body
+        {
+            Shape = desc.Shape,
+            Type = desc.Type,
+            Material = desc.Material,
+            LocalCenter = mass.Center,
+            Center = desc.Position + Vector3.Transform(mass.Center, rotation),
+            Rotation = rotation,
+            Extent = desc.Shape.ExtentFrom(mass.Center),
+            LinearDamping = desc.LinearDamping,
+            AngularDamping = desc.AngularDamping,
+            GravityScale = desc.GravityScale,
+            UserData = desc.UserData,
+            Generation = generation,
+            InUse = true,
+            SleepGroup = -1,
+            AwakeIndex = -1,
+        };
+        body.StartCenter = body.Center;
+        body.StartRotation = body.Rotation;
+
+        if (desc.Type != BodyType.Static)
+        {
+            body.LinearVelocity = desc.LinearVelocity;
+            body.AngularVelocity = desc.AngularVelocity;
+        }
+
+        if (desc.Type == BodyType.Dynamic)
+        {
+            body.Mass = mass.Mass;
+            body.InverseMass = 1 / mass.Mass;
+            body.InverseInertiaLocal = mass.Inertia.Inverse();
+            body.InverseInertiaWorld = body.InverseInertiaLocal.Rotated(rotation);
+        }
+
+        _bodyCount++;
+        switch (desc.Type)
+        {
+            case BodyType.Static:
+                AddToGrid(index);
+                break;
+            case BodyType.Dynamic when desc.StartAsleep:
+                body.LinearVelocity = Vector3.Zero;
+                body.AngularVelocity = Vector3.Zero;
+                _sleepers.Clear();
+                _sleepers.Add(index);
+                PutToSleep(_sleepers, report: false);
+                break;
+            default:
+                AddAwake(index);
+                break;
+        }
+
+        return new BodyId(index, generation);
+    }
+
+    public void DestroyBody(BodyId id)
+    {
+        var index = Validate(id);
+        ref var body = ref _bodies[index];
+        if (body.SleepGroup >= 0) WakeGroup(body.SleepGroup);
+        if (body.Type == BodyType.Static) WakeAround(body.Bounds, index);
+        if (body.AwakeIndex >= 0) RemoveAwake(index);
+        _grid.Remove(index, body.GridCells);
+        var generation = body.Generation;
+        body = default;
+        body.Generation = generation;
+        _freeSlots.Push(index);
+        _bodyCount--;
+    }
+
+    public bool IsValid(BodyId id) =>
+        (u32)id.Index < (u32)_slotCount && _bodies[id.Index].InUse && _bodies[id.Index].Generation == id.Generation;
+
+    /// <summary>The body's state. The reference is valid until the next <see cref="CreateBody"/>, which may move the storage.</summary>
+    public ref readonly Body Get(BodyId id) => ref _bodies[Validate(id)];
+
+    /// <summary>Sets a dynamic or kinematic body's velocity and wakes it.</summary>
+    public void SetVelocity(BodyId id, Vector3 linear, Vector3 angular)
+    {
+        var index = Validate(id);
+        ref var body = ref _bodies[index];
+        if (body.Type == BodyType.Static) throw new InvalidOperationException("A static body has no velocity.");
+        Wake(index);
+        body.LinearVelocity = linear;
+        body.AngularVelocity = angular;
+    }
+
+    /// <summary>Pushes a dynamic body at a world point and wakes it. Other types ignore it.</summary>
+    public void ApplyLinearImpulse(BodyId id, Vector3 impulse, Vector3 worldPoint)
+    {
+        var index = Validate(id);
+        ref var body = ref _bodies[index];
+        if (body.Type != BodyType.Dynamic) return;
+        Wake(index);
+        body.LinearVelocity += impulse * body.InverseMass;
+        body.AngularVelocity += body.InverseInertiaWorld.Transform(Vector3.Cross(worldPoint - body.Center, impulse));
+    }
+
+    /// <summary>
+    /// Moves a body to a pose without regard to what is in the way (a teleport). A moved static body wakes what slept
+    /// around its old and new place.
+    /// </summary>
+    public void SetTransform(BodyId id, Vector3 origin, Quaternion rotation)
+    {
+        var index = Validate(id);
+        ref var body = ref _bodies[index];
+        rotation = Quaternion.Normalize(rotation);
+        if (body.Type == BodyType.Static)
+        {
+            WakeAround(body.Bounds, index);
+            _grid.Remove(index, body.GridCells);
+            Place(ref body, origin, rotation);
+            AddToGrid(index);
+            WakeAround(body.Bounds, index);
+            return;
+        }
+
+        Wake(index);
+        Place(ref body, origin, rotation);
+    }
+
+    public void Wake(BodyId id) => Wake(Validate(id));
+
+    public void Step(f32 deltaTime)
+    {
+        if (deltaTime <= 0) return;
+        _fellAsleep.Clear();
+        var substeps = _settings.Substeps;
+        var h = deltaTime / substeps;
+
+        for (var i = 0; i < _awake.Count; i++) UpdateAwakeBounds(_awake[i], deltaTime);
+        FindPairs(deltaTime);
+        BuildContacts(deltaTime);
+
+        foreach (var index in _awake)
+        {
+            ref var body = ref _bodies[index];
+            body.StartCenter = body.Center;
+            body.StartRotation = body.Rotation;
+            if (body.IsDynamic) body.InverseInertiaWorld = body.InverseInertiaLocal.Rotated(body.Rotation);
+        }
+
+        var contactHertz = MathF.Min(_settings.ContactHertz, 0.25f / h);
+        var contacts = _contacts.AsSpan(0, _contactCount);
+        ContactSolver.Prepare(contacts, _bodies, Softness.Create(contactHertz, _settings.ContactDampingRatio, h),
+            Softness.Create(2 * contactHertz, _settings.ContactDampingRatio, h));
+
+        var inverseH = 1 / h;
+        for (var substep = 0; substep < substeps; substep++)
+        {
+            IntegrateVelocities(h);
+            ContactSolver.WarmStart(contacts, _bodies);
+            ContactSolver.Solve(contacts, _bodies, inverseH, _settings.MaxPushOutSpeed, useBias: true);
+            IntegratePositions(h);
+            ContactSolver.Solve(contacts, _bodies, inverseH, _settings.MaxPushOutSpeed, useBias: false);
+        }
+
+        ContactSolver.ApplyRestitution(contacts, _bodies, _settings.RestitutionThreshold);
+        StoreImpulses();
+        UpdateSleep(deltaTime);
+        (_wokeUp, _wokePending) = (_wokePending, _wokeUp);
+        _wokePending.Clear();
+    }
+
+    private void UpdateAwakeBounds(i32 index, f32 deltaTime)
+    {
+        ref var body = ref _bodies[index];
+        var turn = MathF.Min(body.AngularVelocity.Length() * deltaTime, 2) * body.Extent;
+        body.Bounds = body.Shape.ComputeBounds(body.Transform)
+            .Swept(body.LinearVelocity * deltaTime)
+            .Expanded(_settings.SpeculativeDistance + turn);
+    }
+
+    private void FindPairs(f32 deltaTime)
+    {
+        _pairs.Clear();
+
+        // Against static and sleeping bodies. Waking appends to the awake list, and the loop picks those up too.
+        for (var k = 0; k < _awake.Count; k++)
+        {
+            var i = _awake[k];
+            _found.Clear();
+            _grid.Query(_bodies[i].Bounds, _found, _slotCount);
+            foreach (var j in _found)
+            {
+                ref var other = ref _bodies[j];
+                if (!_bodies[i].Bounds.Overlaps(other.Bounds)) continue;
+                if (other.SleepGroup >= 0)
+                {
+                    // Woken bodies join the awake list, so the sweep below pairs them with this one.
+                    if (Touches(i, j, deltaTime)) WakeGroup(other.SleepGroup);
+                    continue;
+                }
+
+                if (_bodies[i].IsDynamic) _pairs.Add((i, j));
+            }
+        }
+
+        SweepAwake();
+    }
+
+    /// <summary>Awake against awake: sorted by the bounds' lower X, each body tests those that start before it ends.</summary>
+    private void SweepAwake()
+    {
+        var count = _awake.Count;
+        if (_sorted.Length < count)
+        {
+            _sorted = new i32[count * 2];
+            _sortKeys = new f32[count * 2];
+        }
+
+        for (var k = 0; k < count; k++)
+        {
+            _sorted[k] = _awake[k];
+            _sortKeys[k] = _bodies[_awake[k]].Bounds.Min.X;
+        }
+
+        Array.Sort(_sortKeys, _sorted, 0, count);
+        for (var k = 0; k < count; k++)
+        {
+            var i = _sorted[k];
+            ref readonly var bi = ref _bodies[i];
+            var maxX = bi.Bounds.Max.X;
+            for (var m = k + 1; m < count && _sortKeys[m] <= maxX; m++)
+            {
+                var j = _sorted[m];
+                ref readonly var bj = ref _bodies[j];
+                if (!bi.IsDynamic && !bj.IsDynamic) continue;
+                if (bi.Bounds.Overlaps(bj.Bounds)) _pairs.Add((i, j));
+            }
+        }
+    }
+
+    private bool Touches(i32 awake, i32 sleeping, f32 deltaTime)
+    {
+        ref readonly var a = ref _bodies[awake];
+        ref readonly var b = ref _bodies[sleeping];
+        _narrowphase.Collide(a.Shape, a.Transform, b.Shape, b.Transform, Margin(a, b, deltaTime), out var manifold);
+        return manifold.Count > 0;
+    }
+
+    private f32 Margin(in Body a, in Body b, f32 deltaTime) =>
+        _settings.SpeculativeDistance + deltaTime * ((a.LinearVelocity - b.LinearVelocity).Length() +
+                                                      a.AngularVelocity.Length() * a.Extent +
+                                                      b.AngularVelocity.Length() * b.Extent);
+
+    private void BuildContacts(f32 deltaTime)
+    {
+        _contactCount = 0;
+        foreach (var (first, second) in _pairs)
+        {
+            var ia = Math.Min(first, second);
+            var ib = Math.Max(first, second);
+            ref readonly var a = ref _bodies[ia];
+            ref readonly var b = ref _bodies[ib];
+            _narrowphase.Collide(a.Shape, a.Transform, b.Shape, b.Transform, Margin(a, b, deltaTime), out var manifold);
+            if (manifold.Count == 0) continue;
+
+            if (_contactCount == _contacts.Length) Array.Resize(ref _contacts, _contacts.Length * 2);
+            ref var c = ref _contacts[_contactCount++];
+            c = default;
+            c.BodyA = ia;
+            c.BodyB = ib;
+            c.Normal = manifold.Normal;
+            c.Tangent1 = Geometry.Perpendicular(manifold.Normal);
+            c.Tangent2 = Vector3.Cross(manifold.Normal, c.Tangent1);
+            c.Friction = MathF.Sqrt(a.Material.Friction * b.Material.Friction);
+            c.Restitution = MathF.Max(a.Material.Restitution, b.Material.Restitution);
+            c.MinSeparation = manifold.MinSeparation;
+            c.Count = manifold.Count;
+
+            var cached = _cache.TryGetValue(PairKey(ia, ib), out var found) &&
+                         found.GenerationA == a.Generation && found.GenerationB == b.Generation;
+            var inverseRotationA = Quaternion.Conjugate(a.Rotation);
+            for (var i = 0; i < manifold.Count; i++)
+            {
+                ref readonly var mp = ref manifold.Points[i];
+                ref var p = ref c.Points[i];
+                p.AnchorA = mp.PointA - a.Center;
+                p.AnchorB = mp.PointB - b.Center;
+                p.AdjustedSeparation = mp.Separation - Vector3.Dot(p.AnchorB - p.AnchorA, c.Normal);
+                p.LocalAnchorA = Vector3.Transform(p.AnchorA, inverseRotationA);
+                if (cached) WarmStartFrom(found, ref p, c.Tangent1, c.Tangent2);
+            }
+        }
+    }
+
+    private static void WarmStartFrom(in CachedContact cached, ref ContactPoint point, Vector3 tangent1, Vector3 tangent2)
+    {
+        const f32 matchDistanceSquared = 0.05f * 0.05f;
+        for (var i = 0; i < cached.Count; i++)
+        {
+            ref readonly var old = ref cached.Points[i];
+            if (Vector3.DistanceSquared(old.LocalAnchorA, point.LocalAnchorA) > matchDistanceSquared) continue;
+            point.NormalImpulse = old.NormalImpulse;
+            point.TangentImpulse1 = Vector3.Dot(old.FrictionImpulse, tangent1);
+            point.TangentImpulse2 = Vector3.Dot(old.FrictionImpulse, tangent2);
+            return;
+        }
+    }
+
+    private void StoreImpulses()
+    {
+        _nextCache.Clear();
+        foreach (ref readonly var c in _contacts.AsSpan(0, _contactCount))
+        {
+            var cached = new CachedContact
+            {
+                GenerationA = _bodies[c.BodyA].Generation,
+                GenerationB = _bodies[c.BodyB].Generation,
+                Count = c.Count,
+            };
+            for (var i = 0; i < c.Count; i++)
+            {
+                ref readonly var p = ref c.Points[i];
+                cached.Points[i] = new CachedPoint(p.LocalAnchorA, p.NormalImpulse,
+                    c.Tangent1 * p.TangentImpulse1 + c.Tangent2 * p.TangentImpulse2);
+            }
+
+            _nextCache[PairKey(c.BodyA, c.BodyB)] = cached;
+        }
+
+        (_cache, _nextCache) = (_nextCache, _cache);
+    }
+
+    private void IntegrateVelocities(f32 h)
+    {
+        var gravity = _settings.Gravity;
+        var maxSpeed = _settings.MaxLinearSpeed;
+        foreach (var index in _awake)
+        {
+            ref var body = ref _bodies[index];
+            if (!body.IsDynamic) continue;
+            var v = (body.LinearVelocity + gravity * (body.GravityScale * h)) / (1 + h * body.LinearDamping);
+            var speedSquared = v.LengthSquared();
+            if (speedSquared > maxSpeed * maxSpeed) v *= maxSpeed / MathF.Sqrt(speedSquared);
+            body.LinearVelocity = v;
+            body.AngularVelocity /= 1 + h * body.AngularDamping;
+        }
+    }
+
+    private void IntegratePositions(f32 h)
+    {
+        foreach (var index in _awake)
+        {
+            ref var body = ref _bodies[index];
+            body.Center += body.LinearVelocity * h;
+            var w = body.AngularVelocity;
+            if (w == Vector3.Zero) continue;
+            var q = body.Rotation;
+            var spin = new Quaternion(w, 0) * q;
+            body.Rotation = Quaternion.Normalize(new Quaternion(q.X + 0.5f * h * spin.X, q.Y + 0.5f * h * spin.Y,
+                q.Z + 0.5f * h * spin.Z, q.W + 0.5f * h * spin.W));
+        }
+    }
+
+    /// <summary>
+    /// Islands are dynamic bodies linked by touching contacts (static and kinematic bodies don't link them). An island
+    /// whose every body has rested for <see cref="PhysicsSettings.TimeToSleep"/> falls asleep as one group.
+    /// </summary>
+    private void UpdateSleep(f32 deltaTime)
+    {
+        if (_islandParent.Length < _slotCount)
+        {
+            var size = Math.Max(_slotCount, _islandParent.Length * 2);
+            _islandParent = new i32[size];
+            _islandRest = new f32[size];
+            _islandGroup = new i32[size];
+        }
+
+        var sleepSpeed = _settings.SleepSpeed;
+        foreach (var index in _awake)
+        {
+            ref var body = ref _bodies[index];
+            _islandParent[index] = index;
+            _islandRest[index] = f32.MaxValue;
+            _islandGroup[index] = -1;
+            if (!body.IsDynamic) continue;
+            var speed = MathF.Max(body.LinearVelocity.Length(), body.AngularVelocity.Length() * body.Extent);
+            body.SleepTime = speed > sleepSpeed ? 0 : body.SleepTime + deltaTime;
+        }
+
+        foreach (ref readonly var c in _contacts.AsSpan(0, _contactCount))
+        {
+            if (c.MinSeparation > _settings.SpeculativeDistance) continue;
+            ref var a = ref _bodies[c.BodyA];
+            ref var b = ref _bodies[c.BodyB];
+            if (a.IsDynamic && b.IsDynamic) Union(c.BodyA, c.BodyB);
+            else if (a.IsDynamic && IsMovingKinematic(b)) a.SleepTime = 0;
+            else if (b.IsDynamic && IsMovingKinematic(a)) b.SleepTime = 0;
+        }
+
+        foreach (var index in _awake)
+        {
+            if (!_bodies[index].IsDynamic) continue;
+            var root = Find(index);
+            _islandRest[root] = MathF.Min(_islandRest[root], _bodies[index].SleepTime);
+        }
+
+        // Collect each sleepy island's bodies, then put the islands to sleep one by one.
+        _sleepers.Clear();
+        foreach (var index in _awake)
+            if (_bodies[index].IsDynamic && _islandRest[Find(index)] >= _settings.TimeToSleep)
+                _sleepers.Add(index);
+        if (_sleepers.Count == 0) return;
+
+        _sleepers.Sort(_byIsland);
+        var start = 0;
+        for (var k = 1; k <= _sleepers.Count; k++)
+        {
+            if (k < _sleepers.Count && Find(_sleepers[k]) == Find(_sleepers[start])) continue;
+            PutToSleep(CollectionsMarshal.AsSpan(_sleepers)[start..k], report: true);
+            start = k;
+        }
+    }
+
+    private static bool IsMovingKinematic(in Body body) =>
+        body.Type == BodyType.Kinematic && (body.LinearVelocity != Vector3.Zero || body.AngularVelocity != Vector3.Zero);
+
+    private i32 Find(i32 index)
+    {
+        while (_islandParent[index] != index)
+        {
+            _islandParent[index] = _islandParent[_islandParent[index]];
+            index = _islandParent[index];
+        }
+
+        return index;
+    }
+
+    private void Union(i32 a, i32 b)
+    {
+        var ra = Find(a);
+        var rb = Find(b);
+        if (ra != rb) _islandParent[Math.Max(ra, rb)] = Math.Min(ra, rb);
+    }
+
+    private void PutToSleep(List<i32> bodies, bool report) => PutToSleep(CollectionsMarshal.AsSpan(bodies), report);
+
+    private void PutToSleep(ReadOnlySpan<i32> bodies, bool report)
+    {
+        var group = _nextSleepGroup++;
+        var members = _spareGroups.TryPop(out var spare) ? spare : [];
+        foreach (var index in bodies)
+        {
+            ref var body = ref _bodies[index];
+            if (body.AwakeIndex >= 0) RemoveAwake(index);
+            body.LinearVelocity = Vector3.Zero;
+            body.AngularVelocity = Vector3.Zero;
+            body.SleepGroup = group;
+            body.SleepTime = 0;
+            AddToGrid(index);
+            members.Add(index);
+            if (report) _fellAsleep.Add(IdOf(index));
+        }
+
+        _sleepGroups.Add(group, members);
+    }
+
+    private void Wake(i32 index)
+    {
+        var group = _bodies[index].SleepGroup;
+        if (group >= 0) WakeGroup(group);
+        else if (_bodies[index].IsDynamic) _bodies[index].SleepTime = 0;
+    }
+
+    private void WakeGroup(i32 group)
+    {
+        if (!_sleepGroups.Remove(group, out var members)) return;
+        foreach (var index in members)
+        {
+            ref var body = ref _bodies[index];
+            _grid.Remove(index, body.GridCells);
+            body.GridCells = default;
+            body.SleepGroup = -1;
+            body.SleepTime = 0;
+            AddAwake(index);
+            UpdateAwakeBounds(index, 0); // at rest, so no sweep is needed
+            _wokePending.Add(IdOf(index));
+        }
+
+        members.Clear();
+        _spareGroups.Push(members);
+    }
+
+    /// <summary>Wakes the sleeping bodies whose bounds overlap <paramref name="bounds"/>, for when what held them changes.</summary>
+    private void WakeAround(in Aabb bounds, i32 except)
+    {
+        _found.Clear();
+        _grid.Query(bounds, _found, _slotCount);
+        foreach (var j in _found)
+            if (j != except && _bodies[j].SleepGroup >= 0 && _bodies[j].Bounds.Overlaps(bounds))
+                WakeGroup(_bodies[j].SleepGroup);
+    }
+
+    private void AddToGrid(i32 index)
+    {
+        ref var body = ref _bodies[index];
+        body.Bounds = body.Shape.ComputeBounds(body.Transform).Expanded(_settings.BoundsMargin);
+        body.GridCells = _grid.Add(index, body.Bounds);
+    }
+
+    private void AddAwake(i32 index)
+    {
+        ref var body = ref _bodies[index];
+        body.AwakeIndex = _awake.Count;
+        body.IsAwake = true;
+        _awake.Add(index);
+    }
+
+    private void RemoveAwake(i32 index)
+    {
+        ref var body = ref _bodies[index];
+        var slot = body.AwakeIndex;
+        var last = _awake[^1];
+        _awake[slot] = last;
+        _bodies[last].AwakeIndex = slot;
+        _awake.RemoveAt(_awake.Count - 1);
+        body.AwakeIndex = -1;
+        body.IsAwake = false;
+    }
+
+    private static void Place(ref Body body, Vector3 origin, Quaternion rotation)
+    {
+        body.Rotation = rotation;
+        body.Center = origin + Vector3.Transform(body.LocalCenter, rotation);
+        body.StartCenter = body.Center;
+        body.StartRotation = rotation;
+        if (body.IsDynamic) body.InverseInertiaWorld = body.InverseInertiaLocal.Rotated(rotation);
+    }
+
+    private BodyId IdOf(i32 index) => new(index, _bodies[index].Generation);
+
+    private i32 Validate(BodyId id)
+    {
+        if (!IsValid(id)) throw new ArgumentException($"Body {id} doesn't exist (destroyed, or from another world).", nameof(id));
+        return id.Index;
+    }
+
+    private static u64 PairKey(i32 a, i32 b) => (u64)(u32)a << 32 | (u32)b;
+
+    private readonly record struct CachedPoint(Vector3 LocalAnchorA, f32 NormalImpulse, Vector3 FrictionImpulse);
+
+    [InlineArray(Manifold.MaxPoints)]
+    private struct CachedPoints
+    {
+        private CachedPoint _element;
+    }
+
+    private struct CachedContact
+    {
+        public u32 GenerationA, GenerationB;
+        public i32 Count;
+        public CachedPoints Points;
+    }
+}

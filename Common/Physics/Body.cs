@@ -67,8 +67,8 @@ public struct Body
     public u64 UserData { get; internal set; }
     public bool IsAwake { get; internal set; }
 
-    public Vector3 Origin => Center - Vector3.Transform(LocalCenter, Rotation);
-    public RigidTransform Transform => new(Origin, Rotation);
+    public readonly Vector3 Origin => Center - Vector3.Transform(LocalCenter, Rotation);
+    public readonly RigidTransform Transform => new(Origin, Rotation);
 
     internal Vector3 LocalCenter;
     internal f32 InverseMass;
