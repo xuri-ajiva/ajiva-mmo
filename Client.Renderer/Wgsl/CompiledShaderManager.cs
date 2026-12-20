@@ -17,6 +17,7 @@ public sealed class CompiledShaderManager : IShaderManager
         new ExposureShader(),
         new BlurDownShader(),
         new BlurUpShader(),
+        new BlitShader(),
         new CompositorShader(),
         new InstanceCullShader(),
         new MeshletCullShader(),

@@ -128,14 +128,16 @@ public sealed class GpuSurface : IDisposable
 
     /// <summary>
     /// All candidates are non-sRGB (UNORM) formats, so the renderer's output encoding is the same whichever is picked.
+    /// Respects the surface's preferred 8-bit format order (first entry in <paramref name="supported"/>).
     /// </summary>
     internal static TextureFormat ChooseFormat(ReadOnlySpan<TextureFormat> supported, SurfaceColorDepth depth)
     {
         if (supported.IsEmpty) throw new GpuUnavailableException("The surface supports no texture formats.");
         if (depth == SurfaceColorDepth.TenBit && supported.Contains(TextureFormat.RGB10A2Unorm))
             return TextureFormat.RGB10A2Unorm;
-        if (supported.Contains(TextureFormat.BGRA8Unorm)) return TextureFormat.BGRA8Unorm;
-        if (supported.Contains(TextureFormat.RGBA8Unorm)) return TextureFormat.RGBA8Unorm;
+        foreach (var format in supported)
+            if (format is TextureFormat.BGRA8Unorm or TextureFormat.RGBA8Unorm)
+                return format;
         return supported[0];
     }
 

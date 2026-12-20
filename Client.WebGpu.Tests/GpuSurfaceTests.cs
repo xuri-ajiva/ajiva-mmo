@@ -26,16 +26,18 @@ public sealed class GpuSurfaceTests
     }
 
     [Fact]
-    public void ChooseFormat_TenBit_FallsBackTo8BitWhenUnsupported()
+    public void ChooseFormat_TenBit_FallsBackToPreferred8BitWhenUnsupported()
     {
         TextureFormat[] canvasFormats = [TextureFormat.RGBA8Unorm, TextureFormat.BGRA8Unorm, TextureFormat.RGBA16Float];
-        Assert.Equal(TextureFormat.BGRA8Unorm, GpuSurface.ChooseFormat(canvasFormats, SurfaceColorDepth.TenBit));
+        Assert.Equal(TextureFormat.RGBA8Unorm, GpuSurface.ChooseFormat(canvasFormats, SurfaceColorDepth.TenBit));
     }
 
     [Fact]
-    public void ChooseFormat_EightBit_PrefersBgra8Unorm()
+    public void ChooseFormat_EightBit_UsesFirstSupported8BitUnormFormat()
     {
         Assert.Equal(TextureFormat.BGRA8Unorm, GpuSurface.ChooseFormat(DesktopFormats, SurfaceColorDepth.EightBit));
+        TextureFormat[] rgbaPreferred = [TextureFormat.RGBA8Unorm, TextureFormat.BGRA8Unorm];
+        Assert.Equal(TextureFormat.RGBA8Unorm, GpuSurface.ChooseFormat(rgbaPreferred, SurfaceColorDepth.EightBit));
     }
 
     [Fact]
