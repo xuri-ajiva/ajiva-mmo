@@ -4,6 +4,7 @@ using Client.Renderer.Culling;
 using Client.Renderer.Pipelines;
 using Client.Renderer.Shadows;
 using Common.Assets;
+using Common.Ecs;
 using Interception;
 using GlmSharp;
 
@@ -47,6 +48,7 @@ internal class SceneLights
     private readonly List<PointEntry> _allPoints = [];
     private readonly List<ShadowLight> _shadowPoints = [];
     private readonly List<LightData> _lightData = [];
+    private readonly List<LightData> _probeLightData = [];
     private readonly List<(Vector3 Center, f32 Speed)> _extra = [];
     private (i32 Count, Vector3 Min, Vector3 Max) _strewn;
     private f32 _extraRadius;
@@ -62,7 +64,7 @@ internal class SceneLights
     }
 
     /// <summary>Updates animated lights (level lights or demo lights, plus extra scattered lights).</summary>
-    public void Animate(f32 deltaTime)
+    public void Animate(f32 deltaTime, NClientEcsWorld? world = null)
     {
         _time += deltaTime;
         _allPoints.Clear();
@@ -72,6 +74,9 @@ internal class SceneLights
             AddDemoLights();
         else
             AddLevelLights();
+
+        if (world is not null)
+            AddEntityLights(world);
 
         var scale = _extraRadius / MostExtraRadius;
         for (var i = 0; i < _extra.Count; i++)
@@ -140,12 +145,63 @@ internal class SceneLights
         return LightData;
     }
 
-    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows)
+    /// <summary>Builds lights for a reflection probe capture (sun + every point light reaching the probe sphere).</summary>
+    public ReadOnlySpan<LightData> BuildForProbe(Sun sun, LightShadowPipeline shadows, Vector3 center, f32 reach)
     {
-        var id = (u64)_allPoints.Count;
+        _probeLightData.Clear();
+        var (toSun, sunColor) = (sun.ToSun, sun.Color);
+        _probeLightData.Add(new LightData
+        {
+            Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
+            Color = new vec3(sunColor.X, sunColor.Y, sunColor.Z),
+        });
+        for (var i = 0; i < _allPoints.Count; i++)
+        {
+            var point = _allPoints[i];
+            var maxDist = reach + point.Radius;
+            if (Vector3.DistanceSquared(point.Position, center) > maxDist * maxDist) continue;
+            var light = new LightData
+            {
+                Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
+                Type = 1,
+                Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
+                Radius = point.Radius,
+            };
+            if (point.CastShadows) shadows.Apply(point.Id, ref light);
+            _probeLightData.Add(light);
+        }
+
+        return CollectionsMarshal.AsSpan(_probeLightData);
+    }
+
+    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null)
+    {
+        var id = explicitId ?? (u64)_allPoints.Count;
         _allPoints.Add(new PointEntry(id, position, color, radius, castShadows));
         if (castShadows)
             _shadowPoints.Add(new ShadowLight(id, position, radius, moves));
+    }
+
+    private void AddEntityLights(NClientEcsWorld world)
+    {
+        lock (world.Sync)
+        {
+            var values = world.PointLight.Values;
+            var owners = world.PointLight.Owners;
+            for (var i = 0; i < values.Length; i++)
+            {
+                var entity = world.FindAt(owners[i]);
+                if (!world.TryGetPlacement(entity, out var placement)) continue;
+                ref readonly var light = ref values[i];
+                if (light.Radius <= 0f || light.Intensity <= 0f) continue;
+                var position = light.Offset == Vector3.Zero
+                    ? placement.Position
+                    : placement.Position + Vector3.Transform(light.Offset, placement.Rotation);
+                // High bit separates ECS entity lights from static/level light indices in LightShadowPool.
+                var id = (1UL << 63) | ((u64)(u32)entity.Generation << 32) | (u32)entity.Index;
+                Add(position, light.Color * light.Intensity, light.Radius, moves: true, light.CastShadows, id);
+            }
+        }
     }
 
     private void AddLevelLights()

@@ -55,3 +55,14 @@ public partial struct Health
     public i32 Current;
     public i32 Max;
 }
+
+/// <summary>Dynamic gameplay point light attached to an entity (torches, spells, glowing pickups).</summary>
+[EcsComponent(Storage = ComponentStorage.Sparse, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+public partial struct PointLight
+{
+    public Vector3 Color;
+    public f32 Intensity;
+    public f32 Radius;
+    public Vector3 Offset;
+    public bool CastShadows;
+}
