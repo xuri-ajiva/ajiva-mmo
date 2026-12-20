@@ -63,6 +63,7 @@ public class ServerRunner
         services.AddScoped<NetworkSystem>();
         services.AddWorldStreamProxy();
         services.AddLatencyClientProxy();
+        services.AddNetworkLatencyClientProxy();
         services.AddScoped<ManagementSystem>();
         services.AddSpawnCoordinatorProxy();
         services.AddScoped<ChunkSystem>();
