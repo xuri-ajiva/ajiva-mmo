@@ -81,8 +81,12 @@ public class PbrPipeline : IDisposable
         var device = loader.Gpu.Device;
 
         var gBufferSceneLayout = gBufferShader.CreateBindGroupLayout0(device);
-        var gBufferMaterialLayout = gBufferShader.CreateBindGroupLayout1(device);
-        var gBufferTextureLayout = gBufferShader.CreateBindGroupLayout2(device);
+        // Group 1 (scene buffers) is shared across vertex, fragment (VisibilityResolve) and compute (PbrMaterial).
+        var gBufferMaterialLayout = gBufferShader.CreateBindGroupLayout1(device,
+            extraVisibility: ShaderStage.Vertex | ShaderStage.Fragment | ShaderStage.Compute);
+        // Group 2 (material textures) is shared with PbrMaterialShader (compute).
+        var gBufferTextureLayout = gBufferShader.CreateBindGroupLayout2(device,
+            extraVisibility: ShaderStage.Compute);
         using var gBufferPipelineLayout =
             gBufferShader.CreatePipelineLayout(device, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout);
 

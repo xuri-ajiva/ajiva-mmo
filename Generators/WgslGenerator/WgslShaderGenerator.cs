@@ -717,6 +717,11 @@ public class WgslShaderGenerator : IIncrementalGenerator
                 .WithDefault(EqualsValueClause(ParseExpression("null"))));
         }
 
+        // Optional extra stages for bind group layouts shared across shaders with different stages.
+        parameters.Add(Parameter(Identifier("extraVisibility"))
+            .WithType(ParseTypeName(api.ShaderStage))
+            .WithDefault(EqualsValueClause(ParseExpression($"{api.ShaderStage}.None"))));
+
         // Add label parameter
         parameters.Add(Parameter(Identifier("label"))
             .WithType(ParseTypeName("string"))

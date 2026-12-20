@@ -486,7 +486,115 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             Visit(method);
         }
 
+        ComputeBindingVisibility(node);
+        if (_mode == VisitorMode.Analyze)
+        {
+            var localStructs = node.Members
+                .OfType<StructDeclarationSyntax>()
+                .ToDictionary(s => s.Identifier.Text, s => s);
+            BufferLayoutChecker.ValidateBindings(node, _semanticModel, _bindGroups, localStructs,
+                (rule, location, args) => Report(rule, location, args));
+        }
+
         WriteLine("\n// <end-type/>\n");
+    }
+
+    /// <summary>
+    /// Computes each binding's <see cref="BindingEntryInfo.Visibility"/> by walking from each declared entry point
+    /// through the local helper call graph. Unused bindings (for example placeholders in a shared group layout) fall
+    /// back to the shader's declared entry-point stages.
+    /// </summary>
+    private void ComputeBindingVisibility(ClassDeclarationSyntax node)
+    {
+        var bindingByName = new Dictionary<string, BindingEntryInfo>();
+        foreach (var group in _bindGroups.Values)
+        foreach (var entry in group.Entries)
+        {
+            entry.Visibility = ShaderStage.None;
+            bindingByName[entry.Name] = entry;
+        }
+
+        if (bindingByName.Count == 0) return;
+
+        var methods = node.Members.OfType<MethodDeclarationSyntax>().ToList();
+        var methodsByName = new Dictionary<string, List<MethodDeclarationSyntax>>();
+        var entryStageMethods = new List<(ShaderStage Stage, MethodDeclarationSyntax Method)>();
+        var declaredStages = ShaderStage.None;
+
+        foreach (var method in methods)
+        {
+            if (!methodsByName.TryGetValue(method.Identifier.Text, out var list))
+                methodsByName[method.Identifier.Text] = list = new List<MethodDeclarationSyntax>();
+            list.Add(method);
+
+            foreach (var attr in method.AttributeLists.SelectMany(a => a.Attributes))
+            {
+                var stage = GetAttributeType(attr) switch
+                {
+                    AttributeType.VertexShader => ShaderStage.Vertex,
+                    AttributeType.FragmentShader => ShaderStage.Fragment,
+                    AttributeType.ComputeShader => ShaderStage.Compute,
+                    _ => ShaderStage.None,
+                };
+                if (stage == ShaderStage.None) continue;
+                declaredStages |= stage;
+                entryStageMethods.Add((stage, method));
+            }
+        }
+
+        foreach (var (stage, entryMethod) in entryStageMethods)
+        {
+            var visited = new HashSet<MethodDeclarationSyntax>();
+            var queue = new Queue<MethodDeclarationSyntax>();
+            visited.Add(entryMethod);
+            queue.Enqueue(entryMethod);
+
+            while (queue.Count > 0)
+            {
+                var current = queue.Dequeue();
+                var shadowed = new HashSet<string>(current.ParameterList.Parameters.Select(p => p.Identifier.Text));
+                foreach (var local in current.DescendantNodes().OfType<VariableDeclaratorSyntax>())
+                    shadowed.Add(local.Identifier.Text);
+
+                foreach (var id in current.DescendantNodes().OfType<IdentifierNameSyntax>())
+                {
+                    // Ignore member names on the right side of a dot (for example foo.bar), unless it's `this.bar`.
+                    if (id.Parent is MemberAccessExpressionSyntax ma && ma.Name == id &&
+                        ma.Expression is not ThisExpressionSyntax)
+                        continue;
+
+                    var name = id.Identifier.Text;
+                    if (!shadowed.Contains(name) && bindingByName.TryGetValue(name, out var entry))
+                        entry.Visibility |= stage;
+                }
+
+                foreach (var call in current.DescendantNodes().OfType<InvocationExpressionSyntax>())
+                {
+                    var calleeName = call.Expression switch
+                    {
+                        IdentifierNameSyntax id => id.Identifier.Text,
+                        MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax, Name: IdentifierNameSyntax id } => id.Identifier.Text,
+                        _ => null,
+                    };
+                    if (calleeName is null || !methodsByName.TryGetValue(calleeName, out var targets))
+                        continue;
+
+                    foreach (var target in targets)
+                    {
+                        if (visited.Add(target))
+                            queue.Enqueue(target);
+                    }
+                }
+            }
+        }
+
+        foreach (var entry in bindingByName.Values)
+        {
+            if (entry.Visibility == ShaderStage.None)
+                entry.Visibility = declaredStages;
+            if (entry.BindingType is BindingType.Storage or BindingType.StorageTexture)
+                entry.Visibility &= ~ShaderStage.Vertex;
+        }
     }
 
 
