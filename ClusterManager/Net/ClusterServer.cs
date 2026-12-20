@@ -28,6 +28,9 @@ public partial class ClusterServer(
     private readonly HighResolutionTicker _ticker = new(configuration.TickInterval, instrumentation: instrumentation,
         start: true);
 
+    /// <summary>When the cluster's tick 0 is scheduled, as a Stopwatch timestamp; every worker's ticks follow it.</summary>
+    internal i64 TickZeroTimestamp => _ticker.TickZeroTimestamp;
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         gatewayServer.Cluster = this;

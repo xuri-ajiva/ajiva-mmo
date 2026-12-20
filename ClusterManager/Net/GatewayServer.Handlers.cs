@@ -2,6 +2,7 @@
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Rpc;
+using Common.Systems;
 
 namespace ClusterManager.Net;
 
@@ -14,6 +15,22 @@ public partial class GatewayServer
     private readonly Lock _sendLock = new();
 
     private readonly Dictionary<LinkServerConnection, Guid> _joined = [];
+
+    /// <summary>Needs no lock: it only reads the clock and the cluster's fixed tick schedule.</summary>
+    public void RequestSample(i64 clientSentNs)
+    {
+        var managerNs = LocalClock.NowNs();
+        var connection = RpcContext.CurrentAs<LinkServerConnection>();
+        try
+        {
+            connection.GetProxy<IGatewayClockClient>().Sample(clientSentNs, managerNs,
+                LocalClock.ToNs(Cluster.TickZeroTimestamp), (i64)configuration.TickInterval.TotalNanoseconds);
+        }
+        catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+        {
+            logger.LogDebug(e, "Could not answer a clock sample from {EndPoint}", connection.RemoteEndPoint);
+        }
+    }
 
     public void Join(Guid clientId)
     {

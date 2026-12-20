@@ -112,6 +112,7 @@ public partial class ClientNetworkManager(
 
         if (clientConfiguration is { AutoConnect: true, AutoConnectAddress: not null })
             _autoConnectTask = Task.Run(() => RunAutoConnect(_stopping.Token));
+        _clockSyncTask = Task.Run(() => RunClockSync(_stopping.Token));
         return Task.CompletedTask;
     }
 
@@ -148,6 +149,8 @@ public partial class ClientNetworkManager(
         await _stopping.CancelAsync();
         if (_autoConnectTask is not null)
             await _autoConnectTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        if (_clockSyncTask is not null)
+            await _clockSyncTask.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
         foreach (var client in _clients.Values.Select(context => context.Client).Where(client => client.IsConnected))
         {

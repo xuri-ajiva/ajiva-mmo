@@ -74,6 +74,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddService<ClientNetworkManager>();
         services.AddAsRpcSystem<IGatewayClient, ClientNetworkManager>();
         services.AddGatewayProxy();
+        services.AddAsRpcSystem<IGatewayClockClient, ClientNetworkManager>();
+        services.AddGatewayClockProxy();
         services.AddAsRpcSystem<IWorldStream, ClientNetworkManager>();
         services.AddAsRpcSystem<ILatencyClient, ClientNetworkManager>();
         services.AddAsRpcSystem<INetworkLatencyClient, ClientNetworkManager>();

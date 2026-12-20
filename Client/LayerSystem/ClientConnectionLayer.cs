@@ -49,6 +49,7 @@ public class ClientConnectionLayer(ClientNetworkManager networkManager) : IUiRen
             }
 
             ImGui.TextWrapped($"Gateway Server: {networkManager.Gateway.Client}");
+            ImGui.Text($"Global tick: {networkManager.GlobalTick?.ToString() ?? "not synced"}");
             ImGui.Separator();
             ImGui.InputText("Address Game", ref _address, 100);
             if (networkManager.Gateway.Client.IsNotConnected && ImGui.Button("Connect Game"))

@@ -68,6 +68,8 @@ builder.Services.AddAsRpcSystem<IWorldStream, ClientNetworkManager>();
 builder.Services.AddAsRpcSystem<ILatencyClient, ClientNetworkManager>();
 builder.Services.AddAsRpcSystem<INetworkLatencyClient, ClientNetworkManager>();
 builder.Services.AddGatewayProxy();
+builder.Services.AddAsRpcSystem<IGatewayClockClient, ClientNetworkManager>();
+builder.Services.AddGatewayClockProxy();
 builder.Services.AddPlayerInputProxy();
 builder.Services.AddLatencyProxy();
 builder.Services.AddNetworkLatencyProxy();

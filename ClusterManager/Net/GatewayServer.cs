@@ -11,13 +11,15 @@ public partial class GatewayServer(
     ILogger<GatewayServer> logger,
     LinkEndpointFactory factory,
     ClusterConfiguration configuration,
-    ClusterMetrics metrics) : QServerEventListener, IGateway
+    ClusterMetrics metrics) : QServerEventListener, IGateway, IGatewayClock
 {
     private const string LevelName = "Sponza";
 
     private readonly LinkServer _gatewayServer = factory.CreateServer(configuration.EntryPort)
         .Serve<IGateway>(LinkRole.Public | LinkRole.Management)
-        .Calls<IGatewayClient>(LinkRole.Public | LinkRole.Management);
+        .Serve<IGatewayClock>(LinkRole.Public | LinkRole.Management)
+        .Calls<IGatewayClient>(LinkRole.Public | LinkRole.Management)
+        .Calls<IGatewayClockClient>(LinkRole.Public | LinkRole.Management);
 
     private readonly SpacialGridInfo _gridInfo = new(configuration.GridSize);
 

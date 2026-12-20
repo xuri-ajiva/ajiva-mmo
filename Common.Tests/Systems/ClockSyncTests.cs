@@ -9,6 +9,29 @@ public sealed class ClockSyncTests
     private const i64 Ms = 1_000_000;
 
     [Fact]
+    public async Task TheSamplerMovesTheRemoteScheduleOntoThisClock()
+    {
+        // The remote is 7 s ahead, answers at once, and its tick 0 was 1 s ago by its own clock.
+        const i64 offset = 7_000 * Ms;
+        var sampler = new RemoteClockSampler();
+        var remoteTickZero = LocalClock.NowNs() + offset - 1_000 * Ms;
+        var requests = 0;
+
+        var result = await sampler.SyncAsync(sentNs =>
+        {
+            requests++;
+            sampler.OnSample(sentNs, LocalClock.NowNs() + offset, remoteTickZero, 50 * Ms);
+            sampler.OnSample(sentNs - 1, 0, 0, 1); // a late answer to an older request is ignored
+        }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(RemoteClockSampler.SamplesPerSync, requests);
+        Assert.InRange(result.OffsetNs, offset - 5 * Ms, offset + 5 * Ms);
+        Assert.Equal(TimeSpan.FromMilliseconds(50), result.Schedule.Interval);
+        var tickNow = result.Schedule.TickAt(Stopwatch.GetTimestamp());
+        Assert.InRange(tickNow, 19ul, 21ul); // 1 s after tick 0, every 50 ms
+    }
+
+    [Fact]
     public void ASymmetricRoundTripGivesTheExactOffset()
     {
         // Remote is 5 s ahead; 2 ms each way.
