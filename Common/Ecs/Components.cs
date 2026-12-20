@@ -1,5 +1,6 @@
 using System.Numerics;
 using Common.Assets;
+using Common.Physics;
 
 namespace Common.Ecs;
 
@@ -32,6 +33,33 @@ public partial struct Velocity
 {
     public Vector3 Linear;
     public Vector3 Angular;
+}
+
+public enum ColliderShape : u8
+{
+    Box,
+    Sphere,
+    Capsule,
+}
+
+/// <summary>
+/// Makes the entity a physics body. Physics then owns its <see cref="Position"/>, <see cref="Rotation"/> and
+/// <see cref="Velocity"/>: it writes them while the body is awake, and an edit by anyone else moves the body (a teleport
+/// or a new velocity). Changing this component rebuilds the body.
+/// </summary>
+[EcsComponent(Sync = ComponentSync.Workers)]
+public partial struct RigidBody
+{
+    public BodyType Type;
+    public ColliderShape Shape;
+
+    /// <summary>
+    /// In the entity's own units, multiplied by its <see cref="Scale"/>. Box: half extents. Sphere: X is the radius.
+    /// Capsule: X is the radius, Y half the length of its axis (local Y) without the caps.
+    /// </summary>
+    public Vector3 Size;
+
+    public SurfaceMaterial Material;
 }
 
 [EcsComponent]

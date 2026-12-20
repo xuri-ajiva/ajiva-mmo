@@ -21,7 +21,7 @@ namespace Server.Common.Assets.Cooking;
 ///     { "parent": 0, "components": { "Position": { "Value": [0, 1, 0] } } } ] }
 /// </code>
 /// Components are named by type name (the full name when the short one is ambiguous), fields as in the struct.
-/// <see cref="Vector3"/> is <c>[x, y, z]</c>, <see cref="Quaternion"/> <c>[x, y, z, w]</c>. An <see cref="AssetId"/>
+/// <see cref="Vector3"/> is <c>[x, y, z]</c>, <see cref="Quaternion"/> <c>[x, y, z, w]</c>, enums are names. An <see cref="AssetId"/>
 /// is either a model file relative to the prefab and a part of it (<c>cube.obj#mesh/Cube</c>, see
 /// <see cref="ModelSources.Resolve"/>), which cooks that model into the same session, or the key an asset was cooked
 /// from, which must be among the <paramref name="known"/> assets or cooked in the same session.
@@ -63,7 +63,7 @@ public sealed class PrefabCooker(
             IncludeFields = true,
             Converters =
             {
-                new Vector3Converter(), new QuaternionConverter(),
+                new Vector3Converter(), new QuaternionConverter(), new JsonStringEnumConverter(),
                 new AssetIdConverter(references, reference => Resolve(key, directory, reference)),
             },
         };

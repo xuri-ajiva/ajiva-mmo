@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Text;
 using Common.Assets;
 using Common.Ecs;
+using Common.Physics;
 using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
 using Server.Common.Assets.Cooking;
@@ -34,6 +35,7 @@ public sealed class PrefabCookerTests
             { "entities": [
                 { "components": {
                     "Velocity": { "Angular": [0, 0, 1] },
+                    "RigidBody": { "Type": "Dynamic", "Shape": "Capsule", "Size": [0.5, 1, 0], "Material": "Ice" },
                     // Comments are allowed in sources.
                     "renderable": { "mesh": "props/cube/mesh/0/Cube", "Material": "props/cube/material/Crate" } } },
                 { "parent": 0, "components": {
@@ -60,6 +62,13 @@ public sealed class PrefabCookerTests
         var renderable = prefab.Entities[0].Components.Single(c => c.Type == Renderable.ComponentTypeId);
         Assert.Equal(new Renderable { Mesh = Mesh, Material = Material },
             ComponentTypes.Get<Renderable>().Read(renderable.Data));
+        var body = prefab.Entities[0].Components.Single(c => c.Type == RigidBody.ComponentTypeId);
+        Assert.Equal(new RigidBody
+            {
+                Type = BodyType.Dynamic, Shape = ColliderShape.Capsule, Size = new Vector3(0.5f, 1, 0),
+                Material = SurfaceMaterial.Ice,
+            },
+            ComponentTypes.Get<RigidBody>().Read(body.Data));
         var position = prefab.Entities[1].Components.Single(c => c.Type == Position.ComponentTypeId);
         Assert.Equal(new Position(Vector3.UnitY) { Level = 2 }, ComponentTypes.Get<Position>().Read(position.Data));
         var rotation = prefab.Entities[1].Components.Single(c => c.Type == Rotation.ComponentTypeId);
@@ -157,6 +166,7 @@ public sealed class PrefabCookerTests
     [InlineData("""{ "entities": [ { "components": { "Velocity": { "Angualr": [0, 0, 1] } } } ] }""", "Angualr")]
     [InlineData("""{ "entities": [ { "components": { "Velocity": { "Angular": [0, 1] } } } ] }""", "3 numbers")]
     [InlineData("""{ "entities": [ { "components": { "NetState": {} } } ] }""", "NetState")]
+    [InlineData("""{ "entities": [ { "components": { "RigidBody": { "Shape": "Cone" } } } ] }""", "Shape")]
     [InlineData("""{ "entities": [ { "components": { "Renderable": { "Mesh": "props/missing" } } } ] }""", "props/missing")]
     [InlineData("""{ "entities": [ { "parent": 3 } ] }""", "parent 3")]
     [InlineData("""{ "entities": [] }""", "no entities")]
