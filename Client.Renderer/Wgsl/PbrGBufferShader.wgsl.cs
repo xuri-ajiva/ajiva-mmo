@@ -12,6 +12,13 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 [GenerateShader]
+[WgslImport(typeof(PbrMaterial))]
+[WgslImport(typeof(MaterialsBuffer))]
+[WgslImport(typeof(SceneInstance))]
+[WgslImport(typeof(InstancesBuffer))]
+[WgslImport(typeof(VisibleMeshlet))]
+[WgslImport(typeof(VisibleMeshletsBuffer))]
+[WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
 public partial class PbrGBufferShader
@@ -21,83 +28,6 @@ public partial class PbrGBufferShader
         mat4 projection,
         vec3 cameraPosition,
         f32 time
-    );
-
-    public partial struct PbrMaterial(
-        // Includes alpha
-        vec4 baseColorFactor,
-        f32 metallicFactor,
-        f32 roughnessFactor,
-        // How much the occlusion texture darkens: 0 = none, 1 = fully
-        f32 occlusionStrength,
-        u32 materialId,
-        vec3 emissiveFactor,
-        f32 normalScale,
-        // Bits 0-4: which textures are bound (1 base color, 2 normal, 4 metallic-roughness, 8 emissive,
-        // 16 occlusion). The same bit shifted left by 8 samples that texture with the second UV set.
-        u32 textureFlags,
-        f32 alphaCutoff,
-        // 0=Opaque, 1=Mask, 2=Blend (drawn opaque until the transparent pass takes it)
-        u32 alphaMode,
-        u32 objectId
-    );
-
-    public partial struct Instance(
-        vec4 transform0,
-        vec4 transform1,
-        vec4 transform2,
-        vec4 transform3,
-        vec4 highlightColor,
-        u32 materialIndex,
-        // Its place among the instances of its draw, for picking.
-        u32 indexInDraw,
-        u32 padding0,
-        u32 padding1
-    )
-    {
-        public void SetTransform(Matrix4x4 transform)
-        {
-            Transform0 = new vec4(transform.M11, transform.M12, transform.M13, transform.M14);
-            Transform1 = new vec4(transform.M21, transform.M22, transform.M23, transform.M24);
-            Transform2 = new vec4(transform.M31, transform.M32, transform.M33, transform.M34);
-            Transform3 = new vec4(transform.M41, transform.M42, transform.M43, transform.M44);
-        }
-
-        public readonly Matrix4x4 GetTransform()
-        {
-            return new Matrix4x4(
-                Transform0.x, Transform0.y, Transform0.z, Transform0.w,
-                Transform1.x, Transform1.y, Transform1.z, Transform1.w,
-                Transform2.x, Transform2.y, Transform2.z, Transform2.w,
-                Transform3.x, Transform3.y, Transform3.z, Transform3.w
-            );
-        }
-    }
-
-    public partial struct MaterialsBuffer(
-        PbrMaterial[] items
-    );
-
-    public partial struct InstancesBuffer(
-        Instance[] items
-    );
-
-    /// <summary>The layout of <see cref="MeshletCullShader.VisibleMeshlet"/>.</summary>
-    public partial struct VisibleMeshlet(
-        u32 instance,
-        u32 firstVertex,
-        u32 firstTriangle,
-        u32 triangleCount,
-        u32 bucket,
-        u32 triangleInBucket
-    );
-
-    public partial struct VisibleMeshletsBuffer(
-        VisibleMeshlet[] items
-    );
-
-    public partial struct MeshletDataBuffer(
-        u32[] items
     );
 
     public partial struct Varyings(

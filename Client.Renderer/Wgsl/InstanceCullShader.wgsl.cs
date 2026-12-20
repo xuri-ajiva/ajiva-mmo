@@ -18,29 +18,14 @@ using static BuiltIn;
 /// as many rows as the work needs, because a dispatch allows no more than 65535 workgroups along one axis.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(ViewUniforms))]
+[WgslImport(typeof(SceneInstance))]
+[WgslImport(typeof(InstancesBuffer))]
+[WgslImport(typeof(Chunk))]
+[WgslImport(typeof(ChunksBuffer))]
+[WgslImport(typeof(AtomicU32Buffer))]
 public partial class InstanceCullShader
 {
-    /// <summary>One view of the scene, for both culling shaders.</summary>
-    public partial struct ViewUniforms(
-        // World-space planes with unit normals; a point p is inside where dot(plane, (p, 1)) >= 0.
-        vec4 plane0,
-        vec4 plane1,
-        vec4 plane2,
-        vec4 plane3,
-        vec4 plane4,
-        vec4 plane5,
-        // w 1: the eye's position. w 0: an orthographic view's direction.
-        vec4 eye,
-        u32 batchCount,
-        u32 bucketCount,
-        u32 chunkCapacity,
-        u32 meshletCapacity,
-        u32 triangleCapacity,
-        u32 padding0,
-        u32 padding1,
-        u32 padding2
-    );
-
     /// <summary>Up to 64 instances of one mesh in one bucket.</summary>
     public partial struct Batch(
         // Around the mesh, in object space.
@@ -61,47 +46,6 @@ public partial class InstanceCullShader
         Batch[] items
     );
 
-    public partial struct Instance(
-        vec4 transform0,
-        vec4 transform1,
-        vec4 transform2,
-        vec4 transform3,
-        vec4 highlightColor,
-        u32 materialIndex,
-        u32 indexInDraw,
-        u32 padding0,
-        u32 padding1
-    );
-
-    public partial struct InstancesBuffer(
-        Instance[] items
-    );
-
-    public partial struct Chunk(
-        u32 instance,
-        u32 firstMeshlet,
-        u32 meshletCount,
-        // The top bit marks double-sided materials.
-        u32 bucket
-    );
-
-    public partial struct ChunksBuffer(
-        Chunk[] items
-    );
-
-    /// <summary>
-    /// Chunks, meshlets listed, the listed meshlets and triangles that earlier phases have drawn, then the triangles of
-    /// each bucket listed since.
-    /// </summary>
-    public partial struct Counts(
-        atomic<u32>[] items
-    );
-
-    /// <summary>Indirect dispatch arguments; only the row count (element 1) is written here.</summary>
-    public partial struct DispatchArguments(
-        atomic<u32>[] items
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     private ViewUniforms ubView;
 
@@ -115,10 +59,10 @@ public partial class InstanceCullShader
     private ChunksBuffer chunks;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private Counts counts;
+    private AtomicU32Buffer counts;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private DispatchArguments chunkDispatch;
+    private AtomicU32Buffer chunkDispatch;
 
     /// <summary>The centre (xyz) and radius (w) of an object-space sphere in the world, at its largest scale.</summary>
     private vec4 WorldSphere(mat4 transform, vec3 center, f32 radius)

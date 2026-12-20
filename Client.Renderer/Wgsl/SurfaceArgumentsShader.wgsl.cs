@@ -15,6 +15,7 @@ using static BuiltIn;
 /// two triangles per entry, and sizes the dispatch of <see cref="SurfaceSortShader"/>.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(U32Buffer))]
 public partial class SurfaceArgumentsShader
 {
     public partial struct TileUniforms(
@@ -24,24 +25,14 @@ public partial class SurfaceArgumentsShader
         u32 setLength
     );
 
-    /// <summary>See <see cref="SurfaceClassifyShader.WorkTotals"/>.</summary>
-    public partial struct WorkTotals(
-        u32[] items
-    );
-
-    /// <summary>Three dispatch arguments, an unused u32, then four draw arguments per bucket.</summary>
-    public partial struct Arguments(
-        u32[] items
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     private TileUniforms ub;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private WorkTotals totals;
+    private U32Buffer totals;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private Arguments arguments;
+    private U32Buffer arguments;
 
     [ComputeShader]
     [WorkgroupSize(1)]

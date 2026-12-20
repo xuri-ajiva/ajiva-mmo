@@ -13,18 +13,18 @@ namespace Client.Renderer.PbrRenderer;
 /// </summary>
 public sealed class PbrInstancedMeshBuffer(
     PbrMesh mesh,
-    PbrGBufferShader.PbrMaterial material,
-    params IEnumerable<PbrGBufferShader.Instance> instanceInfos) : IDisposable
+    PbrMaterial material,
+    params IEnumerable<SceneInstance> instanceInfos) : IDisposable
 {
     private readonly ResourceManager _loader = mesh.Loader;
-    private PbrGBufferShader.PbrMaterial _material = material;
+    private PbrMaterial _material = material;
     private u32 _instanceCapacity;
 
     public PbrMesh Mesh { get; set; } = mesh;
-    public ref PbrGBufferShader.PbrMaterial Material => ref _material;
+    public ref PbrMaterial Material => ref _material;
 
-    public readonly List<PbrGBufferShader.Instance> _instanceInfos = [..instanceInfos];
-    public Span<PbrGBufferShader.Instance> InstanceInfos => CollectionsMarshal.AsSpan(_instanceInfos);
+    public readonly List<SceneInstance> _instanceInfos = [..instanceInfos];
+    public Span<SceneInstance> InstanceInfos => CollectionsMarshal.AsSpan(_instanceInfos);
 
     /// <summary>The first of its instances in <see cref="SceneBuffers.Instances"/>.</summary>
     public u32 FirstInstance { get; private set; }
@@ -89,7 +89,7 @@ public sealed class PbrInstancedMeshBuffer(
     {
         var buffer = _loader.SceneBuffers.Materials;
         MaterialIndex ??= buffer.Allocate(1);
-        buffer.Write(MaterialIndex.Value, new ReadOnlySpan<PbrGBufferShader.PbrMaterial>(ref _material));
+        buffer.Write(MaterialIndex.Value, new ReadOnlySpan<PbrMaterial>(ref _material));
     }
 
     /// <summary>Frees the current range after the frame, whose earlier commands may read it.</summary>

@@ -15,123 +15,21 @@ using static BuiltIn;
 /// set aside for <see cref="HiddenMeshletShader"/>, which looks again once this frame has a depth.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(ViewUniforms))]
+[WgslImport(typeof(Meshlet))]
+[WgslImport(typeof(MeshletsBuffer))]
+[WgslImport(typeof(SceneInstance))]
+[WgslImport(typeof(InstancesBuffer))]
+[WgslImport(typeof(Chunk))]
+[WgslImport(typeof(ChunksBuffer))]
+[WgslImport(typeof(VisibleMeshlet))]
+[WgslImport(typeof(VisibleMeshletsBuffer))]
+[WgslImport(typeof(HiddenMeshlet))]
+[WgslImport(typeof(HiddenMeshletsBuffer))]
+[WgslImport(typeof(Occluders))]
+[WgslImport(typeof(AtomicU32Buffer))]
 public partial class MeshletCullShader
 {
-    /// <summary>The layout of <see cref="InstanceCullShader.ViewUniforms"/>, whose buffer is bound here.</summary>
-    public partial struct ViewUniforms(
-        // World-space planes with unit normals; a point p is inside where dot(plane, (p, 1)) >= 0.
-        vec4 plane0,
-        vec4 plane1,
-        vec4 plane2,
-        vec4 plane3,
-        vec4 plane4,
-        vec4 plane5,
-        // w 1: the eye's position. w 0: an orthographic view's direction.
-        vec4 eye,
-        u32 batchCount,
-        u32 bucketCount,
-        u32 chunkCapacity,
-        u32 meshletCapacity,
-        u32 triangleCapacity,
-        u32 padding0,
-        u32 padding1,
-        u32 padding2
-    );
-
-    public partial struct Meshlet(
-        vec3 center,
-        f32 radius,
-        // Around the triangles' normals; see MeshletBuilder.
-        vec3 coneAxis,
-        f32 coneCutoff,
-        u32 firstVertex,
-        u32 firstTriangle,
-        u32 triangleCount,
-        u32 padding0
-    );
-
-    public partial struct MeshletsBuffer(
-        Meshlet[] items
-    );
-
-    public partial struct Instance(
-        vec4 transform0,
-        vec4 transform1,
-        vec4 transform2,
-        vec4 transform3,
-        vec4 highlightColor,
-        u32 materialIndex,
-        u32 indexInDraw,
-        u32 padding0,
-        u32 padding1
-    );
-
-    public partial struct InstancesBuffer(
-        Instance[] items
-    );
-
-    public partial struct Chunk(
-        u32 instance,
-        u32 firstMeshlet,
-        u32 meshletCount,
-        // The top bit marks double-sided materials.
-        u32 bucket
-    );
-
-    public partial struct ChunksBuffer(
-        Chunk[] items
-    );
-
-    /// <summary>A meshlet in view. Its place in the list is the upper 24 bits of the indices that draw it.</summary>
-    public partial struct VisibleMeshlet(
-        u32 instance,
-        u32 firstVertex,
-        u32 firstTriangle,
-        u32 triangleCount,
-        u32 bucket,
-        // Where its triangles start among its bucket's.
-        u32 triangleInBucket
-    );
-
-    public partial struct VisibleMeshletsBuffer(
-        VisibleMeshlet[] items
-    );
-
-    /// <summary>A meshlet in the frustum that last frame's depth hides, for <see cref="HiddenMeshletShader"/>.</summary>
-    public partial struct HiddenMeshlet(
-        u32 instance,
-        u32 meshlet,
-        // The top bit marks double-sided materials.
-        u32 bucket
-    );
-
-    public partial struct HiddenMeshletsBuffer(
-        HiddenMeshlet[] items
-    );
-
-    /// <summary>Indirect dispatch arguments, then the number of hidden meshlets.</summary>
-    public partial struct HiddenDispatch(
-        atomic<u32>[] items
-    );
-
-    /// <summary>The camera a depth pyramid was made with, see <see cref="DepthPyramidReduceShader"/>.</summary>
-    public partial struct Occluders(
-        mat4 view,
-        // x_ndc = scale.x * x_view / -z_view, the same for y; depth_ndc = depthOffset + depthFactor / -z_view.
-        vec2 projectionScale,
-        f32 depthOffset,
-        f32 depthFactor,
-        // Of the finest level, in texels; 0 when there is no pyramid and nothing counts as hidden.
-        vec2 pyramidSize,
-        // Of a pixel, as a share of the screen.
-        vec2 pixelSize
-    );
-
-    /// <summary>See <see cref="InstanceCullShader.Counts"/>.</summary>
-    public partial struct Counts(
-        atomic<u32>[] items
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     private ViewUniforms ubView;
 
@@ -148,13 +46,13 @@ public partial class MeshletCullShader
     private VisibleMeshletsBuffer visibleMeshlets;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private Counts counts;
+    private AtomicU32Buffer counts;
 
     [Group(0), BindingMode(BindingType.Storage)]
     private HiddenMeshletsBuffer hiddenMeshlets;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private HiddenDispatch hiddenDispatch;
+    private AtomicU32Buffer hiddenDispatch;
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private Occluders ubOccluders;

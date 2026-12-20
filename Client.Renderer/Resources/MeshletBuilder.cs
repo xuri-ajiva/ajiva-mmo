@@ -16,7 +16,7 @@ namespace Client.Renderer.Resources;
 /// </param>
 /// <param name="Triangles">Per triangle its three corners, each an 8-bit index into its meshlet's vertices.</param>
 /// <param name="Center">Centre of a sphere around the mesh, in object space.</param>
-public sealed record MeshletMesh(MeshletCullShader.Meshlet[] Meshlets, u32[] Vertices, u32[] Triangles, Vector3 Center,
+public sealed record MeshletMesh(Meshlet[] Meshlets, u32[] Vertices, u32[] Triangles, Vector3 Center,
     f32 Radius);
 
 /// <summary>
@@ -63,7 +63,7 @@ public static class MeshletBuilder
         // How much a candidate's distance and its bend away from the meshlet's normal weigh against one new vertex.
         private const f32 DistanceWeight = 0.5f, BendWeight = 0.5f;
 
-        public readonly List<MeshletCullShader.Meshlet> Meshlets;
+        public readonly List<Meshlet> Meshlets;
         public readonly List<u32> MeshletVertices;
         public readonly u32[] Triangles;
 
@@ -92,7 +92,7 @@ public static class MeshletBuilder
             var triangles = indices.Length / 3;
             _vertices = vertices;
             _indices = indices;
-            Meshlets = new List<MeshletCullShader.Meshlet>(triangles / MaxTriangles + 1);
+            Meshlets = new List<Meshlet>(triangles / MaxTriangles + 1);
             MeshletVertices = new List<u32>(vertices.Length + vertices.Length / 4);
             Triangles = new u32[triangles];
             _ordered = new u32[indices.Length];
@@ -258,12 +258,12 @@ public static class MeshletBuilder
         }
     }
 
-    private static MeshletCullShader.Meshlet Describe(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<u32> indices,
+    private static Meshlet Describe(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<u32> indices,
         u32 firstVertex, u32 firstTriangle)
     {
         var (center, radius) = Sphere(vertices, indices);
         var (axis, cutoff) = NormalCone(vertices, indices);
-        return new MeshletCullShader.Meshlet
+        return new Meshlet
         {
             CenterRef = center,
             Radius = radius,

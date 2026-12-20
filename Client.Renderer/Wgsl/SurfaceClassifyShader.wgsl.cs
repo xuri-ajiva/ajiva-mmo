@@ -20,68 +20,21 @@ using static BuiltIn;
 /// run pixels in groups, and one edge pixel shading twice would make its whole group wait.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(SceneUniform))]
+[WgslImport(typeof(SceneInstance))]
+[WgslImport(typeof(InstancesBuffer))]
+[WgslImport(typeof(VisibleMeshlet))]
+[WgslImport(typeof(VisibleMeshletsBuffer))]
+[WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(VertexPairsBuffer))]
+[WgslImport(typeof(AtomicU32Buffer))]
 public partial class SurfaceClassifyShader
 {
-    public partial struct SceneUniform(
-        mat4 view,
-        mat4 projection,
-        vec3 cameraPosition,
-        f32 time,
-        vec3 ambientColor,
-        u32 lightCount,
-        uvec3 clusterCounts,
-        f32 sliceNear,
-        vec2 viewportSize,
-        f32 sliceFar,
-        u32 padding0
-    );
-
     public partial struct TileUniforms(
         uvec2 tileCounts,
         u32 bucketCount,
         // u32s of one tile's bucket set.
         u32 setLength
-    );
-
-    public partial struct Instance(
-        vec4 transform0,
-        vec4 transform1,
-        vec4 transform2,
-        vec4 transform3,
-        vec4 highlightColor,
-        u32 materialIndex,
-        // Its place among the instances of its draw, for picking.
-        u32 indexInDraw,
-        u32 padding0,
-        u32 padding1
-    );
-
-    public partial struct InstancesBuffer(
-        Instance[] items
-    );
-
-    /// <summary>The layout of <see cref="MeshletCullShader.VisibleMeshlet"/>.</summary>
-    public partial struct VisibleMeshlet(
-        u32 instance,
-        u32 firstVertex,
-        u32 firstTriangle,
-        u32 triangleCount,
-        u32 bucket,
-        u32 triangleInBucket
-    );
-
-    public partial struct VisibleMeshletsBuffer(
-        VisibleMeshlet[] items
-    );
-
-    public partial struct MeshletDataBuffer(
-        u32[] items
-    );
-
-    /// <summary>A bit per bucket for every tile; zero before.</summary>
-    public partial struct BucketSets(
-        atomic<u32>[] items
     );
 
     /// <summary>
@@ -99,11 +52,6 @@ public partial class SurfaceClassifyShader
 
     public partial struct WorkBuffer(
         Work[] items
-    );
-
-    /// <summary>How much work was found, then per bucket how much is listed; zero before.</summary>
-    public partial struct WorkTotals(
-        atomic<u32>[] items
     );
 
     /// <summary>Where a pixel looks through a triangle.</summary>
@@ -136,13 +84,13 @@ public partial class SurfaceClassifyShader
     private VertexPairsBuffer vertices;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private BucketSets bucketSets;
+    private AtomicU32Buffer bucketSets;
 
     [Group(0), BindingMode(BindingType.Storage)]
     private WorkBuffer unsorted;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private WorkTotals totals;
+    private AtomicU32Buffer totals;
 
     // Per pixel the main surface's triangle and how many samples it covers.
     [Group(0)] private readonly texture_storage_2d<rg32uint, write> uSurfaces = null!;

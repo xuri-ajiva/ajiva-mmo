@@ -19,25 +19,11 @@ using static BuiltIn;
 /// <see cref="DepthAt"/>, which <see cref="SceneMergeShader"/> and <see cref="PbrForwardShader"/> invert.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(SceneUniform))]
 [WgslImport(typeof(FogUniforms))]
 [WgslImport(typeof(FogCommon))]
 public partial class FogScatterShader
 {
-    /// <summary>The layout of <see cref="PbrForwardShader.SceneUniform"/>.</summary>
-    public partial struct SceneUniform(
-        mat4 view,
-        mat4 projection,
-        vec3 cameraPosition,
-        f32 time,
-        vec3 ambientColor,
-        u32 lightCount,
-        uvec3 clusterCounts,
-        f32 sliceNear,
-        vec2 viewportSize,
-        f32 sliceFar,
-        u32 padding0
-    );
-
     /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
     public partial struct LightData(
         vec3 position,

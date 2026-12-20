@@ -285,7 +285,7 @@ public sealed class FogTests
 
             _fogUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogUniforms>());
             _temporalUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.TemporalUniforms>());
-            _sceneUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.SceneUniform>());
+            _sceneUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<SceneUniform>());
             _shadowUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.ShadowUniforms>());
             _skyUniforms = CreateBuffer(BufferUsage.Uniform | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.SkyAverage>());
             _lights = CreateBuffer(BufferUsage.Storage | BufferUsage.CopyDst, Marshal.SizeOf<FogScatterShader.LightData>() * 8);
@@ -354,7 +354,7 @@ public sealed class FogTests
         public async Task<Vector4[]> RunAsync(FogUniforms uniforms, Vector3 skyLight,
             FogScatterShader.LightData[] lights, FogScatterShader.TemporalUniforms? temporalOverride = null)
         {
-            var scene = new FogScatterShader.SceneUniform
+            var scene = new SceneUniform
             {
                 LightCount = (uint)lights.Length,
                 ClusterCounts = new uvec3(1, 1, 1),
@@ -370,7 +370,7 @@ public sealed class FogTests
 
             _gpu.Queue.WriteBuffer(_fogUniforms, 0, new ReadOnlySpan<FogUniforms>(ref uniforms));
             _gpu.Queue.WriteBuffer(_temporalUniforms, 0, new ReadOnlySpan<FogScatterShader.TemporalUniforms>(ref temporal));
-            _gpu.Queue.WriteBuffer(_sceneUniforms, 0, new ReadOnlySpan<FogScatterShader.SceneUniform>(ref scene));
+            _gpu.Queue.WriteBuffer(_sceneUniforms, 0, new ReadOnlySpan<SceneUniform>(ref scene));
             _gpu.Queue.WriteBuffer(_shadowUniforms, 0, new ReadOnlySpan<FogScatterShader.ShadowUniforms>(ref shadow));
             _gpu.Queue.WriteBuffer(_skyUniforms, 0, new ReadOnlySpan<FogScatterShader.SkyAverage>(ref sky));
             if (lights.Length > 0) _gpu.Queue.WriteBuffer(_lights, 0, lights.AsSpan());

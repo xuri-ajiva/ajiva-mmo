@@ -40,15 +40,15 @@ public sealed class InstancedMeshBufferTests
         try
         {
             const int count = 53_248;
-            var instances = new PbrGBufferShader.Instance[count];
+            var instances = new SceneInstance[count];
             var queue = loader.Gpu.Queue;
-            using var simple = new SimpleInstancedMeshBBuffer<uint, PbrGBufferShader.Instance>(
+            using var simple = new SimpleInstancedMeshBBuffer<uint, SceneInstance>(
                 CreateMesh(loader), CreateInstanceBuffer(loader), instances);
 
             simple.CreateAndWriteBuffers(queue, loader);
             await queue.OnSubmittedWorkDoneAsync().WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
 
-            var expectedBytes = (ulong)count * (ulong)Unsafe.SizeOf<PbrGBufferShader.Instance>();
+            var expectedBytes = (ulong)count * (ulong)Unsafe.SizeOf<SceneInstance>();
             Assert.Equal((ulong)count, simple.InstanceBuffer.Count);
             Assert.Equal(expectedBytes, simple.InstanceBuffer.Buffer.GetSize());
             Assert.False(loader.Gpu.IsLost);
@@ -63,6 +63,6 @@ public sealed class InstancedMeshBufferTests
     private static AjivaMesh<uint> CreateMesh(ResourceManager loader) =>
         new(loader.CreateMesh<uint>("test mesh", [0, 0, 0, 0], [0, 1, 2, 0]));
 
-    private static AjivaBuffer<PbrGBufferShader.Instance> CreateInstanceBuffer(ResourceManager loader) =>
-        loader.CreateBuffer<PbrGBufferShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1);
+    private static AjivaBuffer<SceneInstance> CreateInstanceBuffer(ResourceManager loader) =>
+        loader.CreateBuffer<SceneInstance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1);
 }

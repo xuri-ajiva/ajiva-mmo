@@ -49,7 +49,7 @@ public sealed class CasterMotionTests
 
     private static void Place(PbrInstancedMeshBuffer draw, int instance, Vector3 position)
     {
-        ref PbrGBufferShader.Instance placed = ref draw.InstanceInfos[instance];
+        ref SceneInstance placed = ref draw.InstanceInfos[instance];
         placed.SetTransform(Matrix4x4.CreateTranslation(position));
     }
 

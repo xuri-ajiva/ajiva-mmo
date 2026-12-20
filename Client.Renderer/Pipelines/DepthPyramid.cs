@@ -63,7 +63,7 @@ internal sealed class DepthPyramid : IDisposable
     public TextureView View { get; private set; } = null!;
 
     /// <summary>How to test against the pyramid's contents; default, which hides nothing, while it has none.</summary>
-    public MeshletCullShader.Occluders Occluders { get; private set; }
+    public Occluders Occluders { get; private set; }
 
     /// <summary>Makes the pyramid fit a depth buffer. Another size than before empties it.</summary>
     public void EnsureSize(u32 width, u32 height)
@@ -136,7 +136,7 @@ internal sealed class DepthPyramid : IDisposable
             pass.DispatchWorkgroups((Math.Max(width >> (i + 1), 1) + 7) / 8, (Math.Max(height >> (i + 1), 1) + 7) / 8, 1);
         }
 
-        Occluders = new MeshletCullShader.Occluders
+        Occluders = new Occluders
         {
             ViewRef = view,
             ProjectionScale = new(projection.M11, projection.M22),

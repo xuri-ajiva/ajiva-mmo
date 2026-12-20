@@ -112,7 +112,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
             if (draw._instanceInfos.Count < entities.Count)
             {
-                draw._instanceInfos.AddRange(Enumerable.Repeat(new PbrGBufferShader.Instance(),
+                draw._instanceInfos.AddRange(Enumerable.Repeat(new SceneInstance(),
                     entities.Count - draw._instanceInfos.Count));
             }
             else if (draw._instanceInfos.Count > entities.Count)

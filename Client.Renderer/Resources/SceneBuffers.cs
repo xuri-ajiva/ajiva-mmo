@@ -20,13 +20,13 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
     public GpuArena<u32> MeshletData { get; } = new(loader, "Scene Meshlet Data", BufferUsage.Storage, 1 << 17);
 
     /// <summary>Their ranges are places in <see cref="MeshletData"/>.</summary>
-    public GpuArena<MeshletCullShader.Meshlet> Meshlets { get; } =
+    public GpuArena<Meshlet> Meshlets { get; } =
         new(loader, "Scene Meshlets", BufferUsage.Storage, 1 << 10);
 
-    public GpuArena<PbrGBufferShader.Instance> Instances { get; } =
+    public GpuArena<SceneInstance> Instances { get; } =
         new(loader, "Scene Instances", BufferUsage.Storage, 1 << 12);
 
-    public GpuArena<PbrGBufferShader.PbrMaterial> Materials { get; } =
+    public GpuArena<PbrMaterial> Materials { get; } =
         new(loader, "Scene Materials", BufferUsage.Storage, 1 << 10);
 
     /// <summary>Uploads a mesh. Any thread; <paramref name="mesh"/> is rewritten with places in these buffers.</summary>

@@ -138,7 +138,7 @@ public sealed class MeshletPipelineTests
     {
         var instances = positions.Select(position =>
         {
-            var instance = new PbrGBufferShader.Instance();
+            var instance = new SceneInstance();
             instance.SetTransform(Matrix4x4.CreateTranslation(position));
             return instance;
         });
@@ -177,7 +177,7 @@ public sealed class MeshletPipelineTests
 
         var arguments = await gpu.ReadAsync<uint>(view.Arguments);
         var indices = await gpu.ReadAsync<uint>(view.Indices);
-        var visible = await gpu.ReadAsync<MeshletCullShader.VisibleMeshlet>(view.Visible);
+        var visible = await gpu.ReadAsync<VisibleMeshlet>(view.Visible);
         var meshletData = await gpu.ReadAsync<uint>(gpu.Loader.SceneBuffers.MeshletData.Buffer);
 
         var buckets = new List<List<(uint, (uint, uint, uint))>>();

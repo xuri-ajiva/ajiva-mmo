@@ -426,7 +426,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 var box = bounds[meshId];
                 foreach (var transform in transforms)
                 {
-                    var instance = new PbrGBufferShader.Instance();
+                    var instance = new SceneInstance();
                     instance.SetTransform(box * transform);
                     buffer._instanceInfos.Add(instance);
                 }
@@ -601,12 +601,12 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
     private PbrInstancedMeshBuffer[] CreateProceduralCubes()
     {
-        var floor = new PbrGBufferShader.Instance();
+        var floor = new SceneInstance();
         floor.SetTransform(Matrix4x4.CreateScale(new Vector3(20, 0.1f, 20)) *
                            Matrix4x4.CreateTranslation(new Vector3(4, -1, 4)));
 
         const i32 gridSize = 5;
-        var cubes = new PbrGBufferShader.Instance[gridSize * gridSize];
+        var cubes = new SceneInstance[gridSize * gridSize];
         for (var i = 0; i < cubes.Length; i++)
         {
             var position = new Vector3(i % gridSize * 2.5f - 1, 1, i / gridSize * 2.5f - 1);
@@ -616,7 +616,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         }
 
         var floorMat = PbrMaterials.Placeholder();
-        var cubeMat = new PbrGBufferShader.PbrMaterial(
+        var cubeMat = new PbrMaterial(
             baseColorFactor: new vec4(0.85f, 0.85f, 0.9f, 1.0f), metallicFactor: 0.9f, roughnessFactor: 0.2f,
             occlusionStrength: 1, objectId: 12, materialId: 3, emissiveFactor: new vec3(0), normalScale: 1,
             textureFlags: 0, alphaCutoff: 0.5f, alphaMode: 0);
@@ -650,9 +650,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
         PbrInstancedMeshBuffer Create(vec4 color, Matrix4x4 transform)
         {
-            var instance = new PbrGBufferShader.Instance();
+            var instance = new SceneInstance();
             instance.SetTransform(transform);
-            var glass = new PbrGBufferShader.PbrMaterial(
+            var glass = new PbrMaterial(
                 baseColorFactor: color, metallicFactor: 0, roughnessFactor: 0.1f, occlusionStrength: 1, objectId: 0,
                 materialId: 4, emissiveFactor: new vec3(0), normalScale: 1, textureFlags: 0, alphaCutoff: 0.5f,
                 alphaMode: (u32)AlphaMode.Blend);

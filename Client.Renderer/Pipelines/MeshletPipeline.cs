@@ -115,18 +115,18 @@ internal sealed class MeshletPipeline : IDisposable
         if (!view.Drawable) return;
 
         var most = draws.Most;
-        var chunks = _chunks.Ensure(most.Chunks * (u64)Unsafe.SizeOf<InstanceCullShader.Chunk>());
-        var hidden = _hidden.Ensure(screen is not null ? most.Meshlets * (u64)Unsafe.SizeOf<MeshletCullShader.HiddenMeshlet>() : 16);
-        view.Visible = _visible.Ensure(most.Meshlets * (u64)Unsafe.SizeOf<MeshletCullShader.VisibleMeshlet>());
+        var chunks = _chunks.Ensure(most.Chunks * (u64)Unsafe.SizeOf<Chunk>());
+        var hidden = _hidden.Ensure(screen is not null ? most.Meshlets * (u64)Unsafe.SizeOf<HiddenMeshlet>() : 16);
+        view.Visible = _visible.Ensure(most.Meshlets * (u64)Unsafe.SizeOf<VisibleMeshlet>());
         view.Indices = _indices.Ensure(most.Triangles * 3 * sizeof(u32));
-        var uniforms = new InstanceCullShader.ViewUniforms
+        var uniforms = new ViewUniforms
         {
             EyeRef = eye,
             BatchCount = (u32)draws.Batches.Length,
             BucketCount = (u32)draws.Buckets.Length,
-            ChunkCapacity = Capacity(chunks, (u64)Unsafe.SizeOf<InstanceCullShader.Chunk>()),
+            ChunkCapacity = Capacity(chunks, (u64)Unsafe.SizeOf<Chunk>()),
             // A drawn index has 24 bits for the meshlet.
-            MeshletCapacity = Math.Min(Capacity(view.Visible, (u64)Unsafe.SizeOf<MeshletCullShader.VisibleMeshlet>()), 1 << 24),
+            MeshletCapacity = Math.Min(Capacity(view.Visible, (u64)Unsafe.SizeOf<VisibleMeshlet>()), 1 << 24),
             TriangleCapacity = Capacity(view.Indices, 3 * sizeof(u32)),
         };
         Span<Vector4> planes = stackalloc Vector4[Frustum.PlaneCount];

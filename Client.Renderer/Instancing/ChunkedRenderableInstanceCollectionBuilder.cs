@@ -147,7 +147,7 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             var nonSlide = false;
             if (instances.Count < entitiesCount)
             {
-                instances.AddRange(Enumerable.Repeat(new PbrGBufferShader.Instance(),
+                instances.AddRange(Enumerable.Repeat(new SceneInstance(),
                     entitiesCount - instances.Count));
                 nonSlide = true;
             }

@@ -15,22 +15,11 @@ using static BuiltIn;
 /// buckets' runs.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(VisibleMeshlet))]
+[WgslImport(typeof(VisibleMeshletsBuffer))]
+[WgslImport(typeof(AtomicU32Buffer))]
 public partial class SurfaceSortShader
 {
-    /// <summary>The layout of <see cref="MeshletCullShader.VisibleMeshlet"/>.</summary>
-    public partial struct VisibleMeshlet(
-        u32 instance,
-        u32 firstVertex,
-        u32 firstTriangle,
-        u32 triangleCount,
-        u32 bucket,
-        u32 triangleInBucket
-    );
-
-    public partial struct VisibleMeshletsBuffer(
-        VisibleMeshlet[] items
-    );
-
     /// <summary>
     /// Pixels to shade with one bucket: a tile, for every pixel whose main surface is the bucket's, or a single pixel's
     /// further surface.
@@ -48,11 +37,6 @@ public partial class SurfaceSortShader
         Work[] items
     );
 
-    /// <summary>How much work is listed, then where each bucket's next entry goes.</summary>
-    public partial struct WorkTotals(
-        atomic<u32>[] items
-    );
-
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private WorkBuffer unsorted;
 
@@ -60,7 +44,7 @@ public partial class SurfaceSortShader
     private VisibleMeshletsBuffer visibleMeshlets;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private WorkTotals totals;
+    private AtomicU32Buffer totals;
 
     [Group(0), BindingMode(BindingType.Storage)]
     private WorkBuffer sorted;

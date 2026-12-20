@@ -72,7 +72,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     private readonly BindGroupLayout _prepassSceneLayout;
     private readonly BindGroupLayout _cullLayout;
 
-    private readonly AjivaBuffer<PbrForwardShader.SceneUniform> _sceneUniforms;
+    private readonly AjivaBuffer<SceneUniform> _sceneUniforms;
     private readonly AjivaBuffer<ClusterLightCullingShader.CullUniforms> _cullUniforms;
     private readonly GpuScratchBuffer _clusterLights;
     private readonly BindGroup _prepassSceneBindGroup;
@@ -140,7 +140,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             Compute = new ComputeState { Module = cullModule, EntryPoint = cullShader.ComputeEntryPoint },
         });
 
-        _sceneUniforms = loader.CreateBuffer<PbrForwardShader.SceneUniform>(
+        _sceneUniforms = loader.CreateBuffer<SceneUniform>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Forward+ Scene Uniforms");
         _cullUniforms = loader.CreateBuffer<ClusterLightCullingShader.CullUniforms>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Forward+ Cull Uniforms");
@@ -181,7 +181,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     }
 
     /// <summary>This frame's camera, written by <see cref="CullLights"/>.</summary>
-    internal AjivaBuffer<PbrForwardShader.SceneUniform> SceneUniforms => _sceneUniforms;
+    internal AjivaBuffer<SceneUniform> SceneUniforms => _sceneUniforms;
 
     /// <summary>The lights given to <see cref="CullLights"/>, and how many bytes of the buffer they take.</summary>
     internal (Buffer Buffer, u64 Size) Lights =>
@@ -201,7 +201,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     public void CullLights(Queue queue, Matrix4x4 view, Matrix4x4 projection, Vector3 cameraPosition, f32 time,
         Vector3 ambientColor, Extent3D viewport, Buffer lights, u32 lightCount, PassTimestampWrites? timestamps)
     {
-        var scene = new PbrForwardShader.SceneUniform
+        var scene = new SceneUniform
         {
             ViewRef = view,
             ProjectionRef = projection,
@@ -215,7 +215,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             SliceFar = SliceFar,
         };
         queue.WriteBuffer(_sceneUniforms.Buffer, _sceneUniforms.OffsetBytes,
-            new ReadOnlySpan<PbrForwardShader.SceneUniform>(ref scene));
+            new ReadOnlySpan<SceneUniform>(ref scene));
 
         var cull = new ClusterLightCullingShader.CullUniforms
         {

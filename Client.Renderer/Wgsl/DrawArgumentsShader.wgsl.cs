@@ -15,51 +15,18 @@ using static BuiltIn;
 /// </summary>
 /// <remarks>A single thread: a view has few buckets, and each run starts where the one before ends.</remarks>
 [GenerateShader]
+[WgslImport(typeof(ViewUniforms))]
+[WgslImport(typeof(U32Buffer))]
 public partial class DrawArgumentsShader
 {
-    /// <summary>The layout of <see cref="InstanceCullShader.ViewUniforms"/>, whose buffer is bound here.</summary>
-    public partial struct ViewUniforms(
-        // World-space planes with unit normals; a point p is inside where dot(plane, (p, 1)) >= 0.
-        vec4 plane0,
-        vec4 plane1,
-        vec4 plane2,
-        vec4 plane3,
-        vec4 plane4,
-        vec4 plane5,
-        // w 1: the eye's position. w 0: an orthographic view's direction.
-        vec4 eye,
-        u32 batchCount,
-        u32 bucketCount,
-        u32 chunkCapacity,
-        u32 meshletCapacity,
-        u32 triangleCapacity,
-        u32 padding0,
-        u32 padding1,
-        u32 padding2
-    );
-
-    /// <summary>See <see cref="InstanceCullShader.Counts"/>.</summary>
-    public partial struct Counts(
-        u32[] items
-    );
-
-    /// <summary>
-    /// Three dispatch arguments, the first and the end of this phase's meshlets in the visible list, the triangles of
-    /// all phases so far, two unused, then five indexed draw arguments per bucket. The triangles may be more than were
-    /// drawn when the buffers are too small.
-    /// </summary>
-    public partial struct Arguments(
-        u32[] items
-    );
-
     [Group(0), BindingMode(BindingType.Uniform)]
     private ViewUniforms ubView;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private Counts counts;
+    private U32Buffer counts;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private Arguments arguments;
+    private U32Buffer arguments;
 
     [ComputeShader]
     [WorkgroupSize(1)]

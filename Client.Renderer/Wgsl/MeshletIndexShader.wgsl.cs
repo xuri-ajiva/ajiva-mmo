@@ -18,37 +18,12 @@ using static BuiltIn;
 /// the lower 8, so vertex shaders find instance and vertex from it, and corners that share a vertex share its result.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(VisibleMeshlet))]
+[WgslImport(typeof(VisibleMeshletsBuffer))]
+[WgslImport(typeof(MeshletDataBuffer))]
+[WgslImport(typeof(U32Buffer))]
 public partial class MeshletIndexShader
 {
-    /// <summary>A meshlet in view. Its place in the list is the upper 24 bits of the indices that draw it.</summary>
-    public partial struct VisibleMeshlet(
-        u32 instance,
-        u32 firstVertex,
-        u32 firstTriangle,
-        u32 triangleCount,
-        u32 bucket,
-        // Where its triangles start among its bucket's.
-        u32 triangleInBucket
-    );
-
-    public partial struct VisibleMeshletsBuffer(
-        VisibleMeshlet[] items
-    );
-
-    /// <summary>See <see cref="Client.Renderer.Resources.SceneBuffers.MeshletData"/>.</summary>
-    public partial struct MeshletDataBuffer(
-        u32[] items
-    );
-
-    /// <summary>See <see cref="DrawArgumentsShader.Arguments"/>.</summary>
-    public partial struct Arguments(
-        u32[] items
-    );
-
-    public partial struct IndicesBuffer(
-        u32[] items
-    );
-
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private VisibleMeshletsBuffer visibleMeshlets;
 
@@ -56,10 +31,10 @@ public partial class MeshletIndexShader
     private MeshletDataBuffer meshletData;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
-    private Arguments arguments;
+    private U32Buffer arguments;
 
     [Group(0), BindingMode(BindingType.Storage)]
-    private IndicesBuffer indices;
+    private U32Buffer indices;
 
     [ComputeShader]
     [WorkgroupSize(128)]

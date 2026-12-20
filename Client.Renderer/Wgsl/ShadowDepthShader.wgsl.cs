@@ -20,6 +20,13 @@ using static BuiltIn;
 /// have the same numbers there (sampler 0, base color 1).
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(PbrMaterial))]
+[WgslImport(typeof(MaterialsBuffer))]
+[WgslImport(typeof(SceneInstance))]
+[WgslImport(typeof(InstancesBuffer))]
+[WgslImport(typeof(VisibleMeshlet))]
+[WgslImport(typeof(VisibleMeshletsBuffer))]
+[WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
 public partial class ShadowDepthShader
@@ -32,59 +39,6 @@ public partial class ShadowDepthShader
         u32 padding0,
         u32 padding1,
         u32 padding2
-    );
-
-    public partial struct PbrMaterial(
-        vec4 baseColorFactor,
-        f32 metallicFactor,
-        f32 roughnessFactor,
-        f32 occlusionStrength,
-        u32 materialId,
-        vec3 emissiveFactor,
-        f32 normalScale,
-        u32 textureFlags,
-        f32 alphaCutoff,
-        u32 alphaMode,
-        u32 objectId
-    );
-
-    public partial struct Instance(
-        vec4 transform0,
-        vec4 transform1,
-        vec4 transform2,
-        vec4 transform3,
-        vec4 highlightColor,
-        u32 materialIndex,
-        // Its place among the instances of its draw, for picking.
-        u32 indexInDraw,
-        u32 padding0,
-        u32 padding1
-    );
-
-    public partial struct MaterialsBuffer(
-        PbrMaterial[] items
-    );
-
-    public partial struct InstancesBuffer(
-        Instance[] items
-    );
-
-    /// <summary>The layout of <see cref="MeshletCullShader.VisibleMeshlet"/>.</summary>
-    public partial struct VisibleMeshlet(
-        u32 instance,
-        u32 firstVertex,
-        u32 firstTriangle,
-        u32 triangleCount,
-        u32 bucket,
-        u32 triangleInBucket
-    );
-
-    public partial struct VisibleMeshletsBuffer(
-        VisibleMeshlet[] items
-    );
-
-    public partial struct MeshletDataBuffer(
-        u32[] items
     );
 
     public partial struct Varyings(

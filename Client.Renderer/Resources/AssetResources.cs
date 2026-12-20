@@ -248,7 +248,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 
         var meshlets = BuildMeshlets(header, bytes);
         var gpuBytes = header.VertexBytes + (u64)(meshlets.Vertices.Length + meshlets.Triangles.Length) * sizeof(u32) +
-                       (u64)meshlets.Meshlets.Length * (u64)Unsafe.SizeOf<MeshletCullShader.Meshlet>();
+                       (u64)meshlets.Meshlets.Length * (u64)Unsafe.SizeOf<Meshlet>();
         var mesh = await uploads.Upload(entry.Name, gpuBytes,
             () => loader.CreatePbrMesh(entry.Name, Vertices(header, bytes), meshlets), token);
         return new Cached<PbrMesh>(entry.Id, mesh, gpuBytes);
@@ -375,9 +375,9 @@ public static class PbrMaterials
     /// <summary>Shifting a texture bit by this marks the texture as sampled with the second UV set.</summary>
     public const i32 SecondUvShift = 8;
 
-    public static PbrGBufferShader.PbrMaterial ToUniform(MaterialData material, u32 materialId, u32 objectId)
+    public static PbrMaterial ToUniform(MaterialData material, u32 materialId, u32 objectId)
     {
-        var uniform = new PbrGBufferShader.PbrMaterial
+        var uniform = new PbrMaterial
         {
             MetallicFactor = material.MetallicFactor,
             RoughnessFactor = material.RoughnessFactor,
@@ -400,7 +400,7 @@ public static class PbrMaterials
     /// The material of entities without assets: brown and rough, sampling the built-in default textures (the
     /// missing-texture pattern, a flat normal), so it is plain to see that it stands in for something.
     /// </summary>
-    public static PbrGBufferShader.PbrMaterial Placeholder() => new(
+    public static PbrMaterial Placeholder() => new(
         baseColorFactor: new vec4(0.4f, 0.2f, 0.1f, 1.0f), metallicFactor: 0, roughnessFactor: 0.75f,
         occlusionStrength: 1, objectId: 11, materialId: 2, emissiveFactor: new vec3(0), normalScale: 1,
         textureFlags: BaseColorBit | NormalBit | MetallicRoughnessBit, alphaCutoff: 0.5f, alphaMode: 0);

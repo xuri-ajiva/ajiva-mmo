@@ -38,11 +38,11 @@ internal sealed class MeshletView : IDisposable
     {
         _loader = loader;
         Label = label;
-        Uniforms = loader.CreateBuffer<InstanceCullShader.ViewUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+        Uniforms = loader.CreateBuffer<ViewUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             $"{label} Uniforms");
-        Occluders = loader.CreateBuffer<MeshletCullShader.Occluders>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+        Occluders = loader.CreateBuffer<Occluders>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             $"{label} Occluders");
-        LateOccluders = loader.CreateBuffer<MeshletCullShader.Occluders>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+        LateOccluders = loader.CreateBuffer<Occluders>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             $"{label} Late Occluders");
         _batches = new GpuScratchBuffer(loader, $"{label} Batches", BufferUsage.Storage | BufferUsage.CopyDst);
         _counts = new GpuScratchBuffer(loader, $"{label} Counts", BufferUsage.Storage | BufferUsage.CopyDst);
@@ -69,9 +69,9 @@ internal sealed class MeshletView : IDisposable
 
     internal bool Drawable { get; set; }
     internal bool LateDrawable { get; set; }
-    internal AjivaBuffer<InstanceCullShader.ViewUniforms> Uniforms { get; }
-    internal AjivaBuffer<MeshletCullShader.Occluders> Occluders { get; }
-    internal AjivaBuffer<MeshletCullShader.Occluders> LateOccluders { get; }
+    internal AjivaBuffer<ViewUniforms> Uniforms { get; }
+    internal AjivaBuffer<Occluders> Occluders { get; }
+    internal AjivaBuffer<Occluders> LateOccluders { get; }
     internal Buffer Batches { get; private set; } = null!;
     internal Buffer Counts { get; private set; } = null!;
     internal Buffer ChunkDispatch { get; }
@@ -90,7 +90,7 @@ internal sealed class MeshletView : IDisposable
     internal Buffer Indices { get; set; } = null!;
     internal CullGroups? Groups { get; set; }
 
-    internal void Write(Queue queue, InstanceCullShader.ViewUniforms uniforms, MeshletCullShader.Occluders occluders)
+    internal void Write(Queue queue, ViewUniforms uniforms, Occluders occluders)
     {
         var counts = (i32)CountsHeader + Draws.Buckets.Length;
         if (_zeros.Length < counts) _zeros = new u32[counts * 2];
@@ -98,16 +98,16 @@ internal sealed class MeshletView : IDisposable
         Counts = _counts.Ensure((u64)counts * sizeof(u32));
         Arguments = _arguments.Ensure(DrawOffset(Draws.Buckets.Length));
         LateArguments = _lateArguments.Ensure(DrawOffset(Draws.Buckets.Length));
-        queue.WriteBuffer(Uniforms.Buffer, 0, new ReadOnlySpan<InstanceCullShader.ViewUniforms>(ref uniforms));
-        queue.WriteBuffer(Occluders.Buffer, 0, new ReadOnlySpan<MeshletCullShader.Occluders>(ref occluders));
+        queue.WriteBuffer(Uniforms.Buffer, 0, new ReadOnlySpan<ViewUniforms>(ref uniforms));
+        queue.WriteBuffer(Occluders.Buffer, 0, new ReadOnlySpan<Occluders>(ref occluders));
         queue.WriteBuffer(Batches, 0, Draws.Batches);
         queue.WriteBuffer<u32>(Counts, 0, _zeros.AsSpan(0, counts));
         queue.WriteBuffer<u32>(ChunkDispatch, 0, [MeshletPipeline.RowLength, 0, 1]);
         queue.WriteBuffer<u32>(HiddenDispatch, 0, [MeshletPipeline.RowLength, 0, 1, 0]);
     }
 
-    internal void WriteLateOccluders(Queue queue, MeshletCullShader.Occluders occluders) =>
-        queue.WriteBuffer(LateOccluders.Buffer, 0, new ReadOnlySpan<MeshletCullShader.Occluders>(ref occluders));
+    internal void WriteLateOccluders(Queue queue, Occluders occluders) =>
+        queue.WriteBuffer(LateOccluders.Buffer, 0, new ReadOnlySpan<Occluders>(ref occluders));
 
     /// <summary>Draws one bucket; the scene, its pipeline and textures must be bound.</summary>
     public void Draw(RenderPassEncoder pass, i32 bucket, MeshletPhases phases)

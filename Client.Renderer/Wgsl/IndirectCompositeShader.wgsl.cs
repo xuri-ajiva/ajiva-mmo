@@ -15,22 +15,9 @@ using static BuiltIn;
 /// much of the pixel geometry covers.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(SceneUniform))]
 public partial class IndirectCompositeShader
 {
-    public partial struct SceneUniform(
-        mat4 view,
-        mat4 projection,
-        vec3 cameraPosition,
-        f32 time,
-        vec3 ambientColor,
-        u32 lightCount,
-        uvec3 clusterCounts,
-        f32 sliceNear,
-        vec2 viewportSize,
-        f32 sliceFar,
-        u32 padding0
-    );
-
     /// <summary>The sky's light on matt surfaces; see <see cref="SkyIrradianceShader"/>, which writes it.</summary>
     public partial struct SkyDiffuseUniforms(
         vec4 c0,
