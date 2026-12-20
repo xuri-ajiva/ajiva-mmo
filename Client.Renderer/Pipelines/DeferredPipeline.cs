@@ -19,6 +19,7 @@ public class DeferredPipeline : IDisposable
     private readonly Sampler _sampler;
 
     private BindGroup? _textureBindGroup;
+    private (Buffer Lights, u64 LightsSize, TextureView Albedo, TextureView Normal, TextureView Depth)? _bindGroupKey;
 
     private DeferredPipeline(ResourceManager loader, RenderPipeline pipeline, BindGroupLayout textureBindGroupLayout,
         Sampler sampler, Buffer uniformBuffer, IDeferredShader shader)
@@ -109,8 +110,6 @@ public class DeferredPipeline : IDisposable
         TextureView inDepth, TextureView output,
         Matrix4x4 inverseViewProjection, Buffer lightsBuf, u32 lightCount)
     {
-        if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
-
         var uniforms = new Uniforms
         {
             InverseViewProjectionRef = inverseViewProjection,
@@ -119,10 +118,17 @@ public class DeferredPipeline : IDisposable
 
         queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));
 
-        _textureBindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout,
-            _uniformBuffer, lightsBuf,
-            inAlbedo, inNormal, inDepth,
-            lightsBufferSize: (u64)Marshal.SizeOf<DeferredShader.LightData>() * lightCount);
+        var lightsSize = (u64)Marshal.SizeOf<DeferredShader.LightData>() * lightCount;
+        var key = (lightsBuf, lightsSize, inAlbedo, inNormal, inDepth);
+        if (_textureBindGroup is null || _bindGroupKey != key)
+        {
+            if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
+            _textureBindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout,
+                _uniformBuffer, lightsBuf,
+                inAlbedo, inNormal, inDepth,
+                lightsBufferSize: lightsSize);
+            _bindGroupKey = key;
+        }
 
         using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
         {
@@ -148,6 +154,7 @@ public class DeferredPipeline : IDisposable
     public void Dispose()
     {
         if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
+        _bindGroupKey = null;
         _loader.Retire(_pipeline);
         _loader.Retire(_textureBindGroupLayout);
         _loader.Retire(_uniformBuffer);

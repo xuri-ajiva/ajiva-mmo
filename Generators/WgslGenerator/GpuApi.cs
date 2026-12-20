@@ -31,6 +31,7 @@ internal abstract class GpuApi
     public abstract string VertexBufferLayout { get; }
     public abstract string VertexStepMode { get; }
     public abstract string TextureViewDimension { get; }
+    public abstract string ShaderStage { get; }
 
     /// <summary>The binding size that means everything from the offset to the end of the buffer.</summary>
     public abstract string WholeSize { get; }
@@ -91,6 +92,7 @@ internal sealed class WebGpuSharpApi : GpuApi
     public override string VertexBufferLayout => Ns + "VertexBufferLayout";
     public override string VertexStepMode => Ns + "VertexStepMode";
     public override string TextureViewDimension => Ns + "TextureViewDimension";
+    public override string ShaderStage => Ns + "ShaderStage";
     public override string WholeSize => Ns + "FFI.WebGPU_FFI.WHOLE_SIZE";
 
     public override string ViewDimension(string wgslTypeName) => $"{TextureViewDimension}." + (
@@ -103,7 +105,7 @@ internal sealed class WebGpuSharpApi : GpuApi
 
     public override string LayoutEntry(BindingEntryInfo entry)
     {
-        var head = $"new {Ns}BindGroupLayoutEntry {{ Binding = {entry.Binding}, Visibility = {Visibility(entry)}, ";
+        var head = $"new {Ns}BindGroupLayoutEntry {{ Binding = {entry.Binding}, Visibility = {Visibility(entry)} | extraVisibility, ";
         return entry.BindingType switch
         {
             BindingType.Uniform or BindingType.Storage or BindingType.ReadOnlyStorage =>
@@ -121,13 +123,25 @@ internal sealed class WebGpuSharpApi : GpuApi
     }
 
     /// <summary>
-    /// WebGPU rejects writable storage visible to the vertex stage, so that stays fragment and compute only.
-    /// Everything else is visible to every stage, which keeps one layout usable by any pipeline of the shader.
+    /// Per-stage visibility derived from which shader entry points (and local helpers they call) read or write the
+    /// binding. Writable storage is never exposed to the vertex stage.
     /// </summary>
-    private static string Visibility(BindingEntryInfo entry) =>
-        entry.BindingType is BindingType.Storage or BindingType.StorageTexture
-        ? $"{Ns}ShaderStage.Fragment | {Ns}ShaderStage.Compute"
-        : $"{Ns}ShaderStage.Vertex | {Ns}ShaderStage.Fragment | {Ns}ShaderStage.Compute";
+    private static string Visibility(BindingEntryInfo entry)
+    {
+        var stage = entry.Visibility;
+        if (entry.BindingType is BindingType.Storage or BindingType.StorageTexture)
+            stage &= ~WgslGenerator.ShaderStage.Vertex;
+
+        var parts = new List<string>(3);
+        if ((stage & WgslGenerator.ShaderStage.Vertex) != 0) parts.Add($"{Ns}ShaderStage.Vertex");
+        if ((stage & WgslGenerator.ShaderStage.Fragment) != 0) parts.Add($"{Ns}ShaderStage.Fragment");
+        if ((stage & WgslGenerator.ShaderStage.Compute) != 0) parts.Add($"{Ns}ShaderStage.Compute");
+        if (parts.Count > 0) return string.Join(" | ", parts);
+
+        return entry.BindingType is BindingType.Storage or BindingType.StorageTexture
+            ? $"{Ns}ShaderStage.Fragment | {Ns}ShaderStage.Compute"
+            : $"{Ns}ShaderStage.Vertex | {Ns}ShaderStage.Fragment | {Ns}ShaderStage.Compute";
+    }
 
     public override string CreateBindGroupLayout(IReadOnlyList<string> entries) =>
         $"device.CreateBindGroupLayout(new {Ns}BindGroupLayoutDescriptor {{ Label = label, Entries = [{Join(entries)}] }})";

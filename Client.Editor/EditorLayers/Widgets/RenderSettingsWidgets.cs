@@ -247,6 +247,10 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.SliderFloat("Cache margin", ref margin, 0f, 0.5f))
             settings = settings with { CacheMargin = margin };
         Tooltip("Extra size per cascade: how far the camera can move before a cascade's cached map is redrawn.");
+        var redraws = (i32)Math.Clamp(settings.MaxRedrawsPerFrame, 1u, (u32)ShadowCascades.MaxCount);
+        if (ImGui.SliderInt("Redraws per frame", ref redraws, 1, ShadowCascades.MaxCount))
+            settings = settings with { MaxRedrawsPerFrame = (u32)redraws };
+        Tooltip("At most this many cached cascades redraw in one frame when moving; deferred ones take turns next frame.");
         ImGui.EndDisabled();
 
         var stats = renderer.SunShadowStats;
@@ -323,6 +327,10 @@ public sealed class RenderSettingsWidgets(
         Tooltip("Reuses the previous frame's fog grid to smooth beams and distant lights without blurring geometry. 0 turns it off.");
         var (sun, lamps, sky) = (settings.SunStrength, settings.LampStrength, settings.SkyStrength);
         if (ImGui.SliderFloat("Sun##fog", ref sun, 0f, 10f)) settings = settings with { SunStrength = sun };
+        var beamSaturation = settings.BeamSaturation;
+        if (ImGui.SliderFloat("Beam saturation##fog", ref beamSaturation, 0f, 3f))
+            settings = settings with { BeamSaturation = beamSaturation };
+        Tooltip("Pushes the color saturation of sun beams through stained glass. 1 is physically based.");
         if (ImGui.SliderFloat("Lamps##fog", ref lamps, 0f, 10f)) settings = settings with { LampStrength = lamps };
         if (ImGui.SliderFloat("Sky##fog", ref sky, 0f, 4f)) settings = settings with { SkyStrength = sky };
         Tooltip("How much of each light shows in the fog. 1 is physically based, but rooms get the sky's light too, so there less looks better.");
@@ -389,18 +397,26 @@ public sealed class RenderSettingsWidgets(
         var enabled = settings.Enabled;
         if (ImGui.Checkbox("Enabled##bloom", ref enabled)) settings = settings with { Enabled = enabled };
         var strength = settings.Strength;
-        if (ImGui.SliderFloat("Strength##bloom", ref strength, 0f, 1f, "%.3f", ImGuiSliderFlags.Logarithmic))
+        if (ImGui.SliderFloat("Strength##bloom", ref strength, 0f, 2f, "%.3f", ImGuiSliderFlags.Logarithmic))
             settings = settings with { Strength = strength };
-        Tooltip("How much of the picture is replaced by its blurred copy. At 1 you see only the blur.");
+        Tooltip("How strongly the thresholded glow is added onto the scene without blurring dark surfaces.");
+        var threshold = settings.Threshold;
+        if (ImGui.SliderFloat("Threshold##bloom", ref threshold, 0f, 8f))
+            settings = settings with { Threshold = threshold };
+        Tooltip("Linear brightness above which pixels glow. 1 keeps normal surfaces sharp and blooms HDR highlights; 0 blurs everything.");
+        var knee = settings.Knee;
+        if (ImGui.SliderFloat("Soft knee##bloom", ref knee, 0f, 1f))
+            settings = settings with { Knee = knee };
+        Tooltip("Soft transition width around the threshold. 0 is a sharp cutoff, 0.5 ramps in smoothly.");
         var spread = settings.Spread;
         if (ImGui.SliderFloat("Spread##bloom", ref spread, 0f, 1f)) settings = settings with { Spread = spread };
         Tooltip("Low: a tight glow. High: a wide haze.");
         var levels = settings.Levels;
         if (ImGui.SliderInt("Levels##bloom", ref levels, 1, 8)) settings = settings with { Levels = levels };
-        Tooltip("How far the glow reaches at most; each level doubles it.");
+        Tooltip("How far the glow reaches at 720p; scales automatically with viewport height.");
         var damping = settings.Damping;
-        if (ImGui.SliderFloat("Damping##bloom", ref damping, 0f, 4f)) settings = settings with { Damping = damping };
-        Tooltip("Keeps tiny bright spots from flickering when the camera moves, but dims their glow. 0 counts all pixels alike.");
+        if (ImGui.SliderFloat("Firefly damping##bloom", ref damping, 0f, 4f)) settings = settings with { Damping = damping };
+        Tooltip("Suppresses single-pixel specular fireflies when the camera moves. 0 preserves full highlight brightness.");
         if (settings != renderer.Bloom) renderer.Bloom = settings;
     }
 

@@ -24,6 +24,11 @@ namespace Client.Renderer;
 /// <param name="ColoredGlass">
 /// Transparent meshes tint the sunlight that passes through them. Costs one small map per cascade they reach.
 /// </param>
+/// <param name="MaxRedrawsPerFrame">
+/// Maximum cached cascades redrawn in a single frame when the camera or sun moves (1 to
+/// <see cref="Shadows.ShadowCascades.MaxCount"/>). Deferred cascades keep their previous map until their turn so frame
+/// spikes stay bounded; uninitialized cascades still draw immediately.
+/// </param>
 public sealed record SunShadows(
     bool Enabled = true,
     u32 CascadeCount = 4,
@@ -36,4 +41,5 @@ public sealed record SunShadows(
     f32 BlendFraction = 0.15f,
     f32 CacheMargin = 0.1f,
     f32 SunAngle = 0.53f,
-    bool ColoredGlass = true);
+    bool ColoredGlass = true,
+    u32 MaxRedrawsPerFrame = 1);

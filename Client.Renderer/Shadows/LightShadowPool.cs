@@ -104,6 +104,7 @@ public sealed class LightShadowPool
     private readonly List<(f32 Priority, Holder Holder)> _stale = [];
     private readonly List<LightShadowDraw> _draws = [];
     private readonly List<u64> _gone = [];
+    private readonly SphereGrid _moved = new();
     // Lights in view without a holder in the last frame, and in this one. They shine without a shadow.
     private HashSet<u64> _shone = [], _shining = [];
     private readonly Dictionary<u64, f64> _lostAt = []; // Lights in view that gave up their map, for as long as they go without.
@@ -162,17 +163,11 @@ public sealed class LightShadowPool
     public void Invalidate(ReadOnlySpan<Vector4> moved)
     {
         if (moved.IsEmpty) return;
+        _moved.Fill(moved);
         foreach (var holder in _holders.Values)
         {
             if (holder.Outdated || holder.Drawn is not { } drawn) continue;
-            foreach (ref readonly var sphere in moved)
-            {
-                var reach = drawn.Radius + sphere.W;
-                if (Vector3.DistanceSquared(drawn.Position, new Vector3(sphere.X, sphere.Y, sphere.Z)) >= reach * reach)
-                    continue;
-                holder.Outdated = true;
-                break;
-            }
+            holder.Outdated = _moved.Touches(drawn.Position, drawn.Radius);
         }
     }
 

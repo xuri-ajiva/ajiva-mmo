@@ -34,7 +34,7 @@ public sealed class GeneratedBindingsTests
     }
 
     [Fact]
-    public void WritableStorageBuffer_IsNotVisibleToTheVertexStage()
+    public void ComputeShaderBindings_AreVisibleOnlyToComputeStage()
     {
         var source = ShaderHarness.RunRendererShader("WebGpuSharp", ShaderHarness.ReadShader("ObjectSamplingShader.wgsl.cs"))
             .Generated("ObjectSamplingShader.g.cs");
@@ -42,10 +42,13 @@ public sealed class GeneratedBindingsTests
         var entries = source.Split(["new global::WebGpuSharp.BindGroupLayoutEntry"], System.StringSplitOptions.None);
         var storageEntry = entries.Single(entry => entry.Contains("BufferBindingType.Storage"));
         Assert.DoesNotContain("ShaderStage.Vertex", storageEntry);
-        Assert.Contains("ShaderStage.Fragment | global::WebGpuSharp.ShaderStage.Compute", storageEntry);
+        Assert.DoesNotContain("ShaderStage.Fragment", storageEntry);
+        Assert.Contains("ShaderStage.Compute", storageEntry);
 
         var uniformEntry = entries.Single(entry => entry.Contains("BufferBindingType.Uniform"));
-        Assert.Contains("ShaderStage.Vertex", uniformEntry);
+        Assert.DoesNotContain("ShaderStage.Vertex", uniformEntry);
+        Assert.DoesNotContain("ShaderStage.Fragment", uniformEntry);
+        Assert.Contains("ShaderStage.Compute", uniformEntry);
     }
 
     [Fact]

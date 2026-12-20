@@ -5,8 +5,11 @@ using Client.Game;
 using Client.Networking;
 using Client.Renderer;
 using Client.Renderer.PbrRenderer;
+using Client.Renderer.Pipelines;
 using Client.Renderer.Renderers;
+using Client.Renderer.Resources;
 using Client.WebGpu;
+using Client.Wgsl;
 using Common.Networking.Link;
 using Common.Systems;
 using WebGpuSharp;
@@ -29,6 +32,8 @@ internal sealed class BrowserRenderLoop(
     PlayerInputSystem playerInput,
     BrowserInputBridge inputBridge,
     Instanced3dDeferredRenderer renderer,
+    ResourceManager loader,
+    IShaderManager shaderManager,
     ClientGameLogic gameLogic,
     ClientNetworkManager networkManager,
     BrowserProxyEndpointResolver endpointResolver,
@@ -37,6 +42,7 @@ internal sealed class BrowserRenderLoop(
 {
     private CancellationTokenSource? _connectCts;
     private string _statusDetail = "Not connected";
+    private BlitPipeline? _blitPipeline;
 
     /// <summary>Renders until the GPU device is lost. Returns with the renderer torn down.</summary>
     public async Task RunAsync(string canvasSelector)
@@ -94,6 +100,8 @@ internal sealed class BrowserRenderLoop(
             networkManager.ServerListChanged -= OnServerListChanged;
             CancelConnect();
             layerStack.Detach();
+            _blitPipeline?.Dispose();
+            _blitPipeline = null;
             renderer.Teardown();
             scene.UnloadLevel();
             retireQueue.Flush();
@@ -276,17 +284,27 @@ internal sealed class BrowserRenderLoop(
                 { } color)
                 return;
 
-            if (color.Tex.GetFormat() != frame.Format)
-                throw new GpuUnavailableException(
-                    $"The scene renders {color.Tex.GetFormat()} but the canvas wants {frame.Format}; copying needs " +
-                    "the same format, so this browser needs a blit pass.");
-
             using var commands = context.Device.CreateCommandEncoder(new CommandEncoderDescriptor
-                { Label = "CopySceneToCanvas" });
-            commands.CopyTextureToTexture(
-                new TexelCopyTextureInfo { Texture = color.Tex },
-                new TexelCopyTextureInfo { Texture = frame.Texture },
-                new Extent3D(frame.Width, frame.Height, 1));
+                { Label = "PresentSceneToCanvas" });
+            if (color.Tex.GetFormat() == frame.Format)
+            {
+                commands.CopyTextureToTexture(
+                    new TexelCopyTextureInfo { Texture = color.Tex },
+                    new TexelCopyTextureInfo { Texture = frame.Texture },
+                    new Extent3D(frame.Width, frame.Height, 1));
+            }
+            else
+            {
+                var blitShader = shaderManager.GetCurrentShader<IBlitShader>();
+                if (_blitPipeline?.IsUpToDate(blitShader, frame.Format) != true)
+                {
+                    _blitPipeline?.Dispose();
+                    _blitPipeline = new BlitPipeline(loader, blitShader, frame.Format);
+                }
+
+                _blitPipeline.Apply(commands, color.View, frame.View);
+            }
+
             commands.FinishAndSubmit(context.Queue);
             frame.Present();
         }

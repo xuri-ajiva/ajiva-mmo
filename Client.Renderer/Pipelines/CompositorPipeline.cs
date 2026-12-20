@@ -17,6 +17,7 @@ namespace Client.Renderer.Pipelines
         private readonly ICompositorShader _shader;
 
         private BindGroup? _textureBindGroup;
+        private (TextureView Scene, TextureView Bloom, Sampler Sampler, TextureView Overlay)? _bindGroupKey;
 
         private CompositorPipeline(ResourceManager loader, RenderPipeline pipeline,
             BindGroupLayout textureBindGroupLayout,
@@ -77,8 +78,6 @@ namespace Client.Renderer.Pipelines
             TextureView bloom, Sampler bloomSampler, TextureView overlay, TextureView output,
             PassTimestampWrites? timestamps)
         {
-            if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
-
             var uniforms = new Uniforms
             {
                 ToneMapper = (u32)toneMapper,
@@ -86,9 +85,14 @@ namespace Client.Renderer.Pipelines
             };
 
             queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));
-            _textureBindGroup =
-                _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout, _uniformBuffer, scene, bloom,
-                    bloomSampler, overlay);
+            var key = (scene, bloom, bloomSampler, overlay);
+            if (_textureBindGroup is null || _bindGroupKey != key)
+            {
+                if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
+                _textureBindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _textureBindGroupLayout,
+                    _uniformBuffer, scene, bloom, bloomSampler, overlay);
+                _bindGroupKey = key;
+            }
 
             using (var pass = commands.BeginRenderPass(new RenderPassDescriptor
                    {
@@ -109,6 +113,7 @@ namespace Client.Renderer.Pipelines
         public void Dispose()
         {
             if (_textureBindGroup is not null) _loader.Retire(_textureBindGroup);
+            _bindGroupKey = null;
             _loader.Retire(_pipeline);
             _loader.Retire(_textureBindGroupLayout);
             _loader.Retire(_uniformBuffer);

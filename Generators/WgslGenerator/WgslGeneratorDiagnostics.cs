@@ -254,5 +254,29 @@ namespace WgslGenerator
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor UnpaddedBufferFieldRule = new(
+            id: "WGSL032",
+            title: "Unpadded Buffer Struct Field",
+            messageFormat: "Field '{0}' of '{1}' is at byte offset {2} in C# but offset {3} in WGSL (alignment {4}); add explicit padding or reorder fields",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor BufferFieldSizeMismatchRule = new(
+            id: "WGSL033",
+            title: "Buffer Struct Field Size Mismatch",
+            messageFormat: "Field '{0}' of '{1}' is {2} bytes in C# but {3} bytes in WGSL; replace with explicitly padded columns or fields",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor BufferStructTrailingPaddingRule = new(
+            id: "WGSL034",
+            title: "Unpadded Buffer Struct Size",
+            messageFormat: "Struct '{0}' is {1} bytes in C# but {2} bytes in WGSL (alignment {3}); add trailing padding so buffer size and array stride match",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
     }
 }

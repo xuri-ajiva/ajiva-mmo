@@ -53,7 +53,12 @@ public partial class VisibilityBitmaskShader
         f32 projectionScale,
         f32 maxRadiusPixels,
         u32 sliceCount,
-        u32 stepCount
+        u32 stepCount,
+        // Previous frame's reversed-Z projection parameters: linearDepth = scale / (depth + offset).
+        f32 previousDepthScale,
+        f32 previousDepthOffset,
+        u32 hasPreviousDepth,
+        u32 padding0
     );
 
     public partial struct FullscreenVaryings(
@@ -69,6 +74,8 @@ public partial class VisibilityBitmaskShader
     // Last frame's lit opaque scene, linear light, from half the size down.
     [Group(0)] private readonly texture_2d<f32> uPreviousColor = null!;
     [Group(0)] private readonly sampler uPreviousSampler = null!;
+    // Last frame's full-resolution reversed-Z depth, for disocclusion testing reprojected samples.
+    [Group(0)] private readonly texture_depth_2d uPreviousDepth = null!;
 
     [VertexShader]
     public FullscreenVaryings vs_main([Builtin("vertex_index")] u32 vertexIndex)
@@ -204,25 +211,37 @@ public partial class VisibilityBitmaskShader
                     var count = min(u32(ceil((high - low) * sectorCount)), 32u - first);
                     var sampleBits = insertBits(0u, 0xFFFFFFFFu, first, count);
                     var newBits = sampleBits & ~occluded;
-                    if (newBits != 0u)
+                    if (newBits != 0u && ub.HasPreviousDepth != 0u)
                     {
                         var previousClip = ub.ViewToPreviousClip * vec4(S, 1.0f);
-                        var previousUv = previousClip.xy / previousClip.w * vec2(0.5f, -0.5f) + 0.5f;
-                        if (previousUv.x >= 0.0f && previousUv.y >= 0.0f && previousUv.x < 1.0f &&
-                            previousUv.y < 1.0f)
+                        if (previousClip.w > 0.0f)
                         {
-                            // PROTOTYPE: no test that the reprojected pixel still shows this sample; while the camera
-                            // moves, light can come from whatever covered that spot last frame.
-                            var light = textureSampleLevel(uPreviousColor, uPreviousSampler, previousUv,
-                                ColorLevel(t, sampleDistance, radiusPixels)).rgb;
-                            var sampleNormal = textureLoad(uWorldNormal, sampleCoord, 0).xyz * 2.0f - 1.0f;
-                            var sampleN = (ub.View * vec4(sampleNormal, 0.0f)).xyz;
-                            // A surface lights the origin only from its front.
-                            var emitted = clamp(dot(sampleN, -front), 0.0f, 1.0f);
-                            // Fades out towards the radius, or a bright spot would light a disc with a hard edge.
-                            var reach = clamp(distance(S, origin) / ub.Radius, 0.0f, 1.0f);
-                            var fade = 1.0f - reach * reach;
-                            sliceLight += light * (emitted * fade * f32(countOneBits(newBits)) / sectorCount);
+                            var previousUv = previousClip.xy / previousClip.w * vec2(0.5f, -0.5f) + 0.5f;
+                            if (previousUv.x >= 0.0f && previousUv.y >= 0.0f && previousUv.x < 1.0f &&
+                                previousUv.y < 1.0f)
+                            {
+                                var prevCoord = clamp(vec2i(floor(previousUv * ub.ViewportSize)), vec2i(0),
+                                    vec2i(ub.ViewportSize) - vec2i(1));
+                                var prevDepth = textureLoad(uPreviousDepth, prevCoord, 0);
+                                if (prevDepth > 0.0f)
+                                {
+                                    var prevLinearDepth = ub.PreviousDepthScale / (prevDepth + ub.PreviousDepthOffset);
+                                    var tolerance = max(0.05f * previousClip.w, 0.05f);
+                                    if (abs(prevLinearDepth - previousClip.w) <= tolerance)
+                                    {
+                                        var light = textureSampleLevel(uPreviousColor, uPreviousSampler, previousUv,
+                                            ColorLevel(t, sampleDistance, radiusPixels)).rgb;
+                                        var sampleNormal = textureLoad(uWorldNormal, sampleCoord, 0).xyz * 2.0f - 1.0f;
+                                        var sampleN = (ub.View * vec4(sampleNormal, 0.0f)).xyz;
+                                        // A surface lights the origin only from its front.
+                                        var emitted = clamp(dot(sampleN, -front), 0.0f, 1.0f);
+                                        // Fades out towards the radius, or a bright spot would light a disc with a hard edge.
+                                        var reach = clamp(distance(S, origin) / ub.Radius, 0.0f, 1.0f);
+                                        var fade = 1.0f - reach * reach;
+                                        sliceLight += light * (emitted * fade * f32(countOneBits(newBits)) / sectorCount);
+                                    }
+                                }
+                            }
                         }
                     }
 

@@ -1,0 +1,5 @@
+is_global = true
+
+# ErrorProne.NET.Structs 0.6.1-beta.1 (latest) crashes with AD0001 on primary constructors and union declarations.
+# Turning off its only rule globally keeps Roslyn from running the analyzer at all.
+dotnet_diagnostic.EPS01.severity = none

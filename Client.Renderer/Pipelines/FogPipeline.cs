@@ -6,6 +6,7 @@ using Client.WebGpu;
 using Client.Wgsl;
 using Interception;
 using WebGpuSharp;
+using Buffer = WebGpuSharp.Buffer;
 
 namespace Client.Renderer.Pipelines;
 
@@ -40,7 +41,14 @@ internal sealed class FogPipeline : IDisposable
     private readonly Texture _fog;
     private readonly Sampler _historySampler;
     private readonly BindGroup[] _integrateGroups;
-    private BindGroup? _scatterGroup;
+    private readonly BindGroup?[] _scatterGroups = new BindGroup?[2];
+    private readonly ScatterKey?[] _scatterKeys = new ScatterKey?[2];
+
+    private readonly record struct ScatterKey(
+        Buffer Scene, u64 SceneOffset, u64 SceneSize, Buffer Lights, u64 LightsSize, Buffer Clusters,
+        Buffer ShadowUniforms, u64 ShadowOffset, u64 ShadowSize, TextureView ShadowMap, Sampler ShadowSampler,
+        TextureView GlassMap, Sampler GlassSampler, Buffer SkyDiffuse,
+        TextureView LightShadows0, TextureView LightShadows1, TextureView LightShadows2, Sampler LightShadowSampler);
 
     private bool _writeSecond;
     private bool _hasHistory;
@@ -145,6 +153,7 @@ internal sealed class FogPipeline : IDisposable
             SkyStrength = settings.SkyStrength,
             StartDistance = Math.Max(settings.StartDistance, 0f),
             FadeDistance = Math.Max(settings.FadeDistance, 0f),
+            BeamSaturation = Math.Max(settings.BeamSaturation, 0f),
         };
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<FogUniforms>(ref uniforms));
@@ -181,22 +190,36 @@ internal sealed class FogPipeline : IDisposable
         var previous = 1 - current;
         _writeSecond = !_writeSecond;
 
-        if (_scatterGroup is not null) _loader.Retire(_scatterGroup);
         var (lights, lightsSize) = lighting.Lights;
         var (scene, receivers) = (lighting.SceneUniforms, shadows.ReceiverUniforms);
-        _scatterGroup = _shaders.Scatter.CreateBindGroup0(_loader.Gpu.Device, _scatterLayout, _uniforms.Buffer, scene.Buffer,
-            lights, lighting.ClusterLights, receivers.Buffer, shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView,
-            shadows.GlassSampler, sky.Diffuse, lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2),
-            lightShadows.Sampler, _cellsViews[current], _temporalUniforms.Buffer, _cellsViews[previous], _historySampler,
-            ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size,
-            ubSceneOffset: scene.OffsetBytes, ubSceneSize: scene.Size, lightsBufferSize: lightsSize,
-            ubShadowOffset: receivers.OffsetBytes, ubShadowSize: receivers.Size,
-            ubTemporalOffset: _temporalUniforms.OffsetBytes, ubTemporalSize: _temporalUniforms.Size);
+        var shadowMap = shadows.MapView;
+        var glassMap = shadows.GlassMapView;
+        var lightMap0 = lightShadows.MapView(0);
+        var lightMap1 = lightShadows.MapView(1);
+        var lightMap2 = lightShadows.MapView(2);
+        var scatterKey = new ScatterKey(scene.Buffer, scene.OffsetBytes, scene.Size, lights, lightsSize,
+            lighting.ClusterLights, receivers.Buffer, receivers.OffsetBytes, receivers.Size, shadowMap,
+            shadows.ShadowSampler, glassMap, shadows.GlassSampler, sky.Diffuse,
+            lightMap0, lightMap1, lightMap2, lightShadows.Sampler);
+        if (_scatterGroups[current] is null || _scatterKeys[current] != scatterKey)
+        {
+            if (_scatterGroups[current] is { } oldGroup) _loader.Retire(oldGroup);
+            _scatterGroups[current] = _shaders.Scatter.CreateBindGroup0(_loader.Gpu.Device, _scatterLayout,
+                _uniforms.Buffer, scene.Buffer, lights, lighting.ClusterLights, receivers.Buffer, shadowMap,
+                shadows.ShadowSampler, glassMap, shadows.GlassSampler, sky.Diffuse, lightMap0, lightMap1, lightMap2,
+                lightShadows.Sampler, _cellsViews[current], _temporalUniforms.Buffer, _cellsViews[previous],
+                _historySampler,
+                ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size,
+                ubSceneOffset: scene.OffsetBytes, ubSceneSize: scene.Size, lightsBufferSize: lightsSize,
+                ubShadowOffset: receivers.OffsetBytes, ubShadowSize: receivers.Size,
+                ubTemporalOffset: _temporalUniforms.OffsetBytes, ubTemporalSize: _temporalUniforms.Size);
+            _scatterKeys[current] = scatterKey;
+        }
 
         using var pass = commands.BeginComputePass(new ComputePassDescriptor
             { Label = "Fog", TimestampWrites = timer?.Pass(RenderPassNames.Fog) });
         pass.SetPipeline(_scatterPipeline);
-        pass.SetBindGroup(0, _scatterGroup);
+        pass.SetBindGroup(0, _scatterGroups[current]!);
         pass.DispatchWorkgroups((Width + 3) / 4, (Height + 3) / 4, (Depth + 3) / 4);
         pass.SetPipeline(_integratePipeline);
         pass.SetBindGroup(0, _integrateGroups[current]);
@@ -219,7 +242,12 @@ internal sealed class FogPipeline : IDisposable
 
     public void Dispose()
     {
-        if (_scatterGroup is not null) _loader.Retire(_scatterGroup);
+        for (var i = 0; i < _scatterGroups.Length; i++)
+        {
+            if (_scatterGroups[i] is { } group) _loader.Retire(group);
+            _scatterGroups[i] = null;
+            _scatterKeys[i] = null;
+        }
         foreach (var group in _integrateGroups) _loader.Retire(group);
         _loader.Retire(_historySampler);
         _loader.Retire(_scatterPipeline);

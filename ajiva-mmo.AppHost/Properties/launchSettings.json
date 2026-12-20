@@ -13,6 +13,19 @@
         "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "https://localhost:22118"
       }
     },
+    "release": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": false,
+      "applicationUrl": "https://localhost:17154;http://localhost:15099",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "DOTNET_ENVIRONMENT": "Development",
+        "BuildConfiguration": "Release",
+        "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "https://localhost:21230",
+        "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "https://localhost:22118"
+      }
+    },
     "http": {
       "commandName": "Project",
       "dotnetRunMessages": true,

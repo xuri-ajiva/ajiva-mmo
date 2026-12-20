@@ -44,13 +44,17 @@ public static class ShadowCascades
     /// <summary>
     /// Updates <paramref name="cascades"/> in place, nearest first, for this frame's camera and returns how many are
     /// in use. A cascade that still holds its slice keeps its placement; the others are placed anew and flagged in
-    /// <paramref name="placed"/>.
+    /// <paramref name="placed"/>, up to <see cref="SunShadows.MaxRedrawsPerFrame"/> cached cascades per frame (most
+    /// overdue first, then nearest) so moving cameras or suns do not spike or starve far cascades.
     /// </summary>
     /// <param name="projection">A symmetric perspective projection (System.Numerics, depth 0 to 1).</param>
     /// <param name="lightDirection">The direction the light travels, toward the scene.</param>
+    /// <param name="valid">Optional per-cascade cache validity; invalid cascades always place immediately.</param>
+    /// <param name="staleFrames">Optional per-cascade wait counters updated in place to prevent starvation.</param>
     /// <exception cref="ArgumentException">The view matrix can't be inverted or the light direction is zero.</exception>
     public static i32 Update(Matrix4x4 view, Matrix4x4 projection, Vector3 lightDirection, SunShadows settings,
-        Span<ShadowCascade> cascades, Span<bool> placed)
+        Span<ShadowCascade> cascades, Span<bool> placed,
+        ReadOnlySpan<bool> valid = default, Span<u32> staleFrames = default)
     {
         if (!Matrix4x4.Invert(view, out var inverseView))
             throw new ArgumentException("The view matrix can't be inverted.", nameof(view));
@@ -62,6 +66,9 @@ public static class ShadowCascades
         var farthest = Math.Max(settings.MaxDistance, SplitNear * 2);
         var lambda = Math.Clamp(settings.SplitLambda, 0f, 1f);
         var margin = Math.Max(settings.CacheMargin, 0f);
+        var budget = settings.MaxRedrawsPerFrame == 0
+            ? count
+            : Math.Clamp((i32)settings.MaxRedrawsPerFrame, 1, count);
 
         // Squared width of the frustum per metre of depth, from its centre line to a corner.
         var cornerSlope = 1f / (projection.M11 * projection.M11) + 1f / (projection.M22 * projection.M22);
@@ -71,36 +78,85 @@ public static class ShadowCascades
         var lightView = Matrix4x4.CreateLookAt(Vector3.Zero, direction, up);
 
         var centre = Vector3.Transform(inverseView.Translation, lightView);
+        Span<f32> fars = stackalloc f32[count];
+        Span<f32> radii = stackalloc f32[count];
+        Span<bool> wantsRedraw = stackalloc bool[count];
+        var pending = 0;
+
         for (var i = 0; i < count; i++)
         {
             var share = (i + 1) / (f32)count;
             var uniform = SplitNear + (farthest - SplitNear) * share;
             var logarithmic = SplitNear * MathF.Pow(farthest / SplitNear, share);
             var far = uniform + (logarithmic - uniform) * lambda;
-
             var radius = far * MathF.Sqrt(1f + cornerSlope); // To the slice's far corners.
+            fars[i] = far;
+            radii[i] = radius;
 
-            if (Holds(cascades[i], direction, mapSize, far, radius, centre))
+            var hasCache = cascades[i].MapSize == mapSize && (valid.IsEmpty || (i < valid.Length && valid[i]));
+            if (hasCache && Holds(cascades[i], direction, mapSize, far, radius, centre))
             {
                 placed[i] = false;
+                if (i < staleFrames.Length) staleFrames[i] = 0;
                 continue;
             }
 
-            // The box is two texels wider than the padded sphere, so snapping it to the texel grid never cuts it.
-            var padded = radius * (1f + margin);
-            var texel = 2f * padded / (mapSize - 2);
-            var halfExtent = texel * mapSize * 0.5f;
-            var x = MathF.Floor(centre.X / texel) * texel;
-            var y = MathF.Floor(centre.Y / texel) * texel;
-            var projectionToMap = Matrix4x4.CreateOrthographicOffCenter(x - halfExtent, x + halfExtent,
-                y - halfExtent, y + halfExtent, -centre.Z - padded - CasterReach, -centre.Z + padded);
+            if (!hasCache)
+            {
+                cascades[i] = Place(lightView, direction, centre, far, radius, margin, mapSize);
+                placed[i] = true;
+                if (i < staleFrames.Length) staleFrames[i] = 0;
+                continue;
+            }
 
-            cascades[i] = new ShadowCascade(lightView * projectionToMap, far, texel, new Vector3(x, y, centre.Z),
-                halfExtent, padded, radius, direction, mapSize);
-            placed[i] = true;
+            placed[i] = false;
+            wantsRedraw[i] = true;
+            pending++;
         }
 
+        var toDraw = Math.Min(pending, budget);
+        for (var drawn = 0; drawn < toDraw; drawn++)
+        {
+            var best = -1;
+            u32 bestAge = 0;
+            for (var i = 0; i < count; i++)
+            {
+                if (!wantsRedraw[i]) continue;
+                var age = i < staleFrames.Length ? staleFrames[i] : 0u;
+                if (best < 0 || age > bestAge)
+                {
+                    best = i;
+                    bestAge = age;
+                }
+            }
+
+            if (best < 0) break;
+            wantsRedraw[best] = false;
+            cascades[best] = Place(lightView, direction, centre, fars[best], radii[best], margin, mapSize);
+            placed[best] = true;
+            if (best < staleFrames.Length) staleFrames[best] = 0;
+        }
+
+        for (var i = 0; i < count; i++)
+            if (wantsRedraw[i] && i < staleFrames.Length) staleFrames[i]++;
+
         return count;
+    }
+
+    private static ShadowCascade Place(Matrix4x4 lightView, Vector3 direction, Vector3 centre, f32 far, f32 radius,
+        f32 margin, u32 mapSize)
+    {
+        // The box is two texels wider than the padded sphere, so snapping it to the texel grid never cuts it.
+        var padded = radius * (1f + margin);
+        var texel = 2f * padded / (mapSize - 2);
+        var halfExtent = texel * mapSize * 0.5f;
+        var x = MathF.Floor(centre.X / texel) * texel;
+        var y = MathF.Floor(centre.Y / texel) * texel;
+        var projectionToMap = Matrix4x4.CreateOrthographicOffCenter(x - halfExtent, x + halfExtent,
+            y - halfExtent, y + halfExtent, -centre.Z - padded - CasterReach, -centre.Z + padded);
+
+        return new ShadowCascade(lightView * projectionToMap, far, texel, new Vector3(x, y, centre.Z),
+            halfExtent, padded, radius, direction, mapSize);
     }
 
     /// <summary>Whether a cascade placed earlier still holds this frame's sphere for the same light and settings.</summary>

@@ -24,16 +24,25 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     private readonly AssetResources? _assets;
     private readonly Dictionary<(AssetId Mesh, AssetId Material), Appearance> _appearances = [];
     private readonly CancellationTokenSource _disposed = new();
+    private readonly TimeSpan _unusedGracePeriod;
+    private i64 _lastTrimTimestamp;
 
-    public EntityAppearances(ResourceManager loader, Scene scene)
+    public EntityAppearances(ResourceManager loader, Scene scene, TimeSpan? unusedGracePeriod = null)
     {
         _loader = loader;
         _assets = scene.Assets;
+        _unusedGracePeriod = unusedGracePeriod ?? TimeSpan.FromSeconds(30);
         _assets?.Source.Follow(this);
     }
 
     /// <summary>Changes whenever a look arrives.</summary>
     public u64 Version { get; private set; }
+
+    /// <summary>Number of looks currently cached (for diagnostics and tests).</summary>
+    internal i32 CachedCount => _appearances.Count;
+
+    /// <summary>Whether any cached look is currently unused and waiting for its grace period to elapse.</summary>
+    internal bool HasUnused { get; private set; }
 
     /// <summary>A draw for entities that look like <paramref name="key"/>; the caller owns it.</summary>
     public PbrInstancedMeshBuffer CreateDraw((AssetId Mesh, AssetId Material) key)
@@ -52,14 +61,83 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         return draw;
     }
 
-    // PROTOTYPE: looks stay loaded while the client runs. A real version releases the ones no entity has used for a
-    // while.
     private Appearance Get((AssetId Mesh, AssetId Material) key)
     {
-        if (_appearances.TryGetValue(key, out var appearance)) return appearance;
+        if (_appearances.TryGetValue(key, out var appearance))
+        {
+            appearance.UnusedSince = null;
+            return appearance;
+        }
+
         _appearances[key] = appearance = new Appearance();
         if (!key.Mesh.IsEmpty && !key.Material.IsEmpty) StartLoad(key, appearance, Stopwatch.GetTimestamp());
         return appearance;
+    }
+
+    /// <summary>
+    /// Updates which looks are currently referenced by active draws; looks no longer present begin their release grace
+    /// period, and looks that reappear before expiry stay cached without reloading.
+    /// </summary>
+    public void UpdateActive(IReadOnlySet<(AssetId Mesh, AssetId Material)> active, i64? nowTimestamp = null)
+    {
+        var now = nowTimestamp ?? Stopwatch.GetTimestamp();
+        var anyUnused = false;
+        foreach (var (key, appearance) in _appearances)
+        {
+            if (active.Contains(key))
+            {
+                appearance.UnusedSince = null;
+            }
+            else
+            {
+                appearance.UnusedSince ??= now;
+                anyUnused = true;
+            }
+        }
+
+        HasUnused = anyUnused;
+    }
+
+    /// <summary>
+    /// Disposes and removes cached looks that have remained unused past the grace period. Safe to call every frame;
+    /// throttled to at most once per second unless <paramref name="nowTimestamp"/> is explicitly supplied.
+    /// </summary>
+    public i32 TrimUnused(i64? nowTimestamp = null)
+    {
+        if (!HasUnused) return 0;
+        var now = nowTimestamp ?? Stopwatch.GetTimestamp();
+        if (nowTimestamp is null && Stopwatch.GetElapsedTime(_lastTrimTimestamp, now) < TimeSpan.FromSeconds(1))
+            return 0;
+
+        _lastTrimTimestamp = now;
+        List<(AssetId Mesh, AssetId Material)>? expired = null;
+        var anyUnused = false;
+        foreach (var (key, appearance) in _appearances)
+        {
+            if (appearance.UnusedSince is not { } since) continue;
+            if (Stopwatch.GetElapsedTime(since, now) >= _unusedGracePeriod)
+                (expired ??= []).Add(key);
+            else
+                anyUnused = true;
+        }
+
+        HasUnused = anyUnused;
+        if (expired is null) return 0;
+
+        var disposedLook = false;
+        foreach (var key in expired)
+        {
+            if (!_appearances.Remove(key, out var appearance)) continue;
+            if (appearance.Look is { } look)
+            {
+                look.Dispose();
+                disposedLook = true;
+            }
+        }
+
+        if (disposedLook && _assets is { } assets)
+            _loader.AfterFrame(assets.Trim);
+        return expired.Count;
     }
 
     public void OnRevision(u64 revision, IReadOnlySet<AssetId>? changed)
@@ -112,7 +190,9 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
 
         _loader.AfterFrame(() =>
         {
-            if (token.IsCancellationRequested)
+            if (token.IsCancellationRequested ||
+                !_appearances.TryGetValue(key, out var live) ||
+                !ReferenceEquals(live, appearance))
             {
                 look?.Dispose();
                 return;
@@ -199,6 +279,9 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
 
         /// <summary>Set when a revision arrived during a load, which may have missed it: load again after.</summary>
         public i64? ReloadSince;
+
+        /// <summary>Stopwatch timestamp when the last draw referencing this look disappeared; null while in use.</summary>
+        public i64? UnusedSince;
     }
 
     /// <param name="Closures">Of the mesh and the material, as loaded.</param>

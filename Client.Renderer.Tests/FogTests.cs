@@ -252,6 +252,49 @@ public sealed class FogTests
         Assert.Equal(frame1[32].W, frame2[32].W, 0.02f);
     }
 
+    [Fact]
+    public async Task Beam_saturation_boosts_colored_glass_sun_beams_and_leaves_neutral_unchanged()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        using var harness = new FogScatterHarness(gpu);
+        // Set stained glass tint (reddish) at height 1 so every ray sample sees it.
+        harness.SetGlass(new Vector4(0.8f, 0.2f, 0.2f, 1.0f));
+        var sun = new LightData
+        {
+            Position = new vec3(0, 0, -1),
+            Type = 0,
+            Color = new vec3(4, 4, 4),
+        };
+        var shadow = new ShadowUniforms
+        {
+            Enabled = 1,
+            LightIndex = 0,
+            CascadeCount = 1,
+            SplitFar = new vec4(100, 100, 100, 100),
+            GlassCascades = 1,
+            Cascade0Ref = Matrix4x4.CreateScale(0.001f),
+        };
+        var baseUniforms = new FogUniforms
+        {
+            Density = 0.05f,
+            ForwardRef = Vector3.UnitZ,
+            Distance = 60f,
+            ColorRef = Vector3.One,
+            Anisotropy = 0f,
+            SunStrength = 1f,
+            BeamSaturation = 1f,
+        };
+
+        var normal = (await harness.RunAsync(baseUniforms, Vector3.Zero, [sun], shadowOverride: shadow))[^1];
+        var boosted = (await harness.RunAsync(baseUniforms with { BeamSaturation = 2f }, Vector3.Zero, [sun], shadowOverride: shadow))[^1];
+        var desaturated = (await harness.RunAsync(baseUniforms with { BeamSaturation = 0f }, Vector3.Zero, [sun], shadowOverride: shadow))[^1];
+
+        Assert.True(boosted.X > normal.X, $"Expected boosted red ({boosted.X}) > normal red ({normal.X}).");
+        Assert.True(boosted.Y < normal.Y, $"Expected boosted green ({boosted.Y}) < normal green ({normal.Y}).");
+        Assert.Equal(desaturated.X, desaturated.Y, 1e-2f);
+        Assert.Equal(desaturated.X, desaturated.Z, 1e-2f);
+    }
+
     /// <summary>Runs <see cref="FogScatterShader"/> and <see cref="FogIntegrateShader"/> on a 1x1x64 ray.</summary>
     private sealed class FogScatterHarness : IDisposable
     {
@@ -301,18 +344,34 @@ public sealed class FogTests
 
             _shadowMap = device.CreateTexture(new TextureDescriptor
             {
-                Usage = TextureUsage.TextureBinding, Dimension = TextureDimension.D2, Size = new Extent3D(1, 1, 1),
+                Usage = TextureUsage.TextureBinding | TextureUsage.RenderAttachment, Dimension = TextureDimension.D2, Size = new Extent3D(1, 1, 1),
                 Format = TextureFormat.Depth32Float, MipLevelCount = 1, SampleCount = 1,
             });
             _shadowView = _shadowMap.CreateView(new TextureViewDescriptor
                 { Dimension = TextureViewDimension.D2Array, ArrayLayerCount = 1, Format = TextureFormat.Depth32Float });
+            using (var layerView = _shadowMap.CreateView(new TextureViewDescriptor
+                { Dimension = TextureViewDimension.D2, ArrayLayerCount = 1, Format = TextureFormat.Depth32Float }))
+            using (var init = device.CreateCommandEncoder())
+            {
+                using (init.BeginRenderPass(new RenderPassDescriptor
+                {
+                    ColorAttachments = [],
+                    DepthStencilAttachment = new RenderPassDepthStencilAttachment
+                    {
+                        View = layerView, DepthLoadOp = LoadOp.Clear, DepthStoreOp = StoreOp.Store,
+                        DepthClearValue = 1.0f, StencilReadOnly = true,
+                    },
+                })) { }
+                init.FinishAndSubmit(gpu.Queue);
+            }
+
             _glassMap = device.CreateTexture(new TextureDescriptor
             {
-                Usage = TextureUsage.TextureBinding, Dimension = TextureDimension.D2, Size = new Extent3D(1, 1, 1),
-                Format = TextureFormat.RGBA16Float, MipLevelCount = 1, SampleCount = 1,
+                Usage = TextureUsage.TextureBinding | TextureUsage.CopyDst, Dimension = TextureDimension.D2, Size = new Extent3D(1, 1, 1),
+                Format = TextureFormat.RGBA8Unorm, MipLevelCount = 1, SampleCount = 1,
             });
             _glassView = _glassMap.CreateView(new TextureViewDescriptor
-                { Dimension = TextureViewDimension.D2Array, ArrayLayerCount = 1, Format = TextureFormat.RGBA16Float });
+                { Dimension = TextureViewDimension.D2Array, ArrayLayerCount = 1, Format = TextureFormat.RGBA8Unorm });
             _lightShadows = device.CreateTexture(new TextureDescriptor
             {
                 Usage = TextureUsage.TextureBinding, Dimension = TextureDimension.D2, Size = new Extent3D(1, 1, 6),
@@ -351,8 +410,22 @@ public sealed class FogTests
             });
         }
 
+        public void SetGlass(Vector4 rgba)
+        {
+            byte[] texel =
+            [
+                (byte)Math.Clamp((int)MathF.Round(rgba.X * 255f), 0, 255),
+                (byte)Math.Clamp((int)MathF.Round(rgba.Y * 255f), 0, 255),
+                (byte)Math.Clamp((int)MathF.Round(rgba.Z * 255f), 0, 255),
+                (byte)Math.Clamp((int)MathF.Round(rgba.W * 255f), 0, 255),
+            ];
+            _gpu.Queue.WriteTexture(new TexelCopyTextureInfo { Texture = _glassMap }, texel.AsSpan(),
+                new TexelCopyBufferLayout { BytesPerRow = 4, RowsPerImage = 1 }, new Extent3D(1, 1, 1));
+        }
+
         public async Task<Vector4[]> RunAsync(FogUniforms uniforms, Vector3 skyLight,
-            LightData[] lights, FogScatterShader.TemporalUniforms? temporalOverride = null)
+            LightData[] lights, FogScatterShader.TemporalUniforms? temporalOverride = null,
+            ShadowUniforms? shadowOverride = null)
         {
             var scene = new SceneUniform
             {
@@ -363,7 +436,7 @@ public sealed class FogTests
                 ViewportSize = new vec2(1, 1),
             };
             var sky = new SkyAverage { Light = new vec4(skyLight.X, skyLight.Y, skyLight.Z, 0) };
-            var shadow = new ShadowUniforms { Enabled = 0, LightIndex = uint.MaxValue };
+            var shadow = shadowOverride ?? new ShadowUniforms { Enabled = 0, LightIndex = uint.MaxValue };
             var temporal = temporalOverride ?? new FogScatterShader.TemporalUniforms { JitterRef = new Vector3(0.5f) };
             uint mask = lights.Length == 0 ? 0u : (1u << lights.Length) - 1u;
             uint[] clusters = [mask != 0 ? 1u : 0u, mask];

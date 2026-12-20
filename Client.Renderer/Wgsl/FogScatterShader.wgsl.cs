@@ -110,7 +110,9 @@ public partial class FogScatterShader
             var glass = textureSampleLevel(uGlassMap, uGlassSampler, uv, cascade, 0.0f);
             if (glass.a > 1.0f - depth)
             {
-                light = light * glass.rgb;
+                var luma = dot(glass.rgb, vec3(0.2126f, 0.7152f, 0.0722f));
+                var tint = max(mix(vec3(luma), glass.rgb, ub.BeamSaturation), vec3(0.0f));
+                light = light * tint;
             }
         }
 

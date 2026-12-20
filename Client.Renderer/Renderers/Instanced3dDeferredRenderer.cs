@@ -710,9 +710,10 @@ public class Instanced3dDeferredRenderer(
             _exposurePipeline.Adjust(commands, queue, merged, width, height, AutoExposure, ColorGrading.Exposure,
                 info.DeltaTime, AutoExposure.Enabled ? GpuTimer?.Pass(RenderPassNames.Exposure) : null);
             var blurred = merged;
-            if (Bloom.Enabled)
+            if (Bloom.Enabled && Bloom.Strength > 0)
             {
-                var blur = new BlurSettings(Bloom.Levels, Bloom.Spread, Bloom.Damping);
+                var blur = new BlurSettings(Bloom.EffectiveLevels(height), Bloom.Spread, Bloom.Damping, Bloom.Threshold,
+                    Bloom.Knee);
                 blurred = _bloomBlur.Apply(commands, queue, merged, width, height, blur, GpuTimer, RenderPassNames.Bloom);
             }
 
