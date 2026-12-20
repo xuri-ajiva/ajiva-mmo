@@ -20,6 +20,7 @@ using static BuiltIn;
 /// dense as there: an optical depth of 0.064, as on an ordinary clear day, instead of 0.005. Lengths are in kilometres.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(ShaderCommon))]
 public partial class SkyShader
 {
     public partial struct SkyUniforms(
@@ -34,39 +35,6 @@ public partial class SkyShader
     private SkyUniforms ub;
 
     [Group(0)] private readonly texture_storage_2d_array<rgba16float, write> uFaces = null!;
-
-    /// <summary>The direction through the middle of a texel of a cube map's face, not normalized.</summary>
-    private static vec3 DirectionOf(uvec3 texel, f32 size)
-    {
-        var u = (f32(texel.x) + 0.5f) / size * 2.0f - 1.0f;
-        var v = (f32(texel.y) + 0.5f) / size * 2.0f - 1.0f;
-        if (texel.z == 0u)
-        {
-            return vec3(1.0f, -v, -u);
-        }
-
-        if (texel.z == 1u)
-        {
-            return vec3(-1.0f, -v, u);
-        }
-
-        if (texel.z == 2u)
-        {
-            return vec3(u, 1.0f, v);
-        }
-
-        if (texel.z == 3u)
-        {
-            return vec3(u, -1.0f, -v);
-        }
-
-        if (texel.z == 4u)
-        {
-            return vec3(u, -v, 1.0f);
-        }
-
-        return vec3(-u, -v, -1.0f);
-    }
 
     /// <summary>How dense air, haze and ozone are at a height, relative to where each is densest.</summary>
     private static vec3 DensityAt(f32 height)
@@ -145,7 +113,7 @@ public partial class SkyShader
         const f32 cameraHeight = 0.05f;
         const f32 groundAlbedo = 0.25f;
         const f32 scatteredAgain = 0.6f; // Of the light scattered once, sent on in every direction alike.
-        var view = normalize(DirectionOf(id, f32(textureDimensions(uFaces).x)));
+        var view = normalize(ShaderCommon.DirectionOf(id, f32(textureDimensions(uFaces).x)));
         var ground = DistanceToGround(cameraHeight, view.y);
         var length = ground;
         if (ground < 0.0f)

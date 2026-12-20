@@ -21,6 +21,7 @@ using static BuiltIn;
 [WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
+[WgslImport(typeof(ShaderCommon))]
 public partial class PbrGBufferShader
 {
     public partial struct SceneUniform(
@@ -81,21 +82,6 @@ public partial class PbrGBufferShader
     // glTF packing: R occlusion. Often the same texture as uMetallicRoughnessTexture (ORM).
     [Group(2)] private readonly texture_2d<f32> uOcclusionTexture = null!;
 
-    private static bool HasTexture(u32 flags, u32 textureBit)
-    {
-        return (flags & textureBit) != 0u;
-    }
-
-    private static vec2 UvFor(u32 flags, u32 textureBit, vec2 uv0, vec2 uv1)
-    {
-        if ((flags & (textureBit * 256u)) != 0u)
-        {
-            return uv1;
-        }
-
-        return uv0;
-    }
-
     [VertexShader]
     public Varyings vs_main([Builtin("vertex_index")] u32 index)
     {
@@ -147,19 +133,19 @@ public partial class PbrGBufferShader
         // Sampled before any branch: WGSL allows derivatives only where control flow is uniform, which a material read
         // through a varying is not. Slots without a texture hold a small default.
         var baseColorTexel = textureSample(uBaseColorTexture, uSampler,
-            UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
+            ShaderCommon.UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
         var normalTexel = textureSample(uNormalTexture, uSampler,
-            UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1));
+            ShaderCommon.UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1));
         var metallicRoughnessTexel = textureSample(uMetallicRoughnessTexture, uSampler,
-            UvFor(flags, TEX_METALLIC_ROUGHNESS, v.TexCoord0, v.TexCoord1));
+            ShaderCommon.UvFor(flags, TEX_METALLIC_ROUGHNESS, v.TexCoord0, v.TexCoord1));
         var emissiveTexel = textureSample(uEmissiveTexture, uSampler,
-            UvFor(flags, TEX_EMISSIVE, v.TexCoord0, v.TexCoord1));
+            ShaderCommon.UvFor(flags, TEX_EMISSIVE, v.TexCoord0, v.TexCoord1));
         var occlusionTexel = textureSample(uOcclusionTexture, uSampler,
-            UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
+            ShaderCommon.UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
 
         // --- Base Color & Alpha ---
         var baseColor = material.BaseColorFactor;
-        if (HasTexture(flags, TEX_BASECOLOR))
+        if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;
         }
@@ -175,7 +161,7 @@ public partial class PbrGBufferShader
 
         // --- Normal Mapping ---
         var finalWorldNormal = v.WorldNormal; // Start with interpolated geometric normal
-        if (HasTexture(flags, TEX_NORMAL))
+        if (ShaderCommon.HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
             var xy = normalTexel.xy * 2.0f - 1.0f;
@@ -202,13 +188,13 @@ public partial class PbrGBufferShader
         var roughness = material.RoughnessFactor;
         var ao = 1.0f;
 
-        if (HasTexture(flags, TEX_METALLIC_ROUGHNESS))
+        if (ShaderCommon.HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {
             roughness = roughness * metallicRoughnessTexel.g;
             metallic = metallic * metallicRoughnessTexel.b;
         }
 
-        if (HasTexture(flags, TEX_OCCLUSION))
+        if (ShaderCommon.HasTexture(flags, TEX_OCCLUSION))
         {
             ao = 1.0f + material.OcclusionStrength * (occlusionTexel.r - 1.0f);
         }
@@ -220,7 +206,7 @@ public partial class PbrGBufferShader
 
         // --- Emissive ---
         var emissive = material.EmissiveFactor;
-        if (HasTexture(flags, TEX_EMISSIVE))
+        if (ShaderCommon.HasTexture(flags, TEX_EMISSIVE))
         {
             emissive = emissive * emissiveTexel.rgb;
         }

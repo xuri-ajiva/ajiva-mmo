@@ -18,6 +18,7 @@ using static BuiltIn;
 /// Krivanek, "GPU-Based Importance Sampling", 2007), so few are enough.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(ShaderCommon))]
 public partial class SkyReflectionShader
 {
     [Group(0)] private readonly texture_cube<f32> uSky = null!;
@@ -26,39 +27,6 @@ public partial class SkyReflectionShader
     private readonly sampler uSampler = null!;
 
     [Group(0)] private readonly texture_storage_2d_array<rgba16float, write> uLevel = null!;
-
-    /// <summary>The direction through the middle of a texel of a cube map's face, not normalized.</summary>
-    private static vec3 DirectionOf(uvec3 texel, f32 size)
-    {
-        var u = (f32(texel.x) + 0.5f) / size * 2.0f - 1.0f;
-        var v = (f32(texel.y) + 0.5f) / size * 2.0f - 1.0f;
-        if (texel.z == 0u)
-        {
-            return vec3(1.0f, -v, -u);
-        }
-
-        if (texel.z == 1u)
-        {
-            return vec3(-1.0f, -v, u);
-        }
-
-        if (texel.z == 2u)
-        {
-            return vec3(u, 1.0f, v);
-        }
-
-        if (texel.z == 3u)
-        {
-            return vec3(u, -1.0f, -v);
-        }
-
-        if (texel.z == 4u)
-        {
-            return vec3(u, -v, 1.0f);
-        }
-
-        return vec3(-u, -v, -1.0f);
-    }
 
     [ComputeShader]
     [WorkgroupSize(8, 8)]
@@ -72,7 +40,7 @@ public partial class SkyReflectionShader
         var size = textureDimensions(uLevel);
         if (id.x < size.x && id.y < size.y)
         {
-            var normal = normalize(DirectionOf(id, f32(size.x)));
+            var normal = normalize(ShaderCommon.DirectionOf(id, f32(size.x)));
             var roughness = log2(sharpestSize / f32(size.x)) / lastLevel;
             var sharpLevel = log2(skySize / sharpestSize);
             var light = textureSampleLevel(uSky, uSampler, normal, sharpLevel).rgb;

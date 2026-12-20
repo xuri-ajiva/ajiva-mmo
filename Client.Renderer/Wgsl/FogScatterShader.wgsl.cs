@@ -26,6 +26,8 @@ using static BuiltIn;
 [WgslImport(typeof(ShadowUniforms))]
 [WgslImport(typeof(SkyAverage))]
 [WgslImport(typeof(FogUniforms))]
+[WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(FogCommon))]
 public partial class FogScatterShader
 {
@@ -85,26 +87,6 @@ public partial class FogScatterShader
     [Group(0), BindingMode(BindingType.Filtering)]
     private readonly sampler uHistorySampler = null!;
 
-    private mat4 CascadeMatrix(u32 cascade)
-    {
-        if (cascade == 0u)
-        {
-            return ubShadow.Cascade0;
-        }
-
-        if (cascade == 1u)
-        {
-            return ubShadow.Cascade1;
-        }
-
-        if (cascade == 2u)
-        {
-            return ubShadow.Cascade2;
-        }
-
-        return ubShadow.Cascade3;
-    }
-
     /// <summary>What of the sun reaches a point, tinted by glass; everything past the last cascade.</summary>
     private vec3 SunAt(vec3 position, f32 viewDepth)
     {
@@ -118,7 +100,7 @@ public partial class FogScatterShader
         var cascade = min(u32(step(ubShadow.SplitFar.x, viewDepth) + step(ubShadow.SplitFar.y, viewDepth) +
                               step(ubShadow.SplitFar.z, viewDepth)), count - 1u);
         // Orthographic, so w is 1.
-        var clip = CascadeMatrix(cascade) * vec4(position, 1.0f);
+        var clip = ShadowCommon.CascadeMatrix(ubShadow, cascade) * vec4(position, 1.0f);
         var uv = clip.xy * vec2(0.5f, -0.5f) + 0.5f;
         var depth = min(clip.z, 1.0f);
         var light = vec3(textureSampleCompareLevel(uShadowMap, uShadowSampler, uv, cascade, depth));
@@ -163,17 +145,6 @@ public partial class FogScatterShader
         }
 
         return mix(1.0f, lit, light.ShadowStrength);
-    }
-
-    private u32 ClusterOf(vec2 uv, f32 viewDepth)
-    {
-        var counts = ubScene.ClusterCounts;
-        // Cluster tiles count from the bottom.
-        var tile = vec2u(vec2(uv.x, 1.0f - uv.y) * vec2(f32(counts.x), f32(counts.y)));
-        var slices = f32(counts.z);
-        var slice = u32(clamp(floor(log2(max(viewDepth, 1e-4f) / ubScene.SliceNear) /
-                                    log2(ubScene.SliceFar / ubScene.SliceNear) * slices), 0.0f, slices - 1.0f));
-        return (slice * counts.y + tile.y) * counts.x + tile.x;
     }
 
     /// <summary>The start ramp at ray distance <paramref name="t"/> from the camera: 0 before start, 1 past fade.</summary>
@@ -260,8 +231,10 @@ public partial class FogScatterShader
                 var wordCount = (ubScene.LightCount + 31u) / 32u;
                 var groupCount = (wordCount + 31u) / 32u;
                 var stride = groupCount + wordCount;
-                var startA = ClusterOf(uv, activeCellStart) * stride;
-                var startB = ClusterOf(uv, cellEnd) * stride;
+                var startA = ShaderCommon.ClusterIndex(uv, activeCellStart, ubScene.ClusterCounts, ubScene.SliceNear,
+                    ubScene.SliceFar) * stride;
+                var startB = ShaderCommon.ClusterIndex(uv, cellEnd, ubScene.ClusterCounts, ubScene.SliceNear,
+                    ubScene.SliceFar) * stride;
                 for (var group = 0u; group < groupCount; group++)
                 {
                     var groupWords = clusterLights.Entries[startA + group] | clusterLights.Entries[startB + group];

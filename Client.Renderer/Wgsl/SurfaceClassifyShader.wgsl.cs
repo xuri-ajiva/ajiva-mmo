@@ -31,6 +31,7 @@ using static BuiltIn;
 [WgslImport(typeof(TileUniforms))]
 [WgslImport(typeof(SurfaceWork))]
 [WgslImport(typeof(SurfaceWorkBuffer))]
+[WgslImport(typeof(ShaderCommon))]
 public partial class SurfaceClassifyShader
 {
     /// <summary>Where a pixel looks through a triangle.</summary>
@@ -74,26 +75,6 @@ public partial class SurfaceClassifyShader
     // Per pixel the main surface's triangle and how many samples it covers.
     [Group(0)] private readonly texture_storage_2d<rg32uint, write> uSurfaces = null!;
 
-    /// <summary>
-    /// The weights of a triangle's corners where a pixel looks through it, perspective-correct: those that combine the
-    /// corners' clip positions into a point on the ray through <paramref name="ndc"/>. Also right for corners behind
-    /// the camera (Olano and Greer, "Triangle Scan Conversion using 2D Homogeneous Coordinates"). Not yet divided by
-    /// their sum, whose sign tells the side.
-    /// </summary>
-    private static vec3 EdgeWeights(vec4 c0, vec4 c1, vec4 c2, vec2 ndc)
-    {
-        // Relative to the pixel, so small triangles keep their precision.
-        var a = c0.xy - ndc * c0.w;
-        var b = c1.xy - ndc * c1.w;
-        var c = c2.xy - ndc * c2.w;
-        return vec3(b.x * c.y - b.y * c.x, c.x * a.y - c.y * a.x, a.x * b.y - a.y * b.x);
-    }
-
-    private static vec3 Blend3(vec3 a, vec3 b, vec3 c, vec3 weights)
-    {
-        return a * weights.x + b * weights.y + c * weights.z;
-    }
-
     /// <summary>Where the vertices of a triangle's corners start in <see cref="vertices"/>.</summary>
     private uvec3 CornersOf(VisibleMeshlet meshlet, u32 triangle)
     {
@@ -124,10 +105,10 @@ public partial class SurfaceClassifyShader
         var p2 = transform * vec4(PositionOf(corners.z), 1.0f);
         var viewProjection = ubScene.Projection * ubScene.View;
         var ndc = pixel / ubScene.ViewportSize * vec2(2.0f, -2.0f) + vec2(-1.0f, 1.0f);
-        var weights = EdgeWeights(viewProjection * p0, viewProjection * p1, viewProjection * p2, ndc);
+        var weights = ShaderCommon.EdgeWeights(viewProjection * p0, viewProjection * p1, viewProjection * p2, ndc);
         var sum = weights.x + weights.y + weights.z;
-        var normal = Blend3(NormalOf(corners.x), NormalOf(corners.y), NormalOf(corners.z), weights / sum);
-        return new Surface(Blend3(p0.xyz, p1.xyz, p2.xyz, weights / sum), meshlet.Instance,
+        var normal = ShaderCommon.Blend3(NormalOf(corners.x), NormalOf(corners.y), NormalOf(corners.z), weights / sum);
+        return new Surface(ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, weights / sum), meshlet.Instance,
             normalize((transform * vec4(normal * sign(sum), 0.0f)).xyz), 0.0f);
     }
 

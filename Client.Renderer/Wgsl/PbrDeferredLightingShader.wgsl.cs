@@ -16,6 +16,8 @@ using static BuiltIn;
 [WgslImport(typeof(LightData))]
 [WgslImport(typeof(LightsBuffer))]
 [WgslImport(typeof(SkyDiffuseUniforms))]
+[WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SkyDiffuseCommon))]
 public partial class PbrDeferredLightingShader
 {
     public partial struct Varyings(
@@ -72,47 +74,6 @@ public partial class PbrDeferredLightingShader
         return world_pos.xyz;
     }
 
-    // Normal Distribution Function (NDF) - GGX/Trowbridge-Reitz
-    private f32 DistributionGGX(vec3 N, vec3 H, f32 roughness)
-    {
-        var a = roughness * roughness;
-        var a2 = a * a;
-        var NdotH = max(dot(N, H), 0.0f);
-        var NdotH2 = NdotH * NdotH;
-
-        var nom = a2;
-        var denom = (NdotH2 * (a2 - 1.0f) + 1.0f);
-        denom = 3.14159265359f * denom * denom;
-        return nom / max(denom, 1e-5f); // Avoid divide by zero
-    }
-
-    // Geometry Function (Schlick-GGX for Smith)
-    private f32 GeometrySchlickGGX(f32 NdotV, f32 roughness)
-    {
-        var r = roughness + 1.0f;
-        var k = r * r / 8.0f;
-        var nom = NdotV;
-        var denom = NdotV * (1.0f - k) + k;
-        return nom / max(denom, 1e-5f); // Avoid divide by zero
-    }
-
-    // Geometry Shadowing (Smith's method)
-    private f32 GeometrySmith(vec3 N, vec3 V, vec3 L, f32 roughness)
-    {
-        var NdotV = max(dot(N, V), 0.0f);
-        var NdotL = max(dot(N, L), 0.0f);
-        var ggx2 = GeometrySchlickGGX(NdotV, roughness);
-        var ggx1 = GeometrySchlickGGX(NdotL, roughness);
-        return ggx1 * ggx2;
-    }
-
-    // Fresnel Function (Schlick approximation)
-    private vec3 FresnelSchlick(f32 cosTheta, vec3 F0)
-    {
-        return F0 + (vec3(1.0f) - F0) * pow(clamp(1.0f - cosTheta, 0.0f, 1.0f), 5.0f);
-    }
-
-
     [VertexShader]
     public Varyings vs_main([Builtin("vertex_index")] u32 vertex_index)
     {
@@ -121,27 +82,6 @@ public partial class PbrDeferredLightingShader
         var pos = vec4f(uv * 2.0f - 1.0f, 0.0f, 1.0f);
         
         return new Varyings(pos, uv);
-    }
-
-
-    /// <summary>The sky's light a white matt surface reflects.</summary>
-    private vec3 SkyDiffuse(vec3 N)
-    {
-        var light = ubSky.C0 + ubSky.C1 * N.y + ubSky.C2 * N.z + ubSky.C3 * N.x + ubSky.C4 * (N.x * N.y) +
-                    ubSky.C5 * (N.y * N.z) + ubSky.C6 * (3.0f * N.z * N.z - 1.0f) + ubSky.C7 * (N.x * N.z) +
-                    ubSky.C8 * (N.x * N.x - N.y * N.y);
-        return max(light.rgb, vec3(0.0f));
-    }
-
-    /// <summary>
-    /// The share of light from all around that GGX reflects to the viewer: F0 times x plus y (Karis, "Physically Based
-    /// Shading on Mobile", 2014).
-    /// </summary>
-    private vec2 ReflectedShare(f32 NdotV, f32 roughness)
-    {
-        var r = roughness * vec4(-1.0f, -0.0275f, -0.572f, 0.022f) + vec4(1.0f, 0.0425f, 1.04f, -0.04f);
-        var a = min(r.x * r.x, exp2(-9.28f * NdotV)) * r.x + r.y;
-        return vec2(-1.04f * a + r.z, 1.04f * a + r.w);
     }
 
     [FragmentShader]
@@ -223,48 +163,16 @@ public partial class PbrDeferredLightingShader
                 attenuation = falloff / max(distanceSqr, 1e-5f);
             }
 
-            // Calculate Half Vector
-            var H = normalize(V + L);
-
-            // Common factors
-            var NdotL = max(dot(N, L), 0.0f);
-            var NdotV = max(dot(N, V), 0.0f); // Needed for denominator and geometry term
-            var VdotH = max(dot(V, H), 0.0f); // Used for Fresnel
-
-            if (NdotL <= 0.0f) continue;
-            
-            // Only calculate lighting if surface faces the light
-            // Calculate PBR terms
-            var D = DistributionGGX(N, H, roughness);
-            var G = GeometrySmith(N, V, L, roughness);
-            var F = FresnelSchlick(VdotH, F0); // Use VdotH for Fresnel with Cook-Torrance
-
-            // Specular BRDF (Cook-Torrance)
-            var numerator = D * G * F; // Note: F is vec3
-            var denominator = 4.0f * NdotV * NdotL + 1e-5f; // Avoid divide by zero
-            var specular = numerator / denominator;
-
-            // Diffuse BRDF (Lambertian + energy conservation)
-            var kD = vec3(1.0f) - F;
-            // Ensure we don't gain energy if metallic path reflects more
-            kD *= 1.0f - metallic; // Only non-metals have diffuse reflection
-
-            // Lambertian diffuse = baseColor / PI
-            var diffuse = kD * baseColor / 3.14159265359f;
-
-            // Combine and add light contribution
-            // Radiance = (diffuse + specular) * NdotL * lightColor * attenuation
-            var radiance = (diffuse + specular) * NdotL * light.Color * attenuation;
-            Lo += radiance;
+            Lo += ShaderCommon.ShadePbr(N, V, L, light.Color * attenuation, baseColor, metallic, roughness);
         } // End light loop
 
         const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
-        var reflectedShare = ReflectedShare(clamp(dot(N, V), 0.0f, 1.0f), roughness);
+        var reflectedShare = ShaderCommon.ReflectedShare(clamp(dot(N, V), 0.0f, 1.0f), roughness);
         var skyReflection = textureSampleLevel(uSkyReflection, uSkySampler, reflect(-V, N), roughness * lastSkyLevel).rgb +
                             ubScene.AmbientColor;
         Lo += skyReflection * (F0 * reflectedShare.x + reflectedShare.y) * ao;
         // What a surface mirrors can't light the matt part below; metals have none.
-        Lo += (SkyDiffuse(N) + ubScene.AmbientColor) * baseColor *
+        Lo += (SkyDiffuseCommon.SkyDiffuse(ubSky, N) + ubScene.AmbientColor) * baseColor *
               (ao * (1.0f - metallic) * (1.0f - 0.04f * reflectedShare.x - reflectedShare.y));
 
         // Linear scene light; the compositor tone maps it.

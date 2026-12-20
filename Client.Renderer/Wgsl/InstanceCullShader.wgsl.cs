@@ -24,6 +24,8 @@ using static BuiltIn;
 [WgslImport(typeof(Chunk))]
 [WgslImport(typeof(ChunksBuffer))]
 [WgslImport(typeof(AtomicU32Buffer))]
+[WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(CullCommon))]
 public partial class InstanceCullShader
 {
     /// <summary>Up to 64 instances of one mesh in one bucket.</summary>
@@ -64,23 +66,6 @@ public partial class InstanceCullShader
     [Group(0), BindingMode(BindingType.Storage)]
     private AtomicU32Buffer chunkDispatch;
 
-    /// <summary>The centre (xyz) and radius (w) of an object-space sphere in the world, at its largest scale.</summary>
-    private vec4 WorldSphere(mat4 transform, vec3 center, f32 radius)
-    {
-        var scaleX = length(vec4(transform[0]).xyz);
-        var scaleY = length(vec4(transform[1]).xyz);
-        var scaleZ = length(vec4(transform[2]).xyz);
-        return vec4((transform * vec4(center, 1.0f)).xyz, radius * max(max(scaleX, scaleY), scaleZ));
-    }
-
-    private bool InView(vec4 sphere)
-    {
-        var c = vec4(sphere.xyz, 1.0f);
-        var nearest = min(min(min(dot(ubView.Plane0, c), dot(ubView.Plane1, c)),
-            min(dot(ubView.Plane2, c), dot(ubView.Plane3, c))), min(dot(ubView.Plane4, c), dot(ubView.Plane5, c)));
-        return nearest >= -sphere.w;
-    }
-
     [ComputeShader]
     [WorkgroupSize(64)]
     public void main([Builtin("workgroup_id")] uvec3 group, [Builtin("local_invocation_index")] u32 local)
@@ -96,7 +81,7 @@ public partial class InstanceCullShader
                 var instance = batch.FirstInstance + local;
                 var i = instances.Items[instance];
                 var transform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
-                if (InView(WorldSphere(transform, batch.Center, batch.Radius)))
+                if (CullCommon.InView(ubView, ShaderCommon.WorldSphere(transform, batch.Center, batch.Radius)))
                 {
                     var chunkCount = (batch.MeshletCount + chunkSize - 1u) / chunkSize;
                     var first = atomicAdd(ref counts.Items[0], chunkCount);

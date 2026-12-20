@@ -15,6 +15,7 @@ using static BuiltIn;
 /// divided by pi, so evaluating them gives what a white surface reflects.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(ShaderCommon))]
 public partial class SkyIrradianceShader
 {
     public partial struct Coefficients(
@@ -26,39 +27,6 @@ public partial class SkyIrradianceShader
 
     [Group(0), BindingMode(BindingType.Storage)]
     private Coefficients coefficients;
-
-    /// <summary>The direction through the middle of a texel of a cube map's face, not normalized.</summary>
-    private static vec3 DirectionOf(uvec3 texel, f32 size)
-    {
-        var u = (f32(texel.x) + 0.5f) / size * 2.0f - 1.0f;
-        var v = (f32(texel.y) + 0.5f) / size * 2.0f - 1.0f;
-        if (texel.z == 0u)
-        {
-            return vec3(1.0f, -v, -u);
-        }
-
-        if (texel.z == 1u)
-        {
-            return vec3(-1.0f, -v, u);
-        }
-
-        if (texel.z == 2u)
-        {
-            return vec3(u, 1.0f, v);
-        }
-
-        if (texel.z == 3u)
-        {
-            return vec3(u, -1.0f, -v);
-        }
-
-        if (texel.z == 4u)
-        {
-            return vec3(u, -v, 1.0f);
-        }
-
-        return vec3(-u, -v, -1.0f);
-    }
 
     [ComputeShader]
     [WorkgroupSize(1)]
@@ -81,7 +49,7 @@ public partial class SkyIrradianceShader
             {
                 for (var x = 0u; x < size.x; x++)
                 {
-                    var toTexel = DirectionOf(vec3u(x, y, face), f32(size.x));
+                    var toTexel = ShaderCommon.DirectionOf(vec3u(x, y, face), f32(size.x));
                     // Texels near a face's edge cover less of the sphere.
                     var angle = pow(dot(toTexel, toTexel), -1.5f);
                     var d = normalize(toTexel);

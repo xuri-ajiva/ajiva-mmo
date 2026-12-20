@@ -30,6 +30,7 @@ using static BuiltIn;
 [WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
+[WgslImport(typeof(ShaderCommon))]
 public partial class PbrDepthPrepassShader
 {
     public partial struct Varyings(
@@ -73,16 +74,6 @@ public partial class PbrDepthPrepassShader
     [Group(2)] private readonly texture_2d<f32> uBaseColorTexture = null!;
     [Group(2)] private readonly texture_2d<f32> uNormalTexture = null!;
 
-    private static vec2 UvFor(u32 flags, u32 textureBit, vec2 uv0, vec2 uv1)
-    {
-        if ((flags & (textureBit * 256u)) != 0u)
-        {
-            return uv1;
-        }
-
-        return uv0;
-    }
-
     [VertexShader]
     public Varyings vs_main([Builtin("vertex_index")] u32 index)
     {
@@ -114,9 +105,9 @@ public partial class PbrDepthPrepassShader
         // Sampled before any branch: WGSL allows derivatives only where control flow is uniform, which a material read
         // through a varying is not. Slots without a texture hold a small default.
         var baseColorTexel = textureSample(uBaseColorTexture, uSampler,
-            UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
+            ShaderCommon.UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
         var normalTexel = textureSample(uNormalTexture, uSampler,
-            UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1));
+            ShaderCommon.UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1));
 
         if (material.AlphaMode == 1u /* Mask */)
         {
