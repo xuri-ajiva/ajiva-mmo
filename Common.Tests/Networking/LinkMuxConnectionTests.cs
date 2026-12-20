@@ -95,6 +95,29 @@ public class LinkMuxConnectionTests
         }
     }
 
+    [Fact(Timeout = 10_000)]
+    public async Task Disposing_a_stream_ends_a_read_that_is_waiting()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var (client, server) = CreatePair();
+        await using var _ = client;
+        await using var __ = server;
+
+        var outbound = await client.OpenOutboundStreamAsync(token);
+        await outbound.Stream.WriteAsync("x"u8.ToArray(), token);
+        var inbound = await server.AcceptInboundStreamAsync(token);
+        var buffer = new u8[1];
+        await inbound.Stream.ReadExactlyAsync(buffer, token);
+
+        var read = inbound.Stream.ReadExactlyAsync(buffer, token).AsTask();
+        Assert.False(read.IsCompleted);
+        await inbound.DisposeAsync();
+
+        // The peer keeps the stream open: only the dispose can end this read.
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => read.WaitAsync(token));
+        await Assert.ThrowsAsync<ObjectDisposedException>(async () => await inbound.Stream.ReadExactlyAsync(buffer, token));
+    }
+
     internal static (LinkMuxConnection Client, LinkMuxConnection Server) CreatePair()
     {
         var (a, b) = DuplexPipe.CreatePair();

@@ -738,6 +738,15 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             }
         }
 
+        // Channel loops end once their stream's pipe completes, which a peer that keeps its side open never does.
+        // When what's left is discarded anyway, end the streams first instead of waiting the loops out; after a
+        // clean remote close the loops still dispatch what arrived, and the peer has finished its streams.
+        if (_discardInbound)
+        {
+            foreach (var channel in _inbound.Values)
+                await channel.Stream.DisposeAsync();
+        }
+
         await Task.WhenAny(Task.WhenAll(_tasks), Task.Delay(GracefulCloseTimeout));
 
         foreach (var channel in _inbound.Values)

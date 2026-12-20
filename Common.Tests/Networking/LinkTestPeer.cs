@@ -13,13 +13,17 @@ internal sealed class LinkTestPeer : IRpcContext
 {
     private readonly RpcSystemRegistry _registry;
 
+    /// <param name="closeWithPeer">
+    /// Close this side when the connection closes, as LinkServer and LinkClient do. Without it the peer stays open
+    /// after a close, like an unresponsive one, and the side that closes waits out its grace periods.
+    /// </param>
     public LinkTestPeer(RpcProxyRegistration[] proxies, RpcImplementationRegistration[] implementations,
-        LinkMetrics? metrics = null, Instrumentation? instrumentation = null)
+        LinkMetrics? metrics = null, Instrumentation? instrumentation = null, bool closeWithPeer = true)
     {
         _registry = new RpcSystemRegistry(NullLogger<RpcSystemRegistry>.Instance, proxies, implementations);
         Link = new LinkConnection(_registry, Logger, this, "mux", metrics, instrumentation);
-        // As LinkServer and LinkClient do. Otherwise the side that closes first waits out its grace periods.
-        Link.Closed += info => _ = Link.CloseAsync();
+        if (closeWithPeer)
+            Link.Closed += info => _ = Link.CloseAsync();
     }
 
     public LinkConnection Link { get; }

@@ -28,6 +28,11 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
     private readonly bool _canWrite;
     private ManualResetValueTaskSourceCore<bool> _write;
 
+    private const i32 Idle = 0, Reading = 1, Disposed = 2;
+
+    /// <summary>Whether a read is in progress, so <see cref="Dispose"/> knows who may complete the pipe's reader.</summary>
+    private i32 _readState;
+
     internal LinkMuxStream(LinkMuxConnection owner, u32 channel, bool canRead, bool canWrite)
     {
         _owner = owner;
@@ -58,23 +63,66 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
     public override ValueTask<i32> ReadAsync(Memory<u8> destination, CancellationToken token = default)
     {
         var reader = Incoming?.Reader ?? throw new NotSupportedException("This stream is write-only.");
-        return reader.TryRead(out var result) ? new ValueTask<i32>(Consume(reader, result, destination.Span)) : ReadSlowAsync(reader, destination, token);
+        switch (Interlocked.CompareExchange(ref _readState, Reading, Idle))
+        {
+            case Disposed:
+                return ValueTask.FromException<i32>(new ObjectDisposedException(ToString()));
+            case Reading:
+                return ValueTask.FromException<i32>(new InvalidOperationException($"{this} already has a read in progress."));
+        }
+
+        if (!reader.TryRead(out var result))
+            return ReadSlowAsync(reader, destination, token);
+
+        try
+        {
+            return new ValueTask<i32>(Consume(reader, result, destination.Span));
+        }
+        catch (Exception e)
+        {
+            return ValueTask.FromException<i32>(e);
+        }
+        finally
+        {
+            EndRead(reader);
+        }
     }
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder<>))]
-    private static async ValueTask<i32> ReadSlowAsync(PipeReader reader, Memory<u8> destination, CancellationToken token)
+    private async ValueTask<i32> ReadSlowAsync(PipeReader reader, Memory<u8> destination, CancellationToken token)
     {
-        var result = await reader.ReadAsync(token);
-        return Consume(reader, result, destination.Span);
+        try
+        {
+            var result = await reader.ReadAsync(token);
+            return Consume(reader, result, destination.Span);
+        }
+        finally
+        {
+            EndRead(reader);
+        }
     }
 
-    private static i32 Consume(PipeReader reader, ReadResult result, Span<u8> destination)
+    private i32 Consume(PipeReader reader, ReadResult result, Span<u8> destination)
     {
         var buffer = result.Buffer;
+        if (result.IsCanceled)
+        {
+            // Only Dispose cancels the read; the data that was waiting is dropped with the stream.
+            reader.AdvanceTo(buffer.Start);
+            throw new ObjectDisposedException(ToString());
+        }
+
         var count = (i32)Math.Min(buffer.Length, destination.Length);
         buffer.Slice(0, count).CopyTo(destination);
         reader.AdvanceTo(buffer.GetPosition(count));
         return count;
+    }
+
+    /// <summary>Completes the pipe's reader if <see cref="Dispose"/> came while this read was in progress.</summary>
+    private void EndRead(PipeReader reader)
+    {
+        if (Interlocked.CompareExchange(ref _readState, Idle, Reading) == Disposed)
+            reader.Complete();
     }
 
     public override ValueTask WriteAsync(ReadOnlyMemory<u8> source, CancellationToken token = default)
@@ -110,7 +158,20 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
         if (disposing)
         {
             _owner.Release(this);
-            Incoming?.Reader.Complete();
+            if (Incoming is { } incoming)
+            {
+                // A read in progress holds the pipe's buffer: completing the reader under it would hand those
+                // segments back while they are copied. Wake it instead; it completes the reader when it returns.
+                switch (Interlocked.Exchange(ref _readState, Disposed))
+                {
+                    case Idle:
+                        incoming.Reader.Complete();
+                        break;
+                    case Reading:
+                        incoming.Reader.CancelPendingRead();
+                        break;
+                }
+            }
         }
 
         base.Dispose(disposing);
