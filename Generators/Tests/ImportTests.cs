@@ -295,4 +295,55 @@ public sealed class ImportTests
         Assert.Equal(baseline, HashOf(SharedUniformSource, modifiedHelper));
         Assert.NotEqual(baseline, HashOf(modifiedStruct, SharedHelperSource));
     }
+
+    [Fact]
+    public void Imported_helper_using_only_textureLoad_preserves_UnfilterableFloat_sample_type()
+    {
+        const string helper = """
+            using Generators;
+            using GlmSharp;
+
+            namespace TestShaders;
+
+            using static Client.Wgsl.BuiltIn;
+
+            [GenerateWgsl]
+            public static partial class LoadHelper
+            {
+                public static f32 ReadTexel(texture_2d<f32> tex, uvec2 coord)
+                {
+                    return textureLoad(tex, coord, 0).r;
+                }
+            }
+            """;
+
+        const string shader = """
+            using Generators;
+            using GlmSharp;
+
+            namespace TestShaders;
+
+            using static Client.Wgsl.BuiltIn;
+
+            [GenerateShader]
+            [WgslImport(typeof(LoadHelper))]
+            public partial class UnfilterableTestShader
+            {
+                [Group(0)] private readonly texture_2d<f32> uDepth = null!;
+
+                [ComputeShader]
+                [WorkgroupSize(1)]
+                public void main([Builtin("global_invocation_id")] uvec3 id)
+                {
+                    var v = LoadHelper.ReadTexel(uDepth, id.xy);
+                    if (v > 0.0f) { }
+                }
+            }
+            """;
+
+        var run = ShaderHarness.Run("WebGpuSharp", helper, shader);
+        run.AssertClean();
+        var generated = run.Generated("UnfilterableTestShader.g.cs");
+        Assert.Contains("TextureSampleType.UnfilterableFloat", generated);
+    }
 }

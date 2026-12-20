@@ -15,6 +15,7 @@ internal sealed class WgslImportInfo
     public const string WgslImportAttribute = "Generators.WgslImportAttribute";
     public const string WgslRequiresAttribute = "Generators.WgslRequiresAttribute";
     public const string WgslVertexFieldAttribute = "Generators.WgslVertexFieldAttribute";
+    public const string WgslUnfilterableParamAttribute = "Generators.WgslUnfilterableParamAttribute";
 
     public const string WgslSourceField = "WgslSource";
     public const string WgslLineCountField = "WgslLineCount";
@@ -33,6 +34,7 @@ internal sealed class WgslImportInfo
     public required IReadOnlyList<VertexAttributeInfo> VertexAttributes { get; init; }
     public required IReadOnlyList<string> RequiredStructQualifiedNames { get; init; }
     public required IReadOnlyList<string> RequiredStructNames { get; init; }
+    public IReadOnlyList<(string Method, int ParameterIndex)> UnfilterableTextureParams { get; init; } = [];
 
     public static bool HasAttribute(ISymbol symbol, string fullMetadataName) =>
         symbol.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == fullMetadataName);
@@ -88,14 +90,23 @@ internal sealed class WgslImportInfo
 
         var requiredQualified = new List<string>();
         var requiredNames = new List<string>();
+        var unfilterableParams = new List<(string Method, int ParameterIndex)>();
         foreach (var attr in symbol.GetAttributes())
         {
-            if (attr.AttributeClass?.ToDisplayString() != WgslRequiresAttribute) continue;
-            if (attr.ConstructorArguments.Length == 1 &&
+            var attrName = attr.AttributeClass?.ToDisplayString();
+            if (attrName == WgslRequiresAttribute &&
+                attr.ConstructorArguments.Length == 1 &&
                 attr.ConstructorArguments[0].Value is INamedTypeSymbol required)
             {
                 requiredQualified.Add(FullName(required));
                 requiredNames.Add(required.Name);
+            }
+            else if (attrName == WgslUnfilterableParamAttribute &&
+                     attr.ConstructorArguments.Length == 2 &&
+                     attr.ConstructorArguments[0].Value is string methodName &&
+                     attr.ConstructorArguments[1].Value is int paramIndex)
+            {
+                unfilterableParams.Add((methodName, paramIndex));
             }
         }
 
@@ -113,6 +124,7 @@ internal sealed class WgslImportInfo
             VertexAttributes = vertexAttributes,
             RequiredStructQualifiedNames = requiredQualified,
             RequiredStructNames = requiredNames,
+            UnfilterableTextureParams = unfilterableParams,
         };
     }
 

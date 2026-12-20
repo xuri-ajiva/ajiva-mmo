@@ -52,6 +52,9 @@ public class WgslShaderGenerator : IIncrementalGenerator
           [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true)]
           public sealed class WgslVertexFieldAttribute(uint location, string name, string formatName, bool isPacked) : Attribute;
 
+          [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+          public sealed class WgslUnfilterableParamAttribute(string method, int parameterIndex) : Attribute;
+
           [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
           public partial class Builtin(string name) : Attribute;
 
@@ -413,6 +416,17 @@ public class WgslShaderGenerator : IIncrementalGenerator
         var methods = Array.Empty<string>();
         var vertexAttributes = new List<VertexAttributeInfo>();
 
+        var unfilterableParams = isStruct ? [] : generator.GetUnfilterableTextureParams();
+        foreach (var (methodName, paramIndex) in unfilterableParams)
+        {
+            attrLists.Add(AttributeList(SingletonSeparatedList(
+                Attribute(ParseName($"global::{WgslImportInfo.WgslUnfilterableParamAttribute}"))
+                    .WithArgumentList(AttributeArgumentList(SeparatedList([
+                        AttributeArgument(ParseExpression(Literal(methodName).Text)),
+                        AttributeArgument(ParseExpression(paramIndex.ToString())),
+                    ]))))));
+        }
+
         if (unitDeclaration is StructDeclarationSyntax sDecl)
         {
             isRuntimeSized = sDecl.ParameterList?.Parameters.LastOrDefault()?.Type is ArrayTypeSyntax;
@@ -504,6 +518,7 @@ public class WgslShaderGenerator : IIncrementalGenerator
             VertexAttributes = vertexAttributes,
             RequiredStructQualifiedNames = requiredStructs.Select(WgslImportInfo.FullName).ToArray(),
             RequiredStructNames = requiredStructs.Select(r => r.Name).ToArray(),
+            UnfilterableTextureParams = unfilterableParams,
         };
     }
 

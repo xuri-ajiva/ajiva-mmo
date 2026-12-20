@@ -138,6 +138,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     private readonly HashSet<string> _importedQualified = new();
     private readonly List<INamedTypeSymbol> _referencedWgslStructs = new();
     private readonly HashSet<string> _referencedWgslStructNames = new();
+    private readonly List<(string Method, int ParameterIndex)> _unfilterableTextureParams = new();
     private readonly bool _isStandalone;
     private readonly bool _isStandaloneVertexInput;
     private readonly StringBuilder _builder;
@@ -209,6 +210,8 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     public IReadOnlyList<Diagnostic> GetDiagnostics() => _diagnostics;
 
     public IReadOnlyList<INamedTypeSymbol> GetReferencedWgslStructs() => _referencedWgslStructs;
+
+    public IReadOnlyList<(string Method, int ParameterIndex)> GetUnfilterableTextureParams() => _unfilterableTextureParams;
 
     public IReadOnlyDictionary<uint, BindGroupInfo> GetBindingGroups() => _bindGroups;
 
@@ -352,7 +355,20 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         }
 
         foreach (var method in methods)
+        {
+            for (var i = 0; i < method.ParameterList.Parameters.Count; i++)
+            {
+                var param = method.ParameterList.Parameters[i];
+                if (param.Type?.ToString().Contains("texture_") == true &&
+                    !param.Type.ToString().Contains("depth") &&
+                    IsUnfilterableTextureUse(method, param.Identifier.Text))
+                {
+                    _unfilterableTextureParams.Add((method.Identifier.Text, i));
+                }
+            }
+
             Visit(method);
+        }
     }
 
     private void CollectReferencedWgslStructs(SyntaxNode root)
@@ -915,15 +931,44 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     /// The sample type a float texture is bound with. One the shader only loads texels from is bound as unfilterable,
     /// which also takes the 32-bit float formats that samplers can't filter.
     /// </summary>
-    private string FloatSampleType(string fieldName)
+    private string FloatSampleType(string fieldName) =>
+        IsUnfilterableTextureUse(_rootTypeSyntax, fieldName) ? "UnfilterableFloat" : "Float";
+
+    private bool IsUnfilterableTextureUse(SyntaxNode scope, string identifier)
     {
-        var uses = _rootTypeSyntax.DescendantNodes().OfType<ArgumentSyntax>()
-            .Where(argument => argument.Expression is IdentifierNameSyntax { Identifier.Text: var name } && name == fieldName)
-            .Select(argument => (argument.Parent?.Parent as InvocationExpressionSyntax)?.Expression.ToString())
+        var uses = scope.DescendantNodes().OfType<ArgumentSyntax>()
+            .Where(argument => argument.Expression is IdentifierNameSyntax { Identifier.Text: var name } && name == identifier)
             .ToList();
-        return uses.Count > 0 && uses.All(function => function is "textureLoad" or "textureDimensions" or "textureNumLevels")
-            ? "UnfilterableFloat"
-            : "Float";
+        return uses.Count > 0 && uses.All(IsUnfilterableArgument);
+    }
+
+    private bool IsUnfilterableArgument(ArgumentSyntax argument)
+    {
+        if (argument.Parent is not ArgumentListSyntax argList || argList.Parent is not InvocationExpressionSyntax invocation)
+            return false;
+
+        var callee = invocation.Expression.ToString();
+        if (callee is "textureLoad" or "textureDimensions" or "textureNumLevels")
+            return true;
+
+        var argIndex = argList.Arguments.IndexOf(argument);
+        if (invocation.Expression is MemberAccessExpressionSyntax member)
+        {
+            var helperName = member.Expression is IdentifierNameSyntax id ? id.Identifier.Text : member.Expression.ToString();
+            var methodName = member.Name.Identifier.Text;
+            return _imports.Any(imported => !imported.IsStruct &&
+                                            imported.Name == helperName &&
+                                            imported.UnfilterableTextureParams.Contains((methodName, argIndex)));
+        }
+
+        if (invocation.Expression is IdentifierNameSyntax direct)
+        {
+            var methodName = direct.Identifier.Text;
+            return _imports.Any(imported => !imported.IsStruct &&
+                                            imported.UnfilterableTextureParams.Contains((methodName, argIndex)));
+        }
+
+        return false;
     }
 
     /// <summary>The WebGPU texture format of a WGSL texel format; null for one BuiltIn doesn't declare.</summary>
