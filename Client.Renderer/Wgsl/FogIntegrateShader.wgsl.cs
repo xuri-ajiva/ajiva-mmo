@@ -33,7 +33,11 @@ public partial class FogIntegrateShader
         vec3 sunColor,
         f32 lampStrength,
         vec3 ambient,
-        f32 skyStrength
+        f32 skyStrength,
+        f32 startDistance,
+        f32 fadeDistance,
+        f32 padding0,
+        f32 padding1
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -65,10 +69,12 @@ public partial class FogIntegrateShader
             {
                 var cell = textureLoad(uCells, vec3u(id.x, id.y, z), 0);
                 var thickness = (DepthAt(f32(z + 1u) / f32(counts.z)) - DepthAt(f32(z) / f32(counts.z))) * stretch;
-                var through = exp(-cell.a * thickness);
+                var optical = cell.a * thickness;
+                var through = exp(-optical);
                 // The fog of a cell also dims its own light (Hillaire, "Physically Based and Unified Volumetric
                 // Rendering in Frostbite", 2015).
-                light += cell.rgb * (passing * (1.0f - through) / max(cell.a, 1e-6f));
+                var factor = select((1.0f - through) / max(cell.a, 1e-6f), thickness * (1.0f - 0.5f * optical), optical < 1e-4f);
+                light += cell.rgb * (passing * factor);
                 passing = passing * through;
                 textureStore(uFog, vec3u(id.x, id.y, z), vec4(light, passing));
             }

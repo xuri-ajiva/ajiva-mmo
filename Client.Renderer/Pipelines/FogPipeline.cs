@@ -25,16 +25,30 @@ internal sealed class FogPipeline : IDisposable
 {
     private const TextureFormat Format = TextureFormat.RGBA16Float;
     private const u32 Width = 160, Height = 90, Depth = 64;
+    // Camera jumps larger than this drop history so teleports and cuts don't ghost.
+    private const f32 CutDistanceSquared = 100f;
+    private const f32 CutMinDot = 0.5f;
 
     private readonly ResourceManager _loader;
     private readonly FogShaders _shaders;
     private readonly BindGroupLayout _scatterLayout, _integrateLayout;
     private readonly ComputePipeline _scatterPipeline, _integratePipeline;
     private readonly AjivaBuffer<FogScatterShader.FogUniforms> _uniforms;
-    private readonly Texture _cells, _fog;
-    private readonly TextureView _cellsView;
-    private readonly BindGroup _integrateGroup;
+    private readonly AjivaBuffer<FogScatterShader.TemporalUniforms> _temporalUniforms;
+    private readonly Texture[] _cells;
+    private readonly TextureView[] _cellsViews;
+    private readonly Texture _fog;
+    private readonly Sampler _historySampler;
+    private readonly BindGroup[] _integrateGroups;
     private BindGroup? _scatterGroup;
+
+    private bool _writeSecond;
+    private bool _hasHistory;
+    private u32 _frameIndex;
+    private Fog? _lastSettings;
+    private Vector3 _prevPosition, _prevForward;
+    private Matrix4x4 _prevViewProjection;
+    private f32 _prevDistance;
 
     public FogPipeline(ResourceManager loader, FogShaders shaders)
     {
@@ -51,12 +65,29 @@ internal sealed class FogPipeline : IDisposable
 
         _uniforms = loader.CreateBuffer<FogScatterShader.FogUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Fog Uniforms");
-        _cells = CreateGrid("Fog Cells");
+        _temporalUniforms = loader.CreateBuffer<FogScatterShader.TemporalUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+            "Fog Temporal Uniforms");
+        _cells = [CreateGrid("Fog Cells A"), CreateGrid("Fog Cells B")];
+        _cellsViews = [_cells[0].CreateView(), _cells[1].CreateView()];
         _fog = CreateGrid("Fog");
-        _cellsView = _cells.CreateView();
         View = _fog.CreateView();
-        _integrateGroup = shaders.Integrate.CreateBindGroup0(device, _integrateLayout, _uniforms.Buffer, _cellsView, View,
-            ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size);
+        _historySampler = device.CreateSampler(new SamplerDescriptor
+        {
+            Label = "Fog History Sampler",
+            AddressModeU = AddressMode.ClampToEdge,
+            AddressModeV = AddressMode.ClampToEdge,
+            AddressModeW = AddressMode.ClampToEdge,
+            MagFilter = FilterMode.Linear,
+            MinFilter = FilterMode.Linear,
+            MipmapFilter = MipmapFilterMode.Nearest,
+        }) ?? throw new InvalidOperationException("Dawn could not create the fog history sampler.");
+        _integrateGroups =
+        [
+            shaders.Integrate.CreateBindGroup0(device, _integrateLayout, _uniforms.Buffer, _cellsViews[0], View,
+                ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size),
+            shaders.Integrate.CreateBindGroup0(device, _integrateLayout, _uniforms.Buffer, _cellsViews[1], View,
+                ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size),
+        ];
 
         Texture CreateGrid(string label) => device.CreateTexture(new TextureDescriptor
         {
@@ -112,10 +143,43 @@ internal sealed class FogPipeline : IDisposable
             LampStrength = settings.LampStrength,
             AmbientRef = ambient,
             SkyStrength = settings.SkyStrength,
+            StartDistance = Math.Max(settings.StartDistance, 0f),
+            FadeDistance = Math.Max(settings.FadeDistance, 0f),
         };
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<FogScatterShader.FogUniforms>(ref uniforms));
-        if (distance == 0) return;
+        if (distance == 0)
+        {
+            _hasHistory = false;
+            return;
+        }
+
+        var blend = Math.Clamp(settings.TemporalBlend, 0f, 0.95f);
+        var cut = !_hasHistory || settings != _lastSettings ||
+                  Vector3.DistanceSquared(camera.Position, _prevPosition) > CutDistanceSquared ||
+                  Vector3.Dot(forward, _prevForward) < CutMinDot;
+        var historyWeight = cut ? 0f : blend;
+        var jitter = historyWeight > 0f ? JitterFor(++_frameIndex) : new Vector3(0.5f);
+        var temporal = new FogScatterShader.TemporalUniforms
+        {
+            PrevViewProjectionRef = cut ? camera.ViewProjectionMatrix : _prevViewProjection,
+            JitterRef = jitter,
+            HistoryWeight = historyWeight,
+            PrevDistance = cut ? 0f : _prevDistance,
+        };
+        queue.WriteBuffer(_temporalUniforms.Buffer, _temporalUniforms.OffsetBytes,
+            new ReadOnlySpan<FogScatterShader.TemporalUniforms>(ref temporal));
+
+        _hasHistory = true;
+        _lastSettings = settings;
+        _prevPosition = camera.Position;
+        _prevForward = forward;
+        _prevViewProjection = camera.ViewProjectionMatrix;
+        _prevDistance = distance;
+
+        var current = _writeSecond ? 1 : 0;
+        var previous = 1 - current;
+        _writeSecond = !_writeSecond;
 
         if (_scatterGroup is not null) _loader.Retire(_scatterGroup);
         var (lights, lightsSize) = lighting.Lights;
@@ -123,9 +187,11 @@ internal sealed class FogPipeline : IDisposable
         _scatterGroup = _shaders.Scatter.CreateBindGroup0(_loader.Gpu.Device, _scatterLayout, _uniforms.Buffer, scene.Buffer,
             lights, lighting.ClusterLights, receivers.Buffer, shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView,
             shadows.GlassSampler, sky.Diffuse, lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2),
-            lightShadows.Sampler, _cellsView, ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size,
+            lightShadows.Sampler, _cellsViews[current], _temporalUniforms.Buffer, _cellsViews[previous], _historySampler,
+            ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size,
             ubSceneOffset: scene.OffsetBytes, ubSceneSize: scene.Size, lightsBufferSize: lightsSize,
-            ubShadowOffset: receivers.OffsetBytes, ubShadowSize: receivers.Size);
+            ubShadowOffset: receivers.OffsetBytes, ubShadowSize: receivers.Size,
+            ubTemporalOffset: _temporalUniforms.OffsetBytes, ubTemporalSize: _temporalUniforms.Size);
 
         using var pass = commands.BeginComputePass(new ComputePassDescriptor
             { Label = "Fog", TimestampWrites = timer?.Pass(RenderPassNames.Fog) });
@@ -133,8 +199,20 @@ internal sealed class FogPipeline : IDisposable
         pass.SetBindGroup(0, _scatterGroup);
         pass.DispatchWorkgroups((Width + 3) / 4, (Height + 3) / 4, (Depth + 3) / 4);
         pass.SetPipeline(_integratePipeline);
-        pass.SetBindGroup(0, _integrateGroup);
+        pass.SetBindGroup(0, _integrateGroups[current]);
         pass.DispatchWorkgroups((Width + 7) / 8, (Height + 7) / 8, 1);
+    }
+
+    /// <summary>Roberts' R3 low-discrepancy sequence in [0, 1)^3 so consecutive frames sample evenly across each cell.</summary>
+    private static Vector3 JitterFor(u32 frame)
+    {
+        const f32 g = 1.2207440846f; // Real root of x^3 = x + 1.
+        const f32 a1 = 1f / g;
+        const f32 a2 = 1f / (g * g);
+        const f32 a3 = 1f / (g * g * g);
+        return new Vector3(Frac(0.5f + a1 * frame), Frac(0.5f + a2 * frame), Frac(0.5f + a3 * frame));
+
+        static f32 Frac(f32 x) => x - MathF.Floor(x);
     }
 
     public bool IsUpToDate(FogShaders shaders) => _shaders == shaders;
@@ -142,15 +220,17 @@ internal sealed class FogPipeline : IDisposable
     public void Dispose()
     {
         if (_scatterGroup is not null) _loader.Retire(_scatterGroup);
-        _loader.Retire(_integrateGroup);
+        foreach (var group in _integrateGroups) _loader.Retire(group);
+        _loader.Retire(_historySampler);
         _loader.Retire(_scatterPipeline);
         _loader.Retire(_integratePipeline);
         _loader.Retire(_scatterLayout);
         _loader.Retire(_integrateLayout);
-        _loader.Retire(_cellsView);
+        foreach (var view in _cellsViews) _loader.Retire(view);
         _loader.Retire(View);
-        _loader.Retire(_cells);
+        foreach (var tex in _cells) _loader.Retire(tex);
         _loader.Retire(_fog);
+        _temporalUniforms.Dispose();
         _uniforms.Dispose();
     }
 }

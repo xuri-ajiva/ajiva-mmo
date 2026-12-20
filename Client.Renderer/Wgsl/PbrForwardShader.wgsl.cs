@@ -225,7 +225,11 @@ public partial class PbrForwardShader
         vec3 sunColor,
         f32 lampStrength,
         vec3 ambient,
-        f32 skyStrength
+        f32 skyStrength,
+        f32 startDistance,
+        f32 fadeDistance,
+        f32 padding0,
+        f32 padding1
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -763,15 +767,37 @@ public partial class PbrForwardShader
         var ray = ubFog.Forward + ubFog.Right * ndc.x + ubFog.Up * ndc.y;
         var stretch = length(ray);
         var direction = ray / stretch;
-        var startHeight = ubFog.CameraPosition.y + ray.y * ubFog.Distance;
+        var endDistance = viewDepth * stretch;
+        var startDistance = max(ubFog.Distance * stretch, ubFog.StartDistance);
+        if (endDistance <= startDistance)
+        {
+            return fog;
+        }
+
+        var startHeight = ubFog.CameraPosition.y + direction.y * startDistance;
         var density = ubFog.Density * exp(min((ubFog.Height - startHeight) * ubFog.InverseFalloff, 4.0f));
         // The density along the ray is density * exp(-thinning * distance).
         var thinning = direction.y * ubFog.InverseFalloff;
-        var distance = (viewDepth - ubFog.Distance) * stretch;
+        var distance = endDistance - startDistance;
         var depth = density * distance;
         if (abs(thinning * distance) > 1e-3f)
         {
             depth = density * (1.0f - exp(clamp(-thinning * distance, -60.0f, 60.0f))) / thinning;
+        }
+
+        var rampEnd = ubFog.StartDistance + ubFog.FadeDistance;
+        if (startDistance < rampEnd && ubFog.FadeDistance > 0.0f)
+        {
+            var rampStop = min(endDistance, rampEnd);
+            var rampSpan = rampStop - startDistance;
+            var rampDepth = density * rampSpan;
+            if (abs(thinning * rampSpan) > 1e-3f)
+            {
+                rampDepth = density * (1.0f - exp(clamp(-thinning * rampSpan, -60.0f, 60.0f))) / thinning;
+            }
+
+            var avgWeight = ((startDistance + rampStop) * 0.5f - ubFog.StartDistance) / ubFog.FadeDistance;
+            depth = depth - rampDepth * (1.0f - avgWeight);
         }
 
         var through = exp(-min(depth, 60.0f));

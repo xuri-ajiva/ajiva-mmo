@@ -309,6 +309,18 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.SliderFloat("Beams up to (m)##fog", ref distance, 10f, 400f, "%.0f", ImGuiSliderFlags.Logarithmic))
             settings = settings with { Distance = distance };
         Tooltip("How far away beams and lamps show in it. The shorter, the finer they are.");
+        var start = settings.StartDistance;
+        if (ImGui.DragFloat("Start (m)##fog", ref start, 0.2f, 0f, 400f, "%.1f"))
+            settings = settings with { StartDistance = Math.Max(start, 0f) };
+        Tooltip("How far from the camera the air stays clear before fog begins.");
+        var fade = settings.FadeDistance;
+        if (ImGui.DragFloat("Fade in (m)##fog", ref fade, 0.2f, 0f, 400f, "%.1f"))
+            settings = settings with { FadeDistance = Math.Max(fade, 0f) };
+        Tooltip("How many metres past Start the fog takes to reach full density; 0 starts at full density right away.");
+        var temporal = settings.TemporalBlend;
+        if (ImGui.SliderFloat("Temporal blend##fog", ref temporal, 0f, 0.95f))
+            settings = settings with { TemporalBlend = temporal };
+        Tooltip("Reuses the previous frame's fog grid to smooth beams and distant lights without blurring geometry. 0 turns it off.");
         var (sun, lamps, sky) = (settings.SunStrength, settings.LampStrength, settings.SkyStrength);
         if (ImGui.SliderFloat("Sun##fog", ref sun, 0f, 10f)) settings = settings with { SunStrength = sun };
         if (ImGui.SliderFloat("Lamps##fog", ref lamps, 0f, 10f)) settings = settings with { LampStrength = lamps };

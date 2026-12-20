@@ -24,6 +24,15 @@ namespace Client.Renderer;
 /// <param name="SkyStrength">
 /// Scales the sky's light in it; 1 is physically based outdoors. Rooms get it too, so there less looks better.
 /// </param>
+/// <param name="StartDistance">How far from the camera the air stays clear before fog begins, in metres.</param>
+/// <param name="FadeDistance">
+/// How many metres past <paramref name="StartDistance"/> the fog takes to reach its full density; 0 starts at full
+/// density right away.
+/// </param>
+/// <param name="TemporalBlend">
+/// Share of the previous frame's fog grid to reuse (0 to 0.95). Smooths beams and distant lamps without blurring
+/// geometry; 0 disables history.
+/// </param>
 public sealed record Fog(
     bool Enabled = false,
     f32 Density = 0.02f,
@@ -34,4 +43,7 @@ public sealed record Fog(
     f32 Distance = 80f,
     f32 SunStrength = 1f,
     f32 LampStrength = 1f,
-    f32 SkyStrength = 1f);
+    f32 SkyStrength = 1f,
+    f32 StartDistance = 0f,
+    f32 FadeDistance = 0f,
+    f32 TemporalBlend = 0.9f);
