@@ -15,6 +15,8 @@ using static BuiltIn;
 /// screen-space effects read: depth, and the object and instance ids.
 /// </summary>
 [GenerateShader]
+[WgslImport(typeof(MeshVertex))]
+[WgslImport(typeof(VerticesBuffer))]
 public partial class VisibilityResolveShader
 {
     public partial struct PbrMaterial(
@@ -29,24 +31,6 @@ public partial class VisibilityResolveShader
         f32 alphaCutoff,
         u32 alphaMode,
         u32 objectId
-    );
-
-    /// <summary>The layout of <see cref="Client.Renderer.Resources.SceneVertex"/>; floats, because WGSL aligns vectors.</summary>
-    public partial struct Vertex(
-        f32 positionX,
-        f32 positionY,
-        f32 positionZ,
-        f32 tex0CoordX,
-        f32 tex0CoordY,
-        f32 tex1CoordX,
-        f32 tex1CoordY,
-        f32 normalX,
-        f32 normalY,
-        f32 normalZ,
-        f32 tangentX,
-        f32 tangentY,
-        f32 tangentZ,
-        f32 tangentW
     );
 
     public partial struct Instance(
@@ -86,10 +70,6 @@ public partial class VisibilityResolveShader
 
     public partial struct MeshletDataBuffer(
         u32[] items
-    );
-
-    public partial struct VerticesBuffer(
-        Vertex[] items
     );
 
     public partial struct FullscreenVaryings(

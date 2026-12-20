@@ -10,14 +10,9 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 [GenerateShader]
+[WgslImport(typeof(ImGuiVertex))]
 public partial class ImGuiShader
 {
-    public partial struct VertexInput(
-        vec2 position,
-        vec2 uv,
-        [VertexFormat(VertexInputFormat.Unorm8x4)] vec4 color
-    );
-
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
         vec4 color,
@@ -38,7 +33,7 @@ public partial class ImGuiShader
     [Group(1)] private readonly texture_2d<f32> t = null!;
 
     [VertexShader]
-    public Varyings vs_main(VertexInput input)
+    public Varyings vs_main(ImGuiVertex input)
     {
         return new Varyings(
             vec4f(input.Position * uniforms.Scale + uniforms.Translate, 0.0f, 1.0f),

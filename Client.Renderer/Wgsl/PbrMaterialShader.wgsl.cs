@@ -21,6 +21,7 @@ using static BuiltIn;
 /// The targets start at zero.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(VertexPairsBuffer))]
 public partial class PbrMaterialShader
 {
     public partial struct SceneUniform(
@@ -88,15 +89,6 @@ public partial class PbrMaterialShader
 
     public partial struct MeshletDataBuffer(
         u32[] items
-    );
-
-    /// <summary>
-    /// The floats of <see cref="Client.Renderer.Resources.SceneVertex"/> in pairs, seven per vertex. A pixel reads three
-    /// vertices, and pairs take half the loads of single floats: position and the first texture coordinate in
-    /// [0] to [2].x, the second in [2].y and [3].x, the normal in [3].y and [4], the tangent in [5] and [6].
-    /// </summary>
-    public partial struct VerticesBuffer(
-        vec2[] items
     );
 
     /// <summary>The layout of <see cref="PbrDeferredLightingShader.LightData"/>, whose buffer is bound here.</summary>
@@ -256,7 +248,7 @@ public partial class PbrMaterialShader
     private MeshletDataBuffer meshletData;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
-    private VerticesBuffer vertices;
+    private VertexPairsBuffer vertices;
 
     [Group(2), BindingMode(BindingType.Filtering)]
     private readonly sampler uSampler = null!;

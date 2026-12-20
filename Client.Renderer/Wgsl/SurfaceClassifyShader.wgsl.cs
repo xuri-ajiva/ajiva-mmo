@@ -20,6 +20,7 @@ using static BuiltIn;
 /// run pixels in groups, and one edge pixel shading twice would make its whole group wait.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(VertexPairsBuffer))]
 public partial class SurfaceClassifyShader
 {
     public partial struct SceneUniform(
@@ -78,15 +79,6 @@ public partial class SurfaceClassifyShader
         u32[] items
     );
 
-    /// <summary>
-    /// The floats of <see cref="Client.Renderer.Resources.SceneVertex"/> in pairs, seven per vertex. A pixel reads three
-    /// vertices, and pairs take half the loads of single floats: position and the first texture coordinate in
-    /// [0] to [2].x, the second in [2].y and [3].x, the normal in [3].y and [4], the tangent in [5] and [6].
-    /// </summary>
-    public partial struct VerticesBuffer(
-        vec2[] items
-    );
-
     /// <summary>A bit per bucket for every tile; zero before.</summary>
     public partial struct BucketSets(
         atomic<u32>[] items
@@ -141,7 +133,7 @@ public partial class SurfaceClassifyShader
     private MeshletDataBuffer meshletData;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
-    private VerticesBuffer vertices;
+    private VertexPairsBuffer vertices;
 
     [Group(0), BindingMode(BindingType.Storage)]
     private BucketSets bucketSets;

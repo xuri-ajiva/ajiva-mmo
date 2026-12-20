@@ -660,16 +660,16 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         }
     }
 
-    private SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance>
+    private SimpleInstancedMeshBBuffer<GizmoVertex, TransformInstance>
         CreateGizmoMeshBuffers()
     {
-        var instance = new GizmoShader.Instance();
+        var instance = new TransformInstance();
         instance.SetTransform(Matrix4x4.Identity);
         instance.HighlightColor = new vec4(0, 1, 0, 1);
 
-        return new SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance>(
+        return new SimpleInstancedMeshBBuffer<GizmoVertex, TransformInstance>(
             _loader.DefaultGizmoCubeMesh,
-            _loader.CreateBuffer<GizmoShader.Instance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
+            _loader.CreateBuffer<TransformInstance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
                 "CreateGizmoMeshBuffers::InstanceBuffer"),
             instance);
     }

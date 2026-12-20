@@ -135,7 +135,7 @@ public class GizmoPipeline
     }
 
     public void DrawGizmos(RenderPassEncoder pass,
-        SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance> instances)
+        SimpleInstancedMeshBBuffer<GizmoVertex, TransformInstance> instances)
     {
         pass.SetVertexBuffer(0, instances.Mesh.VertexBuffer.Buffer,
             instances.Mesh.VertexBuffer.OffsetBytes, instances.Mesh.VertexBuffer.Size);

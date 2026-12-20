@@ -40,7 +40,7 @@ public class EntityWidgets(
                 if (scene.RenderableInstances.GizmoMeshes.FirstOrDefault() is { } gizmos)
                 {
                     gizmoEntityId = (u32)gizmos.InstanceInfos.Length;
-                    gizmos._instanceInfos.Add(new GizmoShader.Instance());
+                    gizmos._instanceInfos.Add(new TransformInstance());
                 }
             }
 
@@ -90,7 +90,7 @@ public class EntityWidgets(
                 if (gizmoEntityId is { } gizmoId && scene.RenderableInstances.GizmoMeshes.FirstOrDefault() is
                         { } gizmos)
                 {
-                    var tmp = new GizmoShader.Instance();
+                    var tmp = new TransformInstance();
                     tmp.SetTransform(Matrix4x4.CreateScale(transform.Scale) *
                                      Matrix4x4.CreateTranslation(transform.Position));
                     tmp.HighlightColorRef = new Vector4(1, 1, 1, 1);

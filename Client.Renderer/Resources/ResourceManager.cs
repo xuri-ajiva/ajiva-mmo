@@ -63,7 +63,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     internal AjivaTexture DefaultEmissive = null!;
     internal AjivaTexture StainedGlassTexture = null!;
     internal PbrMesh DefaultPbrCubeMesh = null!;
-    internal AjivaMesh<GizmoShader.Attributes> DefaultGizmoCubeMesh = null!;
+    internal AjivaMesh<GizmoVertex> DefaultGizmoCubeMesh = null!;
 
     /// <summary>The built-in textures, for tools. The handles stay owned by the manager.</summary>
     public IReadOnlyList<AjivaTexture> BuiltInTextures =>
@@ -149,15 +149,15 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             };
         });
 
-        Span<GizmoShader.Attributes> gizmoCubeVertices = stackalloc GizmoShader.Attributes[cubeVerticesCount];
+        Span<GizmoVertex> gizmoCubeVertices = stackalloc GizmoVertex[cubeVerticesCount];
         for (var i = 0; i < cubeVerticesCount; i++)
         {
             ref var a = ref cubeVerticesPbr[i];
-            gizmoCubeVertices[i] = new GizmoShader.Attributes(a.Position, a.Tex0Coord);
+            gizmoCubeVertices[i] = new GizmoVertex(a.Position, a.Tex0Coord);
         }
 
         var defaultPbrCubeMesh = CreatePbrMesh(nameof(DefaultPbrCubeMesh), cubeVerticesPbr, indices);
-        var defaultGizmoCubeMesh = new AjivaMesh<GizmoShader.Attributes>(
+        var defaultGizmoCubeMesh = new AjivaMesh<GizmoVertex>(
             CreateMesh(nameof(DefaultGizmoCubeMesh), gizmoCubeVertices, indices));
 
         _internal =

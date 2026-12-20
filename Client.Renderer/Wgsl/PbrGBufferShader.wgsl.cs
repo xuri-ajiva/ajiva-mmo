@@ -12,6 +12,8 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 [GenerateShader]
+[WgslImport(typeof(MeshVertex))]
+[WgslImport(typeof(VerticesBuffer))]
 public partial class PbrGBufferShader
 {
     public partial struct SceneUniform(
@@ -38,24 +40,6 @@ public partial class PbrGBufferShader
         // 0=Opaque, 1=Mask, 2=Blend (drawn opaque until the transparent pass takes it)
         u32 alphaMode,
         u32 objectId
-    );
-
-    /// <summary>The layout of <see cref="Client.Renderer.Resources.SceneVertex"/>; floats, because WGSL aligns vectors.</summary>
-    public partial struct Vertex(
-        f32 positionX,
-        f32 positionY,
-        f32 positionZ,
-        f32 tex0CoordX,
-        f32 tex0CoordY,
-        f32 tex1CoordX,
-        f32 tex1CoordY,
-        f32 normalX,
-        f32 normalY,
-        f32 normalZ,
-        f32 tangentX,
-        f32 tangentY,
-        f32 tangentZ,
-        f32 tangentW
     );
 
     public partial struct Instance(
@@ -114,10 +98,6 @@ public partial class PbrGBufferShader
 
     public partial struct MeshletDataBuffer(
         u32[] items
-    );
-
-    public partial struct VerticesBuffer(
-        Vertex[] items
     );
 
     public partial struct Varyings(

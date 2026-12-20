@@ -8,7 +8,7 @@ namespace Client.Renderer.Instancing
         /// <summary>Opaque and transparent ones; the material says which.</summary>
         public List<PbrInstancedMeshBuffer> Meshes { get; set; } = [];
 
-        public List<SimpleInstancedMeshBBuffer<GizmoShader.Attributes, GizmoShader.Instance>>
+        public List<SimpleInstancedMeshBBuffer<GizmoVertex, TransformInstance>>
             GizmoMeshes { get; set; } = [];
 
         public void Dispose()

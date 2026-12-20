@@ -11,6 +11,8 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 [GenerateShader]
+[WgslImport(typeof(TempleVertex))]
+[WgslImport(typeof(TransformInstance))]
 public partial class TempleShader
 {
     public partial struct SceneUniform(
@@ -27,31 +29,6 @@ public partial class TempleShader
         vec3 tex1Color,
         f32 normalMapStrength
     );
-
-    public partial struct Attributes(
-        vec3 position,
-        vec2 tex0Coord,
-        vec2 tex1Coord,
-        vec3 normal,
-        vec3 tangent
-    );
-
-    public partial struct Instance(
-        vec4 transform0,
-        vec4 transform1,
-        vec4 transform2,
-        vec4 transform3,
-        vec4 highlightColor
-    )
-    {
-        public void SetTransform(Matrix4x4 transform)
-        {
-            Transform0 = new vec4(transform.M11, transform.M12, transform.M13, transform.M14);
-            Transform1 = new vec4(transform.M21, transform.M22, transform.M23, transform.M24);
-            Transform2 = new vec4(transform.M31, transform.M32, transform.M33, transform.M34);
-            Transform3 = new vec4(transform.M41, transform.M42, transform.M43, transform.M44);
-        }
-    }
 
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
@@ -89,7 +66,7 @@ public partial class TempleShader
     [Group(1)] private readonly texture_2d<f32> uEmission = null!;
 
     [VertexShader]
-    public Varyings vs_main(Attributes a, Instance i, [Builtin("instance_index")] u32 iId)
+    public Varyings vs_main(TempleVertex a, TransformInstance i, [Builtin("instance_index")] u32 iId)
     {
         // Build the instance transform matrix from the instance attributes
         var instanceTransform = new mat4(

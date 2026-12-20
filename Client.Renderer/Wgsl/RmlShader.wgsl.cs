@@ -10,6 +10,7 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 [GenerateShader]
+[WgslImport(typeof(RmlVertex))]
 public partial class RmlShader
 {
     public partial struct SceneUniform(
@@ -24,13 +25,6 @@ public partial class RmlShader
         vec4 padding1,
         vec4 padding2
     );
-
-    public partial struct Attributes(
-        vec2 position,
-        [VertexFormat(VertexInputFormat.Unorm8x4)] vec4 color,
-        vec2 tex0Coord
-    );
-
 
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
@@ -56,7 +50,7 @@ public partial class RmlShader
 
 
     [VertexShader]
-    public Varyings vs_main(Attributes a)
+    public Varyings vs_main(RmlVertex a)
     {
         /*var colorVec = new vec4(
             f32((a.PackedColor >> 8) & 0xFF) / 255.0f,

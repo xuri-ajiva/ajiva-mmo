@@ -188,14 +188,14 @@ public class NetworkWidgets(
                             if (perServerManagementWorker.Value.RegionGizmoEntityId is null)
                             {
                                 perServerManagementWorker.Value.RegionGizmoEntityId = index;
-                                gizmos._instanceInfos.Add(new GizmoShader.Instance());
+                                gizmos._instanceInfos.Add(new TransformInstance());
                             }
                             else
                             {
                                 index = perServerManagementWorker.Value.RegionGizmoEntityId.Value;
                             }
 
-                            var instance = new GizmoShader.Instance();
+                            var instance = new TransformInstance();
                             var area = perServerManagementWorker.Value.Region.Area;
                             // Convert region min/max (in chunk coords) to world-space using grid chunk size
                             var chunkSize = gameLogic.Grid?.GridInfo.ChunkSize.ToVector4().AsVector3() ??
@@ -219,7 +219,7 @@ public class NetworkWidgets(
                         {
                             if (perServerManagementWorker.Value.RegionGizmoEntityId is { } entityId)
                             {
-                                gizmos.InstanceInfos[(i32)entityId] = new GizmoShader.Instance();
+                                gizmos.InstanceInfos[(i32)entityId] = new TransformInstance();
                             }
                         }
                     }
