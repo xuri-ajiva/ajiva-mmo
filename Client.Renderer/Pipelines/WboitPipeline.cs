@@ -19,6 +19,7 @@ internal sealed class WboitPipeline : IDisposable
     private readonly GBuffer _gBuffer;
     private readonly RenderPipeline _pipeline, _doubleSidedPipeline;
     private BindGroup? _sceneGroup;
+    private ForwardPlusPipeline.LitSceneGroupKey? _sceneGroupKey;
 
     /// <param name="shader">The shader <paramref name="lighting"/> was made with.</param>
     public WboitPipeline(ResourceManager loader, IPbrForwardShader shader, PbrPipeline materials,
@@ -113,9 +114,15 @@ internal sealed class WboitPipeline : IDisposable
         });
         if (!view.Drawable) return;
 
-        if (_sceneGroup is not null) _loader.Retire(_sceneGroup);
         // Transparent surfaces don't use the indirect light, so any texture will do.
-        _sceneGroup = _lighting.CreateLitSceneGroup(_loader.DefaultTexture.View, shadows, sky, lightShadows, fog);
+        var key = _lighting.GetLitSceneGroupKey(_loader.DefaultTexture.View, shadows, sky, lightShadows, fog);
+        if (_sceneGroup is null || _sceneGroupKey != key)
+        {
+            if (_sceneGroup is not null) _loader.Retire(_sceneGroup);
+            _sceneGroup = _lighting.CreateLitSceneGroup(key);
+            _sceneGroupKey = key;
+        }
+
         pass.SetBindGroup(0, _sceneGroup);
         _materials.DrawView(pass, view, MeshletPhases.Early,
             bucket => bucket.DoubleSided ? _doubleSidedPipeline : _pipeline);
@@ -124,6 +131,7 @@ internal sealed class WboitPipeline : IDisposable
     public void Dispose()
     {
         if (_sceneGroup is not null) _loader.Retire(_sceneGroup);
+        _sceneGroupKey = null;
         _loader.Retire(_pipeline);
         _loader.Retire(_doubleSidedPipeline);
     }

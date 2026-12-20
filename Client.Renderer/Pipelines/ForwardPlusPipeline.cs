@@ -78,9 +78,18 @@ public sealed class ForwardPlusPipeline : IDisposable
     private readonly BindGroup _prepassSceneBindGroup;
 
     private BindGroup? _litSceneBindGroup;
+    private LitSceneGroupKey? _litSceneKey;
     private BindGroup? _cullBindGroup;
+    private (Buffer Lights, u64 LightsSize, Buffer Clusters, u64 ClustersSize)? _cullKey;
     private Buffer? _lights;
     private u64 _lightsSize, _clusterLightsSize;
+
+    internal readonly record struct LitSceneGroupKey(
+        Buffer Lights, u64 LightsSize, Buffer Clusters, u64 ClustersSize, TextureView IndirectLight,
+        Buffer ShadowUniforms, u64 ShadowOffset, u64 ShadowSize, TextureView ShadowMap, Sampler ShadowSampler,
+        TextureView GlassMap, Sampler GlassSampler, Buffer SkyDiffuse, TextureView SkyReflection, Sampler SkySampler,
+        TextureView LightShadows0, TextureView LightShadows1, TextureView LightShadows2, Sampler LightShadowSampler,
+        Buffer FogUniforms, u64 FogOffset, u64 FogSize, TextureView FogView);
 
     // The lit pass's own multisampled color and depth; the color is thrown away after it is resolved.
     private Texture? _msaaColor;
@@ -233,10 +242,16 @@ public sealed class ForwardPlusPipeline : IDisposable
         var lightsSize = (u64)Marshal.SizeOf<LightData>() * lightCount;
         (_lights, _lightsSize) = (lights, lightsSize);
         _clusterLightsSize = (u64)ClusterTotal * ClusterStride(lightCount) * sizeof(u32);
-        if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
-        _cullBindGroup = _cullShader.CreateBindGroup0(_loader.Gpu.Device, _cullLayout, _cullUniforms.Buffer, lights,
-            ClusterLights, ubCullOffset: _cullUniforms.OffsetBytes, ubCullSize: _cullUniforms.Size,
-            lightsBufferSize: lightsSize, clusterLightsSize: _clusterLightsSize);
+        var clusterLights = ClusterLights;
+        var cullKey = (lights, lightsSize, clusterLights, _clusterLightsSize);
+        if (_cullBindGroup is null || _cullKey != cullKey)
+        {
+            if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
+            _cullBindGroup = _cullShader.CreateBindGroup0(_loader.Gpu.Device, _cullLayout, _cullUniforms.Buffer, lights,
+                clusterLights, ubCullOffset: _cullUniforms.OffsetBytes, ubCullSize: _cullUniforms.Size,
+                lightsBufferSize: lightsSize, clusterLightsSize: _clusterLightsSize);
+            _cullKey = cullKey;
+        }
 
         using var commands = _loader.Gpu.Device.CreateCommandEncoder(new CommandEncoderDescriptor
             { Label = "ClusterLightCulling" });
@@ -308,8 +323,13 @@ public sealed class ForwardPlusPipeline : IDisposable
             return false;
         }
 
-        if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
-        _litSceneBindGroup = CreateLitSceneGroup(indirectLight, shadows, sky, lightShadows, fog);
+        var litKey = GetLitSceneGroupKey(indirectLight, shadows, sky, lightShadows, fog);
+        if (_litSceneBindGroup is null || _litSceneKey != litKey)
+        {
+            if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
+            _litSceneBindGroup = CreateLitSceneGroup(litKey);
+            _litSceneKey = litKey;
+        }
 
         var (colorView, depthView) = EnsureMultisampledTargets(color.Tex.GetWidth(), color.Tex.GetHeight());
         pass = commands.BeginRenderPass(new RenderPassDescriptor
@@ -337,23 +357,31 @@ public sealed class ForwardPlusPipeline : IDisposable
         return true;
     }
 
+    internal LitSceneGroupKey GetLitSceneGroupKey(TextureView indirectLight, SunShadowPipeline shadows, SkyPipeline sky,
+        LightShadowPipeline lightShadows, FogPipeline fog)
+    {
+        var (lights, lightsSize) = Lights;
+        return new LitSceneGroupKey(lights, lightsSize, ClusterLights, _clusterLightsSize, indirectLight,
+            shadows.ReceiverUniforms.Buffer, shadows.ReceiverUniforms.OffsetBytes, shadows.ReceiverUniforms.Size,
+            shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
+            sky.Diffuse, sky.ReflectionView, sky.Sampler,
+            lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2), lightShadows.Sampler,
+            fog.Uniforms.Buffer, fog.Uniforms.OffsetBytes, fog.Uniforms.Size, fog.View);
+    }
+
     /// <summary>
     /// Binds what lights a surface this frame: camera, lights, clusters, shadows, sky and fog. <see cref="CullLights"/> must have
     /// run; the caller retires the group.
     /// </summary>
-    internal BindGroup CreateLitSceneGroup(TextureView indirectLight, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows, FogPipeline fog)
-    {
-        var (lights, lightsSize) = Lights;
-        return _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
-            lights, ClusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
-            shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, sky.Diffuse, sky.ReflectionView, sky.Sampler,
-            lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2), lightShadows.Sampler, fog.Uniforms.Buffer, fog.View,
+    internal BindGroup CreateLitSceneGroup(in LitSceneGroupKey key) =>
+        _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
+            key.Lights, key.Clusters, key.IndirectLight, key.ShadowUniforms, key.ShadowMap,
+            key.ShadowSampler, key.GlassMap, key.GlassSampler, key.SkyDiffuse, key.SkyReflection, key.SkySampler,
+            key.LightShadows0, key.LightShadows1, key.LightShadows2, key.LightShadowSampler, key.FogUniforms, key.FogView,
             ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
-            lightsBufferSize: lightsSize, clusterLightsSize: _clusterLightsSize,
-            ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size,
-            ubFogOffset: fog.Uniforms.OffsetBytes, ubFogSize: fog.Uniforms.Size);
-    }
+            lightsBufferSize: key.LightsSize, clusterLightsSize: key.ClustersSize,
+            ubShadowOffset: key.ShadowOffset, ubShadowSize: key.ShadowSize,
+            ubFogOffset: key.FogOffset, ubFogSize: key.FogSize);
 
     /// <summary>Draws what <paramref name="view"/> sees in the current pass.</summary>
     /// <param name="prepass">Whether the pass is the prepass rather than the lit pass.</param>
@@ -404,6 +432,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         ReleaseMultisampledTargets();
         if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
         if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
+        (_litSceneKey, _cullKey) = (null, null);
         _loader.Retire(_prepassSceneBindGroup);
         _loader.Retire(_litPipeline);
         _loader.Retire(_litDoubleSidedPipeline);

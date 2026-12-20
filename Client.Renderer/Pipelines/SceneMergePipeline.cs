@@ -24,6 +24,12 @@ internal sealed class SceneMergePipeline : IDisposable
     private readonly Texture _noSamples;
     private readonly TextureView _noSamplesView;
     private BindGroup? _bindGroup;
+    private BindGroupKey? _bindGroupKey;
+
+    private readonly record struct BindGroupKey(
+        Buffer Exposure, TextureView Color, TextureView Accum, TextureView Reveal, TextureView Sky, Sampler SkySampler,
+        TextureView Depth, TextureView SampleDepths, Buffer FogUniforms, u64 FogOffset, u64 FogSize, TextureView Fog,
+        Buffer SkyDiffuse);
 
     public SceneMergePipeline(ResourceManager loader, ISceneMergeShader shader)
     {
@@ -81,10 +87,18 @@ internal sealed class SceneMergePipeline : IDisposable
         background.DepthSamples = sampleDepths is null ? 1u : ForwardPlusPipeline.SampleCount;
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<SceneMergeShader.Uniforms>(ref background));
-        if (_bindGroup is not null) _loader.Retire(_bindGroup);
-        _bindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _layout, _uniforms.Buffer, exposure, color, accum, reveal,
-            sky.View, sky.Sampler, depth, sampleDepths ?? _noSamplesView, fog.Uniforms.Buffer, fog.View, sky.Diffuse, ubOffset: _uniforms.OffsetBytes,
-            ubSize: _uniforms.Size, ubFogOffset: fog.Uniforms.OffsetBytes, ubFogSize: fog.Uniforms.Size);
+        var boundSamples = sampleDepths ?? _noSamplesView;
+        var key = new BindGroupKey(exposure, color, accum, reveal, sky.View, sky.Sampler, depth, boundSamples,
+            fog.Uniforms.Buffer, fog.Uniforms.OffsetBytes, fog.Uniforms.Size, fog.View, sky.Diffuse);
+        if (_bindGroup is null || _bindGroupKey != key)
+        {
+            if (_bindGroup is not null) _loader.Retire(_bindGroup);
+            _bindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _layout, _uniforms.Buffer, exposure, color, accum,
+                reveal, sky.View, sky.Sampler, depth, boundSamples, fog.Uniforms.Buffer, fog.View, sky.Diffuse,
+                ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size,
+                ubFogOffset: fog.Uniforms.OffsetBytes, ubFogSize: fog.Uniforms.Size);
+            _bindGroupKey = key;
+        }
 
         using var pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
@@ -106,6 +120,7 @@ internal sealed class SceneMergePipeline : IDisposable
     public void Dispose()
     {
         if (_bindGroup is not null) _loader.Retire(_bindGroup);
+        _bindGroupKey = null;
         _loader.Retire(_pipeline);
         _loader.Retire(_layout);
         _loader.Retire(_noSamplesView);

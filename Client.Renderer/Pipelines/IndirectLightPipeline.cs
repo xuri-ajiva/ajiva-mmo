@@ -37,7 +37,9 @@ public sealed class IndirectLightPipeline : IDisposable
     private readonly AjivaBuffer<IndirectDenoiseShader.DenoiseUniforms> _denoiseUniforms;
 
     private BindGroup? _bitmaskBindGroup;
+    private (TextureView Depth, TextureView Normal, TextureView PrevColor, Sampler PrevSampler, TextureView PrevDepth)? _bitmaskKey;
     private BindGroup? _denoiseBindGroup;
+    private (TextureView Noisy, TextureView Depth, TextureView Normal)? _denoiseKey;
     private Texture? _noisy;
     private TextureView? _noisyView;
     private Texture? _result;
@@ -173,14 +175,25 @@ public sealed class IndirectLightPipeline : IDisposable
         _previousColors.Build(commands, previousColor.View, width, height, timer?.Pass(RenderPassNames.IndirectLight));
 
         var device = _loader.Gpu.Device;
-        if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
-        if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
-        _bitmaskBindGroup = _bitmaskShader.CreateBindGroup0(device, _bitmaskLayout, _bitmaskUniforms.Buffer,
-            depth.DepthOnlyView, normal.View, _previousColors.View, _previousColors.Sampler, _previousDepthView!,
-            ubOffset: _bitmaskUniforms.OffsetBytes, ubSize: _bitmaskUniforms.Size);
-        _denoiseBindGroup = _denoiseShader.CreateBindGroup0(device, _denoiseLayout, _denoiseUniforms.Buffer,
-            _noisyView!, depth.DepthOnlyView, normal.View, ubOffset: _denoiseUniforms.OffsetBytes,
-            ubSize: _denoiseUniforms.Size);
+        var bitmaskKey = (depth.DepthOnlyView, normal.View, _previousColors.View, _previousColors.Sampler, _previousDepthView!);
+        if (_bitmaskBindGroup is null || _bitmaskKey != bitmaskKey)
+        {
+            if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
+            _bitmaskBindGroup = _bitmaskShader.CreateBindGroup0(device, _bitmaskLayout, _bitmaskUniforms.Buffer,
+                depth.DepthOnlyView, normal.View, _previousColors.View, _previousColors.Sampler, _previousDepthView!,
+                ubOffset: _bitmaskUniforms.OffsetBytes, ubSize: _bitmaskUniforms.Size);
+            _bitmaskKey = bitmaskKey;
+        }
+
+        var denoiseKey = (_noisyView!, depth.DepthOnlyView, normal.View);
+        if (_denoiseBindGroup is null || _denoiseKey != denoiseKey)
+        {
+            if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
+            _denoiseBindGroup = _denoiseShader.CreateBindGroup0(device, _denoiseLayout, _denoiseUniforms.Buffer,
+                _noisyView!, depth.DepthOnlyView, normal.View, ubOffset: _denoiseUniforms.OffsetBytes,
+                ubSize: _denoiseUniforms.Size);
+            _denoiseKey = denoiseKey;
+        }
 
         using (var pass = BeginPass(commands, "VisibilityBitmask", _noisyView!, new Color(0, 0, 0, 1),
                    timer?.Pass(RenderPassNames.IndirectLight)))
@@ -262,6 +275,9 @@ public sealed class IndirectLightPipeline : IDisposable
 
     private void ReleaseTargets()
     {
+        if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
+        if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
+        (_bitmaskBindGroup, _bitmaskKey, _denoiseBindGroup, _denoiseKey) = (null, null, null, null);
         if (_noisyView is not null) _loader.Retire(_noisyView);
         if (_resultView is not null) _loader.Retire(_resultView);
         if (_previousDepthView is not null) _loader.Retire(_previousDepthView);
