@@ -177,7 +177,7 @@ public partial class ClientGameLogic : IDisposable
 
     private bool TryCleanUpEntity(EntityId entityId)
     {
-        ref var netState = ref World.NetState.Edit(entityId);
+        ref readonly var netState = ref World.NetState.Get(entityId);
         if (netState.MovedAt is { } movedAt && _time - movedAt > MovedEntityPatience)
             return TryDeleteEntity(entityId, netState.Id);
         if (!netState.DeletedTick.HasValue || netState.DeletedTick.Value + 2 >= _lastTick) return false;
@@ -218,7 +218,6 @@ public partial class ClientGameLogic : IDisposable
         Debug.Assert(!_networkToEcs.ContainsKey(netEntId), "Entity with the same NetEntId already exists.");
         // Store network -> ECS mapping
         var entity = World.CreateEntity();
-        Debug.Assert(!_networkToEcs.ContainsValue(entity), "Entity with the same EntityId already exists.");
         _networkToEcs.Add(netEntId, entity);
         World.NetState.Set(entity, new NetState { Id = netEntId, CreatedTick = _lastTick });
         return entity;

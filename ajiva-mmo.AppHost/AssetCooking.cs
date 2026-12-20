@@ -14,15 +14,17 @@ internal static class AssetCooking
     private const string EditorProject = "Client.Editor/Client.Editor.csproj";
 
     /// <param name="address">Where the asset server listens, as the cook connects to it.</param>
+    /// <param name="buildConfiguration">Which build of the editor cooks.</param>
     public static IResourceBuilder<T> WithCookCommand<T>(this IResourceBuilder<T> assets,
-        IResourceBuilder<ParameterResource> linkTokenKey, string address) where T : IResource
+        IResourceBuilder<ParameterResource> linkTokenKey, string address, string buildConfiguration) where T : IResource
     {
         var repoRoot = Path.GetFullPath(Path.Combine(assets.ApplicationBuilder.AppHostDirectory, ".."));
         var running = (UpdateCommandStateContext context) => context.ResourceSnapshot.State?.Text == KnownResourceStates.Running
             ? ResourceCommandState.Enabled
             : ResourceCommandState.Disabled;
         assets.WithCommand("cook-shaders", "Cook shaders",
-            context => RunCookAsync(context, repoRoot, linkTokenKey.Resource, ["--shaders", "--server", address]),
+            context => RunCookAsync(context, repoRoot, linkTokenKey.Resource, buildConfiguration,
+                ["--shaders", "--server", address]),
             new CommandOptions
             {
                 Description = "Publish the shaders the editor was built with to this asset server; game clients " +
@@ -30,7 +32,7 @@ internal static class AssetCooking
                 IconName = "PaintBrush",
                 UpdateState = running,
             });
-        return assets.WithCommand("cook", "Cook", context => CookAsync(context, repoRoot, linkTokenKey.Resource, address),
+        return assets.WithCommand("cook", "Cook", context => CookAsync(context, repoRoot, linkTokenKey.Resource, buildConfiguration, address),
             new CommandOptions
             {
                 Description = "Cook a prefab folder, a prefab or a model and publish it to this asset server. " +
@@ -63,7 +65,7 @@ internal static class AssetCooking
     }
 
     private static Task<ExecuteCommandResult> CookAsync(ExecuteCommandContext context, string repoRoot,
-        ParameterResource linkTokenKey, string address)
+        ParameterResource linkTokenKey, string buildConfiguration, string address)
     {
         List<string> arguments = [Path.GetFullPath(context.Arguments.GetString("path") ?? "", repoRoot), "--server", address];
         if (context.Arguments.GetString("source") is { Length: > 0 } source)
@@ -73,12 +75,12 @@ internal static class AssetCooking
             if (context.Arguments.GetString(option) is { Length: > 0 } value) arguments.AddRange($"--{option}", value);
         }
 
-        return RunCookAsync(context, repoRoot, linkTokenKey, arguments);
+        return RunCookAsync(context, repoRoot, linkTokenKey, buildConfiguration, arguments);
     }
 
     /// <summary>Runs <c>Client.Editor cook</c> with <paramref name="cookArguments"/> and the cluster's token key.</summary>
     private static async Task<ExecuteCommandResult> RunCookAsync(ExecuteCommandContext context, string repoRoot,
-        ParameterResource linkTokenKey, IEnumerable<string> cookArguments)
+        ParameterResource linkTokenKey, string buildConfiguration, IEnumerable<string> cookArguments)
     {
         var logger = context.Services.GetRequiredService<ResourceLoggerService>().GetLogger(context.ResourceName);
         var start = new ProcessStartInfo("dotnet")
@@ -89,7 +91,7 @@ internal static class AssetCooking
             UseShellExecute = false,
         };
         start.Environment["Link__TokenKey"] = await linkTokenKey.GetValueAsync(context.CancellationToken);
-        foreach (var argument in (string[])["run", "--project", EditorProject, "--no-build", "--no-launch-profile", "--", "cook"])
+        foreach (var argument in (string[])["run", "--project", EditorProject, "-c", buildConfiguration, "--no-build", "--no-launch-profile", "--", "cook"])
             start.ArgumentList.Add(argument);
         foreach (var argument in cookArguments) start.ArgumentList.Add(argument);
 

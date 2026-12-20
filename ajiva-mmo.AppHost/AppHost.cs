@@ -10,6 +10,11 @@ using Server.Common.Rpc;
 var builder = DistributedApplication.CreateBuilder(args);
 builder.AddDockerComposeEnvironment("compose");
 
+// Servers and clients are built like the app host otherwise, and the Aspire CLI always builds that in Debug. Aspire
+// reads the key when it starts the projects; given on the command line it gets overwritten.
+var buildConfiguration = builder.Configuration["BuildConfiguration"] ?? "Debug";
+builder.Configuration["AppHost:BuildConfiguration"] = buildConfiguration;
+
 var cluster = builder.Configuration.GetSection("Cluster").Get<ClusterOptions>() ?? new ClusterOptions();
 var clients = builder.Configuration.GetSection("Clients").Get<ClientOptions>() ?? new ClientOptions();
 var assets = builder.Configuration.GetSection("Assets").Get<AssetOptions>() ?? new AssetOptions();
@@ -68,7 +73,7 @@ var assetServer = builder.AddDotnetProject("assets", "../Server/Server.csproj")
     .WithArgs("--ServerConfiguration:Roles", "Assets", "--AssetServer:Port", assets.Port.ToString(),
         "--AssetServer:Store", assetStorePath)
     .WithLinkTokenKey(linkTokenKey)
-    .WithCookCommand(linkTokenKey, $"quic://localhost:{assets.Port}");
+    .WithCookCommand(linkTokenKey, $"quic://localhost:{assets.Port}", buildConfiguration);
 var assetEndpoint = assetServer.GetEndpoint("assets");
 
 // Workers listen on free ports and report them to the cluster manager, so they need no endpoints here. The first
