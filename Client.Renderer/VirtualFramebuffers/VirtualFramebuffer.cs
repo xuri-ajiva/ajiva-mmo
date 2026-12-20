@@ -142,7 +142,10 @@ public class VirtualFramebuffer : IDisposable
         if (!_hasDepthStencil) return;
 
         ref var depthTarget = ref _depthStencil;
-        depthTarget.Tex = CreateTexture(device, depthTarget.Format, width, height, usageFlags,
+        var depthUsageFlags = depthTarget.Format == TextureFormat.Depth32Float
+            ? usageFlags | TextureUsage.CopySrc
+            : usageFlags;
+        depthTarget.Tex = CreateTexture(device, depthTarget.Format, width, height, depthUsageFlags,
             _label == null ? null : $"{_label}:DepthStencil");
         depthTarget.View = CreateView(depthTarget.Tex, depthTarget.Format, TextureAspect.All,
             _label == null ? null : $"{_label}:DepthStencil_View");
