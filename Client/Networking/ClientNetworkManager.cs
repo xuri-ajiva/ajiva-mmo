@@ -121,9 +121,10 @@ public partial class ClientNetworkManager(
     private void PollGameConnections()
     {
         using var activity = Instrumentation.NamedTrace("Client Packet Handling", ActivityKind.Client);
-        if (_replay is { } replay)
+        if (_replay is not null)
         {
-            replay.Poll();
+            using (_replayLock.EnterScope())
+                _replay?.Poll();
         }
         else
         {
@@ -153,6 +154,11 @@ public partial class ClientNetworkManager(
     public async Task ConnectGame(string address, CancellationToken cancellationToken = default)
     {
         var dialAddress = endpointResolver?.Resolve(address) ?? address;
+        if (Volatile.Read(ref _replayRun) is not null)
+        {
+            logger.LogInformation("Not connecting to {ServerAddress} while a replay runs", address);
+            return;
+        }
 
         if (_clients.TryGetValue(address, out var existingConnection) && existingConnection.Client.IsConnected)
         {
@@ -269,6 +275,13 @@ public partial class ClientNetworkManager(
         var retryDelay = InitialAutoConnectRetryDelay;
         while (!cancellationToken.IsCancellationRequested)
         {
+            // Paused while a replay runs; its end rejoins on its own.
+            if (Volatile.Read(ref _replayRun) is { } replayRun)
+            {
+                await replayRun.Task.WaitAsync(cancellationToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                continue;
+            }
+
             var disconnected = new TaskCompletionSource<LinkDisconnectInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
             void OnDisconnected(LinkPeer _, LinkDisconnectInfo info) => disconnected.TrySetResult(info);
             Gateway.Client.Disconnected += OnDisconnected;
@@ -338,19 +351,28 @@ public partial class ClientNetworkManager(
     private volatile LinkRecorder? _recorder;
     private volatile LinkReplay? _replay;
 
+    /// <summary>Set from the start of <see cref="BeginReplayAsync"/> to the end of <see cref="StopReplayAsync"/>.</summary>
+    private TaskCompletionSource? _replayRun;
+
+    /// <summary>Taken around dispatching the replay, so none of its calls lands after <see cref="StopReplayAsync"/> cleared the world.</summary>
+    private readonly Lock _replayLock = new();
+
+    /// <summary>The game servers connected when the replay started, reconnected when it stops.</summary>
+    private string[] _replayInterrupted = [];
+
     /// <summary>The running capture, if any.</summary>
     public LinkRecorder? Capture => _recorder;
 
     /// <summary>
-    /// The running replay, if any. While it runs, it is dispatched from the update loop instead of the live
-    /// connections; those stay open but aren't read, so a long replay can get them dropped by the server.
+    /// The running replay, if any. It is dispatched from the update loop into a cleared world. The game connections
+    /// are closed while it runs and no new ones are made; the gateway stays connected but isn't read.
     /// </summary>
     public LinkReplay? Replay => _replay;
 
     /// <summary>Records the gateway and every game server connection, now and later ones, into <paramref name="path"/>.</summary>
     public void BeginCapture(string path)
     {
-        if (_recorder is not null || _replay is not null) return;
+        if (_recorder is not null || Volatile.Read(ref _replayRun) is not null) return;
         var recorder = LinkRecorder.Create(path);
         _recorder = recorder;
         Gateway.Client.Record(recorder, "gateway");
@@ -370,22 +392,72 @@ public partial class ClientNetworkManager(
         logger.LogInformation("Captured {Calls} network calls", recorder.CallCount);
     }
 
-    /// <summary>Plays <paramref name="path"/> back on the recorded schedule; see <see cref="Replay"/>.</summary>
+    /// <summary>
+    /// Plays <paramref name="path"/> back on the recorded schedule; see <see cref="Replay"/>. Closes the game
+    /// connections first: unread, their calls would pile up until the servers cut this client off, and the world the
+    /// replay leaves behind isn't what the servers think this client has. Auto-connect waits until the replay stops.
+    /// </summary>
     /// <exception cref="InvalidDataException">Not a recording this build can read.</exception>
     public async Task BeginReplayAsync(string path)
     {
-        if (_recorder is not null || _replay is not null) return;
-        await using var file = File.OpenRead(path);
-        var buffer = new MemoryStream();
-        await file.CopyToAsync(buffer);
-        buffer.Position = 0;
-        var replay = factory.LoadReplay(buffer);
+        var run = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_recorder is not null || Interlocked.CompareExchange(ref _replayRun, run, null) is not null) return;
+
+        LinkReplay replay;
+        try
+        {
+            await using var file = File.OpenRead(path);
+            var buffer = new MemoryStream();
+            await file.CopyToAsync(buffer);
+            buffer.Position = 0;
+            replay = factory.LoadReplay(buffer);
+        }
+        catch
+        {
+            Volatile.Write(ref _replayRun, null);
+            run.TrySetResult();
+            throw;
+        }
+
+        _replayInterrupted = [.. _clients.Values.Where(c => c.Client.IsConnected).Select(c => c.Endpoint)];
+        await DisconnectGame();
+        GameLogic.ClearEntities();
         replay.Start(realTime: true);
         _replay = replay;
         logger.LogInformation("Replaying {Calls} calls from {Path}", replay.DispatchCount, path);
     }
 
-    public void StopReplay() => _replay = null;
+    /// <summary>
+    /// Ends the replay, clears what it left in the world and rejoins: the gateway sends the level and server list
+    /// again, and the game servers that were connected before send fresh chunk baselines.
+    /// </summary>
+    public async Task StopReplayAsync()
+    {
+        if (Volatile.Read(ref _replayRun) is not { } run || _replay is null) return;
+        using (_replayLock.EnterScope())
+            _replay = null;
+        GameLogic.ClearEntities();
+
+        var endpoints = _replayInterrupted;
+        _replayInterrupted = [];
+        Volatile.Write(ref _replayRun, null);
+        run.TrySetResult();
+        logger.LogInformation("Replay stopped; rejoining {Servers} game servers", endpoints.Length);
+
+        if (Gateway.Client.IsConnected)
+        {
+            try
+            {
+                Gateway.Join();
+            }
+            catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+            {
+                logger.LogDebug(e, "Could not rejoin through the gateway");
+            }
+        }
+
+        await Task.WhenAll(endpoints.Select(endpoint => ConnectGame(endpoint)));
+    }
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

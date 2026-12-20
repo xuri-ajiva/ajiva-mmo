@@ -236,6 +236,19 @@ public partial class ClientGameLogic : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Removes every entity but keeps the level's grid, so the chunk loads that follow (from a replay, or from servers
+    /// after a rejoin) fill it again.
+    /// </summary>
+    public void ClearEntities()
+    {
+        using var sync = World.Sync.EnterScope();
+        var gridInfo = Grid?.GridInfo;
+        ClearWorld();
+        if (gridInfo is { } info)
+            World.InitGrid(info);
+    }
+
     public void InitializeSpacialGrid(SpacialGridInfo gridInfo)
     {
         using var sync = World.Sync.EnterScope();

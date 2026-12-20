@@ -131,7 +131,7 @@ public class NetworkWidgets(
                 if (replay.SkippedSystems.Count > 0)
                     ImGui.Text($"Skipped systems (other version): {string.Join(", ", replay.SkippedSystems)}");
                 if (ImGui.Button("Stop Replay"))
-                    clientNetwork.StopReplay();
+                    RunInBackground(clientNetwork.StopReplayAsync, "Failed to stop network replay");
             }
             else
             {
