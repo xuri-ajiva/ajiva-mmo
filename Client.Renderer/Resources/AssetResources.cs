@@ -65,8 +65,8 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
         MemoryPackSerializer.Deserialize<MaterialData>(ReadAll(RenderBlob(entry)))
         ?? throw new InvalidDataException($"Material {entry.Name} is empty.");
 
-    public StaticScene Level(AssetEntry entry) =>
-        MemoryPackSerializer.Deserialize<StaticScene>(ReadAll(RenderBlob(entry)))
+    public LevelRenderData Level(AssetEntry entry) =>
+        MemoryPackSerializer.Deserialize<LevelRenderData>(ReadAll(RenderBlob(entry)))
         ?? throw new InvalidDataException($"Level {entry.Name} is empty.");
 
     /// <summary>The resources that finished loading, textures first.</summary>

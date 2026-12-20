@@ -58,11 +58,15 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     private LevelSession? _level;
 
     private RenderableInstanceCollection _instances = new();
+    private LevelRenderData? _levelData;
     private u64 _version;
     private i32 _pendingUploads;
 
     /// <summary>What the renderer draws. Replaced as a whole, from any thread; changed in place only between frames.</summary>
     public RenderableInstanceCollection RenderableInstances => Volatile.Read(ref _instances);
+
+    /// <summary>Environment, lights, probes, zones, and sub-levels of the loaded level; null for procedural/empty scenes.</summary>
+    public LevelRenderData? CurrentLevelData => Volatile.Read(ref _levelData);
 
     public u64 Version => Volatile.Read(ref _version);
 
@@ -99,13 +103,13 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         newCollection.Meshes.AddRange(CreateProceduralCubes());
         newCollection.Meshes.AddRange(CreateDemoGlass());
         newCollection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
-        Replace(newCollection);
+        Replace(newCollection, null);
     }
 
     public void UnloadLevel()
     {
         _level?.Cancel();
-        Replace(new RenderableInstanceCollection());
+        Replace(new RenderableInstanceCollection(), null);
     }
 
     /// <summary>
@@ -123,8 +127,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     /// is disposed in the Retire stage after the frame, followed by a trim that frees the asset resources only the old
     /// one used.
     /// </summary>
-    private void Replace(RenderableInstanceCollection next)
+    private void Replace(RenderableInstanceCollection next, LevelRenderData? levelData)
     {
+        Volatile.Write(ref _levelData, levelData);
         var old = Interlocked.Exchange(ref _instances, next);
         Interlocked.Increment(ref _version);
         _loader.Retire(old);
@@ -216,28 +221,31 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 token);
             var resolvedAt = Stopwatch.GetTimestamp();
             var entries = closure.Assets.ToDictionary(entry => entry.Id);
-            var level = CreateStaticScene(assets, assets.Level(entries[root]), entries);
+            var levelData = assets.Level(entries[root]);
+            var level = CreateStaticScene(assets, levelData.Geometry, entries);
             if (token.IsCancellationRequested)
             {
                 level.Dispose();
                 token.ThrowIfCancellationRequested();
             }
 
-            // Batch-request all remaining mesh/texture blobs in one Want so cold/browser clients stream continuously.
-            var prefetch = assets.Source.FetchAsync(
-                closure.Assets
-                    .Where(entry => entry.Id != root && entry.Type != AssetType.Material)
-                    .SelectMany(entry => entry.Blobs)
-                    .Where(AssetResources.IsRenderBlob)
-                    .Select(blob => blob.Hash),
-                token);
+            // Stream visible static-scene blobs first, followed by extra preload blobs (e.g. dynamic prefabs) into cache.
+            var visibleAssets = new HashSet<AssetId>(level.MeshUsers.Keys);
+            visibleAssets.UnionWith(level.TextureUsers.Keys);
+            var remainingBlobs = closure.Assets
+                .Where(entry => entry.Id != root && entry.Type != AssetType.Material)
+                .OrderByDescending(entry => visibleAssets.Contains(entry.Id))
+                .SelectMany(entry => entry.Blobs)
+                .Where(AssetResources.IsRenderBlob)
+                .Select(blob => blob.Hash);
+            var prefetch = assets.Source.FetchAsync(remainingBlobs, token);
             _ = prefetch.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
                 TaskScheduler.Default);
 
             var uploadCount = level.MeshUsers.Count + level.TextureUsers.Count;
             Volatile.Write(ref _pendingUploads, uploadCount);
-            Replace(CreateCollection(level));
+            Replace(CreateCollection(level, levelData.UseDemoLights), levelData);
             loaded = new LoadedLevel(closure, false);
             status = status with
             {
@@ -302,7 +310,8 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
             }
 
             var entries = closure.Assets.ToDictionary(entry => entry.Id);
-            level = CreateStaticScene(assets, assets.Level(entries[closure.Root]), entries);
+            var levelData = assets.Level(entries[closure.Root]);
+            level = CreateStaticScene(assets, levelData.Geometry, entries);
             var next = level;
             await Task.WhenAll(
             [
@@ -328,7 +337,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                     return;
                 }
 
-                Replace(CreateCollection(next));
+                Replace(CreateCollection(next, levelData.UseDemoLights), levelData);
                 var duration = Stopwatch.GetElapsedTime(heardAt);
                 AssetLevel = new LevelLoadStatus(levelName, closure.Root, LevelLoadPhase.Loaded, heardAt)
                 {
@@ -358,11 +367,11 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         public i32 GetHashCode(AssetEntry entry) => entry.Id.GetHashCode();
     }
 
-    private RenderableInstanceCollection CreateCollection(StaticSceneDraws level)
+    private RenderableInstanceCollection CreateCollection(StaticSceneDraws level, bool includeDemoGlass)
     {
         var collection = new RenderableInstanceCollection();
         collection.Meshes.AddRange(level.Buffers);
-        collection.Meshes.AddRange(CreateDemoGlass());
+        if (includeDemoGlass) collection.Meshes.AddRange(CreateDemoGlass());
         collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         return collection;
     }
