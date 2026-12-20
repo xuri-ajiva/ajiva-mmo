@@ -154,7 +154,7 @@ public class NetworkWidgets(
 
             ImGui.SameLine();
             if (ImGui.Button("Trace Cluster Tick"))
-                managementClient.TraceClusterTick();
+                managementClient.TraceClusterTick(clientNetwork.GlobalTicks);
         }
 
         if (showManagementInfo) ImGui.End();

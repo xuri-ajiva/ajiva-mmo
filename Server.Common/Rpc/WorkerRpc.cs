@@ -47,14 +47,17 @@ public interface ISpawnCoordinator : IRpcSystem
 }
 
 /// <summary>Served by workers to <c>Management</c> peers: diagnostics for tools.</summary>
-[RpcSystem("worker.diagnostics", 1)]
+[RpcSystem("worker.diagnostics", 2)]
 public interface IWorkerDiagnostics : IRpcSystem
 {
     /// <summary>
-    /// Traces the worker's next tick as part of the caller's trace. Only has an effect when called while tracing
-    /// (see <c>Instrumentation.BeginTrace</c>), because the trace travels with the call.
+    /// Traces the worker's tick <paramref name="tick"/> as part of the caller's trace. Ticks are global: every worker
+    /// runs the same tick at the same moment (<see cref="IClusterClock"/>), so asking each worker for the same tick
+    /// traces one moment of the whole cluster. Only has an effect when called while tracing (see
+    /// <c>Instrumentation.BeginTrace</c>), because the trace travels with the call.
     /// </summary>
-    void TraceNextTick();
+    /// <param name="tick">The global tick; 0, or one that already passed when the call arrives, means the next one.</param>
+    void TraceTick(u64 tick);
 }
 
 [MemoryPackable]

@@ -46,7 +46,8 @@ public class GameServerInstance(
     Instrumentation instrumentation,
     ServerMetrics metrics) : IWorkerDiagnostics, IAsyncDisposable
 {
-    private ActivityContext? _traceNextTick;
+    /// <summary>The tick <see cref="TraceTick"/> asked for and the trace it continues. Tick thread only.</summary>
+    private (u64 Tick, ActivityContext Parent)? _tracedTick;
 
     // Systems
     private NetworkSystem _networkSystem = null!;
@@ -102,10 +103,12 @@ public class GameServerInstance(
 
     private void RunTick(UpdateInfo info)
     {
-        if (_traceNextTick is { } parent)
+        if (_tracedTick is { } traced && info.Ticks >= traced.Tick)
         {
-            _traceNextTick = null;
-            using var trace = instrumentation.BeginTrace($"{config.Id} tick {info.Ticks}", parent);
+            _tracedTick = null;
+            using var trace = instrumentation.BeginTrace($"{config.Id} tick {info.Ticks}", traced.Parent);
+            if (traced.Tick != 0 && info.Ticks != traced.Tick)
+                trace.Activity?.SetTag("ajiva.tick.requested", traced.Tick); // the call came too late for it
             RpcTraceContext.LimitConnections(trace.Activity, TracedTickConnections);
             systemManager.Tick(info);
         }
@@ -129,12 +132,12 @@ public class GameServerInstance(
         return correction;
     }
 
-    public void TraceNextTick()
+    public void TraceTick(u64 tick)
     {
         if (Activity.Current is { } call)
-            _traceNextTick = call.Context;
+            _tracedTick = (tick, call.Context);
         else
-            logger.LogWarning("TraceNextTick was called without a trace; nothing to continue");
+            logger.LogWarning("TraceTick was called without a trace; nothing to continue");
     }
 
     /// <summary>

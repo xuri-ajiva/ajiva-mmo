@@ -1,4 +1,5 @@
-﻿using System.Numerics;
+﻿using System.Diagnostics;
+using System.Numerics;
 using Client.Game;
 using Client.Networking;
 using Common;
@@ -139,18 +140,28 @@ public sealed class ManagementClient(
         return server;
     }
 
+    /// <summary>How far ahead <see cref="TraceClusterTick"/> picks its tick, so the call reaches every worker before it.</summary>
+    private static readonly TimeSpan TracedTickLead = TimeSpan.FromMilliseconds(300);
+
     /// <summary>
-    /// Traces the next tick of every connected worker and the editor's next update and frame, all in one trace.
+    /// Traces one global tick on every connected worker, and the editor's next update and frame, all in one trace.
     /// Render thread only.
     /// </summary>
-    public void TraceClusterTick()
+    /// <param name="globalTicks">
+    /// The cluster's tick schedule (<see cref="Client.Networking.ClientNetworkManager.GlobalTicks"/>); without it
+    /// each worker traces its next tick, which aren't quite the same one.
+    /// </param>
+    public void TraceClusterTick(TickSchedule? globalTicks)
     {
-        using var trace = instrumentation.BeginTrace("cluster tick");
+        u64 tick = globalTicks is { } schedule
+            ? schedule.TickAt(Stopwatch.GetTimestamp() + (i64)(TracedTickLead.TotalSeconds * Stopwatch.Frequency)) + 1
+            : 0;
+        using var trace = instrumentation.BeginTrace(tick == 0 ? "cluster tick" : $"cluster tick {tick}");
         foreach (var server in _servers.Values)
         {
             try
             {
-                server.Diagnostics?.TraceNextTick();
+                server.Diagnostics?.TraceTick(tick);
             }
             catch (RpcException e)
             {
