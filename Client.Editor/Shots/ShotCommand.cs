@@ -107,9 +107,17 @@ internal static class ShotCommand
         {
             foreach (var entry in store.Latest?.Entries.Where(e => e.Type == AssetType.Level) ?? [])
             {
-                var (min, max) = WorldBounds(store.Blobs, entry);
-                Console.WriteLine(FormattableString.Invariant(
-                    $"{entry.Name}  x {min.X:F1}..{max.X:F1}  y {min.Y:F1}..{max.Y:F1}  z {min.Z:F1}..{max.Z:F1}"));
+                try
+                {
+                    var (min, max) = WorldBounds(store.Blobs, entry);
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"{entry.Name}  x {min.X:F1}..{max.X:F1}  y {min.Y:F1}..{max.Y:F1}  z {min.Z:F1}..{max.Z:F1}"));
+                }
+                catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or MemoryPackSerializationException)
+                {
+                    logger.LogWarning(e, "Level {Level} cannot be read (needs recook)", entry.Name);
+                    Console.WriteLine($"{entry.Name}  (unreadable / needs recook)");
+                }
             }
 
             return 0;
