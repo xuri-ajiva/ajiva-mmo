@@ -22,6 +22,7 @@ public static class RenderPassNames
     public const string IndirectComposite = "Indirect composite";
     public const string Transparent = "Transparent (WBOIT)";
     public const string Gizmos = "Gizmos";
+    public const string Fog = "Fog";
     public const string SceneMerge = "Scene merge";
     public const string Exposure = "Auto exposure";
     public const string Bloom = "Bloom";

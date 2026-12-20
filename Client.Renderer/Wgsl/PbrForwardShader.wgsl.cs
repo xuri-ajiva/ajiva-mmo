@@ -207,6 +207,27 @@ public partial class PbrForwardShader
         vec4 c8
     );
 
+    /// <summary>The layout of <see cref="FogScatterShader.FogUniforms"/>.</summary>
+    public partial struct FogUniforms(
+        vec3 cameraPosition,
+        f32 density,
+        vec3 forward,
+        // 0 while there is no fog.
+        f32 distance,
+        vec3 right,
+        f32 height,
+        vec3 up,
+        f32 inverseFalloff,
+        vec3 color,
+        f32 anisotropy,
+        vec3 toSun,
+        f32 sunStrength,
+        vec3 sunColor,
+        f32 lampStrength,
+        vec3 ambient,
+        f32 skyStrength
+    );
+
     [Group(0), BindingMode(BindingType.Uniform)]
     private SceneUniform ubScene;
 
@@ -250,6 +271,12 @@ public partial class PbrForwardShader
 
     [Group(0), BindingMode(BindingType.Comparison)]
     private readonly sampler_comparison uLightShadowSampler = null!;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private FogUniforms ubFog;
+
+    // See FogIntegrateShader.
+    [Group(0)] private readonly texture_3d<f32> uFog = null!;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private MaterialsBuffer materials;
@@ -716,6 +743,45 @@ public partial class PbrForwardShader
         return mix(1.0f, lit / f32(taps), light.ShadowStrength);
     }
 
+    /// <summary>
+    /// The fog up to a view depth: its light in rgb, how much gets through in alpha. Past the grid it has an exact
+    /// solution, because neither shadows nor lamps count there.
+    /// </summary>
+    private vec4 FogUpTo(vec2 ndc, f32 viewDepth)
+    {
+        // The inverse of FogScatterShader.DepthAt. A cell holds the fog up to its far end.
+        const f32 growth = 5.0f;
+        var share = log2(min(viewDepth / ubFog.Distance, 1.0f) * (exp2(growth) - 1.0f) + 1.0f) / growth;
+        var size = textureDimensions(uFog);
+        var fog = textureSampleLevel(uFog, uSkySampler,
+            vec3(ndc * vec2(0.5f, -0.5f) + 0.5f, share - 0.5f / f32(size.z)), 0.0f);
+        if (viewDepth <= ubFog.Distance)
+        {
+            return fog;
+        }
+
+        var ray = ubFog.Forward + ubFog.Right * ndc.x + ubFog.Up * ndc.y;
+        var stretch = length(ray);
+        var direction = ray / stretch;
+        var startHeight = ubFog.CameraPosition.y + ray.y * ubFog.Distance;
+        var density = ubFog.Density * exp(min((ubFog.Height - startHeight) * ubFog.InverseFalloff, 4.0f));
+        // The density along the ray is density * exp(-thinning * distance).
+        var thinning = direction.y * ubFog.InverseFalloff;
+        var distance = (viewDepth - ubFog.Distance) * stretch;
+        var depth = density * distance;
+        if (abs(thinning * distance) > 1e-3f)
+        {
+            depth = density * (1.0f - exp(clamp(-thinning * distance, -60.0f, 60.0f))) / thinning;
+        }
+
+        var through = exp(-min(depth, 60.0f));
+        var g = ubFog.Anisotropy;
+        var phase = (1.0f - g * g) / (12.56637061436f * pow(1.0f + g * g - 2.0f * g * dot(direction, ubFog.ToSun), 1.5f));
+        var light = ((ubSky.C0.rgb + ubFog.Ambient) * ubFog.SkyStrength +
+                     ubFog.SunColor * (phase * ubFog.SunStrength)) * ubFog.Color;
+        return vec4(fog.rgb + light * (fog.a * (1.0f - through)), fog.a * through);
+    }
+
     [FragmentShader]
     public LitTarget fs_main(Varyings v, [Builtin("front_facing")] bool frontFacing)
     {
@@ -905,6 +971,12 @@ public partial class PbrForwardShader
             var alpha = clamp(baseColor.a, 0.0f, 1.0f);
             var opacity = mix(alpha, 1.0f, clamp(max(mirrored.r, max(mirrored.g, mirrored.b)), 0.0f, 1.0f));
             color = (color * alpha + skyReflection) / max(opacity, 1e-4f);
+            if (ubFog.Distance > 0.0f)
+            {
+                var fog = FogUpTo((v.Position.xy / ubScene.ViewportSize * 2.0f - 1.0f) * vec2(1.0f, -1.0f), viewDepth);
+                color = color * fog.a + fog.rgb;
+            }
+
             return new LitTarget(vec4(min(color, vec3(brightest)), 1.0f) * (opacity * BlendWeight(viewDepth)), opacity, coverage);
         }
 

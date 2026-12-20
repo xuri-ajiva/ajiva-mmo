@@ -85,8 +85,9 @@ internal sealed class WboitPipeline : IDisposable
     /// the G-buffer has no size.
     /// </summary>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
+    /// <param name="fog">Drawn for this frame.</param>
     public void Draw(CommandEncoder commands, MeshletView view, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows, PassTimestampWrites? timestamps)
+        LightShadowPipeline lightShadows, FogPipeline fog, PassTimestampWrites? timestamps)
     {
         if (!_gBuffer.TryGetAlphaBlendViews(out _, out var accum, out var reveal, out var depth)) return;
 
@@ -114,7 +115,7 @@ internal sealed class WboitPipeline : IDisposable
 
         if (_sceneGroup is not null) _loader.Retire(_sceneGroup);
         // Transparent surfaces don't use the indirect light, so any texture will do.
-        _sceneGroup = _lighting.CreateLitSceneGroup(_loader.DefaultTexture.View, shadows, sky, lightShadows);
+        _sceneGroup = _lighting.CreateLitSceneGroup(_loader.DefaultTexture.View, shadows, sky, lightShadows, fog);
         pass.SetBindGroup(0, _sceneGroup);
         _materials.DrawView(pass, view, MeshletPhases.Early,
             bucket => bucket.DoubleSided ? _doubleSidedPipeline : _pipeline);

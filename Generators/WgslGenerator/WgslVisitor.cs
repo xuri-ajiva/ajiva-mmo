@@ -627,7 +627,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         string? textureFormat = null;
         if (node.Declaration.Type is GenericNameSyntax
             {
-                Identifier.Text: "texture_storage_2d" or "texture_storage_2d_array",
+                Identifier.Text: "texture_storage_2d" or "texture_storage_2d_array" or "texture_storage_3d",
                 TypeArgumentList.Arguments: [IdentifierNameSyntax { Identifier.Text: var texel }, IdentifierNameSyntax { Identifier.Text: "write" }]
             } && StorageFormat(texel) is { } storageFormat)
         {

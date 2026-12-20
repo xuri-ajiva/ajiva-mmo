@@ -20,6 +20,9 @@ internal sealed class SceneMergePipeline : IDisposable
     private readonly RenderPipeline _pipeline;
     private readonly AjivaBuffer<SceneMergeShader.Uniforms> _uniforms;
     private readonly RenderTexture _result;
+    // Bound where the scene isn't multisampled.
+    private readonly Texture _noSamples;
+    private readonly TextureView _noSamplesView;
     private BindGroup? _bindGroup;
 
     public SceneMergePipeline(ResourceManager loader, ISceneMergeShader shader)
@@ -47,24 +50,41 @@ internal sealed class SceneMergePipeline : IDisposable
         });
         _uniforms = loader.CreateBuffer<SceneMergeShader.Uniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Scene Merge Uniforms");
+        _noSamples = device.CreateTexture(new TextureDescriptor
+        {
+            Label = "No Sample Depths",
+            Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
+            Dimension = TextureDimension.D2,
+            Size = new Extent3D(1, 1, 1),
+            Format = TextureFormat.Depth32Float,
+            MipLevelCount = 1,
+            SampleCount = ForwardPlusPipeline.SampleCount,
+        });
+        _noSamplesView = _noSamples.CreateView();
         _result = RenderTexture.Create(loader, ResultFormat, label: "Merged Scene");
     }
 
     /// <summary>Records the pass and returns the merged scene with the exposure applied, premultiplied by coverage.</summary>
     /// <param name="exposure">See <see cref="ExposurePipeline.State"/>.</param>
+    /// <param name="fog">Drawn for this frame.</param>
     /// <param name="color">Lit opaque scene in linear light, premultiplied by coverage.</param>
+    /// <param name="depth">The scene's, one per pixel.</param>
+    /// <param name="sampleDepths">One per sample, where <paramref name="color"/> was resolved from several.</param>
     public TextureView Apply(CommandEncoder commands, Queue queue, SceneMergeShader.Uniforms background, SkyPipeline sky,
-        Buffer exposure, TextureView color, TextureView accum, TextureView reveal, u32 width, u32 height, PassTimestampWrites? timestamps)
+        FogPipeline fog, Buffer exposure, TextureView color, TextureView accum, TextureView reveal, TextureView depth,
+        TextureView? sampleDepths, u32 width, u32 height, PassTimestampWrites? timestamps)
     {
         _result.EnsureSize(width, height);
         if (!_result.TryGetTargets(out var result))
             throw new InvalidOperationException("The merged scene has no texture.");
 
+        background.DepthSamples = sampleDepths is null ? 1u : ForwardPlusPipeline.SampleCount;
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<SceneMergeShader.Uniforms>(ref background));
         if (_bindGroup is not null) _loader.Retire(_bindGroup);
         _bindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _layout, _uniforms.Buffer, exposure, color, accum, reveal,
-            sky.View, sky.Sampler, ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size);
+            sky.View, sky.Sampler, depth, sampleDepths ?? _noSamplesView, fog.Uniforms.Buffer, fog.View, sky.Diffuse, ubOffset: _uniforms.OffsetBytes,
+            ubSize: _uniforms.Size, ubFogOffset: fog.Uniforms.OffsetBytes, ubFogSize: fog.Uniforms.Size);
 
         using var pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
@@ -88,6 +108,8 @@ internal sealed class SceneMergePipeline : IDisposable
         if (_bindGroup is not null) _loader.Retire(_bindGroup);
         _loader.Retire(_pipeline);
         _loader.Retire(_layout);
+        _loader.Retire(_noSamplesView);
+        _loader.Retire(_noSamples);
         _uniforms.Dispose();
         _result.Release();
     }

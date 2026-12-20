@@ -48,6 +48,7 @@ public class Instanced3dDeferredRenderer(
     public uvec2 PixelReadRequest { get; set; }
     public ObjectSamplingShader.Result? PixelReadResult;
 
+    private FogPipeline? _fogPipeline;
     private SceneMergePipeline? _sceneMergePipeline;
     private ExposurePipeline? _exposurePipeline;
     private BlurChain? _bloomBlur;
@@ -73,6 +74,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How the lit scene is turned into screen colors; read every frame.</summary>
     public ColorGrading ColorGrading { get; set; } = new();
+
+    /// <summary>Haze in the air and the light that shows in it; read every frame.</summary>
+    public Fog Fog { get; set; } = new();
 
     /// <summary>Adjusts the exposure to how bright the picture is; read every frame.</summary>
     public AutoExposure AutoExposure { get; set; } = new();
@@ -183,7 +187,7 @@ public class Instanced3dDeferredRenderer(
     }
 
     [TraceInterception]
-    [MemberNotNull(nameof(_sceneMergePipeline), nameof(_exposurePipeline), nameof(_bloomBlur),
+    [MemberNotNull(nameof(_fogPipeline), nameof(_sceneMergePipeline), nameof(_exposurePipeline), nameof(_bloomBlur),
         nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
         nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView),
@@ -264,6 +268,13 @@ public class Instanced3dDeferredRenderer(
         {
             _skyPipeline?.Dispose();
             _skyPipeline = new SkyPipeline(_loader, skyShaders);
+        }
+
+        var fogShaders = FogShaders.From(_shaderManager);
+        if (_fogPipeline?.IsUpToDate(fogShaders) != true)
+        {
+            _fogPipeline?.Dispose();
+            _fogPipeline = new FogPipeline(_loader, fogShaders);
         }
 
         var sceneMerge = _shaderManager.GetCurrentShader<ISceneMergeShader>();
@@ -348,6 +359,13 @@ public class Instanced3dDeferredRenderer(
         }
 
         if (CountMeshlets) (_cameraCounter ??= new MeshletCounter(_loader)).Update(target.Queue, _cameraView!);
+
+        using (var commands = CreateEncoder("Fog_Encoder"))
+        {
+            _fogPipeline!.Draw(commands, target.Queue, Fog, _view, Sun.ToSun, Sun.Color, AmbientColor, _forwardPipeline!,
+                _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
+            commands.FinishAndSubmit(target.Queue);
+        }
 
         DrawTransparentMeshes(target.Queue, sceneViewport);
         DrawGizmos(target.Queue, sceneViewport);
@@ -488,7 +506,7 @@ public class Instanced3dDeferredRenderer(
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
         {
             if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!, _skyPipeline!,
-                    _lightShadowPipeline!, GpuTimer?.Pass(RenderPassNames.ForwardLit), out var litPass))
+                    _lightShadowPipeline!, _fogPipeline!, GpuTimer?.Pass(RenderPassNames.ForwardLit), out var litPass))
                 return;
             using (litPass) _forwardPipeline.Draw(litPass, _cameraView!, MeshletPhases.All, prepass: false);
             commands.FinishAndSubmit(queue);
@@ -594,7 +612,7 @@ public class Instanced3dDeferredRenderer(
             new Vector4(_view.Position, 1), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
         _transparentPipeline!.Draw(commands, _transparentView, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!,
-            GpuTimer?.Pass(RenderPassNames.Transparent));
+            _fogPipeline!, GpuTimer?.Pass(RenderPassNames.Transparent));
         commands.FinishAndSubmit(queue);
     }
 
@@ -680,8 +698,15 @@ public class Instanced3dDeferredRenderer(
         _exposurePipeline.Prepare(queue, AutoExposure, ColorGrading.Exposure);
         using (var commands = CreateEncoder("Post_Encoder"))
         {
-            var merged = _sceneMergePipeline.Apply(commands, queue, SkyBackground(), _skyPipeline!,
-                _exposurePipeline.State, emissive.View, accum.View, reveal.View, width, height, GpuTimer?.Pass(RenderPassNames.SceneMerge));
+            var sampleDepths = RenderPath switch
+            {
+                RenderPath.ForwardPlus => _forwardPipeline!.MultisampledDepth,
+                RenderPath.VisibilityBuffer => _visibilityPipeline!.Depth,
+                _ => null,
+            };
+            var merged = _sceneMergePipeline.Apply(commands, queue, SkyBackground(), _skyPipeline!, _fogPipeline,
+                _exposurePipeline.State, emissive.View, accum.View, reveal.View, depth.DepthOnlyView, sampleDepths, width,
+                height, GpuTimer?.Pass(RenderPassNames.SceneMerge));
             _exposurePipeline.Adjust(commands, queue, merged, width, height, AutoExposure, ColorGrading.Exposure,
                 info.DeltaTime, AutoExposure.Enabled ? GpuTimer?.Pass(RenderPassNames.Exposure) : null);
             var blurred = merged;
@@ -703,20 +728,20 @@ public class Instanced3dDeferredRenderer(
 
     private SceneMergeShader.Uniforms SkyBackground()
     {
-        // System.Numerics keeps the camera's axes in the columns of the view matrix, and the x and y scale of a
-        // perspective projection in M11 and M22.
-        var view = _view.ViewMatrix;
-        var projection = _view.ProjectionMatrix;
+        var (forward, right, up) = _view.Rays;
         var sunRadius = f32.DegreesToRadians(SunShadows.SunAngle) / 2f;
         return new SceneMergeShader.Uniforms
         {
-            ForwardRef = new Vector4(-view.M13, -view.M23, -view.M33, 0),
-            RightRef = new Vector4(view.M11, view.M21, view.M31, 0) / projection.M11,
-            UpRef = new Vector4(view.M12, view.M22, view.M32, 0) / projection.M22,
+            ForwardRef = new Vector4(forward, 0),
+            RightRef = new Vector4(right, 0),
+            UpRef = new Vector4(up, 0),
             ToSunRef = Sun.ToSun,
             SunRadius = sunRadius,
             SunRadianceRef = sunRadius > 0 ? Sun.Color / (MathF.PI * sunRadius * sunRadius) : Vector3.Zero,
             SkyEnabled = SkyLight.Enabled ? 1u : 0u,
+            // A perspective projection maps a view depth d to M43 / d - M33.
+            DepthScale = _view.ProjectionMatrix.M43,
+            DepthOffset = _view.ProjectionMatrix.M33,
         };
     }
 
@@ -746,6 +771,7 @@ public class Instanced3dDeferredRenderer(
         _cameraView?.Dispose();
         _transparentView?.Dispose();
         _meshletPipeline?.Dispose();
+        _fogPipeline?.Dispose();
         _sceneMergePipeline?.Dispose();
         _exposurePipeline?.Dispose();
         _bloomBlur?.Dispose();
@@ -769,6 +795,7 @@ public class Instanced3dDeferredRenderer(
         _cameraView = null;
         _transparentView = null;
         _meshletPipeline = null;
+        _fogPipeline = null;
         _sceneMergePipeline = null;
         _exposurePipeline = null;
         _bloomBlur = null;

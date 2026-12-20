@@ -255,6 +255,7 @@ internal static class ShotCommand
             if (shot.FrameSeconds == 0)
                 renderer.AutoExposure = renderer.AutoExposure with { BrightenSeconds = 0, DarkenSeconds = 0 };
             if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
+            if (shot.Fog is { } fog) renderer.Fog = fog with { Enabled = true };
             if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
             if (shot.IndirectLighting is { } indirectLighting) renderer.IndirectLighting = indirectLighting;
             if (shot.Sun is { } sun) renderer.Sun = sun;
@@ -436,6 +437,7 @@ internal static class ShotCommand
 /// <param name="Sun">For example <c>{ "timeOfDay": 7.5 }</c>; mid-morning when left out.</param>
 /// <param name="SkyLight">For example <c>{ "brightness": 2 }</c>; the renderer's default when left out.</param>
 /// <param name="LightShadows">For example <c>{ "lights": 42 }</c>; the renderer's default when left out.</param>
+/// <param name="Fog">For example <c>{ "density": 0.05, "color": [1, 0.8, 0.9] }</c>; none when left out.</param>
 /// <param name="AutoExposure">For example <c>{ "strength": 1 }</c>; off when left out, so that pictures can be compared.</param>
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
 /// <param name="ExtraLights">Lights strewn over the level besides the demo lights.</param>
@@ -446,14 +448,14 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
     Sun? Sun = null, SkyLight? SkyLight = null,
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
-    AutoExposure? AutoExposure = null)
+    AutoExposure? AutoExposure = null, Fog? Fog = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter<ToneMapper>(), new JsonStringEnumConverter<RenderPath>() },
+        Converters = { new JsonStringEnumConverter<ToneMapper>(), new JsonStringEnumConverter<RenderPath>(), new VectorConverter() },
     };
 
     /// <exception cref="InvalidDataException">The file is valid JSON but not a usable shot.</exception>
@@ -466,6 +468,15 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
         foreach (var camera in shot.Cameras) _ = camera.PositionVector;
         foreach (var entity in shot.Entities ?? []) _ = (entity.PositionVector, entity.RotationQuaternion, entity.ScaleVector);
         return shot;
+    }
+
+    private sealed class VectorConverter : JsonConverter<Vector3>
+    {
+        public override Vector3 Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+            ToVector(JsonSerializer.Deserialize<f32[]>(ref reader, options), Vector3.Zero, "A vector");
+
+        public override void Write(Utf8JsonWriter writer, Vector3 value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, (f32[])[value.X, value.Y, value.Z], options);
     }
 
     internal static Vector3 ToVector(f32[]? values, Vector3 fallback, string what) => values switch

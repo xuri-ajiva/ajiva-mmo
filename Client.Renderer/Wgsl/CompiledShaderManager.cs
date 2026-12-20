@@ -10,6 +10,8 @@ public sealed class CompiledShaderManager : IShaderManager
     private readonly IWgslShader[] _shaders =
     [
         new ClusterLightCullingShader(),
+        new FogScatterShader(),
+        new FogIntegrateShader(),
         new SceneMergeShader(),
         new LuminanceHistogramShader(),
         new ExposureShader(),

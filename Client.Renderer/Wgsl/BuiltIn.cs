@@ -27,6 +27,8 @@ public partial class BuiltIn
     public partial class texture_storage_2d<F, A>;
     /// <inheritdoc cref="texture_storage_2d{F,A}"/>
     public partial class texture_storage_2d_array<F, A>;
+    /// <inheritdoc cref="texture_storage_2d{F,A}"/>
+    public partial class texture_storage_3d<F, A>;
     public partial class r32float;
     public partial class r32uint;
     public partial class rg32uint;
@@ -78,10 +80,14 @@ public partial class BuiltIn
     public static void textureStore<F>(texture_storage_2d<F, write> t, uvec2 coords, vec4 value) {}
     public static void textureStore<F>(texture_storage_2d<F, write> t, uvec2 coords, uvec4 value) {}
     public static void textureStore<F>(texture_storage_2d_array<F, write> t, uvec2 coords, u32 array_index, vec4 value) {}
+    public static void textureStore<F>(texture_storage_3d<F, write> t, uvec3 coords, vec4 value) {}
+    public static vec4 textureSampleLevel(texture_3d<f32> t, sampler s, vec3 coords, f32 level) => default!;
     public static vec4 textureSampleLevel(texture_cube<f32> t, sampler s, vec3 coords, f32 level) => default!;
 
     public static uvec2 textureDimensions<F>(texture_storage_2d<F, write> t) => default!;
     public static uvec2 textureDimensions<F>(texture_storage_2d_array<F, write> t) => default!;
+    public static uvec3 textureDimensions<F>(texture_storage_3d<F, write> t) => default!;
+    public static uvec3 textureDimensions<T>(texture_3d<T> t) => default!;
 
     public static uvec2 textureDimensions<T>(texture_2d<T> t) => default!;
     public static uvec2 textureDimensions<T>(texture_2d_array<T> t) => default!;

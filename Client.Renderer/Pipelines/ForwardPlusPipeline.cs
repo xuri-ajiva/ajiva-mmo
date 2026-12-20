@@ -82,7 +82,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     private Buffer? _lights;
     private u64 _lightsSize, _clusterLightsSize;
 
-    // The lit pass's own multisampled color and depth; both are thrown away after the color is resolved.
+    // The lit pass's own multisampled color and depth; the color is thrown away after it is resolved.
     private Texture? _msaaColor;
     private TextureView? _msaaColorView;
     private Texture? _msaaDepth;
@@ -186,6 +186,9 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>The lights given to <see cref="CullLights"/>, and how many bytes of the buffer they take.</summary>
     internal (Buffer Buffer, u64 Size) Lights =>
         (_lights ?? throw new InvalidOperationException("The lights haven't been culled yet."), _lightsSize);
+
+    /// <summary>The lit pass's depth, one per sample; null before the first.</summary>
+    internal TextureView? MultisampledDepth => _msaaDepthView;
 
     /// <summary>The layout of <see cref="CreateLitSceneGroup"/> (group 0 of <see cref="PbrForwardShader"/>).</summary>
     internal BindGroupLayout LitSceneLayout => _litSceneLayout;
@@ -296,7 +299,8 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
     internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, SunShadowPipeline shadows,
-        SkyPipeline sky, LightShadowPipeline lightShadows, PassTimestampWrites? timestamps, out RenderPassEncoder pass)
+        SkyPipeline sky, LightShadowPipeline lightShadows, FogPipeline fog, PassTimestampWrites? timestamps,
+        out RenderPassEncoder pass)
     {
         if (!_gBuffer.TryGetForwardPassViews(out var color, out _, out _, out _) || _lights is null)
         {
@@ -305,7 +309,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         }
 
         if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
-        _litSceneBindGroup = CreateLitSceneGroup(indirectLight, shadows, sky, lightShadows);
+        _litSceneBindGroup = CreateLitSceneGroup(indirectLight, shadows, sky, lightShadows, fog);
 
         var (colorView, depthView) = EnsureMultisampledTargets(color.Tex.GetWidth(), color.Tex.GetHeight());
         pass = commands.BeginRenderPass(new RenderPassDescriptor
@@ -324,7 +328,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             {
                 View = depthView,
                 DepthLoadOp = LoadOp.Clear,
-                DepthStoreOp = StoreOp.Discard,
+                DepthStoreOp = StoreOp.Store,
                 DepthClearValue = 0.0f,
                 StencilReadOnly = true,
             },
@@ -334,20 +338,21 @@ public sealed class ForwardPlusPipeline : IDisposable
     }
 
     /// <summary>
-    /// Binds what lights a surface this frame: camera, lights, clusters, shadows and sky. <see cref="CullLights"/> must have
+    /// Binds what lights a surface this frame: camera, lights, clusters, shadows, sky and fog. <see cref="CullLights"/> must have
     /// run; the caller retires the group.
     /// </summary>
     internal BindGroup CreateLitSceneGroup(TextureView indirectLight, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows)
+        LightShadowPipeline lightShadows, FogPipeline fog)
     {
         var (lights, lightsSize) = Lights;
         return _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
             lights, ClusterLights, indirectLight, shadows.ReceiverUniforms.Buffer, shadows.MapView,
             shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler, sky.Diffuse, sky.ReflectionView, sky.Sampler,
-            lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2), lightShadows.Sampler,
+            lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2), lightShadows.Sampler, fog.Uniforms.Buffer, fog.View,
             ubSceneOffset: _sceneUniforms.OffsetBytes, ubSceneSize: _sceneUniforms.Size,
             lightsBufferSize: lightsSize, clusterLightsSize: _clusterLightsSize,
-            ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size);
+            ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes, ubShadowSize: shadows.ReceiverUniforms.Size,
+            ubFogOffset: fog.Uniforms.OffsetBytes, ubFogSize: fog.Uniforms.Size);
     }
 
     /// <summary>Draws what <paramref name="view"/> sees in the current pass.</summary>
@@ -372,7 +377,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         TextureDescriptor Descriptor(string label, TextureFormat format) => new()
         {
             Label = label,
-            Usage = TextureUsage.RenderAttachment,
+            Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
             Dimension = TextureDimension.D2,
             Size = new Extent3D(width, height, 1),
             Format = format,

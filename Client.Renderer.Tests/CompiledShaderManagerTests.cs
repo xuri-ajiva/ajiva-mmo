@@ -43,5 +43,18 @@ public sealed class CompiledShaderManagerTests
         }
     }
 
+    [Fact]
+    public void Fog_is_the_same_before_opaque_and_transparent_surfaces()
+    {
+        Assert.Equal(Fog(_shaders.GetCurrentShader<ISceneMergeShader>()), Fog(_shaders.GetCurrentShader<IPbrForwardShader>()));
+
+        static string Fog(IWgslShader shader)
+        {
+            var source = shader.ShaderSource;
+            var start = source.IndexOf("fn FogUpTo(", StringComparison.Ordinal);
+            return source[start..source.IndexOf("\n}", start, StringComparison.Ordinal)];
+        }
+    }
+
     public interface IUnknownShader : IWgslShader;
 }

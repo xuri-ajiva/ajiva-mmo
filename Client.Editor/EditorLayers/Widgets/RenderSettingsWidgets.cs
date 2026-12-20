@@ -54,6 +54,7 @@ public sealed class RenderSettingsWidgets(
             RenderSunShadows();
             RenderLights();
             RenderSky();
+            RenderFog();
             RenderIndirectLight();
             RenderTransparency();
             RenderGizmos();
@@ -277,6 +278,43 @@ public sealed class RenderSettingsWidgets(
             renderer.AmbientColor = Vector3.Max(ambient, Vector3.Zero);
         Tooltip("Linear light from every direction alike, on top of the sky's.");
         ImGui.TextColored(Muted, "Clear sky for where the sun stands; calculated again only when that changes.");
+    }
+
+    private void RenderFog()
+    {
+        var settings = renderer.Fog;
+        if (!Section(settings.Enabled ? "Fog" : "Fog (off)", "fog", settings.Enabled ? Time(RenderPassNames.Fog) : null)) return;
+
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled##fog", ref enabled)) settings = settings with { Enabled = enabled };
+        var density = settings.Density;
+        if (ImGui.SliderFloat("Density##fog", ref density, 0.0005f, 1f, "%.4f", ImGuiSliderFlags.Logarithmic))
+            settings = settings with { Density = density };
+        Tooltip("How much of the light it takes per metre. At 0.02 a third is left after 50 m.");
+        var height = settings.Height;
+        if (ImGui.DragFloat("Height (m)##fog", ref height, 0.1f)) settings = settings with { Height = height };
+        Tooltip("Where it is as dense as set above. Higher up it thins out, below it gets thicker.");
+        var falloff = settings.Falloff;
+        if (ImGui.SliderFloat("Falloff (m)##fog", ref falloff, 0.2f, 1000f, "%.1f", ImGuiSliderFlags.Logarithmic))
+            settings = settings with { Falloff = falloff };
+        Tooltip("How many metres further up only a third of it is left. Small: mist on the ground. Large: haze everywhere.");
+        var color = settings.Color ?? Vector3.One;
+        if (ImGui.ColorEdit3("Color##fog", ref color, ImGuiColorEditFlags.Float)) settings = settings with { Color = color };
+        Tooltip("What of the light it scatters on. Dark colors swallow light like smoke.");
+        var anisotropy = settings.Anisotropy;
+        if (ImGui.SliderFloat("Glow towards light##fog", ref anisotropy, -0.9f, 0.9f))
+            settings = settings with { Anisotropy = anisotropy };
+        Tooltip("High: bright when looking towards the sun or a lamp. 0: alike from all sides.");
+        var distance = settings.Distance;
+        if (ImGui.SliderFloat("Beams up to (m)##fog", ref distance, 10f, 400f, "%.0f", ImGuiSliderFlags.Logarithmic))
+            settings = settings with { Distance = distance };
+        Tooltip("How far away beams and lamps show in it. The shorter, the finer they are.");
+        var (sun, lamps, sky) = (settings.SunStrength, settings.LampStrength, settings.SkyStrength);
+        if (ImGui.SliderFloat("Sun##fog", ref sun, 0f, 10f)) settings = settings with { SunStrength = sun };
+        if (ImGui.SliderFloat("Lamps##fog", ref lamps, 0f, 10f)) settings = settings with { LampStrength = lamps };
+        if (ImGui.SliderFloat("Sky##fog", ref sky, 0f, 4f)) settings = settings with { SkyStrength = sky };
+        Tooltip("How much of each light shows in the fog. 1 is physically based, but rooms get the sky's light too, so there less looks better.");
+        if (settings != renderer.Fog) renderer.Fog = settings;
     }
 
     private void RenderIndirectLight()
