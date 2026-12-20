@@ -1,8 +1,10 @@
-// Three static crates: two side by side, one on top, turned.
+// Three static crates: two side by side, one on top, turned. They are static bodies, so falling things land on
+// them.
 {
   "entities": [
     {
       "components": {
+        "RigidBody": { "Type": "Static", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Wood" },
         "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
       }
     },
@@ -11,6 +13,7 @@
       "components": {
         "Position": { "Value": [1.05, 0, 0.1] },
         "Rotation": { "Value": [0, 0.08716, 0, 0.99619] },
+        "RigidBody": { "Type": "Static", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Wood" },
         "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
       }
     },
@@ -20,6 +23,7 @@
         "Position": { "Value": [0.5, 1, 0] },
         "Rotation": { "Value": [0, 0.17365, 0, 0.98481] },
         "Scale": { "Value": [0.8, 0.8, 0.8] },
+        "RigidBody": { "Type": "Static", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Wood" },
         "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
       }
     }

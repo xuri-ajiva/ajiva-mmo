@@ -1,4 +1,5 @@
-// A brass pyramid turning around the vertical axis; like the rotating box it has a Velocity, so it also falls and bounces.
+// A brass pyramid turning around the vertical axis where it was spawned. It has no RigidBody, so it only follows its
+// Velocity: no gravity, no collisions.
 {
   "entities": [
     {

@@ -1,9 +1,10 @@
-// A box turning around its z axis; it also falls and bounces, like everything with a Velocity.
+// A crate that starts out turning around its z axis; as a dynamic body it falls, lands and tumbles to rest.
 {
   "entities": [
     {
       "components": {
         "Scale": { "Value": [1, 1, 1] },
+        "RigidBody": { "Type": "Dynamic", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Wood" },
         "Velocity": { "Angular": [0, 0, 1] },
         "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
       }

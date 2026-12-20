@@ -1,9 +1,10 @@
-// A static stone pillar: base, shaft and capital; the base sits on the spawn point.
+// A static stone pillar: base, shaft and capital; the base sits on the spawn point. Each part is a static box body.
 {
   "entities": [
     {
       "components": {
         "Scale": { "Value": [1.4, 0.3, 1.4] },
+        "RigidBody": { "Type": "Static", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Stone" },
         "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "shapes.obj#material/Stone" }
       }
     },
@@ -12,6 +13,7 @@
       "components": {
         "Position": { "Value": [0, 1.65, 0] },
         "Scale": { "Value": [0.8, 3, 0.8] },
+        "RigidBody": { "Type": "Static", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Stone" },
         "Renderable": { "Mesh": "shapes.obj#mesh/Pillar", "Material": "shapes.obj#material/Stone" }
       }
     },
@@ -21,6 +23,7 @@
         "Position": { "Value": [0, 3.3, 0] },
         "Rotation": { "Value": [0, 0.38268, 0, 0.92388] },
         "Scale": { "Value": [1.2, 0.3, 1.2] },
+        "RigidBody": { "Type": "Static", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Stone" },
         "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "shapes.obj#material/Stone" }
       }
     }
