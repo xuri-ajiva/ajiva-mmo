@@ -22,6 +22,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
     /// <summary>A draw per look; kept while entities look like that, so its GPU buffers aren't made again.</summary>
     private readonly Dictionary<(AssetId Mesh, AssetId Material), LookDraw> _looks = [];
+    private readonly HashSet<(AssetId Mesh, AssetId Material)> _activeKeys = [];
 
     /// <summary>The draws in draw order; a draw's object id is its index plus one.</summary>
     private readonly List<LookDraw> _groups = [];
@@ -47,7 +48,11 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             _renderableMeshVersion = 0;
         }
 
-        if (_renderableMeshVersion == _world.Renderable.Revision && _appearanceVersion == _appearances.Version) return;
+        if (_renderableMeshVersion == _world.Renderable.Revision && _appearanceVersion == _appearances.Version)
+        {
+            _appearances.TrimUnused();
+            return;
+        }
         _renderableMeshVersion = _world.Renderable.Revision;
         if (_appearanceVersion != _appearances.Version)
         {
@@ -62,6 +67,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
         _groups.Clear();
         target.Meshes.Clear();
+        _activeKeys.Clear();
         foreach (var (key, look) in _looks)
         {
             if (look.Entities.Count == 0)
@@ -71,9 +77,13 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 continue;
             }
 
+            _activeKeys.Add(key);
             _groups.Add(look);
             target.Meshes.Add(look.Draw);
         }
+
+        _appearances.UpdateActive(_activeKeys);
+        _appearances.TrimUnused();
 
         var indices = _world.Renderable.PageCount * EntityPage.Size;
         if (_shown.Length < indices)

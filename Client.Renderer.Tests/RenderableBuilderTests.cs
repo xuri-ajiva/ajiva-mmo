@@ -2,6 +2,7 @@ using System.Numerics;
 using Client.Renderer.Instancing;
 using Client.Renderer.Resources;
 using Client.WebGpu;
+using Common.Assets;
 using Common.Ecs;
 using Common.SpacialPartitioning;
 using Common.Systems;
@@ -118,6 +119,28 @@ public sealed class RenderableBuilderTests : IAsyncLifetime
 
         while (!stop.IsCancellationRequested) Frame();
         await changes;
+    }
+
+    [Fact]
+    public void Unused_entity_appearances_are_released_after_grace_period()
+    {
+        var loader = _host.Services.GetRequiredService<ResourceManager>();
+        var scene = new Scene(loader, _host.Services.GetRequiredService<GpuUploadQueue>());
+        using var appearances = new EntityAppearances(loader, scene, TimeSpan.FromSeconds(10));
+        var key = (default(AssetId), default(AssetId));
+
+        using (var draw = appearances.CreateDraw(key))
+        {
+            Assert.Equal(1, appearances.CachedCount);
+        }
+
+        var t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        appearances.UpdateActive(new HashSet<(AssetId, AssetId)>(), t0);
+        Assert.Equal(0, appearances.TrimUnused(t0 + System.Diagnostics.Stopwatch.Frequency * 5));
+        Assert.Equal(1, appearances.CachedCount);
+
+        Assert.Equal(1, appearances.TrimUnused(t0 + System.Diagnostics.Stopwatch.Frequency * 11));
+        Assert.Equal(0, appearances.CachedCount);
     }
 
     private EntityId Spawn(Vector3 position)
