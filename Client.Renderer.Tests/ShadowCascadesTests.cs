@@ -140,7 +140,7 @@ public sealed class ShadowCascadesTests
     [Fact]
     public void Cascades_move_once_the_camera_leaves_their_margin()
     {
-        var settings = new SunShadows();
+        var settings = new SunShadows(MaxRedrawsPerFrame: ShadowCascades.MaxCount);
         Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
         Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
         var count = ShadowCascades.Update(View(Vector3.Zero, 0.7f), Projection, Sun, settings, cascades, placed);
@@ -150,6 +150,50 @@ public sealed class ShadowCascadesTests
 
         for (var i = 0; i < count; i++) Assert.True(placed[i]);
         AssertHoldsSlices(far, cascades[..count]);
+    }
+
+    [Fact]
+    public void Redraw_cap_limits_cached_updates_per_frame_and_eventually_updates_all()
+    {
+        var settings = new SunShadows(MaxRedrawsPerFrame: 1);
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
+        Span<uint> stale = stackalloc uint[ShadowCascades.MaxCount];
+        var count = ShadowCascades.Update(View(Vector3.Zero, 0.7f), Projection, Sun, settings, cascades, placed,
+            staleFrames: stale);
+        // Uninitialized cascades all place on frame 0.
+        for (var i = 0; i < count; i++) Assert.True(placed[i]);
+
+        var far = View(new Vector3(30, 0, -20), 0.7f);
+        for (var frame = 0; frame < count; frame++)
+        {
+            ShadowCascades.Update(far, Projection, Sun, settings, cascades, placed, staleFrames: stale);
+            for (var i = 0; i < count; i++) Assert.Equal(i == frame, placed[i]);
+        }
+
+        AssertHoldsSlices(far, cascades[..count]);
+    }
+
+    [Fact]
+    public void Redraw_cap_rotates_through_all_cascades_when_sun_moves_every_frame()
+    {
+        var settings = new SunShadows(MaxRedrawsPerFrame: 1);
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
+        Span<uint> stale = stackalloc uint[ShadowCascades.MaxCount];
+        var view = View(Vector3.Zero, 0.7f);
+        var count = ShadowCascades.Update(view, Projection, Sun, settings, cascades, placed, staleFrames: stale);
+
+        var redrawn = new bool[count];
+        for (var frame = 0; frame < count; frame++)
+        {
+            var sun = Vector3.Normalize(Sun + new Vector3((frame + 1) * 0.02f, 0, 0));
+            ShadowCascades.Update(view, Projection, sun, settings, cascades, placed, staleFrames: stale);
+            Assert.Equal(1, placed[..count].ToArray().Count(p => p));
+            for (var i = 0; i < count; i++) redrawn[i] |= placed[i];
+        }
+
+        Assert.All(redrawn, Assert.True);
     }
 
     private static void AssertHoldsSlices(Matrix4x4 view, ReadOnlySpan<ShadowCascade> cascades)

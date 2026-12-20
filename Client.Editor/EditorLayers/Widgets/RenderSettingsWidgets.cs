@@ -247,6 +247,10 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.SliderFloat("Cache margin", ref margin, 0f, 0.5f))
             settings = settings with { CacheMargin = margin };
         Tooltip("Extra size per cascade: how far the camera can move before a cascade's cached map is redrawn.");
+        var redraws = (i32)Math.Clamp(settings.MaxRedrawsPerFrame, 1u, (u32)ShadowCascades.MaxCount);
+        if (ImGui.SliderInt("Redraws per frame", ref redraws, 1, ShadowCascades.MaxCount))
+            settings = settings with { MaxRedrawsPerFrame = (u32)redraws };
+        Tooltip("At most this many cached cascades redraw in one frame when moving; deferred ones take turns next frame.");
         ImGui.EndDisabled();
 
         var stats = renderer.SunShadowStats;

@@ -65,6 +65,7 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly bool[] _placed = new bool[ShadowCascades.MaxCount];
     // Whether each static layer holds the static casters for its cascade's current placement.
     private readonly bool[] _staticValid = new bool[ShadowCascades.MaxCount];
+    private readonly u32[] _staleFrames = new u32[ShadowCascades.MaxCount];
     private i32 _staticSignature;
     // The same for the glass layers, which hold static and dynamic glass alike.
     private readonly bool[] _glassValid = new bool[ShadowCascades.MaxCount];
@@ -238,14 +239,17 @@ public sealed class SunShadowPipeline : IDisposable
     {
         var staticSignature = StaticSignature(staticCasters, drawPending);
         EnsureMaps(Math.Clamp(settings.MapSize, 256u, 8192u));
-        CascadeCount = settings.Enabled && light is not null
-            ? ShadowCascades.Update(view, projection, light.Value.Direction, settings, _cascades, _placed)
-            : 0;
         if (staticSignature != _staticSignature)
         {
             Array.Clear(_staticValid);
+            Array.Clear(_staleFrames);
             _staticSignature = staticSignature;
         }
+
+        CascadeCount = settings.Enabled && light is not null
+            ? ShadowCascades.Update(view, projection, light.Value.Direction, settings, _cascades, _placed,
+                _staticValid, _staleFrames)
+            : 0;
 
         for (var i = 0; i < CascadeCount; i++)
         {
@@ -475,6 +479,7 @@ public sealed class SunShadowPipeline : IDisposable
         _static = new CascadeMaps(_loader, size, "Sun Shadow Map", DepthFormat, TextureUsage.CopySrc);
         _mapSize = size;
         Array.Clear(_staticValid);
+        Array.Clear(_staleFrames);
         Array.Clear(_glassValid);
     }
 
