@@ -130,8 +130,16 @@ public enum VisitorMode
 
 internal class WgslVisitor : CSharpSyntaxVisitor
 {
-    private readonly Compilation _compilation;
-    private readonly ClassDeclarationSyntax _classDeclarationSyntax;
+    private readonly SemanticModel _semanticModel;
+    private readonly TypeDeclarationSyntax _rootTypeSyntax;
+    private readonly INamedTypeSymbol? _currentTypeSymbol;
+    private readonly IReadOnlyList<WgslImportInfo> _imports;
+    private readonly Dictionary<string, WgslImportInfo> _importedByName = new();
+    private readonly HashSet<string> _importedQualified = new();
+    private readonly List<INamedTypeSymbol> _referencedWgslStructs = new();
+    private readonly HashSet<string> _referencedWgslStructNames = new();
+    private readonly bool _isStandalone;
+    private readonly bool _isStandaloneVertexInput;
     private readonly StringBuilder _builder;
     private readonly IndentedTextWriter _writer;
     private readonly TypeMapper _typemapper = new();
@@ -165,16 +173,42 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     private readonly List<(int Offset, int Line)> _writeOrigins = new();
     private int _sourceLine;
 
-    public WgslVisitor(Compilation compilation, ClassDeclarationSyntax classDeclarationSyntax, VisitorMode mode)
+    /// <param name="semanticModel">
+    /// The model of the type's syntax tree. Share one between visitors: every new model binds the methods again, for
+    /// each call in them.
+    /// </param>
+    public WgslVisitor(SemanticModel semanticModel, TypeDeclarationSyntax rootTypeSyntax, VisitorMode mode,
+        IReadOnlyList<WgslImportInfo>? imports = null, bool isStandalone = false, bool isStandaloneVertexInput = false)
     {
-        _compilation = compilation;
-        _classDeclarationSyntax = classDeclarationSyntax;
+        _semanticModel = semanticModel;
+        _rootTypeSyntax = rootTypeSyntax;
+        _currentTypeSymbol = semanticModel.GetDeclaredSymbol(rootTypeSyntax);
+        _imports = imports ?? [];
+        _isStandalone = isStandalone;
+        _isStandaloneVertexInput = isStandaloneVertexInput;
         _builder = new StringBuilder();
         _writer = new IndentedTextWriter(new StringWriter(_builder));
         _mode = mode;
+
+        foreach (var import in _imports)
+        {
+            _importedQualified.Add(import.QualifiedName);
+            if (import.IsStruct)
+            {
+                _importedByName[import.Name] = import;
+                _typemapper.UserTypes.Add(import.Name);
+            }
+            else
+            {
+                foreach (var method in import.Methods)
+                    _typemapper.KnownMethods.Add(method);
+            }
+        }
     }
 
     public IReadOnlyList<Diagnostic> GetDiagnostics() => _diagnostics;
+
+    public IReadOnlyList<INamedTypeSymbol> GetReferencedWgslStructs() => _referencedWgslStructs;
 
     public IReadOnlyDictionary<uint, BindGroupInfo> GetBindingGroups() => _bindGroups;
 
@@ -290,10 +324,77 @@ internal class WgslVisitor : CSharpSyntaxVisitor
 
     #region Visitor
 
+    public void VisitStandaloneStruct(StructDeclarationSyntax node)
+    {
+        CollectReferencedWgslStructs(node);
+        VisitStructDeclaration(node);
+    }
+
+    public void VisitStandaloneHelperClass(ClassDeclarationSyntax node)
+    {
+        CollectReferencedWgslStructs(node);
+        foreach (var field in node.Members.OfType<FieldDeclarationSyntax>())
+            Report(WgslGeneratorRules.InvalidWgslHelperMemberRule, field.GetLocation(), node.Identifier.Text);
+        foreach (var nested in node.Members.OfType<TypeDeclarationSyntax>())
+            Report(WgslGeneratorRules.InvalidWgslHelperMemberRule, nested.GetLocation(), node.Identifier.Text);
+
+        var methods = node.Members.OfType<MethodDeclarationSyntax>().ToList();
+        foreach (var method in methods)
+        {
+            _typemapper.KnownMethods.Add(method.Identifier.Text);
+            foreach (var attr in method.AttributeLists.SelectMany(x => x.Attributes))
+            {
+                var type = GetAttributeType(attr);
+                if (type is AttributeType.VertexShader or AttributeType.FragmentShader or AttributeType.ComputeShader
+                    or AttributeType.WorkgroupSize)
+                    Report(WgslGeneratorRules.InvalidWgslHelperMemberRule, attr.GetLocation(), node.Identifier.Text);
+            }
+        }
+
+        foreach (var method in methods)
+            Visit(method);
+    }
+
+    private void CollectReferencedWgslStructs(SyntaxNode root)
+    {
+        var reportedMissing = new HashSet<string>();
+        foreach (var typeSyntax in root.DescendantNodes().OfType<TypeSyntax>())
+        {
+            // Inspect leaf/array types once rather than every component of a qualified name.
+            if (typeSyntax.Parent is QualifiedNameSyntax) continue;
+            var symbol = _semanticModel.GetTypeInfo(typeSyntax).Type;
+            while (symbol is IArrayTypeSymbol array) symbol = array.ElementType;
+            if (symbol is not INamedTypeSymbol named) continue;
+            if (SymbolEqualityComparer.Default.Equals(named, _currentTypeSymbol)) continue;
+            if (!WgslImportInfo.HasAttribute(named, WgslImportInfo.GenerateWgslAttribute)) continue;
+
+            var qualified = WgslImportInfo.FullName(named);
+            if (_isStandalone)
+            {
+                if (named.TypeKind == TypeKind.Struct)
+                {
+                    _typemapper.UserTypes.Add(named.Name);
+                    if (_referencedWgslStructNames.Add(qualified))
+                        _referencedWgslStructs.Add(named);
+                }
+            }
+            else if (!_importedQualified.Contains(qualified))
+            {
+                // Keep visiting cleanly so WGSL028 is reported instead of crashing TypeMapper.
+                _typemapper.UserTypes.Add(named.Name);
+                if (reportedMissing.Add(qualified))
+                {
+                    Report(WgslGeneratorRules.MissingImportRule, typeSyntax.GetLocation(),
+                        _rootTypeSyntax.Identifier.Text, named.Name);
+                }
+            }
+        }
+    }
+
     // this is only allowed for the origional class declle;
     public override void VisitClassDeclaration(ClassDeclarationSyntax node)
     {
-        if (node != _classDeclarationSyntax)
+        if (node != _rootTypeSyntax)
         {
             Report(WgslGeneratorRules.NestedClassesNotAllowedRule, node.GetLocation());
         }
@@ -302,6 +403,8 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         {
             _typemapper.UserTypes.Add(member.Identifier.Text);
         }
+
+        CollectReferencedWgslStructs(node);
 
         foreach (var syntax in node.Members.OfType<MethodDeclarationSyntax>())
         {
@@ -325,6 +428,19 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             }
         }
 
+        // Imported [VertexInput] structs referenced as vertex shader parameters supply their own attribute layouts.
+        if (_entryPoints.Vertex is { } vertexEntry)
+        {
+            foreach (var paramType in vertexEntry.Parameters)
+            {
+                if (_importedByName.TryGetValue(paramType, out var import) && import.IsVertexInput &&
+                    import.VertexAttributes.Count > 0)
+                {
+                    _inAttributes.Add(import.VertexAttributes.ToList());
+                }
+            }
+        }
+
         if (_entryPoints is { Vertex: { } vertex, Fragment: { } fragment })
         {
             if (!fragment.Parameters.Contains(vertex.ReturnType))
@@ -333,7 +449,8 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             }
         }
 
-        WriteLine("//<auto-generated>");
+        if (_imports.Count == 0)
+            WriteLine("//<auto-generated>");
 
         WriteLine("\n// <begin-declarations/>\n");
         foreach (var member in node.Members.OfType<TypeDeclarationSyntax>())
@@ -378,7 +495,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         ref var counter = ref dummy;
         var isStageIo = true;
         var isVaryings = _entryPoints.Vertex?.ReturnType == structName;
-        if (_entryPoints.Vertex?.Parameters.Contains(structName) == true)
+        if ((_isStandalone && _isStandaloneVertexInput) || _entryPoints.Vertex?.Parameters.Contains(structName) == true)
         {
             _inAttributes.Add(attributeList);
             counter = ref _vertexInCounter;
@@ -645,8 +762,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             else if (node.Declaration.Type is GenericNameSyntax { TypeArgumentList: { Arguments: var args } })
             {
                 var typeSyntax = args.First();
-                var semanticModel = _compilation.GetSemanticModel(typeSyntax.SyntaxTree);
-                var typeInfo = semanticModel.GetTypeInfo(typeSyntax);
+                var typeInfo = _semanticModel.GetTypeInfo(typeSyntax);
                 var typeSymbol = typeInfo.Type;
 
                 if (typeSymbol != null)
@@ -741,14 +857,17 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             _bindGroups[groupId] = bindGroup;
         }
 
+        var bindingTypeName = _importedByName.TryGetValue(_typemapper.Map(node.Declaration.Type), out var importedStruct)
+            ? importedStruct.QualifiedName
+            : typeName;
         var bindingEntryInfo = new BindingEntryInfo
         {
             Binding = (uint)bindGroup.Entries.Count,
             Name = fieldName,
-            TypeName = typeName,
+            TypeName = bindingTypeName,
             BindingType = bindingType,
             TextureFormat = textureFormat,
-            IsRuntimeSized = IsRuntimeSized(node, typeName),
+            IsRuntimeSized = IsRuntimeSized(node, typeName, importedStruct),
         };
         if (!seenBindingId)
         {
@@ -798,7 +917,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
     /// </summary>
     private string FloatSampleType(string fieldName)
     {
-        var uses = _classDeclarationSyntax.DescendantNodes().OfType<ArgumentSyntax>()
+        var uses = _rootTypeSyntax.DescendantNodes().OfType<ArgumentSyntax>()
             .Where(argument => argument.Expression is IdentifierNameSyntax { Identifier.Text: var name } && name == fieldName)
             .Select(argument => (argument.Parent?.Parent as InvocationExpressionSyntax)?.Expression.ToString())
             .ToList();
@@ -819,11 +938,12 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         _ => null,
     };
 
-    private static bool IsRuntimeSized(FieldDeclarationSyntax field, string typeName) =>
-        field.Parent is TypeDeclarationSyntax shader &&
-        shader.Members.OfType<StructDeclarationSyntax>()
-            .Any(type => type.Identifier.Text == typeName &&
-                         type.ParameterList?.Parameters.LastOrDefault()?.Type is ArrayTypeSyntax);
+    private static bool IsRuntimeSized(FieldDeclarationSyntax field, string typeName, WgslImportInfo? importedStruct) =>
+        (importedStruct?.IsRuntimeSized ?? false) ||
+        (field.Parent is TypeDeclarationSyntax shader &&
+         shader.Members.OfType<StructDeclarationSyntax>()
+             .Any(type => type.Identifier.Text == typeName &&
+                          type.ParameterList?.Parameters.LastOrDefault()?.Type is ArrayTypeSyntax));
 
     public override void VisitAttribute(AttributeSyntax node) => VisitAttributeTyped(node, GetAttributeType(node));
 
@@ -1098,6 +1218,14 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             if (access.Name.Identifier.Text == "_raw")
             {
                 Write(access.Expression.ToString().Trim('"'));
+                return;
+            }
+
+            if (ResolveMethodSymbol(access) is { } accessMethod &&
+                accessMethod.ContainingType is { } accessOwner &&
+                WgslImportInfo.HasAttribute(accessOwner, WgslImportInfo.GenerateWgslAttribute))
+            {
+                EmitWgslHelperCall(node, accessMethod);
             }
 
             return;
@@ -1114,12 +1242,21 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             case IdentifierNameSyntax identifier:
                 identifierIdentifier = identifier.Identifier;
                 // get type the identifier refers was on
-                symbol = _compilation.GetSemanticModel(node.SyntaxTree)?.GetSymbolInfo(identifier).Symbol;
+                symbol = ResolveMethodSymbol(identifier) ?? _semanticModel.GetSymbolInfo(identifier).Symbol;
                 break;
             default:
                 Report(WgslGeneratorRules.UnsupportedInvocationExpressionRule, node.GetLocation(),
                     node.Expression.GetType().Name);
                 return;
+        }
+
+        if (symbol is IMethodSymbol importedMethod &&
+            importedMethod.ContainingType is { } owner &&
+            !SymbolEqualityComparer.Default.Equals(owner, _currentTypeSymbol) &&
+            WgslImportInfo.HasAttribute(owner, WgslImportInfo.GenerateWgslAttribute))
+        {
+            EmitWgslHelperCall(node, importedMethod);
+            return;
         }
 
         var methodName = identifierIdentifier.Text;
@@ -1178,6 +1315,52 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         for (var index = 0;
              index < node.ArgumentList.Arguments.Count;
              index++)
+        {
+            var argument = node.ArgumentList.Arguments[index];
+            if (argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword)) Write("&");
+            Visit(argument.Expression);
+            if (index < node.ArgumentList.Arguments.Count - 1)
+                Write(", ");
+        }
+
+        Write(")");
+    }
+
+    private IMethodSymbol? ResolveMethodSymbol(ExpressionSyntax expression)
+    {
+        var info = _semanticModel.GetSymbolInfo(expression);
+        if (info.Symbol is IMethodSymbol method) return method;
+        // Generated struct fields (e.g. ub.Distance) don't exist yet during generation, leaving matches in CandidateSymbols.
+        if (info.CandidateSymbols.OfType<IMethodSymbol>().FirstOrDefault() is { } candidate) return candidate;
+        if (expression is MemberAccessExpressionSyntax access &&
+            _semanticModel.GetSymbolInfo(access.Expression).Symbol is INamedTypeSymbol targetType)
+        {
+            return targetType.GetMembers(access.Name.Identifier.Text).OfType<IMethodSymbol>().FirstOrDefault();
+        }
+
+        return null;
+    }
+
+    private void EmitWgslHelperCall(InvocationExpressionSyntax node, IMethodSymbol methodSymbol)
+    {
+        var owner = methodSymbol.ContainingType;
+        if (_isStandalone)
+        {
+            if (!SymbolEqualityComparer.Default.Equals(owner, _currentTypeSymbol))
+            {
+                Report(WgslGeneratorRules.CrossHelperCallNotAllowedRule, node.GetLocation(),
+                    _rootTypeSyntax.Identifier.Text, owner.Name);
+            }
+        }
+        else if (!_importedQualified.Contains(WgslImportInfo.FullName(owner)))
+        {
+            Report(WgslGeneratorRules.MissingImportRule, node.GetLocation(),
+                _rootTypeSyntax.Identifier.Text, owner.Name);
+        }
+
+        Write(methodSymbol.Name);
+        Write("(");
+        for (var index = 0; index < node.ArgumentList.Arguments.Count; index++)
         {
             var argument = node.ArgumentList.Arguments[index];
             if (argument.RefKindKeyword.IsKind(SyntaxKind.RefKeyword)) Write("&");

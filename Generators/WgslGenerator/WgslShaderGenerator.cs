@@ -37,6 +37,21 @@ public class WgslShaderGenerator : IIncrementalGenerator
           [AttributeUsage(AttributeTargets.Class)]
           public class {{AttributeName}} : Attribute;
 
+          [AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class)]
+          public sealed class GenerateWgslAttribute : Attribute;
+
+          [AttributeUsage(AttributeTargets.Struct)]
+          public sealed class VertexInputAttribute : Attribute;
+
+          [AttributeUsage(AttributeTargets.Class, AllowMultiple = true)]
+          public sealed class WgslImportAttribute(Type target) : Attribute;
+
+          [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = true)]
+          public sealed class WgslRequiresAttribute(Type target) : Attribute;
+
+          [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true)]
+          public sealed class WgslVertexFieldAttribute(uint location, string name, string formatName, bool isPacked) : Attribute;
+
           [AttributeUsage(AttributeTargets.Field | AttributeTargets.Parameter)]
           public partial class Builtin(string name) : Attribute;
 
@@ -120,58 +135,49 @@ public class WgslShaderGenerator : IIncrementalGenerator
             "Attributes.g.cs",
             SourceText.From(AttributeSourceCode, Encoding.UTF8)));
 
-        var provider = context.SyntaxProvider
+        var shaders = context.SyntaxProvider
             .CreateSyntaxProvider(
                 (s, _) => s is ClassDeclarationSyntax,
-                (ctx, _) => GetClassDeclarationForSourceGen(ctx))
-            .Where(t => t.attributeFound)
-            .Select((t, _) => t.Item1);
+                (ctx, _) => GetTaggedDeclaration(ctx, $"{Namespace}.{AttributeName}"))
+            .Where(t => t is not null)
+            .Select((t, _) => (ClassDeclarationSyntax)t!);
+
+        var wgslUnits = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                (s, _) => s is StructDeclarationSyntax or ClassDeclarationSyntax,
+                (ctx, _) => GetTaggedDeclaration(ctx, WgslImportInfo.GenerateWgslAttribute))
+            .Where(t => t is not null)
+            .Select((t, _) => t!);
 
         var apiName = context.AnalyzerConfigOptionsProvider.Select((options, _) =>
             options.GlobalOptions.TryGetValue($"build_property.{GpuApi.PropertyName}", out var value) ? value : null);
 
-        context.RegisterSourceOutput(context.CompilationProvider.Combine(provider.Collect()).Combine(apiName),
-            (ctx, t) => GenerateCode(ctx, t.Left.Left, t.Left.Right, t.Right));
+        context.RegisterSourceOutput(
+            context.CompilationProvider.Combine(shaders.Collect()).Combine(wgslUnits.Collect()).Combine(apiName),
+            (ctx, t) => GenerateCode(ctx, t.Left.Left.Left, t.Left.Left.Right, t.Left.Right, t.Right));
     }
 
-    /// <summary>
-    /// Checks whether the Node is annotated with the [Report] attribute and maps syntax context to the specific node type (ClassDeclarationSyntax).
-    /// </summary>
-    /// <param name="context">Syntax context, based on CreateSyntaxProvider predicate</param>
-    /// <returns>The specific cast and whether the attribute was found.</returns>
-    private static (ClassDeclarationSyntax, bool attributeFound) GetClassDeclarationForSourceGen(
-        GeneratorSyntaxContext context)
+    private static TypeDeclarationSyntax? GetTaggedDeclaration(GeneratorSyntaxContext context, string fullAttributeName)
     {
-        var classDeclarationSyntax = (ClassDeclarationSyntax)context.Node;
-
-        // Go through all attributes of the class.
-        foreach (var attributeListSyntax in classDeclarationSyntax.AttributeLists)
+        var typeDeclaration = (TypeDeclarationSyntax)context.Node;
+        foreach (var attributeListSyntax in typeDeclaration.AttributeLists)
         foreach (var attributeSyntax in attributeListSyntax.Attributes)
         {
             if (ModelExtensions.GetSymbolInfo(context.SemanticModel, attributeSyntax).Symbol is not IMethodSymbol
                 attributeSymbol)
-                continue; // if we can't get the symbol, ignore it
+                continue;
 
-            var attributeName = attributeSymbol.ContainingType.ToDisplayString();
-
-            // Check the full name of the [Report] attribute.
-            if (attributeName == $"{Namespace}.{AttributeName}")
-                return (classDeclarationSyntax, true);
+            if (attributeSymbol.ContainingType.ToDisplayString() == fullAttributeName)
+                return typeDeclaration;
         }
 
-        return (classDeclarationSyntax, false);
+        return null;
     }
 
-    /// <summary>
-    /// Generate code action.
-    /// It will be executed on specific nodes (ClassDeclarationSyntax annotated with the [Report] attribute) changed by the user.
-    /// </summary>
-    /// <param name="context">Source generation context used to add source files.</param>
-    /// <param name="compilation">Compilation used to provide access to the Semantic Model.</param>
-    /// <param name="classDeclarations">Nodes annotated with the [Report] attribute that trigger the generate action.</param>
-    /// <param name="apiName">The <c>WgslGeneratorApi</c> build property, null when unset.</param>
     private void GenerateCode(SourceProductionContext context, Compilation compilation,
-        ImmutableArray<ClassDeclarationSyntax> classDeclarations, string? apiName)
+        ImmutableArray<ClassDeclarationSyntax> classDeclarations,
+        ImmutableArray<TypeDeclarationSyntax> wgslUnitDeclarations,
+        string? apiName)
     {
         if (GpuApi.For(apiName) is not { } api)
         {
@@ -179,22 +185,31 @@ public class WgslShaderGenerator : IIncrementalGenerator
             return;
         }
 
+        var unitsByQualifiedName = new Dictionary<string, WgslImportInfo>();
+        foreach (var unitDeclaration in wgslUnitDeclarations)
+        {
+            var info = GenerateWgslUnit(context, compilation, unitDeclaration);
+            if (info is not null)
+                unitsByQualifiedName[info.QualifiedName] = info;
+        }
+
         foreach (var classDeclarationSyntax in classDeclarations)
         {
-            var anlayzerVisitor = new WgslVisitor(compilation, classDeclarationSyntax, VisitorMode.Analyze);
+            var semanticModel = compilation.GetSemanticModel(classDeclarationSyntax.SyntaxTree);
+            var className = classDeclarationSyntax.Identifier.Text;
+            var imports = ResolveShaderImports(context, semanticModel, classDeclarationSyntax, unitsByQualifiedName);
+
+            var anlayzerVisitor = new WgslVisitor(semanticModel, classDeclarationSyntax, VisitorMode.Analyze, imports);
             classDeclarationSyntax.Accept(anlayzerVisitor);
             foreach (var diagnostic in anlayzerVisitor.GetDiagnostics())
             {
                 context.ReportDiagnostic(diagnostic);
             }
 
-            var wgslVisitor = new WgslVisitor(compilation, classDeclarationSyntax, VisitorMode.Generate);
+            var wgslVisitor = new WgslVisitor(semanticModel, classDeclarationSyntax, VisitorMode.Generate, imports);
             classDeclarationSyntax.Accept(wgslVisitor);
-            var shaderSource = $""""
-                                """
-                                {wgslVisitor.GetResult()}
-                                """
-                                """";
+            var bodyWgsl = wgslVisitor.GetResult().Replace("\r\n", "\n");
+            var bodyLiteral = RawString(bodyWgsl);
 
             // Get binding information
             var bindGroups = wgslVisitor.GetBindingGroups();
@@ -203,39 +218,24 @@ public class WgslShaderGenerator : IIncrementalGenerator
             var entryPoints = wgslVisitor.GetEntryPoints();
             var generatedStructs = wgslVisitor.GetGeneratedStructs();
 
-            // Generate a partial class with a ShaderSource constant
-            var className = classDeclarationSyntax.Identifier.Text;
-
-            // Get namespace from semantic model
-            var semanticModel = compilation.GetSemanticModel(classDeclarationSyntax.SyntaxTree);
             var symbol = ModelExtensions.GetDeclaredSymbol(semanticModel, classDeclarationSyntax);
             var namespaceName = symbol!.ContainingNamespace.ToDisplayString();
 
             var interfaceMembers = new List<MemberDeclarationSyntax>();
-
-            // Generate bind layout properties and methods
             var members = new List<MemberDeclarationSyntax>();
-
-            // Only generated where the compilation knows Common's VertexLayout, so left out of the interface hash.
             var layoutProperties = new List<MemberDeclarationSyntax>();
 
-            // Generate shader entry points method
             members.AddRange(GenerateGetShaderEntryPointPorps(entryPoints));
             interfaceMembers.AddRange(GenerateGetShaderEntryPointPorps(entryPoints, true));
 
-            // Add layout properties for each bind group
             foreach (var group in bindGroups)
             {
-                // Generate bind group layout method
                 members.Add(GenerateBindGroupLayoutMethod(api, group.Key, group.Value, className));
                 interfaceMembers.Add(GenerateBindGroupLayoutMethod(api, group.Key, group.Value, className, true));
-
-                // Generate bind group method
                 members.Add(GenerateCreateBindGroupMethod(api, group.Key, group.Value, className));
                 interfaceMembers.Add(GenerateCreateBindGroupMethod(api, group.Key, group.Value, className, true));
             }
 
-            // Generate buffer layout methods
             if (inAttributes.Any())
             {
                 members.Add(GenerateVertexBufferLayoutMethods(api, inAttributes));
@@ -250,15 +250,11 @@ public class WgslShaderGenerator : IIncrementalGenerator
                 interfaceMembers.Add(GenerateOutLayoutMethod(outAttribute, true));
             }
 
-            // Generate pipeline layout method
             members.Add(GenerateGetPipelineLayoutMethod(api, bindGroups.Keys.OrderBy(k => k), className));
             interfaceMembers.Add(GenerateGetPipelineLayoutMethod(api, bindGroups.Keys.OrderBy(k => k), className, true));
-
-            // Generate create shader module method
             members.Add(GenerateCreateShaderModuleMethod(api, className, entryPoints));
             interfaceMembers.Add(GenerateCreateShaderModuleMethod(api, className, entryPoints, true));
 
-            // Using compilation unit to build the partial class
             var baseClass = CompilationUnit()
                 .AddUsings(
                     UsingDirective(ParseName("System")),
@@ -266,6 +262,7 @@ public class WgslShaderGenerator : IIncrementalGenerator
                     UsingDirective(ParseName("System.Runtime.InteropServices")),
                     UsingDirective(ParseName("System.Runtime.CompilerServices")),
                     UsingDirective(ParseName("System.Numerics")),
+                    UsingDirective(ParseName("Client.Wgsl")),
                     UsingDirective(ParseName("GlmSharp")))
                 .AddUsings(api.Usings.Select(u => UsingDirective(ParseName(u))).ToArray())
                 .AddMembers(FileScopedNamespaceDeclaration(ParseName(namespaceName)));
@@ -277,23 +274,70 @@ public class WgslShaderGenerator : IIncrementalGenerator
                     .AddMembers(interfaceMembers.ToArray())
             );
             var interfaceHash = InterfaceHash([interfaceClass, .. members, .. generatedStructs]);
+            foreach (var import in imports)
+            {
+                if (import.InterfaceHash != 0UL)
+                    interfaceHash = MixHash(interfaceHash, import.InterfaceHash);
+            }
 
             var filePath = Literal(classDeclarationSyntax.SyntaxTree.FilePath).Text;
+            var sourceMap = wgslVisitor.GetSourceMap();
+            string compiledSourceExpr;
+            int[] fullSourceMap;
+            if (imports.Count == 0)
+            {
+                compiledSourceExpr = bodyLiteral;
+                fullSourceMap = sourceMap;
+            }
+            else
+            {
+                var parts = new List<string> { "\"//<auto-generated>\\n\\n// <begin-imports/>\\n\\n\"" };
+                var prefixLines = 4;
+                foreach (var import in imports)
+                {
+                    parts.Add($"{import.QualifiedName}.{WgslImportInfo.WgslSourceField}");
+                    parts.Add("\"\\n\"");
+                    prefixLines += import.LineCount;
+                }
+
+                parts.Add(bodyLiteral);
+                compiledSourceExpr = string.Join(" + ", parts);
+                fullSourceMap = new int[prefixLines + sourceMap.Length];
+                Array.Copy(sourceMap, 0, fullSourceMap, prefixLines, sourceMap.Length);
+            }
+
+            var shaderMembers = new List<MemberDeclarationSyntax>
+            {
+                ParseMemberDeclaration($"private string? {ReplacementSource};")!,
+                ParseMemberDeclaration($"private const string CompiledShaderSource = {compiledSourceExpr};")!,
+                ParseMemberDeclaration($"public string {ShaderSource} => {ReplacementSource} ?? CompiledShaderSource;")!,
+                ParseMemberDeclaration(
+                    $"public ReadOnlySpan<int> ShaderSourceMap => {ReplacementSource} is null ? CompiledSourceMap : default;")!,
+                ParseMemberDeclaration(
+                    $"private static ReadOnlySpan<int> CompiledSourceMap => [{string.Join(", ", fullSourceMap)}];")!,
+                ParseMemberDeclaration(
+                    $"public string ShaderSourceFile => {ReplacementSource} is null ? {filePath} : \"\";")!,
+                ParseMemberDeclaration($"public ulong InterfaceHash => 0x{interfaceHash:x16}UL;")!,
+                ParseMemberDeclaration(
+                    $"public IWgslShader WithSource(string wgsl) => new {className} {{ {ReplacementSource} = wgsl }};")!,
+            };
+            if (imports.Count > 0)
+            {
+                var importFiles = imports
+                    .Select(i => i.SourceFile)
+                    .Where(f => !string.IsNullOrEmpty(f))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Select(f => Literal(f).Text);
+                shaderMembers.Add(ParseMemberDeclaration(
+                    $"private static readonly string[] CompiledImportFiles = [{string.Join(", ", importFiles)}];")!);
+                shaderMembers.Add(ParseMemberDeclaration(
+                    $"public IReadOnlyList<string> ShaderImportFiles => {ReplacementSource} is null ? CompiledImportFiles : [];")!);
+            }
+
             var partialClass = baseClass.AddMembers(ClassDeclaration(className)
                 .AddModifiers(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.PartialKeyword))
                 .WithBaseList(BaseList([SimpleBaseType(ParseName($"I{className}"))]))
-                .AddMembers(
-                    ParseMemberDeclaration($"private string? {ReplacementSource};")!,
-                    ParseMemberDeclaration($"public string {ShaderSource} => {ReplacementSource} ?? {shaderSource};")!,
-                    ParseMemberDeclaration(
-                        $"public ReadOnlySpan<int> ShaderSourceMap => {ReplacementSource} is null ? CompiledSourceMap : default;")!,
-                    ParseMemberDeclaration(
-                        $"private static ReadOnlySpan<int> CompiledSourceMap => [{string.Join(", ", wgslVisitor.GetSourceMap())}];")!,
-                    ParseMemberDeclaration(
-                        $"public string ShaderSourceFile => {ReplacementSource} is null ? {filePath} : \"\";")!,
-                    ParseMemberDeclaration($"public ulong InterfaceHash => 0x{interfaceHash:x16}UL;")!,
-                    ParseMemberDeclaration(
-                        $"public IWgslShader WithSource(string wgsl) => new {className} {{ {ReplacementSource} = wgsl }};")!)
+                .AddMembers(shaderMembers.ToArray())
                 .AddMembers(members.ToArray())
                 .AddMembers(layoutProperties.ToArray())
                 .AddMembers(generatedStructs.ToArray()));
@@ -304,6 +348,269 @@ public class WgslShaderGenerator : IIncrementalGenerator
             context.AddSource($"{className}.g.cs",
                 SourceText.From(partialClass.NormalizeWhitespace().ToFullString(), Encoding.UTF8));
         }
+    }
+
+    private WgslImportInfo? GenerateWgslUnit(SourceProductionContext context, Compilation compilation,
+        TypeDeclarationSyntax unitDeclaration)
+    {
+        var semanticModel = compilation.GetSemanticModel(unitDeclaration.SyntaxTree);
+        if (semanticModel.GetDeclaredSymbol(unitDeclaration) is not INamedTypeSymbol symbol) return null;
+
+        // Enforce strictly non-transitive imports: [WgslImport] is forbidden on [GenerateWgsl] types.
+        foreach (var attrList in unitDeclaration.AttributeLists)
+        foreach (var attr in attrList.Attributes)
+        {
+            if (ModelExtensions.GetSymbolInfo(semanticModel, attr).Symbol is IMethodSymbol attrSym &&
+                attrSym.ContainingType.ToDisplayString() == WgslImportInfo.WgslImportAttribute)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(WgslGeneratorRules.ImportOnNonShaderRule, attr.GetLocation()));
+            }
+        }
+
+        var name = symbol.Name;
+        var qualifiedName = WgslImportInfo.FullName(symbol);
+        var namespaceName = symbol.ContainingNamespace.ToDisplayString();
+        var filePath = unitDeclaration.SyntaxTree.FilePath;
+        var isStruct = unitDeclaration is StructDeclarationSyntax;
+        var isVertexInput = isStruct && WgslImportInfo.HasAttribute(symbol, WgslImportInfo.VertexInputAttribute);
+
+        var analyzer = new WgslVisitor(semanticModel, unitDeclaration, VisitorMode.Analyze,
+            isStandalone: true, isStandaloneVertexInput: isVertexInput);
+        var generator = new WgslVisitor(semanticModel, unitDeclaration, VisitorMode.Generate,
+            isStandalone: true, isStandaloneVertexInput: isVertexInput);
+
+        if (unitDeclaration is StructDeclarationSyntax structSyntax)
+        {
+            analyzer.VisitStandaloneStruct(structSyntax);
+            generator.VisitStandaloneStruct(structSyntax);
+        }
+        else if (unitDeclaration is ClassDeclarationSyntax helperSyntax)
+        {
+            analyzer.VisitStandaloneHelperClass(helperSyntax);
+            generator.VisitStandaloneHelperClass(helperSyntax);
+        }
+
+        foreach (var diagnostic in analyzer.GetDiagnostics())
+            context.ReportDiagnostic(diagnostic);
+
+        var wgslText = generator.GetResult().Replace("\r\n", "\n").TrimEnd('\n');
+        var lineCount = wgslText.Length == 0 ? 1 : wgslText.Count(c => c == '\n') + 1;
+        var wgslLiteral = RawString(wgslText);
+        var requiredStructs = analyzer.GetReferencedWgslStructs();
+
+        var attrLists = new List<AttributeListSyntax>();
+        foreach (var req in requiredStructs)
+        {
+            attrLists.Add(AttributeList(SingletonSeparatedList(
+                Attribute(ParseName($"global::{WgslImportInfo.WgslRequiresAttribute}"))
+                    .WithArgumentList(AttributeArgumentList(SingletonSeparatedList(
+                        AttributeArgument(ParseExpression($"typeof({WgslImportInfo.FullName(req)})"))))))));
+        }
+
+        TypeDeclarationSyntax generatedType;
+        ulong interfaceHash = 0UL;
+        var isRuntimeSized = false;
+        var methods = Array.Empty<string>();
+        var vertexAttributes = new List<VertexAttributeInfo>();
+
+        if (unitDeclaration is StructDeclarationSyntax sDecl)
+        {
+            isRuntimeSized = sDecl.ParameterList?.Parameters.LastOrDefault()?.Type is ArrayTypeSyntax;
+            var structDecl = (StructDeclarationSyntax)generator.GetGeneratedStructs()[0];
+            if (isVertexInput && generator.GetInputAttributes().Count > 0)
+            {
+                var attrs = generator.GetInputAttributes()[0];
+                var isPacked = attrs.Any(a => a.LayoutTypeName is not null);
+                foreach (var a in attrs)
+                {
+                    var qualifiedAttr = new VertexAttributeInfo
+                    {
+                        Location = a.Location,
+                        Name = a.Name,
+                        TypeName = a.TypeName,
+                        FormatName = a.FormatName,
+                        StructName = name,
+                        LayoutTypeName = isPacked ? $"{qualifiedName}.{PackedVertexStruct.Name}" : qualifiedName,
+                    };
+                    vertexAttributes.Add(qualifiedAttr);
+                    attrLists.Add(AttributeList(SingletonSeparatedList(
+                        Attribute(ParseName($"global::{WgslImportInfo.WgslVertexFieldAttribute}"))
+                            .WithArgumentList(AttributeArgumentList(SeparatedList([
+                                AttributeArgument(ParseExpression($"{a.Location}u")),
+                                AttributeArgument(ParseExpression(Literal(a.Name).Text)),
+                                AttributeArgument(ParseExpression(Literal(a.FormatName).Text)),
+                                AttributeArgument(ParseExpression(isPacked ? "true" : "false")),
+                            ]))))));
+                }
+
+                if (compilation.GetTypeByMetadataName(VertexLayoutType) is not null)
+                    structDecl = structDecl.AddMembers(GenerateStandaloneVertexLayoutProperty(attrs));
+            }
+
+            interfaceHash = InterfaceHash([structDecl]);
+            structDecl = structDecl
+                .AddAttributeLists(attrLists.ToArray())
+                .AddMembers(
+                    ParseMemberDeclaration($"public const string {WgslImportInfo.WgslSourceField} = {wgslLiteral};")!,
+                    ParseMemberDeclaration($"public const int {WgslImportInfo.WgslLineCountField} = {lineCount};")!,
+                    ParseMemberDeclaration($"public const ulong {WgslImportInfo.WgslInterfaceHashField} = 0x{interfaceHash:x16}UL;")!,
+                    ParseMemberDeclaration($"public const string {WgslImportInfo.WgslSourceFileField} = {Literal(filePath).Text};")!);
+            generatedType = structDecl;
+        }
+        else
+        {
+            var helperClass = (ClassDeclarationSyntax)unitDeclaration;
+            methods = helperClass.Members.OfType<MethodDeclarationSyntax>()
+                .Select(m => m.Identifier.Text)
+                .Distinct()
+                .ToArray();
+            var modifiers = helperClass.Modifiers.Any(SyntaxKind.StaticKeyword)
+                ? TokenList(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.StaticKeyword), Token(SyntaxKind.PartialKeyword))
+                : TokenList(Token(SyntaxKind.PublicKeyword), Token(SyntaxKind.PartialKeyword));
+            generatedType = ClassDeclaration(name)
+                .WithModifiers(modifiers)
+                .AddAttributeLists(attrLists.ToArray())
+                .AddMembers(
+                    ParseMemberDeclaration($"public const string {WgslImportInfo.WgslSourceField} = {wgslLiteral};")!,
+                    ParseMemberDeclaration($"public const int {WgslImportInfo.WgslLineCountField} = {lineCount};")!,
+                    ParseMemberDeclaration($"public const ulong {WgslImportInfo.WgslInterfaceHashField} = 0UL;")!,
+                    ParseMemberDeclaration($"public const string {WgslImportInfo.WgslSourceFileField} = {Literal(filePath).Text};")!);
+        }
+
+        var unit = CompilationUnit()
+            .AddUsings(
+                UsingDirective(ParseName("System")),
+                UsingDirective(ParseName("System.Runtime.InteropServices")),
+                UsingDirective(ParseName("System.Runtime.CompilerServices")),
+                UsingDirective(ParseName("System.Numerics")),
+                UsingDirective(ParseName("GlmSharp")))
+            .AddMembers(FileScopedNamespaceDeclaration(ParseName(namespaceName)))
+            .AddMembers(generatedType);
+
+        context.AddSource($"{name}.g.cs",
+            SourceText.From(unit.NormalizeWhitespace().ToFullString(), Encoding.UTF8));
+
+        return new WgslImportInfo
+        {
+            Name = name,
+            QualifiedName = qualifiedName,
+            IsStruct = isStruct,
+            IsVertexInput = isVertexInput,
+            IsRuntimeSized = isRuntimeSized,
+            LineCount = lineCount,
+            InterfaceHash = interfaceHash,
+            SourceFile = filePath,
+            Methods = methods,
+            VertexAttributes = vertexAttributes,
+            RequiredStructQualifiedNames = requiredStructs.Select(WgslImportInfo.FullName).ToArray(),
+            RequiredStructNames = requiredStructs.Select(r => r.Name).ToArray(),
+        };
+    }
+
+    private static List<WgslImportInfo> ResolveShaderImports(SourceProductionContext context, SemanticModel semanticModel,
+        ClassDeclarationSyntax shaderClass, Dictionary<string, WgslImportInfo> localUnits)
+    {
+        var imports = new List<WgslImportInfo>();
+        var seen = new HashSet<string>();
+        var declaredSymbols = new Dictionary<string, string>();
+
+        foreach (var attrList in shaderClass.AttributeLists)
+        foreach (var attr in attrList.Attributes)
+        {
+            if (ModelExtensions.GetSymbolInfo(semanticModel, attr).Symbol is not IMethodSymbol attrSym ||
+                attrSym.ContainingType.ToDisplayString() != WgslImportInfo.WgslImportAttribute)
+                continue;
+
+            if (attr.ArgumentList?.Arguments.FirstOrDefault()?.Expression is not TypeOfExpressionSyntax typeOfExpr)
+                continue;
+
+            if (semanticModel.GetTypeInfo(typeOfExpr.Type).Type is not INamedTypeSymbol targetSymbol)
+                continue;
+
+            var qualified = WgslImportInfo.FullName(targetSymbol);
+            if (!localUnits.TryGetValue(qualified, out var info))
+                info = WgslImportInfo.FromMetadata(targetSymbol);
+
+            if (info is null)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(WgslGeneratorRules.InvalidImportTargetRule,
+                    attr.GetLocation(), targetSymbol.Name));
+                continue;
+            }
+
+            if (!seen.Add(qualified))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(WgslGeneratorRules.DuplicateImportRule,
+                    attr.GetLocation(), targetSymbol.Name));
+                continue;
+            }
+
+            if (info.IsStruct)
+            {
+                if (declaredSymbols.TryGetValue(info.Name, out var existing))
+                    context.ReportDiagnostic(Diagnostic.Create(WgslGeneratorRules.DuplicateImportedSymbolRule,
+                        attr.GetLocation(), info.Name, existing, info.Name));
+                else
+                    declaredSymbols[info.Name] = info.Name;
+            }
+            else
+            {
+                foreach (var method in info.Methods)
+                {
+                    if (declaredSymbols.TryGetValue(method, out var existing))
+                        context.ReportDiagnostic(Diagnostic.Create(WgslGeneratorRules.DuplicateImportedSymbolRule,
+                            attr.GetLocation(), method, existing, info.Name));
+                    else
+                        declaredSymbols[method] = info.Name;
+                }
+            }
+
+            imports.Add(info);
+        }
+
+        // Every struct required by an imported helper/struct must also be listed directly on the shader.
+        var reportedMissing = new HashSet<string>();
+        foreach (var import in imports)
+        {
+            for (var i = 0; i < import.RequiredStructQualifiedNames.Count; i++)
+            {
+                var reqQualified = import.RequiredStructQualifiedNames[i];
+                if (!seen.Contains(reqQualified) && reportedMissing.Add(reqQualified))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(WgslGeneratorRules.MissingImportRule,
+                        shaderClass.Identifier.GetLocation(), shaderClass.Identifier.Text, import.RequiredStructNames[i]));
+                }
+            }
+        }
+
+        return imports;
+    }
+
+    private static string RawString(string value) =>
+        $""""
+         """
+         {value}
+         """
+         """";
+
+    private static ulong MixHash(ulong hash, ulong value)
+    {
+        hash ^= value;
+        hash *= 1099511628211UL;
+        return hash;
+    }
+
+    private static MemberDeclarationSyntax GenerateStandaloneVertexLayoutProperty(
+        IReadOnlyList<VertexAttributeInfo> attributes)
+    {
+        var structName = attributes[0].StructName;
+        var layoutType = attributes[0].LayoutTypeName ?? structName;
+        var elements = attributes.Select(attr =>
+            $"new global::Common.Assets.VertexElement(\"{attr.Name}\", global::Common.Assets.VertexElementFormat.{attr.FormatName}, " +
+            $"(uint)Marshal.OffsetOf<{layoutType}>(nameof({layoutType}.{attr.Name})))");
+        return ParseMemberDeclaration(
+            $"public static global::{VertexLayoutType} Layout {{ get; }} = " +
+            $"new((uint)Marshal.SizeOf<{layoutType}>(), [{string.Join(", ", elements)}]);")!;
     }
 
     /// <summary>

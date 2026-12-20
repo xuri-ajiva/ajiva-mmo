@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 
 namespace Client.Wgsl;
 
@@ -14,6 +15,9 @@ public interface IWgslShader
 
     /// <summary>The C# file the shader was generated from, as the compiler saw its path; empty when it had none.</summary>
     public string ShaderSourceFile { get; }
+
+    /// <summary>C# files of the <c>[GenerateWgsl]</c> types directly imported by this shader, for hot reload.</summary>
+    public IReadOnlyList<string> ShaderImportFiles => [];
 
     /// <summary>
     /// Identifies the generated C# side of the shader: bind group and vertex layouts, structs, entry points and colour

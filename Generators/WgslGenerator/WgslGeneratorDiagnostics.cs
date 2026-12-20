@@ -198,5 +198,61 @@ namespace WgslGenerator
             category: Category,
             defaultSeverity: DiagnosticSeverity.Error,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor ImportOnNonShaderRule = new(
+            id: "WGSL025",
+            title: "Transitive Import Not Allowed",
+            messageFormat: "[WgslImport] is only allowed on [GenerateShader] classes; list all imports directly on the shader instead of chaining imports",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor InvalidImportTargetRule = new(
+            id: "WGSL026",
+            title: "Invalid WGSL Import Target",
+            messageFormat: "'{0}' cannot be imported: mark it with [GenerateWgsl]",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor DuplicateImportRule = new(
+            id: "WGSL027",
+            title: "Duplicate WGSL Import",
+            messageFormat: "'{0}' is imported more than once",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Warning,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor MissingImportRule = new(
+            id: "WGSL028",
+            title: "Missing WGSL Import",
+            messageFormat: "'{0}' requires [WgslImport(typeof({1}))] directly on the shader",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor CrossHelperCallNotAllowedRule = new(
+            id: "WGSL029",
+            title: "Cross-Helper Call Not Allowed",
+            messageFormat: "[GenerateWgsl] helper '{0}' cannot call another [GenerateWgsl] helper '{1}' (keep imports non-transitive)",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor InvalidWgslHelperMemberRule = new(
+            id: "WGSL030",
+            title: "Invalid WGSL Helper Member",
+            messageFormat: "[GenerateWgsl] class '{0}' cannot declare shader entry points or bindings; keep those on [GenerateShader]",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor DuplicateImportedSymbolRule = new(
+            id: "WGSL031",
+            title: "Duplicate Imported WGSL Symbol",
+            messageFormat: "Imported WGSL symbol '{0}' is declared by both '{1}' and '{2}'",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }
