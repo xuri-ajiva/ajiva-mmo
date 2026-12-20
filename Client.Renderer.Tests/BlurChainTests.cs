@@ -12,7 +12,7 @@ public sealed class BlurChainTests
     private const uint Size = 256;
 
     // As bits, because GlmSharp has a System.Half of its own, which makes the name ambiguous.
-    private const ushort Half3 = 0x4200, Half1000 = 0x63D0;
+    private const ushort HalfPoint4 = 0x3666, Half3 = 0x4200, Half1000 = 0x63D0;
 
     [Theory]
     [InlineData(1, 0.75f, 0f)]
@@ -23,6 +23,40 @@ public sealed class BlurChainTests
         var blurred = await BlurAsync((_, _) => Half3, new BlurSettings(levels, spread, damping));
 
         Assert.All(blurred, value => Assert.Equal(3f, value, 0.01f));
+    }
+
+    [Fact]
+    public async Task Threshold_suppresses_dark_pixels_and_keeps_bright_highlights()
+    {
+        var dark = await BlurAsync((_, _) => HalfPoint4, new BlurSettings(4, 0.75f, Threshold: 1f, Knee: 0.5f));
+        var bright = await BlurAsync((_, _) => Half3, new BlurSettings(4, 0.75f, Threshold: 1f, Knee: 0.5f));
+
+        Assert.All(dark, value => Assert.Equal(0f, value, 1e-4f));
+        // 3.0 above threshold 1.0 (well past knee 0.5) contributes 3.0 - 1.0 = 2.0.
+        Assert.All(bright, value => Assert.Equal(2f, value, 0.02f));
+    }
+
+    [Fact]
+    public async Task Fractional_levels_blend_smoothly_between_integer_steps()
+    {
+        var level4 = await BlurAsync(Spot, new BlurSettings(4f, 1f));
+        var level4Half = await BlurAsync(Spot, new BlurSettings(4.5f, 1f));
+        var level5 = await BlurAsync(Spot, new BlurSettings(5f, 1f));
+
+        Assert.True(level4.Max() > level4Half.Max(), $"Expected {level4.Max()} > {level4Half.Max()}");
+        Assert.True(level4Half.Max() > level5.Max(), $"Expected {level4Half.Max()} > {level5.Max()}");
+        Assert.Equal(1000f / 4, level4Half.Sum(), 2f);
+    }
+
+    [Fact]
+    public void Effective_levels_scales_with_viewport_height()
+    {
+        var bloom = new Bloom(Levels: 6);
+
+        Assert.Equal(6f, bloom.EffectiveLevels(720), 1e-4f);
+        Assert.Equal(7f, bloom.EffectiveLevels(1440), 1e-4f);
+        Assert.Equal(5f, bloom.EffectiveLevels(360), 1e-4f);
+        Assert.InRange(bloom.EffectiveLevels(1080), 6.5f, 6.65f);
     }
 
     [Theory]

@@ -20,9 +20,11 @@ public partial class BlurDownShader
     public partial struct DownUniforms(
         // How much less a bright box counts than a dark one; 0 averages them evenly.
         f32 damping,
-        u32 padding0,
-        u32 padding1,
-        u32 padding2
+        // Linear brightness above which pixels contribute; 0 keeps all pixels (plain blur).
+        f32 threshold,
+        // Soft transition width as a share of threshold (0 = hard cutoff, 0.5 = smooth ramp).
+        f32 knee,
+        u32 padding0
     );
 
     public partial struct FullscreenVaryings(
@@ -43,9 +45,24 @@ public partial class BlurDownShader
         return new FullscreenVaryings(vec4f(corner * 2.0f - 1.0f, 0.0f, 1.0f), vec2f(corner.x, 1.0f - corner.y));
     }
 
+    private vec4 Prefilter(vec4 color)
+    {
+        if (ub.Threshold <= 0.0f)
+        {
+            return color;
+        }
+
+        var brightness = max(color.r, max(color.g, color.b));
+        var knee = ub.Threshold * ub.Knee;
+        var soft = clamp(brightness - ub.Threshold + knee, 0.0f, 2.0f * knee);
+        soft = soft * soft / max(4.0f * knee, 1e-5f);
+        var contribution = max(soft, brightness - ub.Threshold) / max(brightness, 1e-5f);
+        return vec4(color.rgb * contribution, color.a);
+    }
+
     private vec4 Read(vec2 uv)
     {
-        return textureSampleLevel(uFiner, uLinear, uv, 0.0f);
+        return Prefilter(textureSampleLevel(uFiner, uLinear, uv, 0.0f));
     }
 
     private f32 Weight(vec4 color)

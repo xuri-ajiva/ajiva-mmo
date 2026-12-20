@@ -124,9 +124,13 @@ public partial class CompositorShader
     public vec4 fs_main(CompositeVaryings v)
     {
         var pixel = vec2i(floor(v.Position.xy));
-        var size = textureDimensions(uScene);
-        var bloom = textureSampleLevel(uBloom, uLinear, v.Position.xy / vec2f(f32(size.x), f32(size.y)), 0.0f);
-        var scene = mix(textureLoad(uScene, pixel, 0), bloom, ub.BloomStrength);
+        var scene = textureLoad(uScene, pixel, 0);
+        if (ub.BloomStrength > 0.0f)
+        {
+            var size = textureDimensions(uScene);
+            var bloom = textureSampleLevel(uBloom, uLinear, v.Position.xy / vec2f(f32(size.x), f32(size.y)), 0.0f);
+            scene = vec4(scene.rgb + bloom.rgb * ub.BloomStrength, scene.a);
+        }
 
         var checker = (fract(v.Position.x / 20.0f) < 0.5f) != (fract(v.Position.y / 20.0f) < 0.5f);
         var checkerValue = select(0.0f, 0.25f, checker);

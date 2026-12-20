@@ -13,7 +13,9 @@ internal readonly record struct BlurShaders(IBlurDownShader Down, IBlurUpShader 
         new(shaders.GetCurrentShader<IBlurDownShader>(), shaders.GetCurrentShader<IBlurUpShader>());
 }
 
-/// <param name="Levels">How often the image is halved. Each level doubles how far it blurs, in pixels.</param>
+/// <param name="Levels">
+/// How often the image is halved (may be fractional to smoothly blend the coarsest level across resolutions).
+/// </param>
 /// <param name="Spread">
 /// What a level takes from the next coarser one, from 0 to 1. At 1 only the coarsest counts, a plain wide blur; below,
 /// the result is a sum of narrow and wide blurs.
@@ -21,7 +23,9 @@ internal readonly record struct BlurShaders(IBlurDownShader Down, IBlurUpShader 
 /// <param name="Damping">
 /// How much less a bright pixel counts than its neighbours, so that single bright ones don't flicker; 0 for a true average.
 /// </param>
-internal readonly record struct BlurSettings(i32 Levels, f32 Spread, f32 Damping = 0);
+/// <param name="Threshold">Linear brightness above which pixels contribute; 0 blurs the whole image.</param>
+/// <param name="Knee">Soft transition width around <paramref name="Threshold"/> as a fraction of it.</param>
+internal readonly record struct BlurSettings(f32 Levels, f32 Spread, f32 Damping = 0, f32 Threshold = 0, f32 Knee = 0.5f);
 
 /// <summary>
 /// Blurs an image by halving it a few times (<see cref="BlurDownShader"/>) and coming back up
@@ -30,7 +34,7 @@ internal readonly record struct BlurSettings(i32 Levels, f32 Spread, f32 Damping
 [ExcludeFromInterception] // No per-call instrumentation in the frame's inner steps.
 internal sealed class BlurChain : IDisposable
 {
-    public const i32 MostLevels = 8;
+    public const i32 MostLevels = 10;
 
     private readonly ResourceManager _loader;
     private readonly BlurShaders _shaders;
@@ -116,10 +120,13 @@ internal sealed class BlurChain : IDisposable
         BlurSettings settings, GpuTimer? timer, string pass)
     {
         EnsureGroups(image, width, height);
-        Write(_firstUniforms, Math.Max(settings.Damping, 0));
-        Write(_laterUniforms, 0);
+        Write(_firstUniforms, Math.Max(settings.Damping, 0), Math.Max(settings.Threshold, 0),
+            Math.Clamp(settings.Knee, 0, 1));
+        Write(_laterUniforms, 0, 0, 0);
 
-        var count = Math.Clamp(settings.Levels, 1, _downGroups.Length);
+        var clampedLevels = Math.Clamp(settings.Levels, 1f, _downGroups.Length);
+        var count = Math.Clamp((i32)MathF.Ceiling(clampedLevels), 1, _downGroups.Length);
+        var coarsestFraction = clampedLevels - (count - 1);
         for (var level = 0; level < count; level++)
         {
             using var down = BeginPass(level, LoadOp.Clear);
@@ -131,18 +138,19 @@ internal sealed class BlurChain : IDisposable
         var spread = Math.Clamp(settings.Spread, 0, 1);
         for (var level = count - 2; level >= 0; level--)
         {
+            var weight = level == count - 2 ? spread * coarsestFraction : spread;
             using var up = BeginPass(level, LoadOp.Load);
             up.SetPipeline(_upPipeline);
-            up.SetBlendConstant(new Color(spread, spread, spread, spread));
+            up.SetBlendConstant(new Color(weight, weight, weight, weight));
             up.SetBindGroup(0, _upGroups[level]);
             up.Draw(3, 1, 0, 0);
         }
 
         return _levels.Levels[0];
 
-        void Write(AjivaBuffer<BlurDownShader.DownUniforms> buffer, f32 damping)
+        void Write(AjivaBuffer<BlurDownShader.DownUniforms> buffer, f32 damping, f32 threshold, f32 knee)
         {
-            var uniforms = new BlurDownShader.DownUniforms { Damping = damping };
+            var uniforms = new BlurDownShader.DownUniforms { Damping = damping, Threshold = threshold, Knee = knee };
             queue.WriteBuffer(buffer.Buffer, buffer.OffsetBytes, new ReadOnlySpan<BlurDownShader.DownUniforms>(ref uniforms));
         }
 
