@@ -1,5 +1,6 @@
 ﻿using Common;
 using Common.SpacialPartitioning;
+using Server.Common.Management;
 using Server.Common.SpacialPartitioning;
 
 namespace ClusterManager;
@@ -14,7 +15,7 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
     private readonly ServerMap _serverMap = new();
     private readonly Lock _lock = new();
 
-    private u16 _nextServerId = 1; // ServerId 0 is reserved for Invalid
+    private readonly ServerIdAllocator _serverIds = new();
     private i32 _nextQuadrant = 0; // 0=+X+Z, 1=-X+Z, 2=-X-Z, 3=+X-Z, then repeat with different Y ranges
 
     public ClusterMap ClusterMap => _clusterMap;
@@ -27,8 +28,7 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
     {
         using var _ = _lock.EnterScope();
 
-        // Allocate new server ID
-        var serverId = new ServerId(_nextServerId++);
+        var serverId = _serverIds.Allocate();
 
         // Register in server map
         var serverInfo = new ServerInfo(
@@ -90,6 +90,8 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
 
             logger.LogWarning("Unregistered server {ServerId}, freed {Region}", serverId, region);
         }
+
+        _serverIds.Release(serverId);
 
         // TODO: Implement region reassignment to other servers
     }
