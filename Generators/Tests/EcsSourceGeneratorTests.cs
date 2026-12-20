@@ -28,10 +28,12 @@ public class EcsSourceGeneratorTests
     private static (Diagnostic[] Diagnostics, string Generated) Run(string source)
     {
         var parse = new CSharpParseOptions(LanguageVersion.Preview);
+#pragma warning disable EPS10 // The optional cryptoPublicKey defaults to a default ImmutableArray, which Roslyn reads as empty.
         var compilation = CSharpCompilation.Create("Components",
             [CSharpSyntaxTree.ParseText(Stubs, parse), CSharpSyntaxTree.ParseText(source, parse)],
             [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+#pragma warning restore EPS10
         var driver = CSharpGeneratorDriver.Create([new EcsSourceGenerator().AsSourceGenerator()], parseOptions: parse)
             .RunGenerators(compilation, TestContext.Current.CancellationToken);
         var result = driver.GetRunResult();

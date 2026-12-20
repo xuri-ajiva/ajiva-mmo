@@ -8,12 +8,14 @@ public sealed class GpuUploadQueueTests
     private readonly GpuUploadQueue _queue = new();
     private readonly List<string> _ran = [];
 
-    private Task<string> Upload(string name, u64 bytes = 1, CancellationToken token = default) =>
-        _queue.Upload(name, bytes, () =>
-        {
-            _ran.Add(name);
-            return name;
-        }, token);
+    private Task<string> Upload(string name, u64 bytes = 1) =>
+        _queue.Upload(name, bytes, () => Run(name), TestContext.Current.CancellationToken);
+
+    private string Run(string name)
+    {
+        _ran.Add(name);
+        return name;
+    }
 
     [Fact]
     public async Task Frame_stage_uploads_wait_for_the_frame_and_keep_their_order()
@@ -106,7 +108,7 @@ public sealed class GpuUploadQueueTests
     public async Task Cancelled_uploads_are_skipped_and_not_counted()
     {
         using var cancel = new CancellationTokenSource();
-        var skipped = Upload("skipped", 100, cancel.Token);
+        var skipped = _queue.Upload("skipped", 100, () => Run("skipped"), cancel.Token);
         _ = Upload("kept", 1);
         await cancel.CancelAsync();
 
@@ -118,7 +120,8 @@ public sealed class GpuUploadQueueTests
     [Fact]
     public async Task A_failing_upload_fails_its_task_only()
     {
-        var failing = _queue.Upload<string>("failing", 1, () => throw new InvalidOperationException("boom"));
+        var failing = _queue.Upload<string>("failing", 1, () => throw new InvalidOperationException("boom"),
+            TestContext.Current.CancellationToken);
         var next = Upload("next");
 
         _queue.RunFrame();

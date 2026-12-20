@@ -66,7 +66,7 @@ public sealed class HotLoadedComponentTests
 
         server.DropStore(type);
         client.DropStore(type);
-        Assert.Equal(1, ComponentTypes.Unregister(assembly).Count);
+        Assert.Single(ComponentTypes.Unregister(assembly));
 
         // A client without the assembly skips the component and still reads the others.
         var other = client.CreateEntity();

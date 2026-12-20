@@ -39,10 +39,12 @@ public class RpcLimitsGeneratorTests
             }
             """;
         var parse = new CSharpParseOptions(LanguageVersion.Preview);
+#pragma warning disable EPS10 // The optional cryptoPublicKey defaults to a default ImmutableArray, which Roslyn reads as empty.
         var compilation = CSharpCompilation.Create("RpcLimits",
             [CSharpSyntaxTree.ParseText(Stubs, parse), CSharpSyntaxTree.ParseText(source, parse)],
             [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+#pragma warning restore EPS10
         var driver = CSharpGeneratorDriver.Create([new RpcSourceGenerator().AsSourceGenerator()], parseOptions: parse)
             .RunGenerators(compilation, TestContext.Current.CancellationToken);
         var result = driver.GetRunResult();

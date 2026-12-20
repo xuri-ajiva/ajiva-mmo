@@ -102,7 +102,8 @@ public sealed class SkyShaderTests
             MipLevelCount = 6, ArrayLayerCount = 6,
         });
         using var sampler = gpu.Device.CreateSampler(new SamplerDescriptor
-            { MagFilter = FilterMode.Linear, MinFilter = FilterMode.Linear, MipmapFilter = MipmapFilterMode.Linear });
+            { MagFilter = FilterMode.Linear, MinFilter = FilterMode.Linear, MipmapFilter = MipmapFilterMode.Linear })
+            ?? throw new InvalidOperationException("Dawn gave no sampler.");
         using var target = Layers(result, 0);
         Run(gpu, shader, shader.CreateBindGroupLayout0(gpu.Device),
             layout => shader.CreateBindGroup0(gpu.Device, layout, cube, sampler, target), (size + 7) / 8, 6);
