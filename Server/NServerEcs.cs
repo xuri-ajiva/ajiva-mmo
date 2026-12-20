@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Common;
 using Common.Ecs;
+using Common.Physics;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using Interception;
@@ -41,6 +42,8 @@ public class NServerEcs : EcsWorld
         Renderable = Dense<Renderable>();
         Spacial = Dense<SpacialData>();
         EntityOwnership = Dense<EntityOwnership>();
+        RigidBody = Sparse<RigidBody>();
+        PhysicsBody = Sparse<PhysicsBody>();
     }
 
     public DenseStore<Position> Position { get; }
@@ -50,12 +53,18 @@ public class NServerEcs : EcsWorld
     public DenseStore<Renderable> Renderable { get; }
     public DenseStore<SpacialData> Spacial { get; }
     public DenseStore<EntityOwnership> EntityOwnership { get; }
+    public SparseStore<RigidBody> RigidBody { get; }
+    public SparseStore<PhysicsBody> PhysicsBody { get; }
+
+    /// <summary>Bodies of entities deleted since physics last looked; it destroys them and clears the list.</summary>
+    public List<BodyId> DeletedBodies { get; } = [];
     public SpacialGrid Grid { get; private set; } = null!;
 
     /// <summary>Empties the world for a new game server instance.</summary>
     public void Reset(SpacialGridInfo gridInfo)
     {
         ClearAllEntities();
+        DeletedBodies.Clear();
         _gridVersion = 0;
         Grid = new SpacialGrid(gridInfo);
     }
@@ -160,6 +169,7 @@ public class NServerEcs : EcsWorld
     {
         if (Spacial.TryGet(id, out var spacial) && Grid.TryGetChunk(spacial.CurrentChunk, out var chunk))
             chunk.Remove(id, Version);
+        if (PhysicsBody.TryGet(id, out var body)) DeletedBodies.Add(body.Body);
         return base.DeleteEntity(id);
     }
 

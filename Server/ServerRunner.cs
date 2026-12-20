@@ -67,7 +67,8 @@ public class ServerRunner
         services.AddSpawnCoordinatorProxy();
         services.AddScoped<ChunkSystem>();
         services.AddScoped<GameLogicSystem>();
-        services.AddScoped<SimplePhysicsSystem>();
+        services.AddScoped<FreeMotionSystem>();
+        services.AddScoped<PhysicsSystem>();
         services.AddScoped<TransactionSystem>();
         services.AddScoped<IWorkerSpawn>(provider => provider.GetRequiredService<TransactionSystem>());
 

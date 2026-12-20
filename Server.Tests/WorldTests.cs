@@ -45,7 +45,7 @@ public sealed class WorldTests
     }
 
     [Fact]
-    public void Physics_on_lanes_does_what_it_does_for_one_entity()
+    public void Free_motion_on_lanes_does_what_it_does_for_one_entity()
     {
         var world = NewWorld();
         var random = new Random(7);
@@ -59,10 +59,10 @@ public sealed class WorldTests
 
         var still = new Dictionary<EntityId, Position>();
         foreach (var id in world.Query(world.Position).Without(world.Velocity)) still[id] = world.Position.Get(id);
-        var physics = new SimplePhysicsSystem(world);
+        var motion = new FreeMotionSystem(world);
         for (var tick = 0; tick < 20; tick++)
         {
-            physics.Step(0.1f);
+            motion.Step(0.1f);
             foreach (var (id, (position, velocity, rotation)) in expected.ToArray())
                 expected[id] = Step(position, velocity, rotation, 0.1f);
         }
@@ -70,8 +70,7 @@ public sealed class WorldTests
         foreach (var (id, (position, velocity, rotation)) in expected)
         {
             Assert.True(Vector3.Distance(position.Value, world.Position.Get(id).Value) < 1e-3f);
-            Assert.True(Vector3.Distance(velocity.Linear, world.Velocity.Get(id).Linear) < 1e-3f);
-            Assert.Equal(velocity.Angular, world.Velocity.Get(id).Angular);
+            Assert.Equal(velocity, world.Velocity.Get(id));
             Assert.True((rotation.Value - world.Rotation.Get(id).Value).Length() < 1e-4f);
         }
 
@@ -85,7 +84,7 @@ public sealed class WorldTests
         var random = new Random(8);
         for (var i = 0; i < 3000; i++) Spawn(world, random, 1);
         var before = world.CloseVersion();
-        new SimplePhysicsSystem(world).Step(0.1f);
+        new FreeMotionSystem(world).Step(0.1f);
 
         var turned = new List<EntityId>();
         foreach (var id in world.Query(world.Velocity))
@@ -99,17 +98,6 @@ public sealed class WorldTests
     private static (Position, Velocity, Rotation) Step(Position position, Velocity velocity, Rotation rotation,
         f32 deltaTime)
     {
-        if (position.Value.Y < 1)
-        {
-            velocity.Linear.Y = -velocity.Linear.Y;
-            position.Value.Y = 1;
-        }
-        else
-        {
-            velocity.Linear.Y -= 9.81f * deltaTime;
-        }
-
-        velocity.Linear.Y = Math.Clamp(velocity.Linear.Y, -20, 20);
         position.Value += velocity.Linear * deltaTime;
         if (velocity.Angular == Vector3.Zero) return (position, velocity, rotation);
         var turn = velocity.Angular * deltaTime;
@@ -129,13 +117,13 @@ public sealed class WorldTests
         var random = new Random(21);
         var alive = new List<EntityId>();
         for (var i = 0; i < 20_000; i++) alive.Add(Spawn(world, random, 60));
-        var physics = new SimplePhysicsSystem(world);
+        var motion = new FreeMotionSystem(world);
         Client[] clients = [new(1), new(5), new(45)];
         var crossed = 0;
 
         for (var tick = 1; tick <= 90; tick++)
         {
-            physics.Step(0.1f);
+            motion.Step(0.1f);
             for (var i = 0; i < 100; i++)
             {
                 var index = random.Next(alive.Count);

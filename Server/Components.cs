@@ -1,4 +1,6 @@
+using System.Numerics;
 using Common.Ecs;
+using Common.Physics;
 using Common.SpacialPartitioning;
 
 namespace Server;
@@ -8,6 +10,18 @@ namespace Server;
 public partial struct SpacialData
 {
     public ChunkCoord CurrentChunk;
+}
+
+/// <summary>The body <c>PhysicsSystem</c> made for the entity's <see cref="RigidBody"/>.</summary>
+[EcsComponent(Scope = ComponentScope.Server)]
+public partial struct PhysicsBody
+{
+    public BodyId Body;
+
+    /// <summary>What the body was built from; it is rebuilt only when these change.</summary>
+    public RigidBody Definition;
+
+    public Vector3 Scale;
 }
 
 /// <summary>Which server is authoritative for an entity.</summary>
