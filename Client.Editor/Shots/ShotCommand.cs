@@ -384,9 +384,14 @@ internal static class ShotCommand
                     camera.SetLookDirection(view.Yaw, view.Pitch);
                     camera.SetFieldOfView(view.Fov ?? FreeCamera.DefaultFieldOfView);
                     camera.AspectRatio = shot.Width / (f32)shot.Height;
+                    // Re-evaluate mood zones for this camera before applying any per-shot overrides.
+                    renderer.ApplyLevelEnvironment = true;
+                    renderer.ApplyActiveZones(view.PositionVector);
+                    renderer.ApplyLevelEnvironment = false;
+                    ApplyOverrides(shot, scene.CurrentLevelData?.Environment is not null);
                     // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
                     // bounces once more each frame and needs a few to replace the previous camera's light.
-                    for (var i = 1; i < SettleFrames || (renderer.LightShadowMaps.Waiting > 0 && i < MostFrames); i++)
+                    for (var i = 1; i < SettleFrames || ((renderer.LightShadowMaps.Waiting > 0 || renderer.PendingProbes > 0) && i < MostFrames); i++)
                         Frame(shot);
                     var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
                     var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
@@ -401,6 +406,7 @@ internal static class ShotCommand
             finally
             {
                 foreach (var entity in entities) world.DeleteEntity(entity);
+                renderer.ApplyLevelEnvironment = true;
                 scene.UnloadLevel();
             }
         }

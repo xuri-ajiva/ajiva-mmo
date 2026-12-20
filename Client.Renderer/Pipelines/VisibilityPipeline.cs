@@ -125,7 +125,8 @@ internal sealed class VisibilityPipeline : IDisposable
             shaders.Sort.CreateBindGroupLayout0(device), shaders.Sort.CreatePipelineLayout,
             shaders.Sort.CreateShaderModule(device), shaders.Sort.ComputeEntryPoint);
 
-        _materialLayout = shaders.Material.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0);
+        _materialLayout = shaders.Material.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0,
+            probesBufferMinSize: 0);
         using (var layout = shaders.Material.CreatePipelineLayout(device, _materialLayout, materials.SceneDataLayout,
                    materials.TextureLayout))
         using (var module = shaders.Material.CreateShaderModule(device))
@@ -136,7 +137,7 @@ internal sealed class VisibilityPipeline : IDisposable
                     Added(LightFormat)], null, 1);
         }
 
-        _compositeLayout = shaders.Composite.CreateBindGroupLayout0(device);
+        _compositeLayout = shaders.Composite.CreateBindGroupLayout0(device, probesBufferMinSize: 0);
         using (var layout = shaders.Composite.CreatePipelineLayout(device, _compositeLayout))
         using (var module = shaders.Composite.CreateShaderModule(device))
         {
@@ -254,7 +255,7 @@ internal sealed class VisibilityPipeline : IDisposable
     /// </summary>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
     public void Shade(CommandEncoder commands, Queue queue, MeshletView view, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows, GpuTimer? timer)
+        LightShadowPipeline lightShadows, ProbePipeline probes, GpuTimer? timer)
     {
         foreach (var group in _frameGroups) _loader.Retire(group);
         _frameGroups.Clear();
@@ -283,10 +284,10 @@ internal sealed class VisibilityPipeline : IDisposable
             _lighting.SceneUniforms.Buffer, lights, _lighting.ClusterLights, shadows.ReceiverUniforms.Buffer,
             shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
             sky.ReflectionView, sky.Sampler, lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2),
-            lightShadows.Sampler, _surfacesView!, _sorted.Ensure(0),
+            lightShadows.Sampler, _surfacesView!, _sorted.Ensure(0), probes.ProbesBuffer, probes.ReflectionArrayView,
             ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size,
             lightsBufferSize: lightsSize, ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes,
-            ubShadowSize: shadows.ReceiverUniforms.Size)));
+            ubShadowSize: shadows.ReceiverUniforms.Size, probesBufferSize: probes.ProbesBufferSize)));
         _materials.BindScene(pass, view);
         MaterialTextureSet? bound = null;
         for (var i = 0; i < buckets.Length; i++)
@@ -303,9 +304,9 @@ internal sealed class VisibilityPipeline : IDisposable
     /// <summary>Records adding the sky's and indirect light to the result of <see cref="Shade"/>, into the lit color.</summary>
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
     public void AddIndirectLight(CommandEncoder commands, TextureView indirectLight, SkyPipeline sky,
-        PassTimestampWrites? timestamps)
+        ProbePipeline probes, PassTimestampWrites? timestamps)
     {
-        if (!_gBuffer.TryGetPbrGBufferPassViews(out var albedo, out var normal, out _, out var color, out _, out _)) return;
+        if (!_gBuffer.TryGetPbrGBufferPassViews(out var albedo, out var normal, out _, out var color, out _, out var depth)) return;
         using var pass = commands.BeginRenderPass(new RenderPassDescriptor
         {
             Label = "Visibility_IndirectComposite",
@@ -318,8 +319,9 @@ internal sealed class VisibilityPipeline : IDisposable
         pass.SetPipeline(_compositePipeline);
         pass.SetBindGroup(0, Keep(_shaders.Composite.CreateBindGroup0(_loader.Gpu.Device, _compositeLayout,
             _lighting.SceneUniforms.Buffer, sky.Diffuse, _directLightView!, albedo.View, normal.View, _mirroredSkyView!,
-            indirectLight,
-            ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size)));
+            indirectLight, depth.DepthOnlyView, probes.ProbesBuffer,
+            ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size,
+            probesBufferSize: probes.ProbesBufferSize)));
         pass.Draw(3, 1, 0, 0);
     }
 
