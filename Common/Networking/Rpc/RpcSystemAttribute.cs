@@ -20,4 +20,27 @@ public sealed class RpcSystemAttribute(string name, i32 version) : Attribute
     /// <see cref="IStreamHandler.SendBufferedBytes"/>, so a bulk transfer doesn't mark the connection congested.
     /// </summary>
     public i64 SendBufferBytes { get; set; }
+
+    /// <summary>
+    /// When the side that implements the system runs its handlers. Not part of the wire contract (it doesn't change
+    /// the <see cref="RpcSystemId"/>), but of what implementers may do in a handler.
+    /// </summary>
+    public RpcDispatch Dispatch { get; set; }
+}
+
+/// <summary>When a system's incoming calls are dispatched; see <see cref="RpcSystemAttribute.Dispatch"/>.</summary>
+public enum RpcDispatch
+{
+    /// <summary>
+    /// With the connection's other systems, as its owner dispatches them: polled from a game server's tick or a
+    /// client's frame, or continuously.
+    /// </summary>
+    Default,
+
+    /// <summary>
+    /// As calls arrive, on a network thread, also on a connection that is otherwise polled. Calls of one system on
+    /// one connection still run one at a time and in order, so a handler may block that system on that connection;
+    /// other systems and connections go on. Handlers must not touch state the tick owns without its lock.
+    /// </summary>
+    OnArrival,
 }

@@ -99,6 +99,7 @@ internal sealed record RpcSystemModel(
     bool IsPublic,
     int MaxPayloadBytes,
     long SendBufferBytes,
+    int Dispatch,
     string HintName,
     EquatableArray<RpcMethodModel> Methods,
     EquatableArray<string> MemoryPackTypes,

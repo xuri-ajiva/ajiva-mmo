@@ -23,7 +23,10 @@ public class RpcLimitsGeneratorTests
             {
                 public int MaxPayloadBytes { get; set; }
                 public long SendBufferBytes { get; set; }
+                public RpcDispatch Dispatch { get; set; }
             }
+
+            public enum RpcDispatch { Default, OnArrival }
         }
         """;
 
@@ -63,6 +66,16 @@ public class RpcLimitsGeneratorTests
         Assert.Empty(AttributeErrors(diagnostics));
         Assert.Contains("MaxPayloadBytes => global::Common.Networking.Rpc.RpcLimits.DefaultMaxPayloadBytes;", generated);
         Assert.Contains("SendBufferBytes => 0L;", generated);
+        Assert.Contains("DispatchMode => (global::Common.Networking.Rpc.RpcDispatch)0;", generated);
+    }
+
+    [Fact]
+    public void The_dispatch_mode_is_emitted()
+    {
+        var (diagnostics, generated) = Run(", Dispatch = RpcDispatch.OnArrival");
+
+        Assert.Empty(AttributeErrors(diagnostics));
+        Assert.Contains("DispatchMode => (global::Common.Networking.Rpc.RpcDispatch)1;", generated);
     }
 
     [Fact]

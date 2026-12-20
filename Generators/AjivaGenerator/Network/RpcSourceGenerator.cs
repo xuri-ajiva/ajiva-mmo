@@ -84,6 +84,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
         }
 
         var (maxPayloadBytes, sendBufferBytes) = ReadLimits(attribute, symbol.Name, location, diagnostics);
+        var dispatch = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Dispatch").Value.Value is int mode ? mode : 0;
 
         if (!symbol.AllInterfaces.Any(i => i.ToDisplayString() == IRpcSystemName))
             diagnostics.Add(DiagnosticInfo.Create(RpcGeneratorRules.MustImplementIRpcSystemRule, location, symbol.Name));
@@ -258,7 +259,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
 
         var signature = hash.ToString();
         return new RpcSystemModel(ns, fullName, baseName, rpcName, version, signature, SystemIdOf(signature), isPublic,
-            maxPayloadBytes, sendBufferBytes, hintName, methods.ToEquatableArray(), memoryPackTypes.ToEquatableArray(),
+            maxPayloadBytes, sendBufferBytes, dispatch, hintName, methods.ToEquatableArray(), memoryPackTypes.ToEquatableArray(),
             diagnostics.ToEquatableArray(), LocationInfo.From(location));
     }
 
@@ -720,6 +721,7 @@ public class RpcSourceGenerator : IIncrementalGenerator
             ? $"public int MaxPayloadBytes => {Rpc}.RpcLimits.DefaultMaxPayloadBytes;"
             : $"public int MaxPayloadBytes => {m.MaxPayloadBytes};");
         sb.AppendLine($"public long SendBufferBytes => {m.SendBufferBytes}L;");
+        sb.AppendLine($"public {Rpc}.RpcDispatch DispatchMode => ({Rpc}.RpcDispatch){m.Dispatch};");
         sb.AppendLine();
         sb.AppendLine($"public {Rpc}.IRpcSystem CreateProxy({Rpc}.IRpcContext context) => new {ProxyName(m)}(context);");
         sb.AppendLine();

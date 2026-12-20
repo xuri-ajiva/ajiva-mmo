@@ -76,6 +76,9 @@ public interface IRpcSystemDescriptor
     /// <summary>This system's own send budget per connection, or 0 to share the connection's.</summary>
     i64 SendBufferBytes { get; }
 
+    /// <summary>When incoming calls are dispatched; see <see cref="RpcSystemAttribute.Dispatch"/>.</summary>
+    RpcDispatch DispatchMode => RpcDispatch.Default;
+
     IRpcSystem CreateProxy(IRpcContext context);
 
     void Dispatch(IRpcSystem implementation, IRpcContext context, u16 methodId, ReadOnlySpan<u8> payload);

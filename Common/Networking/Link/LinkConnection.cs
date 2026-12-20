@@ -307,7 +307,9 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 {
                     if (_inbound.Values.Any(c => c.MappingId == id) || !_inbound.TryAdd(stream.Id, channel))
                         throw new RpcProtocolException($"Peer opened a second stream for {_registry.Describe(mapping.SystemId)}.");
-                    if (_mode == PollMode.Continuous)
+                    if (channel.OnArrival)
+                        StartChannelLoop(channel, _owner);
+                    else if (_mode == PollMode.Continuous)
                         StartChannelLoop(channel, _continuousContext!);
                 }
             }
@@ -380,7 +382,10 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
             _mode = PollMode.Manual;
             foreach (var channel in _inbound.Values)
-                PollChannel(channel, context);
+            {
+                if (!channel.OnArrival)
+                    PollChannel(channel, context);
+            }
         }
     }
 
@@ -392,7 +397,10 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             _mode = PollMode.Continuous;
             _continuousContext = context;
             foreach (var channel in _inbound.Values)
-                StartChannelLoop(channel, context);
+            {
+                if (!channel.OnArrival) // already running
+                    StartChannelLoop(channel, context);
+            }
         }
     }
 
@@ -802,6 +810,9 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         public IRpcSystem Implementation { get; } = registration.Implementation;
         public u32 MappingId { get; } = mappingId;
         public LinkChannelCounters Counters { get; } = new(registration.Descriptor, LinkDirection.Receive);
+
+        /// <summary>Runs its own loop from the start, whatever the connection's mode; see <see cref="RpcDispatch.OnArrival"/>.</summary>
+        public bool OnArrival => Descriptor.DispatchMode == RpcDispatch.OnArrival;
         public bool Ended { get; set; }
 
         public u8[]? Partial { get; private set; }
