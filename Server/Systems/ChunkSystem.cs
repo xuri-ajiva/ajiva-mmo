@@ -83,7 +83,7 @@ public class ChunkSystem(
         }
 
         using (Instrumentation.NamedTrace("PlanChunks"))
-            _visibility.Plan(world.Grid, _viewers, _gridVersion);
+            _visibility.Plan(world.Grid, _viewers, _gridVersion, config.InitialRegion.Area);
 
         if (_calls.Length < _visibility.Deliveries.Count) _calls = new RpcCall?[_visibility.Deliveries.Count * 2];
         foreach (var sender in _senders) sender.Reset();

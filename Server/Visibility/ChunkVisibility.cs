@@ -70,13 +70,17 @@ public sealed class ChunkVisibility
     /// </summary>
     /// <param name="grid">Must not change until the plan is sent.</param>
     /// <param name="version">The version the grid covers; see <see cref="NServerEcs.UpdateGrid"/>.</param>
-    public void Plan(SpacialGrid grid, IReadOnlyList<ChunkViewer> viewers, u32 version)
+    /// <param name="owned">
+    /// The chunks this server owns. Others are never sent: an entity that left for one is the next owner's to send (a
+    /// handover), and a client takes a chunk from whoever sends it, so two servers sending one chunk mix their members.
+    /// </param>
+    public void Plan(SpacialGrid grid, IReadOnlyList<ChunkViewer> viewers, u32 version, HyperAreaCoord? owned = null)
     {
         _deliveries.Clear();
         _round++;
         if (viewers.Count == 0) return;
         (_viewers, _version) = (viewers, version);
-        IndexChunks(grid);
+        IndexChunks(grid, owned);
         LoopThreads.Shared.For(viewers.Count, _findDue);
         GroupByChunk();
         LoopThreads.Shared.For(_chunkCount, _sortRequests);
@@ -86,13 +90,14 @@ public sealed class ChunkVisibility
     }
 
     /// <summary>Orders the chunks by region.</summary>
-    private void IndexChunks(SpacialGrid grid)
+    private void IndexChunks(SpacialGrid grid, HyperAreaCoord? owned)
     {
         _regionOf.Clear();
         _regionStarts.Clear();
         _unordered.Clear();
         foreach (var (coord, chunk) in grid.Chunks)
         {
+            if (owned is { } area && !area.Contains(coord)) continue;
             ref var region = ref CollectionsMarshal.GetValueRefOrAddDefault(_regionOf, Region(coord), out var known);
             if (!known)
             {
