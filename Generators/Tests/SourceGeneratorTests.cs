@@ -6,26 +6,22 @@ namespace WgslGenerator.Tests;
 
 public sealed class GeneratedBindingsTests
 {
-    public static TheoryData<string> Shaders()
-    {
-        var data = new TheoryData<string>();
-        foreach (var file in Directory.GetFiles(ShaderHarness.ShaderDirectory, "*.wgsl.cs").Select(Path.GetFileName))
-            data.Add(file!);
-        return data;
-    }
-
+    // Building Client.Renderer and the hot reload tests compile every shader; these cover each kind once.
     [Theory]
-    [MemberData(nameof(Shaders))]
+    [InlineData("PbrForwardShader.wgsl.cs")] // Vertex and fragment, textures, samplers and storage buffers.
+    [InlineData("MeshletCullShader.wgsl.cs")] // Compute with writable storage buffers.
+    [InlineData("SkyShader.wgsl.cs")] // Compute with storage textures.
+    [InlineData("ImGuiShader.wgsl.cs")] // Packed vertex formats.
     public void RendererShader_Compiles(string shaderFile)
     {
-        var run = ShaderHarness.Run("WebGpuSharp", ShaderHarness.ReadShader(shaderFile));
+        var run = ShaderHarness.RunRendererShader("WebGpuSharp", ShaderHarness.ReadShader(shaderFile));
         run.AssertClean();
     }
 
     [Fact]
     public void UnsetApi_DefaultsToWebGpuSharp()
     {
-        var run = ShaderHarness.Run(null, ShaderHarness.ReadShader("ObjectSamplingShader.wgsl.cs"));
+        var run = ShaderHarness.RunRendererShader(null, ShaderHarness.ReadShader("ObjectSamplingShader.wgsl.cs"));
         run.AssertClean();
         Assert.Contains("global::WebGpuSharp.Device", run.Generated("ObjectSamplingShader.g.cs"));
     }
@@ -33,14 +29,14 @@ public sealed class GeneratedBindingsTests
     [Fact]
     public void UnknownApi_ReportsWgsl020()
     {
-        var run = ShaderHarness.Run("Vulkan", ShaderHarness.ReadShader("ObjectSamplingShader.wgsl.cs"));
+        var run = ShaderHarness.RunRendererShader("Vulkan", ShaderHarness.ReadShader("ObjectSamplingShader.wgsl.cs"));
         Assert.Contains(run.GeneratorDiagnostics, diagnostic => diagnostic.Id == "WGSL020");
     }
 
     [Fact]
     public void WritableStorageBuffer_IsNotVisibleToTheVertexStage()
     {
-        var source = ShaderHarness.Run("WebGpuSharp", ShaderHarness.ReadShader("ObjectSamplingShader.wgsl.cs"))
+        var source = ShaderHarness.RunRendererShader("WebGpuSharp", ShaderHarness.ReadShader("ObjectSamplingShader.wgsl.cs"))
             .Generated("ObjectSamplingShader.g.cs");
 
         var entries = source.Split(["new global::WebGpuSharp.BindGroupLayoutEntry"], System.StringSplitOptions.None);
@@ -55,7 +51,7 @@ public sealed class GeneratedBindingsTests
     [Fact]
     public void ShaderSource_IsWgsl()
     {
-        var assembly = ShaderHarness.Run("WebGpuSharp", ShaderHarness.ReadShader("DeferredShader.wgsl.cs")).Load();
+        var assembly = ShaderHarness.RunRendererShader("WebGpuSharp", ShaderHarness.ReadShader("DeferredShader.wgsl.cs")).Load();
         var type = assembly.GetType("Client.Wgsl.DeferredShader");
         Assert.NotNull(type);
 
@@ -75,7 +71,7 @@ public sealed class GeneratedBindingsTests
                              }
                              """;
         var csharp = ShaderHarness.ReadShader("GizmoShader.wgsl.cs").Split('\n');
-        var assembly = ShaderHarness.Run("WebGpuSharp", ShaderHarness.ReadShader("GizmoShader.wgsl.cs"), probe).Load();
+        var assembly = ShaderHarness.RunRendererShader("WebGpuSharp", ShaderHarness.ReadShader("GizmoShader.wgsl.cs"), probe).Load();
         var shader = System.Activator.CreateInstance(assembly.GetType("Client.Wgsl.GizmoShader")!)!;
         var wgsl = ((string)shader.GetType().GetProperty("ShaderSource")!.GetValue(shader)!).Split('\n');
         var map = (int[])assembly.GetType("SourceMapProbe")!.GetMethod("Map")!.Invoke(null, [shader])!;

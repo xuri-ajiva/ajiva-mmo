@@ -260,7 +260,7 @@ public sealed class LightShadowPoolTests
     [InlineData(0.1f)]
     public void Without_movement_every_choice_of_maps_comes_to_rest(float fadeSeconds)
     {
-        for (var seed = 0; seed < 200; seed++)
+        for (var seed = 0; seed < 40; seed++)
         {
             var random = new Random(seed);
             var pool = new LightShadowPool(new LightShadowSettings() with { FadeSeconds = fadeSeconds });

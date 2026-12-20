@@ -12,19 +12,26 @@ public sealed class ShaderCompilerTests
     private static readonly string RepositoryRoot = FindRepositoryRoot();
     private static readonly string ShaderDirectory = Path.Combine(RepositoryRoot, "Client.Renderer", "Wgsl");
 
+    // Shared like in the editor, so the references are only read once; the cases of one class don't run in parallel.
+    private static readonly ShaderCompiler Compiler = new([
+        CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(RepositoryRoot, "Common", "GlobalUsings.cs")))
+    ]);
+
+    /// <summary>Without the shared files that shaders import; they compile as part of those.</summary>
     public static TheoryData<string> ShaderFiles() =>
-        [.. Directory.GetFiles(ShaderDirectory, "*.wgsl.cs").Select(Path.GetFileName).OfType<string>()];
+    [
+        .. Directory.GetFiles(ShaderDirectory, "*.wgsl.cs").Where(path => File.ReadAllText(path).Contains("[GenerateShader]"))
+            .Select(Path.GetFileName).OfType<string>()
+    ];
 
     [Theory]
     [MemberData(nameof(ShaderFiles))]
     public void ShaderFile_CompilesAndLoadsLikeHotReload(string fileName)
     {
         var path = Path.Combine(ShaderDirectory, fileName);
-        var globalUsings = CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(RepositoryRoot, "Common", "GlobalUsings.cs")),
-            cancellationToken: TestContext.Current.CancellationToken);
         using var assembly = new MemoryStream();
 
-        var result = new ShaderCompiler([globalUsings]).Compile("Reload_" + fileName.Replace('.', '_'), path,
+        var result = Compiler.Compile("Reload_" + fileName.Replace('.', '_'), path,
             File.ReadAllText(path), assembly);
 
         Assert.True(result.Success, string.Join(Environment.NewLine,

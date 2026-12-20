@@ -18,6 +18,8 @@ internal sealed class LinkTestPeer : IRpcContext
     {
         _registry = new RpcSystemRegistry(NullLogger<RpcSystemRegistry>.Instance, proxies, implementations);
         Link = new LinkConnection(_registry, Logger, this, "mux", metrics, instrumentation);
+        // As LinkServer and LinkClient do. Otherwise the side that closes first waits out its grace periods.
+        Link.Closed += info => _ = Link.CloseAsync();
     }
 
     public LinkConnection Link { get; }

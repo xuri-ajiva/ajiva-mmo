@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -23,12 +24,20 @@ internal static class ShaderHarness
 
     private static readonly CSharpParseOptions ParseOptions = new(LanguageVersion.Preview);
 
-    private static readonly Lazy<ImmutableArray<SyntaxTree>> SupportTrees = new(() =>
+    internal static readonly Lazy<ImmutableArray<SyntaxTree>> SupportTrees = new(() =>
     [
         .. new[] { "BuiltIn.cs", "BuiltIn.g.cs", "IWgslShader.cs" }
             .Select(file => Parse(File.ReadAllText(Path.Combine(ShaderDirectory, file)))),
         Parse(File.ReadAllText(Path.Combine(RepositoryRoot, "Common", "GlobalUsings.cs"))),
     ]);
+
+    /// <summary>The renderer's shared shader files, by the names of the types each declares.</summary>
+    private static readonly Lazy<Dictionary<string, string>> SharedSources = new(() =>
+        Directory.GetFiles(ShaderDirectory, "*.wgsl.cs").Select(File.ReadAllText)
+            .Where(source => source.Contains("[GenerateWgsl"))
+            .SelectMany(source => Regex.Matches(source, @"\bpartial (?:struct|class) (\w+)")
+                .Select(match => (Type: match.Groups[1].Value, Source: source)))
+            .ToDictionary(shared => shared.Type, shared => shared.Source));
 
     private static readonly Lazy<ImmutableArray<MetadataReference>> References = new(() =>
     {
@@ -52,6 +61,14 @@ internal static class ShaderHarness
     public static SyntaxTree Parse(string source) => CSharpSyntaxTree.ParseText(source, ParseOptions);
 
     public static string ReadShader(string fileName) => File.ReadAllText(Path.Combine(ShaderDirectory, fileName));
+
+    /// <summary>Runs one of the renderer's shaders, or an edited copy, together with the shared files it imports.</summary>
+    public static GeneratorRun RunRendererShader(string? api, string shaderSource, params string[] otherSources)
+    {
+        var imported = Regex.Matches(shaderSource, @"\[WgslImport\(typeof\((\w+)\)\)\]")
+            .Select(match => SharedSources.Value[match.Groups[1].Value]).Distinct();
+        return Run(api, [shaderSource, .. imported, .. otherSources]);
+    }
 
     /// <param name="api">The <c>WgslGeneratorApi</c> value, or null to leave the property unset.</param>
     public static GeneratorRun Run(string? api, params string[] shaderSources)
@@ -106,8 +123,13 @@ internal sealed record GeneratorRun(
     ImmutableArray<SyntaxTree> GeneratedTrees,
     CSharpCompilation Compilation)
 {
-    public IEnumerable<Diagnostic> CompileErrors =>
-        Compilation.GetDiagnostics().Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);
+    /// <summary>Errors in the shader and its generated code. Checking the big support files each time would take longer.</summary>
+    public IEnumerable<Diagnostic> CompileErrors => field ??=
+    [
+        .. Compilation.SyntaxTrees.Except(ShaderHarness.SupportTrees.Value)
+            .SelectMany(tree => Compilation.GetSemanticModel(tree).GetDiagnostics())
+            .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error),
+    ];
 
     public IEnumerable<Diagnostic> GeneratorErrors =>
         GeneratorDiagnostics.Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);

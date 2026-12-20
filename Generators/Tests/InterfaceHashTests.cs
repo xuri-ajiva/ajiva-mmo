@@ -20,10 +20,11 @@ public sealed class InterfaceHashTests
                                  """;
 
     private static readonly string Gizmo = ShaderHarness.ReadShader("GizmoShader.wgsl.cs");
+    private static readonly Lazy<ulong> GizmoHash = new(() => Hash(Gizmo));
 
     private static (Type Probe, object Shader) Build(string source)
     {
-        var assembly = ShaderHarness.Run("WebGpuSharp", source, Probe).Load();
+        var assembly = ShaderHarness.RunRendererShader("WebGpuSharp", source, Probe).Load();
         return (assembly.GetType("Probe")!, Activator.CreateInstance(assembly.GetType("Client.Wgsl.GizmoShader")!)!);
     }
 
@@ -42,7 +43,7 @@ public sealed class InterfaceHashTests
     [Fact]
     public void A_changed_function_body_keeps_the_hash()
     {
-        Assert.Equal(Hash(Gizmo), Hash(Edit(Gizmo, "vec4(a.Position, 1.0f)", "vec4(a.Position, 1.5f)")));
+        Assert.Equal(GizmoHash.Value, Hash(Edit(Gizmo, "vec4(a.Position, 1.0f)", "vec4(a.Position, 1.5f)")));
     }
 
     [Theory]
@@ -50,7 +51,7 @@ public sealed class InterfaceHashTests
     [InlineData("/// <summary>A doc comment, which a build parses and hot reload doesn't.</summary>")]
     public void A_comment_on_a_struct_keeps_the_hash(string comment)
     {
-        Assert.Equal(Hash(Gizmo), Hash(Edit(Gizmo, "    public partial struct SceneUniform(",
+        Assert.Equal(GizmoHash.Value, Hash(Edit(Gizmo, "    public partial struct SceneUniform(",
             $"    {comment}\n    public partial struct SceneUniform(")));
     }
 
@@ -60,7 +61,7 @@ public sealed class InterfaceHashTests
     [InlineData("public Varyings vs_main(", "public Varyings vs_other(")]
     public void A_changed_binding_struct_or_entry_point_changes_the_hash(string from, string to)
     {
-        Assert.NotEqual(Hash(Gizmo), Hash(Edit(Gizmo, from, to)));
+        Assert.NotEqual(GizmoHash.Value, Hash(Edit(Gizmo, from, to)));
     }
 
     [Fact]

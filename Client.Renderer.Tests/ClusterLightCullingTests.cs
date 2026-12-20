@@ -65,8 +65,8 @@ public sealed class ClusterLightCullingTests
                 for (var light = 0; light < lights.Length; light++)
                 {
                     // Readers skip words without their bit in the first group of words.
-                    if ((entries[start + light / 1024] >> (light / 32 % 32) & 1) == 0)
-                        Assert.Equal(0u, entries[start + groups + light / 32]);
+                    if ((entries[start + light / 1024] >> (light / 32 % 32) & 1) == 0 && entries[start + groups + light / 32] != 0)
+                        Assert.Fail($"Cluster {cluster} has light {light} in a word that readers skip.");
                     if ((entries[start + groups + light / 32] >> (light % 32) & 1) != 0)
                         clustersOf[light].Add((cluster % Counts.x, cluster / Counts.x % Counts.y, cluster / (Counts.x * Counts.y)));
                 }

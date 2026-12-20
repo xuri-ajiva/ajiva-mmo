@@ -11,7 +11,7 @@ namespace Client.Renderer.Tests;
 /// generator's own checks, so translation mistakes show up here instead of as GPU errors at runtime. Uses the same
 /// <see cref="ShaderValidator"/> as hot reload and the editor.
 /// </summary>
-public sealed class ShaderCompilationTests
+public sealed class ShaderCompilationTests(ShaderCompilationTests.SharedGpu gpu) : IClassFixture<ShaderCompilationTests.SharedGpu>
 {
     public static TheoryData<string> ShaderTypes() =>
     [
@@ -30,8 +30,7 @@ public sealed class ShaderCompilationTests
         var cancellationToken = TestContext.Current.CancellationToken;
         var shader = (IWgslShader)Activator.CreateInstance(typeof(IWgslShader).Assembly.GetType(shaderTypeName)!)!;
 
-        using var context = await CreateContextOrSkipAsync(cancellationToken);
-        var result = await new ShaderValidator(context.Device).ValidateAsync(shader, cancellationToken);
+        var result = await new ShaderValidator(gpu.DeviceOrSkip()).ValidateAsync(shader, cancellationToken);
 
         Assert.True(result.IsValid, string.Join(Environment.NewLine, result.Describe()));
     }
@@ -47,8 +46,7 @@ public sealed class ShaderCompilationTests
                             }
                             """;
 
-        using var context = await CreateContextOrSkipAsync(cancellationToken);
-        var result = await new ShaderValidator(context.Device)
+        var result = await new ShaderValidator(gpu.DeviceOrSkip())
             .ValidateAsync("Broken", wgsl, [10, 11, 12, 13], "Broken.wgsl.cs", cancellationToken);
 
         Assert.False(result.IsValid);
@@ -61,17 +59,35 @@ public sealed class ShaderCompilationTests
         Assert.Contains(result.Describe(), line => line.StartsWith("Broken.wgsl.cs(12): error: "));
     }
 
-    private static async Task<GpuContext> CreateContextOrSkipAsync(CancellationToken cancellationToken)
+    /// <summary>One device for all cases: creating it takes longer than compiling a shader.</summary>
+    public sealed class SharedGpu : IAsyncLifetime
     {
-        try
+        private GpuContext? _context;
+        private string _unavailable = "";
+
+        public async ValueTask InitializeAsync()
         {
-            return await GpuContext.CreateAsync(new GpuOptions { BreakOnGpuError = false },
-                NullLogger<GpuContext>.Instance, cancellationToken: cancellationToken);
+            try
+            {
+                _context = await GpuContext.CreateAsync(new GpuOptions { BreakOnGpuError = false },
+                    NullLogger<GpuContext>.Instance, cancellationToken: TestContext.Current.CancellationToken);
+            }
+            catch (GpuUnavailableException exception)
+            {
+                _unavailable = exception.Message;
+            }
         }
-        catch (GpuUnavailableException exception)
+
+        public Device DeviceOrSkip()
         {
-            Assert.Skip($"No Dawn adapter: {exception.Message}");
-            throw;
+            Assert.SkipWhen(_context is null, $"No Dawn adapter: {_unavailable}");
+            return _context!.Device;
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            _context?.Dispose();
+            return ValueTask.CompletedTask;
         }
     }
 }

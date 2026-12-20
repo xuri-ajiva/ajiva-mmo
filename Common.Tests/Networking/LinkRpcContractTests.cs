@@ -167,6 +167,7 @@ public sealed class LinkRpcContractTests
         {
             _registry = new RpcSystemRegistry(NullLogger<RpcSystemRegistry>.Instance, proxies, implementations);
             Link = new LinkConnection(_registry, Logger, this, "mux", metrics: null, instrumentation: null);
+            Link.Closed += info => _ = Link.CloseAsync(); // As LinkServer and LinkClient do.
         }
 
         public LinkConnection Link { get; }
