@@ -1,0 +1,187 @@
+// Example level 1: Lantern Hall
+// Showcases: assets + preload manifest, dusk sun + volumetric fog + bloom, colored shadow-casting
+// and unshadowed lights (static, flickering, orbiting), baked static prefabs ("solid"), dynamic
+// server prefabs ("actor") with component overrides, physics materials, probes, zones, triggers,
+// Unity-style script slot bindings, markers, and a streamed procedural room sub-level.
+{
+  "assets": {
+    "hall":   "../LightHall/light-hall.gltf",
+    "lamp":   "../Props/lamp-post.prefab.json",
+    "crates": "../Props/crate-stack.prefab.json",
+    "pillar": "../Props/pillar.prefab.json",
+    "shapes": "../Props/shapes.obj"
+  },
+
+  "preload": {
+    "boss":     "../Props/spinning-pyramid.prefab.json",
+    "sentinel": "../Props/rotating-box.prefab.json"
+  },
+
+  "physicsMaterials": {
+    "stone": { "density": 2400, "friction": 0.75, "restitution": 0.08, "bondStrength": 600 },
+    "wood":  { "density": 650,  "friction": 0.55, "restitution": 0.18, "bondStrength": 180 },
+    "brass": { "density": 8400, "friction": 0.35, "restitution": 0.25, "bondStrength": 900 }
+  },
+
+  "environment": {
+    "sun":          { "timeOfDay": 17.45, "sunriseHeading": 35 },
+    "sky":          { "enabled": true, "brightness": 0.55 },
+    "fog":          { "enabled": true, "density": 0.032, "height": 0.5, "falloff": 18, "color": [0.85, 0.88, 1.0], "anisotropy": 0.55, "distance": 70, "sunStrength": 1.6, "lampStrength": 1.4, "skyStrength": 0.15 },
+    "colorGrading": { "exposure": 1.5, "toneMapper": "PbrNeutral" },
+    "autoExposure": { "enabled": false },
+    "bloom":        { "enabled": true, "strength": 0.06, "threshold": 0.9, "knee": 0.45 }
+  },
+
+  "nodes": [
+    {
+      "name": "HallGeometry",
+      "model": "@hall",
+      "channels": "solid",
+      "tags": ["indoor", "anchor"],
+      "physics": { "body": "static", "material": "stone", "anchor": true }
+    },
+    {
+      "name": "CentralHall",
+      "position": [0, 0, 0],
+      "children": [
+        {
+          "name": "MainHallProbe",
+          "position": [0, 2.5, 0],
+          "probe": { "size": [48, 5, 48], "blendDistance": 2.0, "priority": 1 },
+          "tags": ["indoor"]
+        },
+        {
+          "name": "InnerFogZone",
+          "position": [0, 2.5, 0],
+          "zone": {
+            "size": [32, 5, 32],
+            "blendDistance": 3.0,
+            "priority": 1,
+            "fog": { "density": 0.045, "skyStrength": 0.05 }
+          },
+          "tags": ["indoor"]
+        },
+        // Four warm amber lanterns lining the main aisle (baked static lamp posts + flickering lights)
+        {
+          "name": "LanternNW",
+          "position": [-6, 0, -8],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["lantern", "ambient_prop"], "physics": { "material": "brass" } },
+            { "name": "Glow", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.62, 0.24], "intensity": 10.0, "radius": 16.0, "castShadows": true, "motion": { "kind": "flicker", "speed": 6.0, "phase": 0.0, "intensityAmplitude": 0.08 } }, "tags": ["lantern"] }
+          ]
+        },
+        {
+          "name": "LanternNE",
+          "position": [6, 0, -8],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["lantern", "ambient_prop"], "physics": { "material": "brass" } },
+            { "name": "Glow", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.62, 0.24], "intensity": 10.0, "radius": 16.0, "castShadows": true, "motion": { "kind": "flicker", "speed": 5.5, "phase": 1.7, "intensityAmplitude": 0.08 } }, "tags": ["lantern"] }
+          ]
+        },
+        {
+          "name": "LanternSW",
+          "position": [-6, 0, 8],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["lantern", "ambient_prop"], "physics": { "material": "brass" } },
+            { "name": "Glow", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.65, 0.28], "intensity": 9.0, "radius": 16.0, "castShadows": true, "motion": { "kind": "flicker", "speed": 6.4, "phase": 3.1, "intensityAmplitude": 0.07 } }, "tags": ["lantern"] }
+          ]
+        },
+        {
+          "name": "LanternSE",
+          "position": [6, 0, 8],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["lantern", "ambient_prop"], "physics": { "material": "brass" } },
+            { "name": "Glow", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.65, 0.28], "intensity": 9.0, "radius": 16.0, "castShadows": true, "motion": { "kind": "flicker", "speed": 5.8, "phase": 4.4, "intensityAmplitude": 0.07 } }, "tags": ["lantern"] }
+          ]
+        },
+        // Cool arcane shrine centerpiece with orbiting wisp light + pearl orb pedestal
+        {
+          "name": "ArcanePedestal",
+          "position": [0, 0, 0],
+          "children": [
+            { "name": "Pedestal", "prefab": "@pillar", "channels": "solid", "tags": ["arcane", "ambient_prop"], "physics": { "material": "stone" } },
+            { "name": "CrystalOrb", "position": [0, 3.1, 0], "scale": [0.75, 0.75, 0.75], "mesh": "@shapes#mesh/Orb", "material": "@shapes#material/Pearl", "channels": "solid", "tags": ["arcane"] },
+            { "name": "ArcaneCoreLight", "position": [0, 3.3, 0], "light": { "type": "point", "color": [0.22, 0.72, 1.0], "intensity": 12.0, "radius": 18.0, "castShadows": true }, "tags": ["arcane"] },
+            { "name": "OrbitingWisp", "position": [0, 2.2, 0], "light": { "type": "point", "color": [0.75, 0.35, 1.0], "intensity": 7.0, "radius": 12.0, "castShadows": true, "motion": { "kind": "orbit", "radius": 3.2, "speed": 0.85, "phase": 0.5, "bobAmplitude": 0.45 } }, "tags": ["arcane"] }
+          ]
+        },
+        // Side alcove accents (unshadowed fill lights to demonstrate castShadows: false)
+        {
+          "name": "WestAlcoveFill",
+          "position": [-16, 2.8, 0],
+          "light": { "type": "point", "color": [0.25, 0.9, 0.65], "intensity": 8.0, "radius": 16.0, "castShadows": false },
+          "tags": ["arcane"]
+        },
+        {
+          "name": "EastAlcoveFill",
+          "position": [16, 2.8, 0],
+          "light": { "type": "point", "color": [1.0, 0.35, 0.45], "intensity": 8.0, "radius": 16.0, "castShadows": false },
+          "tags": ["lantern"]
+        },
+        // Dynamic server-spawned crate stack with component override and wood physics material
+        {
+          "name": "BreakableCrates",
+          "position": [-3.5, 0.5, -2.5],
+          "rotation": [25, 0, 0],
+          "prefab": "@crates",
+          "channels": "actor",
+          "tags": ["destructible"],
+          "physics": { "body": "destructible", "material": "wood" },
+          "overrides": {
+            "Health": { "Current": 60, "Max": 60 }
+          }
+        },
+        // Gameplay markers, encounter trigger, and Unity-style script binding
+        {
+          "name": "EntrySpawn",
+          "position": [0, 0.1, 16],
+          "rotation": [0, 0, 0],
+          "marker": "player_spawn",
+          "tags": ["player_spawn"]
+        },
+        {
+          "name": "BossArenaSpawn",
+          "position": [0, 0.5, -14],
+          "rotation": [180, 0, 0],
+          "marker": "boss_spawn",
+          "tags": ["boss_room"]
+        },
+        {
+          "name": "BossArenaTrigger",
+          "position": [0, 2.5, -10],
+          "trigger": { "size": [18, 5, 18] },
+          "tags": ["boss_room"]
+        },
+        {
+          "name": "HallEncounter",
+          "position": [0, 0, -10],
+          "script": {
+            "type": "DungeonBossEncounter",
+            "slots": {
+              "BossPrefab": "@boss",
+              "GuardPrefab": "@sentinel",
+              "BossSpawn": "#BossArenaSpawn",
+              "ArenaTrigger": "#BossArenaTrigger",
+              "GuardCount": 3
+            }
+          },
+          "tags": ["boss_room"]
+        }
+      ]
+    },
+    // Streamed procedural side room (not generated until player approaches)
+    {
+      "name": "NorthCryptAnnex",
+      "position": [0, 0, -64],
+      "sublevel": {
+        "generator": "crypt_annex_v1",
+        "seed": 4242,
+        "boundsMin": [-16, 0, -16],
+        "boundsMax": [16, 6, 16],
+        "loadDistance": 45,
+        "unloadDistance": 60
+      },
+      "tags": ["indoor", "procedural_room"]
+    }
+  ]
+}

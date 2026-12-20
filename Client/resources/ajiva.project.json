@@ -1,0 +1,19 @@
+// Per-project asset manifest for the MMO project.
+// Holds the project name and the central tag registry validated by LevelCooker.
+{
+  "name": "mmo",
+  "tags": {
+    "indoor": "Inside an enclosed room or hall",
+    "outdoor": "Open to the sky",
+    "courtyard": "Semi-enclosed outdoor plaza or courtyard",
+    "shrine": "Temple or shrine landmark area",
+    "boss_room": "Boss encounter arena",
+    "destructible": "Structure or prop that physics can cut or break",
+    "anchor": "Load-bearing foundation or structural support",
+    "player_spawn": "Valid player entry point",
+    "lantern": "Warm lantern or brazier light source",
+    "arcane": "Magical or crystalline light source",
+    "ambient_prop": "Non-interactive decorative prop",
+    "procedural_room": "Streamed procedural room sub-level"
+  }
+}

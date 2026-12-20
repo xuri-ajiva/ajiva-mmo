@@ -1,0 +1,147 @@
+// Example level 2: Temple Courtyard
+// Showcases: composing multiple models (TempleModel.glb + custom stone courtyard floor + pillars
+// + static lamp-post prefabs) in one nested hierarchy, golden-hour sunrise lighting with atmospheric
+// fog and bloom, shrine point lights, reflection probe, mood zone, and physics materials.
+{
+  "assets": {
+    "temple": "../Temple/TempleModel.glb",
+    "cube":   "../Props/cube.obj",
+    "shapes": "../Props/shapes.obj",
+    "lamp":   "../Props/lamp-post.prefab.json",
+    "crates": "../Props/crate-stack.prefab.json"
+  },
+
+  "preload": {
+    "guardian": "../Props/spinning-pyramid.prefab.json"
+  },
+
+  "physicsMaterials": {
+    "stone": { "density": 2500, "friction": 0.8, "restitution": 0.05, "bondStrength": 750 },
+    "brass": { "density": 8400, "friction": 0.35, "restitution": 0.25, "bondStrength": 900 }
+  },
+
+  "environment": {
+    "sun":          { "timeOfDay": 6.85, "sunriseHeading": 25 },
+    "sky":          { "enabled": true, "brightness": 1.0 },
+    "fog":          { "enabled": true, "density": 0.022, "height": 0.0, "falloff": 24, "color": [1.0, 0.92, 0.84], "anisotropy": 0.65, "distance": 90, "sunStrength": 2.2, "lampStrength": 1.3, "skyStrength": 0.35 },
+    "colorGrading": { "exposure": 1.45, "toneMapper": "AgX" },
+    "autoExposure": { "enabled": false },
+    "bloom":        { "enabled": true, "strength": 0.07, "threshold": 0.85, "knee": 0.5 }
+  },
+
+  "nodes": [
+    {
+      "name": "CourtyardGround",
+      "position": [0, -0.5, 0],
+      "scale": [42, 1, 42],
+      "mesh": "@cube#mesh/Cube",
+      "material": "@shapes#material/Stone",
+      "channels": "solid",
+      "tags": ["outdoor", "courtyard", "anchor"],
+      "physics": { "body": "static", "material": "stone", "anchor": true }
+    },
+    {
+      "name": "TempleSanctum",
+      "position": [0, 0, 0],
+      "children": [
+        {
+          "name": "TempleMesh",
+          "model": "@temple",
+          "channels": "solid",
+          "tags": ["shrine", "anchor"],
+          "physics": { "body": "static", "material": "stone", "anchor": true }
+        },
+        {
+          "name": "ShrineProbe",
+          "position": [0, 3.0, 0],
+          "probe": { "size": [16, 8, 16], "blendDistance": 2.0, "priority": 2 },
+          "tags": ["shrine"]
+        },
+        {
+          "name": "ShrineGlow",
+          "position": [0, 2.2, 0],
+          "light": { "type": "point", "color": [0.2, 0.95, 0.68], "intensity": 14.0, "radius": 18.0, "castShadows": true, "motion": { "kind": "flicker", "speed": 3.5, "phase": 0.3, "intensityAmplitude": 0.1 } },
+          "tags": ["shrine", "arcane"]
+        },
+        {
+          "name": "SanctumFrontGlow",
+          "position": [0, 1.8, 5.5],
+          "light": { "type": "point", "color": [1.0, 0.68, 0.25], "intensity": 10.0, "radius": 15.0, "castShadows": true },
+          "tags": ["shrine", "lantern"]
+        }
+      ]
+    },
+    // Processional avenue of lamps and carved stone pillars leading to the temple
+    {
+      "name": "Avenue",
+      "children": [
+        {
+          "name": "LeftLampNear",
+          "position": [-6, 0, 7],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["courtyard", "lantern"], "physics": { "material": "brass" } },
+            { "name": "Light", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.58, 0.22], "intensity": 9.0, "radius": 14.0, "castShadows": true }, "tags": ["lantern"] }
+          ]
+        },
+        {
+          "name": "RightLampNear",
+          "position": [6, 0, 7],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["courtyard", "lantern"], "physics": { "material": "brass" } },
+            { "name": "Light", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.58, 0.22], "intensity": 9.0, "radius": 14.0, "castShadows": true }, "tags": ["lantern"] }
+          ]
+        },
+        {
+          "name": "LeftLampFar",
+          "position": [-6, 0, 14],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["courtyard", "lantern"], "physics": { "material": "brass" } },
+            { "name": "Light", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.6, 0.25], "intensity": 8.0, "radius": 14.0, "castShadows": false }, "tags": ["lantern"] }
+          ]
+        },
+        {
+          "name": "RightLampFar",
+          "position": [6, 0, 14],
+          "children": [
+            { "name": "Post", "prefab": "@lamp", "channels": "solid", "tags": ["courtyard", "lantern"], "physics": { "material": "brass" } },
+            { "name": "Light", "position": [0, 3.25, 0], "light": { "type": "point", "color": [1.0, 0.6, 0.25], "intensity": 8.0, "radius": 14.0, "castShadows": false }, "tags": ["lantern"] }
+          ]
+        },
+        {
+          "name": "LeftPillar",
+          "position": [-9, 2.0, 2],
+          "scale": [0.9, 4.0, 0.9],
+          "mesh": "@shapes#mesh/Pillar",
+          "material": "@shapes#material/Stone",
+          "channels": "solid",
+          "tags": ["courtyard", "destructible"],
+          "physics": { "body": "destructible", "material": "stone", "anchor": true }
+        },
+        {
+          "name": "RightPillar",
+          "position": [9, 2.0, 2],
+          "scale": [0.9, 4.0, 0.9],
+          "mesh": "@shapes#mesh/Pillar",
+          "material": "@shapes#material/Stone",
+          "channels": "solid",
+          "tags": ["courtyard", "destructible"],
+          "physics": { "body": "destructible", "material": "stone", "anchor": true }
+        },
+        {
+          "name": "CourtyardCrates",
+          "position": [4.5, 0.5, 11],
+          "rotation": [-35, 0, 0],
+          "prefab": "@crates",
+          "channels": "actor",
+          "tags": ["courtyard", "destructible"]
+        }
+      ]
+    },
+    {
+      "name": "CourtyardSpawn",
+      "position": [0, 0.1, 17],
+      "marker": "player_spawn",
+      "tags": ["outdoor", "player_spawn"]
+    }
+  ]
+}
