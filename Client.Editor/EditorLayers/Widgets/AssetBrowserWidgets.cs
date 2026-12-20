@@ -458,16 +458,35 @@ public sealed class AssetBrowserWidgets(
                 case AssetType.Material:
                     AddFields(MemoryPackSerializer.Deserialize<MaterialData>(bytes)!, "", lines, Name);
                     break;
-                case AssetType.Level:
-                    var level = MemoryPackSerializer.Deserialize<StaticScene>(bytes)!;
-                    lines.Add(("Instances", level.Instances.Count.ToString(CultureInfo.InvariantCulture)));
-                    lines.Add(("Meshes", level.Meshes.Count.ToString(CultureInfo.InvariantCulture)));
-                    lines.Add(("Materials", level.Instances.Select(i => i.Material).Distinct().Count()
+                case AssetType.Level when (blob.Channel & AssetChannels.Render) != 0:
+                    var render = MemoryPackSerializer.Deserialize<LevelRenderData>(bytes)!;
+                    lines.Add(("Static instances", render.Geometry.Instances.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Static meshes", render.Geometry.Meshes.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Materials", render.Geometry.Instances.Select(i => i.Material).Distinct().Count()
                         .ToString(CultureInfo.InvariantCulture)));
-                    if (level.Meshes.Count > 0)
+                    lines.Add(("Lights", render.UseDemoLights
+                        ? $"{render.Lights.Count} (demo lights)"
+                        : render.Lights.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Probes", render.Probes.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Zones", render.Zones.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Sub-levels", render.SubLevels.Count.ToString(CultureInfo.InvariantCulture)));
+                    if (render.Geometry.Meshes.Count > 0)
                         lines.Add(("Mesh bounds (model space)",
-                            $"{level.Meshes.Aggregate(Vector3.PositiveInfinity, (min, m) => Vector3.Min(min, m.Min))} .. " +
-                            $"{level.Meshes.Aggregate(Vector3.NegativeInfinity, (max, m) => Vector3.Max(max, m.Max))}"));
+                            $"{render.Geometry.Meshes.Aggregate(Vector3.PositiveInfinity, (min, m) => Vector3.Min(min, m.Min))} .. " +
+                            $"{render.Geometry.Meshes.Aggregate(Vector3.NegativeInfinity, (max, m) => Vector3.Max(max, m.Max))}"));
+                    break;
+                case AssetType.Level when (blob.Channel & AssetChannels.Collision) != 0:
+                    var collision = MemoryPackSerializer.Deserialize<LevelCollisionData>(bytes)!;
+                    lines.Add(("Colliders", collision.Instances.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Triggers", collision.Triggers.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Physics materials", collision.Materials.Count.ToString(CultureInfo.InvariantCulture)));
+                    break;
+                case AssetType.Level when (blob.Channel & AssetChannels.Logic) != 0:
+                    var logic = MemoryPackSerializer.Deserialize<LevelLogicData>(bytes)!;
+                    lines.Add(("Spawns", logic.Spawns.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Markers", logic.Markers.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Scripts", logic.Scripts.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Preload entries", logic.Preload.Count.ToString(CultureInfo.InvariantCulture)));
                     break;
                 case AssetType.Mesh when blob.Channel == AssetChannels.Render:
                     AddFields(MeshBlobHeader.Read(bytes, blob.Size), "Render ", lines, Name);

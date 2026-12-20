@@ -25,12 +25,14 @@ internal static class CookCommand
     private const string Usage =
         "usage: cook <model> --source <folder> <target> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict]\n" +
         "       cook <name>.prefab.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict]\n" +
-        "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict]   (every *.prefab.json under it)\n" +
+        "       cook <name>.level.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict] [--allow-new-tags]\n" +
+        "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict] [--allow-new-tags]\n" +
         "       cook --shaders <target>   (the shaders this editor was built with)\n" +
         "target: --store <folder>     write the store folder directly (fails while an asset server serves it)\n" +
         "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (needs Link__TokenKey)\n" +
         "        --max-resolution     cap texture longer edge in pixels (default 4096, 0 for uncapped)\n" +
-        "        --strict             treat cook warnings (missing .mtl or textures) as errors";
+        "        --strict             treat cook warnings (missing .mtl or textures) as errors\n" +
+        "        --allow-new-tags     accept level tags not listed in ajiva.project.json";
 
     public static async Task<i32> RunAsync(string[] args)
     {
@@ -108,6 +110,7 @@ internal static class CookCommand
         var maxResolution = 4096;
         var shaders = false;
         var strict = false;
+        var allowNewTags = false;
         for (var i = 0; i < args.Length; i++)
         {
             var value = i + 1 < args.Length ? args[i + 1] : null;
@@ -119,6 +122,7 @@ internal static class CookCommand
                 case "--key": key = value; i++; break;
                 case "--shaders": shaders = true; break;
                 case "--strict": strict = true; break;
+                case "--allow-new-tags": allowNewTags = true; break;
                 case "--scale" when f32.TryParse(value, CultureInfo.InvariantCulture, out scale): i++; break;
                 case "--bc7" when i32.TryParse(value, CultureInfo.InvariantCulture, out bc7) && bc7 is >= 0 and <= 4: i++; break;
                 case "--max-resolution" when i32.TryParse(value, CultureInfo.InvariantCulture, out maxResolution) && maxResolution >= 0: i++; break;
@@ -138,7 +142,7 @@ internal static class CookCommand
         }
 
         var folder = model is not null && Directory.Exists(model);
-        var prefab = folder || model is not null && SourceCook.IsPrefabFile(model);
+        var authored = folder || model is not null && (SourceCook.IsPrefabFile(model) || SourceCook.IsLevelFile(model));
         if ((store is null) == (server is null))
         {
             error = "Give either --store or --server.";
@@ -154,13 +158,13 @@ internal static class CookCommand
             return error.Length == 0;
         }
 
-        error = model is null ? "Name a model, a prefab or a folder of prefabs."
-            : folder && key is not null ? "A folder of prefabs takes no --key; keys come from the file names."
-            : !prefab && source is null ? "A model needs --source."
+        error = model is null ? "Name a model, a prefab, a level, or a folder."
+            : folder && key is not null ? "A folder takes no --key; keys come from the file names."
+            : !authored && source is null ? "A model needs --source."
             : "";
         if (model is null || error.Length > 0) return false;
 
-        options = new Options(new SourceCookInput(model, source, key, scale, bc7, strict, maxResolution), store, server);
+        options = new Options(new SourceCookInput(model, source, key, scale, bc7, strict, maxResolution, allowNewTags), store, server);
         error = "";
         return true;
     }
