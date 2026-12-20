@@ -37,9 +37,10 @@ namespace Client.Editor.Shots;
 internal static class ShotCommand
 {
     private const string Usage =
-        "usage: shot <file>.shot.json --store <folder> [--out <folder>] [--time <frames>]\n" +
+        "usage: shot <file>.shot.json... --store <folder> [--out <folder>] [--time <frames>]\n" +
         "       shot --list --store <folder>   (the levels in the store and their extent in metres)\n" +
-        "out:   where the PNGs go, next to the shot file by default\n" +
+        "file:  one or more; starting takes far longer than a picture, so render everything in one run\n" +
+        "out:   where the PNGs go, next to the first shot file by default\n" +
         "time:  also render each camera that many more frames and write the median GPU time of each pass to\n" +
         "       timings.md next to the PNGs";
 
@@ -113,18 +114,33 @@ internal static class ShotCommand
             return 0;
         }
 
-        ShotFile shot;
-        try
+        var shots = new List<(string Name, ShotFile Shot)>();
+        foreach (var file in options.Files)
         {
-            shot = ShotFile.Load(options.File!);
+            try
+            {
+                shots.Add((Path.GetFileName(file).Replace(".shot.json", ""), ShotFile.Load(file)));
+            }
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException)
+            {
+                logger.LogError("Can't read {File}: {Error}", file, e.Message);
+                return 1;
+            }
         }
-        catch (Exception e) when (e is IOException or JsonException or InvalidDataException)
+
+        if (shots.SelectMany(s => s.Shot.Cameras).GroupBy(camera => camera.Name).FirstOrDefault(g => g.Count() > 1) is { } twice)
         {
-            logger.LogError("Can't read {File}: {Error}", options.File, e.Message);
+            logger.LogError("Several cameras are called {Name}; their pictures would overwrite each other.", twice.Key);
             return 1;
         }
 
-        var output = options.Out ?? Path.GetDirectoryName(Path.GetFullPath(options.File!))!;
+        if (shots.Count > 1 && shots.Any(s => s.Shot.FrameSeconds != 0))
+        {
+            logger.LogError("A file with frameSeconds needs a run of its own: where its lights end up would show in the next file.");
+            return 1;
+        }
+
+        var output = options.Out ?? Path.GetDirectoryName(Path.GetFullPath(options.Files[0]))!;
         using var host = BuildHost(store, serilog, timed: options.TimedFrames > 0);
         try
         {
@@ -139,7 +155,7 @@ internal static class ShotCommand
         try
         {
             var shooter = host.Services.GetRequiredService<Shooter>();
-            return await shooter.RunAsync(shot, output, options.TimedFrames, logger) ? 0 : 1;
+            return await shooter.RunAsync(shots, output, options.TimedFrames, logger) ? 0 : 1;
         }
         finally
         {
@@ -174,12 +190,13 @@ internal static class ShotCommand
         return builder.Build();
     }
 
-    private sealed record Options(string? File, string Store, string? Out, bool List, u32 TimedFrames);
+    private sealed record Options(IReadOnlyList<string> Files, string Store, string? Out, bool List, u32 TimedFrames);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
         options = null!;
-        string? file = null, store = null, output = null;
+        string? store = null, output = null;
+        var files = new List<string>();
         var list = false;
         u32 timedFrames = 0;
         for (var i = 0; i < args.Length; i++)
@@ -203,8 +220,8 @@ internal static class ShotCommand
                     }
 
                     break;
-                case var arg when !arg.StartsWith("--") && file is null:
-                    file = arg;
+                case var arg when !arg.StartsWith("--"):
+                    files.Add(arg);
                     break;
                 default:
                     error = $"Unexpected argument {args[i]}.";
@@ -218,13 +235,13 @@ internal static class ShotCommand
             return false;
         }
 
-        if (!list && file is null)
+        if (!list && files.Count == 0)
         {
             error = "The shot file is missing.";
             return false;
         }
 
-        options = new Options(file, store, output, list, timedFrames);
+        options = new Options(files, store, output, list, timedFrames);
         error = "";
         return true;
     }
@@ -242,60 +259,39 @@ internal static class ShotCommand
         private const int SettleFrames = 8;
         private const int MostFrames = 500; // To wait for the shadow maps of many lights.
 
+        // What the renderer does when a shot file leaves a setting out.
+        private readonly RenderPath _renderPath = renderer.RenderPath;
+        private readonly Fog _fog = renderer.Fog;
+        private readonly Bloom _bloom = renderer.Bloom;
+        private readonly IndirectLighting _indirectLighting = renderer.IndirectLighting;
+        private readonly Sun _sun = renderer.Sun;
+        private readonly SkyLight _skyLight = renderer.SkyLight;
+        private readonly SunShadows _sunShadows = renderer.SunShadows;
+
         private u64 _frame;
 
         /// <param name="timedFrames">Frames to time per camera after its picture; 0 for none.</param>
-        public async Task<bool> RunAsync(ShotFile shot, string output, u32 timedFrames,
+        public async Task<bool> RunAsync(IReadOnlyList<(string Name, ShotFile Shot)> shots, string output, u32 timedFrames,
             Microsoft.Extensions.Logging.ILogger logger)
         {
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
-            renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
-            renderer.AutoExposure = shot.AutoExposure ?? new AutoExposure(Enabled: false);
-            // Without time passing it would never get anywhere.
-            if (shot.FrameSeconds == 0)
-                renderer.AutoExposure = renderer.AutoExposure with { BrightenSeconds = 0, DarkenSeconds = 0 };
-            if (shot.RenderPath is { } renderPath) renderer.RenderPath = renderPath;
-            if (shot.Fog is { } fog) renderer.Fog = fog with { Enabled = true };
-            if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
-            if (shot.IndirectLighting is { } indirectLighting) renderer.IndirectLighting = indirectLighting;
-            if (shot.Sun is { } sun) renderer.Sun = sun;
-            if (shot.SkyLight is { } skyLight) renderer.SkyLight = skyLight;
-            if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
-            renderer.LightShadows = shot.LightShadows ?? new LightShadows();
-            // Without time passing, nothing would ever fade in, and every camera would keep the last one's shadows.
-            if (shot.FrameSeconds == 0) renderer.LightShadows = renderer.LightShadows with { FadeSeconds = 0, HoldSeconds = 0 };
-            renderer.ExtraLights = shot.ExtraLights;
-            renderer.OcclusionCulling = shot.OcclusionCulling;
             renderer.Initiallize();
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
-            var timings = new List<CameraTiming>();
+            var tables = new List<string>();
             try
             {
-                if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return false;
-                foreach (var entity in shot.Entities ?? []) Spawn(entity);
-
-                foreach (var view in shot.Cameras)
+                foreach (var (name, shot) in shots)
                 {
-                    camera.SetPosition(view.PositionVector);
-                    camera.SetLookDirection(view.Yaw, view.Pitch);
-                    if (view.Fov is { } fov) camera.SetFieldOfView(fov);
-                    camera.AspectRatio = shot.Width / (f32)shot.Height;
-                    // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
-                    // bounces once more each frame and needs a few to replace the previous camera's light.
-                    for (var i = 1; i < SettleFrames || (renderer.LightShadowMaps.Waiting > 0 && i < MostFrames); i++)
-                        Frame(shot);
-                    var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
-                    var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
-                    var path = Path.Combine(output, $"{view.Name}.png");
-                    image.SavePng(path);
-                    logger.LogInformation("Wrote {Path}", path);
-                    if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, timer, timedFrames), renderer.CameraMeshlets ?? default));
+                    if (await RunAsync(shot, output, timer, timedFrames, logger) is not { } timings) return false;
+                    if (timer is null) continue;
+                    var table = TimingTable(shot, timings);
+                    tables.Add(shots.Count > 1 ? $"## {name}{Environment.NewLine}{Environment.NewLine}{table}" : table);
                 }
 
                 if (timer is not null)
                 {
                     var path = Path.Combine(output, "timings.md");
-                    await File.WriteAllTextAsync(path, TimingTable(shot, timings));
+                    await File.WriteAllTextAsync(path, string.Join(Environment.NewLine, tables));
                     logger.LogInformation("Wrote {Path}", path);
                 }
 
@@ -309,14 +305,84 @@ internal static class ShotCommand
             }
         }
 
+        private void Apply(ShotFile shot)
+        {
+            renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
+            renderer.AutoExposure = shot.AutoExposure ?? new AutoExposure(Enabled: false);
+            // Without time passing it would never get anywhere.
+            if (shot.FrameSeconds == 0)
+                renderer.AutoExposure = renderer.AutoExposure with { BrightenSeconds = 0, DarkenSeconds = 0 };
+            renderer.RenderPath = shot.RenderPath ?? _renderPath;
+            renderer.Fog = shot.Fog is { } fog ? fog with { Enabled = true } : _fog;
+            renderer.Bloom = shot.Bloom ?? _bloom;
+            renderer.IndirectLighting = shot.IndirectLighting ?? _indirectLighting;
+            renderer.Sun = shot.Sun ?? _sun;
+            renderer.SkyLight = shot.SkyLight ?? _skyLight;
+            renderer.SunShadows = shot.SunShadows ?? _sunShadows;
+            renderer.LightShadows = LightShadowsOf(shot) with { Enabled = false }; // Until the level is there.
+            renderer.ExtraLights = shot.ExtraLights;
+            renderer.OcclusionCulling = shot.OcclusionCulling;
+        }
+
+        private static LightShadows LightShadowsOf(ShotFile shot)
+        {
+            var shadows = shot.LightShadows ?? new LightShadows();
+            // Without time passing, nothing would ever fade in, and every camera would keep the last one's shadows.
+            return shot.FrameSeconds == 0 ? shadows with { FadeSeconds = 0, HoldSeconds = 0 } : shadows;
+        }
+
+        /// <returns>One entry per camera when <paramref name="timer"/> is set; null if the level didn't load.</returns>
+        private async Task<List<CameraTiming>?> RunAsync(ShotFile shot, string output, GpuTimer? timer, u32 timedFrames,
+            Microsoft.Extensions.Logging.ILogger logger)
+        {
+            Apply(shot);
+            _frame = 0;
+            var timings = new List<CameraTiming>();
+            var entities = new List<EntityId>();
+            try
+            {
+                if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return null;
+                foreach (var entity in shot.Entities ?? []) entities.Add(Spawn(entity));
+                // Lights keep the shadow maps they got, so had they been on while loading, the pictures would depend on
+                // how many frames that took.
+                renderer.LightShadows = LightShadowsOf(shot);
+
+                foreach (var view in shot.Cameras)
+                {
+                    camera.SetPosition(view.PositionVector);
+                    camera.SetLookDirection(view.Yaw, view.Pitch);
+                    camera.SetFieldOfView(view.Fov ?? FreeCamera.DefaultFieldOfView);
+                    camera.AspectRatio = shot.Width / (f32)shot.Height;
+                    // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
+                    // bounces once more each frame and needs a few to replace the previous camera's light.
+                    for (var i = 1; i < SettleFrames || (renderer.LightShadowMaps.Waiting > 0 && i < MostFrames); i++)
+                        Frame(shot);
+                    var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
+                    var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
+                    var path = Path.Combine(output, $"{view.Name}.png");
+                    image.SavePng(path);
+                    logger.LogInformation("Wrote {Path}", path);
+                    if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, timer, timedFrames), renderer.CameraMeshlets ?? default));
+                }
+
+                return timings;
+            }
+            finally
+            {
+                foreach (var entity in entities) world.DeleteEntity(entity);
+                scene.UnloadLevel();
+            }
+        }
+
         private async Task<bool> LoadAsync(string level, ShotFile shot, Microsoft.Extensions.Logging.ILogger logger)
         {
+            var previous = scene.AssetLevel; // Stays until the new load has started.
             scene.LoadLevel(level);
             var time = Stopwatch.StartNew();
             while (time.Elapsed < LoadTimeout)
             {
                 Frame(shot);
-                switch (scene.AssetLevel)
+                switch (ReferenceEquals(scene.AssetLevel, previous) ? null : scene.AssetLevel)
                 {
                     case { Phase: LevelLoadPhase.Failed } failed:
                         logger.LogError("Level {Level} failed to load: {Error}", level, failed.Error);
@@ -334,7 +400,7 @@ internal static class ShotCommand
             return false;
         }
 
-        private void Spawn(ShotEntity spawn)
+        private EntityId Spawn(ShotEntity spawn)
         {
             var entity = world.CreateEntity();
             world.Position.Set(entity, new Position(spawn.PositionVector));
@@ -345,6 +411,7 @@ internal static class ShotCommand
                 Mesh = spawn.Mesh is { } mesh ? AssetId.FromKey(mesh) : default,
                 Material = spawn.Material is { } material ? AssetId.FromKey(material) : default,
             });
+            return entity;
         }
 
         /// <summary>Renders <paramref name="frames"/> frames and returns the median of each time.</summary>

@@ -11,11 +11,14 @@ namespace Client.Renderer.PbrRenderer;
 /// </summary>
 public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
 {
+    /// <summary>Vertical, in degrees.</summary>
+    public const f32 DefaultFieldOfView = 75;
+
     private readonly Lock _lock = new();
 
     private Vector3 _position = new(0.0f, 0.0f, 3.0f); // Default position
     private f32 _aspectRatio = 16.0f / 9.0f; // Default aspect ratio
-    private f32 _fieldOfViewRadians = MathHelper.ToRadians(75.0f); // Default FOV
+    private f32 _fieldOfViewRadians = MathHelper.ToRadians(DefaultFieldOfView);
     private f32 _nearPlane = 0.01f;
     private f32 _farPlane = 100000.0f;
 
