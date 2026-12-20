@@ -254,7 +254,8 @@ internal sealed class BrowserRenderLoop(
                     ? $" | Level: {level.Level} ({level.Phase}: {err})"
                     : $" | Level: {level.Level} ({level.Phase}, {level.Draws} draws)"
             : string.Empty;
-        var detail = $"{_statusDetail}{levelText} | Pos ({pos.X:F1}, {pos.Y:F1}, {pos.Z:F1})";
+        var detail = $"{_statusDetail}{levelText} | Network RTT {networkManager.LastNetworkRtt.TotalMilliseconds:F1} ms" +
+                     $" | Pos ({pos.X:F1}, {pos.Y:F1}, {pos.Z:F1})";
         PageInterop.SetConnectionHud(
             networkManager.Gateway.State.ToString(),
             networkManager.ConnectedGameServerCount,

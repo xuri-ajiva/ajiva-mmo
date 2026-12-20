@@ -23,6 +23,7 @@ public sealed class ClientConnectionContext(LinkClient client, string endpoint)
     public string Endpoint { get; } = endpoint;
     public IPlayerInput Input { get; } = client.GetProxy<IPlayerInput>();
     public ILatency Latency { get; } = client.GetProxy<ILatency>();
+    public INetworkLatency NetworkLatency { get; } = client.GetProxy<INetworkLatency>();
 }
 
 /// <summary>
@@ -68,15 +69,23 @@ public partial class ClientNetworkManager(
     public i32 ConnectedGameServerCount => _clients.Values.Count(c => c.Client.IsConnected);
     public string RemoteEndPoint { get; private set; } = "Not connected";
 
+    /// <summary>Round trip to the primary game server through both ends' game loops: input to reaction.</summary>
     public TimeSpan LastRtt = TimeSpan.Zero;
-    private Histogram<f64>? _rttMeter;
+
+    /// <summary>Round trip to the primary game server over the network alone (<see cref="INetworkLatency"/>).</summary>
+    public TimeSpan LastNetworkRtt => TimeSpan.FromTicks(Interlocked.Read(ref _lastNetworkRttTicks));
+
+    private i64 _lastNetworkRttTicks;
+    private Histogram<f64>? _rttMeter, _networkRttMeter;
     public readonly ClientGameLogic GameLogic = gameLogic;
 
     public Task StartingAsync(CancellationToken cancellationToken)
     {
         Gateway = new GatewayHandler(logger, factory.CreateClient(), instrumentation, ClientId);
         _rttMeter = instrumentation.Meter?.CreateHistogram<f64>("client_network_rtt", "ms",
-            "Round-trip time to the server");
+            "Round-trip time to the server, through the server's tick and the client's frame");
+        _networkRttMeter = instrumentation.Meter?.CreateHistogram<f64>("client_network_rtt_direct", "ms",
+            "Round-trip time to the server over the network alone");
         return Task.CompletedTask;
     }
 
@@ -259,6 +268,7 @@ public partial class ClientNetworkManager(
         try
         {
             primary.Latency.Ping(now);
+            primary.NetworkLatency.Ping(now);
         }
         catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
         {

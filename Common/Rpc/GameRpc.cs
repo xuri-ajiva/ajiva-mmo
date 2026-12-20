@@ -15,7 +15,11 @@ public interface IPlayerInput : IRpcSystem
     void Move(Position position, Rotation rotation);
 }
 
-/// <summary>Served by game servers: round-trip measurement, answered with <see cref="ILatencyClient.Pong"/>.</summary>
+/// <summary>
+/// Served by game servers: round-trip measurement, answered with <see cref="ILatencyClient.Pong"/>. Both ends
+/// dispatch it with the rest of the game (the server in its tick, the client in its frame), so it measures how long
+/// input takes to get a reaction; <see cref="INetworkLatency"/> measures the network alone.
+/// </summary>
 [RpcSystem("game.latency", 1)]
 public interface ILatency : IRpcSystem
 {
@@ -26,6 +30,24 @@ public interface ILatency : IRpcSystem
 /// <summary>Implemented by game clients.</summary>
 [RpcSystem("game.latency.client", 1)]
 public interface ILatencyClient : IRpcSystem
+{
+    void Pong(i64 clientTimestamp);
+}
+
+/// <summary>
+/// Served by game servers: the network round trip, answered with <see cref="INetworkLatencyClient.Pong"/> as soon as
+/// the ping arrives, without waiting for the tick.
+/// </summary>
+[RpcSystem("game.latency.network", 1, Dispatch = RpcDispatch.OnArrival)]
+public interface INetworkLatency : IRpcSystem
+{
+    /// <param name="clientTimestamp">The client's own <c>Stopwatch</c> timestamp; the server only echoes it.</param>
+    void Ping(i64 clientTimestamp);
+}
+
+/// <summary>Implemented by game clients, dispatched as it arrives (on a network thread), not in the frame.</summary>
+[RpcSystem("game.latency.network.client", 1, Dispatch = RpcDispatch.OnArrival)]
+public interface INetworkLatencyClient : IRpcSystem
 {
     void Pong(i64 clientTimestamp);
 }

@@ -66,9 +66,11 @@ builder.Services.AddService<ClientNetworkManager>();
 builder.Services.AddAsRpcSystem<IGatewayClient, ClientNetworkManager>();
 builder.Services.AddAsRpcSystem<IWorldStream, ClientNetworkManager>();
 builder.Services.AddAsRpcSystem<ILatencyClient, ClientNetworkManager>();
+builder.Services.AddAsRpcSystem<INetworkLatencyClient, ClientNetworkManager>();
 builder.Services.AddGatewayProxy();
 builder.Services.AddPlayerInputProxy();
 builder.Services.AddLatencyProxy();
+builder.Services.AddNetworkLatencyProxy();
 
 builder.Services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
 builder.Services.AddSingleton<ICamera, FreeCamera>();

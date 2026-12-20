@@ -76,8 +76,10 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddGatewayProxy();
         services.AddAsRpcSystem<IWorldStream, ClientNetworkManager>();
         services.AddAsRpcSystem<ILatencyClient, ClientNetworkManager>();
+        services.AddAsRpcSystem<INetworkLatencyClient, ClientNetworkManager>();
         services.AddPlayerInputProxy();
         services.AddLatencyProxy();
+        services.AddNetworkLatencyProxy();
     }
 
     public async Task RunAsync(IHost app)

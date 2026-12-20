@@ -35,7 +35,8 @@ public class ClientConnectionLayer(ClientNetworkManager networkManager) : IUiRen
         if (ImGui.Begin("Client Connection"))
         {
             // Connection status and controls
-            ImGui.Text($"RoundTrip: {networkManager.LastRtt}, RemoteEndPoint: {networkManager.RemoteEndPoint}");
+            ImGui.Text($"Round trip: {networkManager.LastNetworkRtt.TotalMilliseconds:F1} ms network, " +
+                       $"{networkManager.LastRtt.TotalMilliseconds:F1} ms through the tick, RemoteEndPoint: {networkManager.RemoteEndPoint}");
             ImGui.InputText("Address Gateway", ref _address, 100);
             if (ImGui.Button("Connect Gateway"))
             {

@@ -16,7 +16,8 @@ namespace Server.Systems;
 /// <remarks>
 /// The server belongs to this game server instance's scope (<paramref name="services"/>). Each connection's
 /// <see cref="IPlayerInput"/> and <see cref="ILatency"/> are its <see cref="ConnectionContext"/>. Calls are
-/// dispatched from <see cref="Tick"/> under the world lock, so handlers can touch the ECS directly and
+/// dispatched from <see cref="Tick"/> under the world lock (except <see cref="INetworkLatency"/>, answered as it
+/// arrives), so handlers can touch the ECS directly and
 /// <see cref="_connectionContexts"/> is only ever changed or read under that lock.
 /// </remarks>
 public partial class NetworkSystem(
@@ -31,8 +32,10 @@ public partial class NetworkSystem(
     private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
         .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, logger))
         .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, logger))
+        .Serve<INetworkLatency>(PlayerRoles, connection => new NetworkLatencyResponder(connection, logger))
         .Calls<IWorldStream>(PlayerRoles)
-        .Calls<ILatencyClient>(PlayerRoles);
+        .Calls<ILatencyClient>(PlayerRoles)
+        .Calls<INetworkLatencyClient>(PlayerRoles);
     internal readonly Dictionary<LinkServerConnection, ConnectionContext> _connectionContexts = new();
     private ChunkSystem _chunkSystem = null!;
 
