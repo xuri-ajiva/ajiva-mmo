@@ -31,6 +31,6 @@ public partial struct FogUniforms(
     f32 skyStrength,
     f32 startDistance,
     f32 fadeDistance,
-    f32 padding0,
+    f32 beamSaturation,
     f32 padding1
 );

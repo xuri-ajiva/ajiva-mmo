@@ -145,6 +145,7 @@ internal sealed class FogPipeline : IDisposable
             SkyStrength = settings.SkyStrength,
             StartDistance = Math.Max(settings.StartDistance, 0f),
             FadeDistance = Math.Max(settings.FadeDistance, 0f),
+            BeamSaturation = Math.Max(settings.BeamSaturation, 0f),
         };
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<FogUniforms>(ref uniforms));

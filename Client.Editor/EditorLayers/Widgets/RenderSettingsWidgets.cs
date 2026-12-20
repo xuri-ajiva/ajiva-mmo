@@ -323,6 +323,10 @@ public sealed class RenderSettingsWidgets(
         Tooltip("Reuses the previous frame's fog grid to smooth beams and distant lights without blurring geometry. 0 turns it off.");
         var (sun, lamps, sky) = (settings.SunStrength, settings.LampStrength, settings.SkyStrength);
         if (ImGui.SliderFloat("Sun##fog", ref sun, 0f, 10f)) settings = settings with { SunStrength = sun };
+        var beamSaturation = settings.BeamSaturation;
+        if (ImGui.SliderFloat("Beam saturation##fog", ref beamSaturation, 0f, 3f))
+            settings = settings with { BeamSaturation = beamSaturation };
+        Tooltip("Pushes the color saturation of sun beams through stained glass. 1 is physically based.");
         if (ImGui.SliderFloat("Lamps##fog", ref lamps, 0f, 10f)) settings = settings with { LampStrength = lamps };
         if (ImGui.SliderFloat("Sky##fog", ref sky, 0f, 4f)) settings = settings with { SkyStrength = sky };
         Tooltip("How much of each light shows in the fog. 1 is physically based, but rooms get the sky's light too, so there less looks better.");

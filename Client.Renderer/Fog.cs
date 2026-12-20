@@ -33,6 +33,10 @@ namespace Client.Renderer;
 /// Share of the previous frame's fog grid to reuse (0 to 0.95). Smooths beams and distant lamps without blurring
 /// geometry; 0 disables history.
 /// </param>
+/// <param name="BeamSaturation">
+/// Pushes the color saturation of sun beams passing through stained glass: 1 is physically based, above 1 makes colored
+/// beams pop, 0 desaturates them.
+/// </param>
 public sealed record Fog(
     bool Enabled = false,
     f32 Density = 0.02f,
@@ -46,4 +50,5 @@ public sealed record Fog(
     f32 SkyStrength = 1f,
     f32 StartDistance = 0f,
     f32 FadeDistance = 0f,
-    f32 TemporalBlend = 0.9f);
+    f32 TemporalBlend = 0.9f,
+    f32 BeamSaturation = 1f);
