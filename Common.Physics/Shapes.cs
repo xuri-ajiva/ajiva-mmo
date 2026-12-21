@@ -170,6 +170,22 @@ public sealed class ConvexHull : Shape
         }
     }
 
+    /// <summary>This hull moved and turned by <paramref name="transform"/>: the same faces, placed elsewhere.</summary>
+    public ConvexHull Transformed(in RigidTransform transform)
+    {
+        var vertices = new Vector3[Vertices.Length];
+        for (var i = 0; i < vertices.Length; i++) vertices[i] = transform.Apply(Vertices[i]);
+        var faces = new HullFace[Faces.Length];
+        for (var f = 0; f < faces.Length; f++)
+        {
+            var normal = transform.Rotate(Faces[f].Normal);
+            faces[f] = Faces[f] with { Normal = normal, Offset = Faces[f].Offset + Vector3.Dot(normal, transform.Position) };
+        }
+
+        // The topology doesn't change, so the face loops and edges are shared.
+        return new ConvexHull(vertices, faces, FaceVertices, Edges);
+    }
+
     public static ConvexHull Box(Vector3 halfExtents)
     {
         if (halfExtents.X <= 0 || halfExtents.Y <= 0 || halfExtents.Z <= 0)
