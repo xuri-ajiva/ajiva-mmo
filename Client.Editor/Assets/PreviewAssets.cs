@@ -17,7 +17,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     private readonly ConcurrentDictionary<AssetId, Slot<MeshBounds>> _bounds = [];
     private readonly ConcurrentDictionary<AssetId, Slot<CookedMaterial>> _materials = [];
     /// <summary>Of the cube that stands in for a missing mesh; the capsule is no bigger.</summary>
-    private static readonly MeshBounds BuiltIn = new(new Vector3(-1), new Vector3(1));
+    private static readonly MeshBounds BuiltIn = new("Cube", new Vector3(-1), new Vector3(1));
 
     private i32 _version;
 
@@ -43,7 +43,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         return slot.Value;
     }
 
-    /// <summary>The box around a mesh in its own space, or null while it isn't known.</summary>
+    /// <summary>A mesh's name and the box around it in its own space, or null while they aren't known.</summary>
     public MeshBounds? Bounds(AssetId mesh) =>
         mesh.IsEmpty || mesh == BuiltInAssets.CapsuleMesh ? BuiltIn : Get(_bounds, mesh, LoadBoundsAsync).Value;
 
@@ -152,7 +152,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         var header = new u8[MeshBlobHeader.Size];
         await stream.ReadExactlyAsync(header);
         var mesh = MeshBlobHeader.Read(header, blob.Size);
-        return new MeshBounds(mesh.BoundsMin, mesh.BoundsMax);
+        return new MeshBounds(entry.Name, mesh.BoundsMin, mesh.BoundsMax);
     }
 
     private async Task<AssetEntry> ResolveAsync(AssetId id, AssetType expected)
@@ -175,4 +175,4 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
 
 public sealed record CookedMaterial(string Name, MaterialData Data);
 
-public sealed record MeshBounds(Vector3 Min, Vector3 Max);
+public sealed record MeshBounds(string Name, Vector3 Min, Vector3 Max);

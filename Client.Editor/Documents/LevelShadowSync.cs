@@ -211,6 +211,19 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
             throw new InvalidDataException("A mesh needs a material to be drawn.");
     }
 
+    /// <summary>What a node's model is made of: its meshes and how often each is in it, once they are known.</summary>
+    public IReadOnlyList<(string Mesh, i32 Count)> MeshesOf(LevelNode node, LevelDocument doc, Func<AssetId, bool>? catalogContains)
+    {
+        if (string.IsNullOrEmpty(node.Model) || assets is null ||
+            AssetPreviewResolver.ResolveModelKeyPrefix(node.Model, doc.FilePath, doc.Assets, catalogContains) is not { } key ||
+            assets.Model(AssetId.FromKey($"{key}/level"), out _) is not { } model) return [];
+        return
+        [
+            .. model.Instances.CountBy(part => part.Mesh)
+                .Select(mesh => (assets.Bounds(mesh.Key)?.Name ?? "", mesh.Value)).Where(mesh => mesh.Item1.Length > 0),
+        ];
+    }
+
     private void ShowModel(LevelNode node, in Placement at, AssetChannels channels, (PhysicsBodyKind Kind, i32 Material) body, Context context)
     {
         var key = AssetPreviewResolver.ResolveModelKeyPrefix(node.Model, context.Path, context.Doc.Assets, context.CatalogContains)
@@ -220,8 +233,15 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         if (model is not null)
         {
             var materials = ReplacedMaterials(node, context);
+            var dynamic = DynamicMeshes(node);
             foreach (var part in model.Instances)
-                ShowMesh(node, part.Mesh, materials.GetValueOrDefault(part.Material, part.Material), part.Transform * at.Matrix, channels, body);
+            {
+                var material = materials.GetValueOrDefault(part.Material, part.Material);
+                var transform = part.Transform * at.Matrix;
+                if (dynamic is not null && assets!.Bounds(part.Mesh)?.Name is { } name && dynamic[name] is { } surface)
+                    ShowBody(node, part.Mesh, material, transform, surface.ToString());
+                else ShowMesh(node, part.Mesh, material, transform, channels, body);
+            }
         }
 
         if (problem is not null) throw new InvalidDataException($"{node.Model} can't be shown until it is cooked: {problem}");
@@ -241,6 +261,12 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     private void ShowMesh(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, AssetChannels channels,
         (PhysicsBodyKind Kind, i32 Material) body)
     {
+        if (body.Kind == PhysicsBodyKind.Dynamic)
+        {
+            ShowBody(node, mesh, material, transform, body.Material < 0 ? null : _physicsMaterials[body.Material].Name);
+            return;
+        }
+
         if ((channels & AssetChannels.Collision) != 0)
             _colliders.Add(new LevelColliderInstance(mesh, transform, default, default, body.Kind, body.Material));
         if ((channels & AssetChannels.Render) == 0) return;
@@ -251,6 +277,19 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
             (scale, rotation, position) = (Vector3.One, Quaternion.Identity, transform.Translation);
         Place(_entities.Take(node.Id, look), new Placement(transform, position, rotation, scale));
     }
+
+    /// <summary>A part that the servers make a dynamic body of; it needs its size, so it comes once that is known.</summary>
+    private void ShowBody(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, string? surface)
+    {
+        if (assets?.Bounds(mesh) is not { } bounds) return;
+        var (components, position, rotation, scale) = LevelCooker.DynamicPart(mesh, material, bounds.Min, bounds.Max, transform,
+            LevelCooker.SurfaceOf(surface, node.Name), node.Name);
+        Place(_entities.Take(node.Id, components), new Placement(transform, position, rotation, scale));
+    }
+
+    /// <summary>The names of the model's meshes that are bodies, with their surfaces.</summary>
+    private static JsonObject? DynamicMeshes(LevelNode node) =>
+        (node.Extras.GetValueOrDefault("physics") as JsonObject)?["dynamicMeshes"] as JsonObject;
 
     private void ShowPrefab(LevelNode node, in Placement at, AssetChannels? channels, (PhysicsBodyKind Kind, i32 Material) body, Context context)
     {

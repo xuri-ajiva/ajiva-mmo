@@ -1,7 +1,9 @@
 using System.Numerics;
+using System.Text.Json.Nodes;
 using Client.Editor.Documents;
 using Common.Assets;
 using Common.Ecs;
+using Common.Physics;
 using Xunit;
 
 namespace Client.Editor.Tests;
@@ -144,5 +146,32 @@ public sealed class LevelShadowSyncTests : IDisposable
         Child("Crates").Extras.Remove("overrides");
         _preview.Sync(_level, _kit.Contains);
         Assert.False(world.Store<Health>().Has(_preview.EntitiesOf(Child("Crates").Id)[0]));
+    }
+
+    [Fact]
+    public async Task Dynamic_parts_of_a_model_are_bodies_at_rest_and_not_what_others_collide_with()
+    {
+        var model = Child("Model");
+        await SyncWithModelAsync();
+        var fixedParts = _preview.Collision.Instances.Count;
+        model.Extras["physics"] = new JsonObject { ["dynamicMeshes"] = new JsonObject { ["Orb"] = "metal" } };
+
+        // The names of the meshes come one by one.
+        IReadOnlyList<(string Mesh, i32 Count)> meshes;
+        while (true)
+        {
+            var version = _kit.Assets.Version;
+            meshes = _preview.MeshesOf(model, _level, _kit.Contains);
+            if (meshes.Count == _kit.Shapes.Instances.Count) break;
+            await _kit.LoadedAsync(version);
+        }
+
+        _preview.Sync(_level, _kit.Contains);
+        Assert.Contains(("Orb", 1), meshes);
+        var bodies = _kit.World.World.Store<RigidBody>();
+        var orb = Assert.Single(_preview.EntitiesOf(model.Id), bodies.Has);
+        Assert.Equal((BodyType.Dynamic, SurfaceMaterial.Metal), (bodies.Get(orb).Type, bodies.Get(orb).Material));
+        Assert.True(_kit.World.World.Store<Velocity>().Get(orb).Resting);
+        Assert.Equal(fixedParts - 1, _preview.Collision.Instances.Count);
     }
 }

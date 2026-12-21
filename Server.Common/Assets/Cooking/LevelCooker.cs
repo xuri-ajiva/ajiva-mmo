@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Common.Assets;
 using Common.Ecs;
+using Common.Physics;
 using MemoryPack;
 
 namespace Server.Common.Assets.Cooking;
@@ -40,6 +41,7 @@ public sealed class LevelCooker(
             new JsonStringEnumConverter<LevelLightKind>(),
             new JsonStringEnumConverter<LevelLightMotionKind>(),
             new JsonStringEnumConverter<PhysicsBodyKind>(),
+            new JsonStringEnumConverter<SurfaceMaterial>(),
         },
     };
 
@@ -237,11 +239,18 @@ public sealed class LevelCooker(
                 pair => ResolveMaterial($"{modelRef}#material/{pair.Key}", ctx, nodeContext),
                 pair => ResolveMaterial(pair.Value, ctx, nodeContext));
 
+            var dynamic = DynamicMeshes(node.Physics, model, nodeContext);
             foreach (var inst in model.Scene.Instances)
             {
                 var material = replacements.GetValueOrDefault(inst.Material, inst.Material);
                 var instTransform = inst.Transform * worldMatrix;
                 var localBounds = modelBounds[inst.Mesh];
+                if (dynamic.TryGetValue(inst.Mesh, out var surface))
+                {
+                    SpawnBody(inst.Mesh, material, localBounds, instTransform, surface);
+                    continue;
+                }
+
                 if ((channels & AssetChannels.Render) != 0)
                 {
                     ctx.StaticInstances.Add(new StaticMeshInstance(inst.Mesh, material, instTransform));
@@ -269,6 +278,15 @@ public sealed class LevelCooker(
                 throw new InvalidDataException($"{nodeContext}: mesh '{meshRef}' resolved to {meshType}, expected Mesh.");
 
             var localBounds = GetMeshBounds(meshId);
+            if (bodyKind == PhysicsBodyKind.Dynamic)
+            {
+                var material = node.Material is { Length: > 0 } reference
+                    ? ResolveMaterial(reference, ctx, nodeContext)
+                    : throw new InvalidDataException($"{nodeContext}: dynamic mesh '{meshRef}' needs a material.");
+                SpawnBody(meshId, material, localBounds, worldMatrix, SurfaceOf(node.Physics?.Material, nodeContext));
+                channels = AssetChannels.None;
+            }
+
             if ((channels & AssetChannels.Render) != 0)
             {
                 if (node.Material is not { Length: > 0 } matRef)
@@ -339,6 +357,14 @@ public sealed class LevelCooker(
         if (features.Probe is { } probe) ctx.Probes.Add(probe);
         if (features.Zone is { } zone) ctx.Zones.Add(zone);
         if (features.Trigger is { } trigger) ctx.Triggers.Add(trigger);
+
+        void SpawnBody(AssetId mesh, AssetId material, (Vector3 Min, Vector3 Max) bounds, in Matrix4x4 transform, SurfaceMaterial surface)
+        {
+            var (components, at, turned, scaled) = DynamicPart(mesh, material, bounds.Min, bounds.Max, transform, surface, nodeContext);
+            ctx.Spawns.Add(new LevelSpawn(name, default, at, turned, scaled, components, Tags: validatedTags));
+            AddDependency(ctx.Dependencies, mesh, AssetChannels.Render);
+            AddDependency(ctx.Dependencies, material, AssetChannels.Render);
+        }
 
         // 9. Named marker
         if (node.Marker is { Length: > 0 } markerRole)
@@ -593,6 +619,59 @@ public sealed class LevelCooker(
             throw new InvalidDataException(
                 $"{context}: model '{expanded}' cannot be cooked because no source folder was provided.");
         return models.CookModel(Path.Combine(directory, expanded));
+    }
+
+    /// <summary>
+    /// The entity that a part of a level is instead of fixed geometry when it is dynamic: a box around its mesh that
+    /// rests until something touches it. Parts may overlap; they push each other apart once they wake.
+    /// </summary>
+    /// <exception cref="InvalidDataException">Physics has no body like it.</exception>
+    public static (PrefabComponent[] Components, Vector3 Position, Quaternion Rotation, Vector3 Scale) DynamicPart(
+        AssetId mesh, AssetId material, Vector3 min, Vector3 max, in Matrix4x4 transform, SurfaceMaterial surface, string context)
+    {
+        var half = (max - min) / 2;
+        // A body turns around the middle of its box, and the mesh around its origin.
+        if ((max + min).Length() / 2 > 0.05f * half.Length())
+            throw new InvalidDataException($"{context}: a dynamic mesh needs its origin in its middle.");
+        if (!Matrix4x4.Decompose(transform, out var scale, out var rotation, out var position))
+            throw new InvalidDataException($"{context}: a dynamic mesh can't be sheared by the scale of what it is in.");
+        return ([
+            PrefabComponent.Of(new Renderable { Mesh = mesh, Material = material }),
+            PrefabComponent.Of(new RigidBody { Type = BodyType.Dynamic, Shape = ColliderShape.Box, Size = half, Material = surface }),
+            PrefabComponent.Of(new Velocity { Resting = true }),
+        ], position, Quaternion.Normalize(rotation), scale);
+    }
+
+    /// <summary>The surface that bodies have for a physics material of a level: the one of the same name.</summary>
+    /// <exception cref="InvalidDataException">There is none of that name.</exception>
+    public static SurfaceMaterial SurfaceOf(string? material, string context) => material is not { Length: > 0 }
+        ? SurfaceMaterial.Default
+        : Enum.TryParse<SurfaceMaterial>(material, ignoreCase: true, out var surface)
+            ? surface
+            : throw new InvalidDataException(
+                $"{context}: a dynamic body can't be of '{material}', only of {string.Join(", ", Enum.GetNames<SurfaceMaterial>())}.");
+
+    /// <summary>The meshes of a model that become dynamic bodies, each with its surface.</summary>
+    private Dictionary<AssetId, SurfaceMaterial> DynamicMeshes(LevelPhysicsSource? physics, CookedModel model, string context)
+    {
+        if (physics?.Body == PhysicsBodyKind.Dynamic)
+        {
+            var surface = SurfaceOf(physics.Material, context);
+            return model.Scene.Meshes.ToDictionary(mesh => mesh.Mesh, _ => surface);
+        }
+
+        if (physics?.DynamicMeshes is not { Count: > 0 } wanted) return [];
+        var meshes = model.Scene.Meshes.Select(mesh => mesh.Mesh).ToHashSet();
+        var named = session.Entries.Where(entry => meshes.Contains(entry.Id)).ToLookup(entry => entry.Name, entry => entry.Id);
+        Dictionary<AssetId, SurfaceMaterial> dynamic = [];
+        foreach (var (name, surface) in wanted)
+        {
+            if (!named.Contains(name))
+                throw new InvalidDataException($"{context}: the model has no mesh '{name}', only {string.Join(", ", named.Select(mesh => mesh.Key))}.");
+            foreach (var mesh in named[name]) dynamic[mesh] = surface;
+        }
+
+        return dynamic;
     }
 
     private AssetId ResolveMaterial(string reference, WalkContext ctx, string context)
@@ -1170,7 +1249,8 @@ public sealed class LevelCooker(
         PhysicsBodyKind? Body = null,
         string? Material = null,
         bool? Anchor = null,
-        string? Collider = null);
+        string? Collider = null,
+        Dictionary<string, SurfaceMaterial>? DynamicMeshes = null);
 }
 
 /// <summary>What a level node adds besides geometry and entities; see <see cref="LevelCooker.ReadFeatures"/>.</summary>

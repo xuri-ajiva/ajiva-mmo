@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text.Json.Nodes;
 using Common.Assets;
+using Common.Physics;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.Documents;
@@ -32,15 +33,21 @@ internal static class LevelNodeInspector
     ];
 
     /// <summary>Draws every feature of the node and a list to add more. Returns whether anything changed.</summary>
+    /// <param name="modelMeshes">What the node's model is made of, and how often each is in it.</param>
     /// <param name="onAsyncChange">Called when a dialog changed something later.</param>
-    public static bool Draw(LevelDocument doc, LevelNode node, Action onAsyncChange)
+    public static bool Draw(LevelDocument doc, LevelNode node, IReadOnlyList<(string Mesh, i32 Count)> modelMeshes, Action onAsyncChange)
     {
         var changed = false;
         foreach (var feature in Features)
         {
             if (node.Extras.GetValueOrDefault(feature.Key) is not JsonObject source) continue;
             ImGui.PushID(feature.Key);
-            if (JsonFields.RemovableHeader(feature.Label, feature.Key, out var remove)) changed |= feature.Draw(doc, node, source);
+            if (JsonFields.RemovableHeader(feature.Label, feature.Key, out var remove))
+            {
+                changed |= feature.Draw(doc, node, source);
+                if (feature.Key == "physics" && modelMeshes.Count > 0) changed |= DrawDynamicMeshes(source, modelMeshes);
+            }
+
             ImGui.PopID();
             if (remove) changed |= node.Extras.Remove(feature.Key);
         }
@@ -92,6 +99,39 @@ internal static class LevelNodeInspector
         }
 
         return changed | JsonFields.Checkbox(physics, "anchor", "Anchor", false);
+    }
+
+    /// <summary>Which of a model's meshes are bodies of their own instead of fixed geometry.</summary>
+    private static bool DrawDynamicMeshes(JsonObject physics, IReadOnlyList<(string Mesh, i32 Count)> meshes)
+    {
+        if (physics["body"] is JsonValue body && body.TryGetValue<string>(out var kind) &&
+            kind.Equals("dynamic", StringComparison.OrdinalIgnoreCase)) return false;
+
+        ImGui.Text("Dynamic parts");
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Each becomes a body that rests until something touches it.\nThey may overlap: they push each other apart then.");
+        var dynamic = physics["dynamicMeshes"] as JsonObject;
+        var changed = false;
+        foreach (var (mesh, count) in meshes)
+        {
+            var on = dynamic?.ContainsKey(mesh) == true;
+            if (ImGui.Checkbox($"{mesh} ({count})", ref on))
+            {
+                if (on) (dynamic ??= [])[mesh] = "wood";
+                else dynamic!.Remove(mesh);
+                changed = true;
+            }
+
+            if (!on) continue;
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(120);
+            changed |= JsonFields.Choice(dynamic!, mesh, "", SurfaceMaterial.Wood, name => name.ToLowerInvariant());
+        }
+
+        if (!changed) return false;
+        if (dynamic!.Count == 0) physics.Remove("dynamicMeshes");
+        else if (dynamic.Parent is null) physics["dynamicMeshes"] = dynamic;
+        return true;
     }
 
     private static bool DrawLight(LevelDocument doc, LevelNode node, JsonObject light)

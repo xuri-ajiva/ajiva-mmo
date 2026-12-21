@@ -1152,7 +1152,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ImGui.EndDisabled();
 
         ImGui.SeparatorText("Node Features");
-        if (LevelNodeInspector.Draw(doc, node, Changed)) Changed();
+        if (LevelNodeInspector.Draw(doc, node, sync.MeshesOf(node, doc, _browser.ContainsAsset), Changed)) Changed();
 
         void Changed()
         {

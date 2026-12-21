@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Common.Assets;
 using Common.Ecs;
+using Common.Physics;
 using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
 using Server.Common.Assets.Cooking;
@@ -476,5 +477,58 @@ public sealed class LevelCookerTests
             { "nodes": [ { "name": "Bad", "channels": "renderCollision" } ] }
             """));
         Assert.Contains("renderCollision", bad.Message);
+    }
+
+    [Fact]
+    public void Dynamic_parts_of_a_model_are_spawned_at_rest_instead_of_being_level_geometry()
+    {
+        using var kit = new ProjectKit();
+        File.WriteAllText(Path.Combine(kit.PropsDir, "hall.obj"), """
+            o Wall
+            v 0 0 0
+            v 4 0 0
+            v 4 4 0
+            f 1 2 3
+            o Crate
+            v -1 -1 -1
+            v 1 1 -1
+            v 1 1 1
+            v -1 -1 1
+            f 4 5 6 7
+            """);
+        var (session, id) = kit.CookLevel("hall.level.json", """
+            {
+              "nodes": [
+                {
+                  "name": "Hall", "position": [5, 0, 0], "scale": [2, 2, 2], "model": "../Props/hall.obj",
+                  "physics": { "body": "static", "dynamicMeshes": { "Crate": "wood" } }
+                }
+              ]
+            }
+            """);
+
+        var level = session.Entries.Single(entry => entry.Id == id);
+        var wall = Assert.Single(ReadBlob<LevelRenderData>(session, level, AssetChannels.Render).Geometry.Instances).Mesh;
+        Assert.Equal(wall, Assert.Single(ReadBlob<LevelCollisionData>(session, level, AssetChannels.Collision).Instances).Mesh);
+
+        var crate = Assert.Single(ReadBlob<LevelLogicData>(session, level, AssetChannels.Logic).Spawns);
+        var world = new EcsWorld(EcsSide.Server);
+        var entity = Assert.Single(PrefabSpawner.Spawn(world, new PrefabData([new PrefabEntity(-1, crate.Components)]),
+            crate.Position, crate.Rotation, scale: crate.Scale));
+        Assert.Equal((new Vector3(5, 0, 0), new Vector3(2)), (crate.Position, crate.Scale));
+        var body = world.Store<RigidBody>().Get(entity);
+        Assert.Equal((BodyType.Dynamic, Vector3.One, SurfaceMaterial.Wood), (body.Type, body.Size, body.Material));
+        Assert.True(world.Store<Velocity>().Get(entity).Resting);
+    }
+
+    [Theory]
+    [InlineData("""{ "dynamicMeshes": { "Crat": "wood" } }""", "no mesh 'Crat'")]
+    [InlineData("""{ "body": "dynamic" }""", "origin in its middle")]
+    public void A_part_that_cannot_be_dynamic_is_named(string physics, string expected)
+    {
+        using var kit = new ProjectKit();
+        var error = Assert.Throws<InvalidDataException>(() => kit.CookLevel("hall.level.json",
+            $$"""{ "nodes": [ { "name": "Hall", "model": "../Props/box.obj", "physics": {{physics}} } ] }"""));
+        Assert.Contains(expected, error.Message);
     }
 }
