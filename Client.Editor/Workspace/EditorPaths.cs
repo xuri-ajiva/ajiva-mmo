@@ -12,6 +12,20 @@ public static class EditorPaths
         if (_cachedResourcesRoot is not null && Directory.Exists(_cachedResourcesRoot))
             return _cachedResourcesRoot;
 
+        // Prefer the source tree's Client/resources over a bin/.../resources build-output copy.
+        foreach (var start in (string[])[Directory.GetCurrentDirectory(), AppContext.BaseDirectory])
+        {
+            var current = Path.GetFullPath(start);
+            for (var depth = 0; depth < 8 && current is not null; depth++)
+            {
+                var clientResources = Path.Combine(current, "Client", "resources");
+                if (File.Exists(Path.Combine(clientResources, AssetProject.FileName)) || Directory.Exists(clientResources))
+                    return _cachedResourcesRoot = clientResources;
+
+                current = Path.GetDirectoryName(current);
+            }
+        }
+
         foreach (var start in (string[])[Directory.GetCurrentDirectory(), AppContext.BaseDirectory])
         {
             var current = Path.GetFullPath(start);
@@ -19,10 +33,6 @@ public static class EditorPaths
             {
                 if (File.Exists(Path.Combine(current, AssetProject.FileName)))
                     return _cachedResourcesRoot = current;
-
-                var clientResources = Path.Combine(current, "Client", "resources");
-                if (File.Exists(Path.Combine(clientResources, AssetProject.FileName)) || Directory.Exists(clientResources))
-                    return _cachedResourcesRoot = clientResources;
 
                 var resources = Path.Combine(current, "resources");
                 if (File.Exists(Path.Combine(resources, AssetProject.FileName)))

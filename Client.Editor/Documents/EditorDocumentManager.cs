@@ -341,10 +341,20 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         if (ImGui.Button("Spawn"))
         {
-            var id = AssetPreviewResolver.Resolve(_liveSpawnRef);
-            if (id.IsEmpty || !_liveSpawnRef.Contains("/prefab", StringComparison.OrdinalIgnoreCase))
+            AssetId id;
+            if (AssetPreviewResolver.TryParseDirectId(_liveSpawnRef, out var directId))
             {
-                var key = Path.GetFileName(_liveSpawnRef).Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase);
+                id = directId;
+            }
+            else if (_liveSpawnRef.Contains("/prefab", StringComparison.OrdinalIgnoreCase))
+            {
+                id = AssetId.FromKey(_liveSpawnRef.Trim());
+            }
+            else
+            {
+                var key = Path.GetFileName(_liveSpawnRef)
+                    .Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase)
+                    .ToLowerInvariant();
                 id = AssetId.FromKey($"{key}/prefab");
             }
 
@@ -373,37 +383,52 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         if (_prefabs.TryGetValue(world, out var p))
         {
+            string? pickedAutoMat = null;
             void PlacePrefabMesh(string meshRef)
             {
                 var node = p.Doc.AddNode(-1, Path.GetFileNameWithoutExtension(reference));
                 p.Doc.SetLocalTransform(node, worldPos, Quaternion.Identity, Vector3.One);
                 if (type == AssetType.Mesh)
-                    node.Components["Renderable"] = new JsonObject { ["Mesh"] = meshRef, ["Material"] = "" };
+                    node.Components["Renderable"] = new JsonObject { ["Mesh"] = meshRef, ["Material"] = pickedAutoMat ?? "" };
                 SyncPrefab(p.Doc, p.Sync, world);
                 _workspace.Selection.SelectDocumentNode(world, node.Id);
                 world.Name = p.Doc.DisplayName + "*";
             }
 
             if (type == AssetType.Mesh && ModelPartPicker.IsRawModelReference(reference))
-                EditorDragDrop.PendingModelPick = new(reference, AssetType.Mesh, p.Doc.FilePath, PlacePrefabMesh);
+            {
+                var propsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Props");
+                EditorDragDrop.PendingModelPick = new(reference, AssetType.Mesh, p.Doc.FilePath, propsDir,
+                    PlacePrefabMesh, matRef => pickedAutoMat = matRef);
+            }
             else
                 PlacePrefabMesh(reference);
         }
         else if (_levels.TryGetValue(world, out var l))
         {
+            string? pickedAutoMat = null;
             void PlaceLevelNode(string assetRef)
             {
                 var node = l.Doc.AddNode(null, Path.GetFileNameWithoutExtension(reference));
                 node.Position = worldPos;
                 if (type == AssetType.Prefab) node.Prefab = assetRef;
-                else node.Mesh = assetRef;
+                else
+                {
+                    node.Mesh = assetRef;
+                    if (!string.IsNullOrEmpty(pickedAutoMat)) node.Material = pickedAutoMat;
+                }
+
                 SyncLevel(l.Doc, l.Sync, world);
                 _workspace.Selection.SelectDocumentNode(world, node.Id);
                 world.Name = l.Doc.DisplayName + "*";
             }
 
             if (type == AssetType.Mesh && ModelPartPicker.IsRawModelReference(reference))
-                EditorDragDrop.PendingModelPick = new(reference, AssetType.Mesh, l.Doc.FilePath, PlaceLevelNode);
+            {
+                var levelsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
+                EditorDragDrop.PendingModelPick = new(reference, AssetType.Mesh, l.Doc.FilePath, levelsDir,
+                    PlaceLevelNode, matRef => pickedAutoMat = matRef);
+            }
             else
                 PlaceLevelNode(reference);
         }
@@ -475,7 +500,9 @@ internal sealed class EditorDocumentManager : IEditorWidget
             ImGui.SameLine();
             if (ImGui.SmallButton("Spawn Live"))
             {
-                var key = Path.GetFileName(doc.FilePath).Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase);
+                var key = Path.GetFileName(doc.FilePath)
+                    .Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase)
+                    .ToLowerInvariant();
                 _management.SpawnTestEntities(AssetId.FromKey($"{key}/prefab"), revision: 0);
             }
         }
@@ -907,13 +934,17 @@ internal sealed class EditorDocumentManager : IEditorWidget
         var meshDropped = EditorDragDrop.TryAccept(AssetType.Mesh, out var droppedMesh);
         if (meshDropped && ModelPartPicker.IsRawModelReference(droppedMesh))
         {
-            EditorDragDrop.PendingModelPick = new(droppedMesh, AssetType.Mesh, doc.FilePath, picked =>
+            var levelsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
+            Action<string>? autoMat = string.IsNullOrWhiteSpace(node.Material)
+                ? matRef => node.Material = matRef
+                : null;
+            EditorDragDrop.PendingModelPick = new(droppedMesh, AssetType.Mesh, doc.FilePath, levelsDir, picked =>
             {
                 node.Mesh = picked;
                 doc.Dirty = true;
                 world.Name = doc.DisplayName + "*";
                 SyncLevel(doc, sync, world);
-            });
+            }, autoMat);
         }
         else if (meshTyped || meshDropped)
         {
@@ -932,7 +963,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
         var matDropped = EditorDragDrop.TryAccept(AssetType.Material, out var droppedMat);
         if (matDropped && ModelPartPicker.IsRawModelReference(droppedMat))
         {
-            EditorDragDrop.PendingModelPick = new(droppedMat, AssetType.Material, doc.FilePath, picked =>
+            var levelsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
+            EditorDragDrop.PendingModelPick = new(droppedMat, AssetType.Material, doc.FilePath, levelsDir, picked =>
             {
                 node.Material = picked;
                 doc.Dirty = true;

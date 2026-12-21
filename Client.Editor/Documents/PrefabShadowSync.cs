@@ -57,10 +57,11 @@ public sealed class PrefabShadowSync : IDebugLineSource
             {
                 var meshRef = rendObj["Mesh"]?.GetValue<string>() ?? "";
                 var matRef = rendObj["Material"]?.GetValue<string>() ?? "";
+                var docPath = doc.FilePath ?? Path.Combine(Client.Editor.Workspace.EditorPaths.FindResourcesRoot(), "Props", "unsaved.prefab.json");
                 ecs.Renderable.Set(entity, new Renderable
                 {
-                    Mesh = AssetPreviewResolver.Resolve(meshRef, doc.FilePath, catalogContains: catalogContains),
-                    Material = AssetPreviewResolver.Resolve(matRef, doc.FilePath, catalogContains: catalogContains),
+                    Mesh = AssetPreviewResolver.Resolve(meshRef, docPath, catalogContains: catalogContains),
+                    Material = AssetPreviewResolver.Resolve(matRef, docPath, catalogContains: catalogContains),
                 });
             }
             else if (ecs.Renderable.Has(entity))

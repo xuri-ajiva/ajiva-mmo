@@ -24,6 +24,7 @@ internal sealed class ModelPartPicker(SourcePublisher publisher)
     private i32 _selectedIndex;
     private f32 _cookScale = 1f;
     private i32 _cookBc7Quality = 1;
+    private bool _assignMaterial = true;
     private bool _openPopup;
 
     public static bool IsRawModelReference(string reference) =>
@@ -139,10 +140,22 @@ internal sealed class ModelPartPicker(SourcePublisher publisher)
         ImGui.EndChild();
 
         var partRef = BuildReference(_active, _fullPath, _model, _selectedIndex);
+        string? autoMatRef = null;
+        if (!pickingMaterial && _active.OnAutoMaterial is not null &&
+            _selectedIndex < _model.MeshMaterials.Count)
+        {
+            var matIdx = _model.MeshMaterials[_selectedIndex];
+            if (matIdx >= 0 && matIdx < _model.Materials.Count)
+                autoMatRef = BuildMaterialReference(_active, _fullPath, _model.Materials[matIdx].Name);
+        }
+
         var resolvedId = AssetPreviewResolver.Resolve(partRef, _active.DocumentFilePath, catalogContains: catalogContains);
         var inCatalog = catalogContains is not null && !resolvedId.IsEmpty && catalogContains(resolvedId);
 
         ImGui.TextDisabled($"Reference: {partRef}");
+        if (autoMatRef is not null)
+            ImGui.Checkbox($"Also assign material ({_model.Materials[_model.MeshMaterials[_selectedIndex]].Name})", ref _assignMaterial);
+
         if (inCatalog)
             ImGui.TextColored(new System.Numerics.Vector4(0.35f, 0.95f, 0.45f, 1f), "Status: Cooked in catalog");
         else
@@ -159,6 +172,8 @@ internal sealed class ModelPartPicker(SourcePublisher publisher)
             var cookKey = ComputeCookKey(_fullPath);
             publisher.Publish(new SourceCookInput(_fullPath, Path.GetDirectoryName(_fullPath), cookKey, _cookScale, _cookBc7Quality));
             _active = null;
+            if (_assignMaterial && autoMatRef is not null)
+                active.OnAutoMaterial?.Invoke(autoMatRef);
             active.OnSelected(partRef);
             ImGui.CloseCurrentPopup();
         }
@@ -169,6 +184,8 @@ internal sealed class ModelPartPicker(SourcePublisher publisher)
         if (ImGui.Button("Select Only"))
         {
             _active = null;
+            if (_assignMaterial && autoMatRef is not null)
+                active.OnAutoMaterial?.Invoke(autoMatRef);
             active.OnSelected(partRef);
             ImGui.CloseCurrentPopup();
         }
@@ -189,6 +206,7 @@ internal sealed class ModelPartPicker(SourcePublisher publisher)
         _selectedIndex = 0;
         _cookScale = 1f;
         _cookBc7Quality = 1;
+        _assignMaterial = true;
         _error = null;
         _model = null;
         _importTask = null;
@@ -240,12 +258,24 @@ internal sealed class ModelPartPicker(SourcePublisher publisher)
         }
     }
 
+    private static string ResolveBaseDir(EditorDragDrop.ModelPickRequest req)
+    {
+        if (req.DocumentFilePath is not null && Path.GetDirectoryName(req.DocumentFilePath) is { } docDir)
+            return docDir;
+        if (!string.IsNullOrEmpty(req.DefaultDirectory))
+            return req.DefaultDirectory;
+        return EditorPaths.FindResourcesRoot();
+    }
+
+    private static string BuildMaterialReference(EditorDragDrop.ModelPickRequest req, string fullModelPath, string materialName)
+    {
+        var rel = Path.GetRelativePath(ResolveBaseDir(req), fullModelPath).Replace('\\', '/');
+        return $"{rel}#material/{materialName}";
+    }
+
     private static string BuildReference(EditorDragDrop.ModelPickRequest req, string fullModelPath, ImportedModel model, i32 index)
     {
-        var baseDir = req.DocumentFilePath is not null && Path.GetDirectoryName(req.DocumentFilePath) is { } docDir
-            ? docDir
-            : EditorPaths.FindResourcesRoot();
-        var rel = Path.GetRelativePath(baseDir, fullModelPath).Replace('\\', '/');
+        var rel = Path.GetRelativePath(ResolveBaseDir(req), fullModelPath).Replace('\\', '/');
 
         if (req.TargetType == AssetType.Material)
             return $"{rel}#material/{model.Materials[index].Name}";

@@ -148,7 +148,7 @@ public sealed class PrefabCooker(
         if (models is null || directory is null)
             throw new InvalidDataException(
                 $"Prefab {key} names the model file in {reference}, but no source folder was given to cook it from.");
-        return models.Resolve(Path.Combine(directory, reference[..hash]), reference[(hash + 1)..]);
+        return models.ResolveRelative(reference[..hash], directory, reference[(hash + 1)..]);
     }
 
     /// <summary>Who needs a referenced asset, from its type: a worker needs a mesh's collision, a client the rest.</summary>

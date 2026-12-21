@@ -94,6 +94,7 @@ public sealed class LevelShadowSync : IDebugLineSource
     private void SyncList(LevelDocument doc, List<LevelNode> nodes, Vector3 parentPos, Quaternion parentRot, Vector3 parentScale,
         NClientEcsWorld ecs, ref string? primaryModelPrefix, Func<AssetId, bool>? catalogContains)
     {
+        var docPath = doc.FilePath ?? Path.Combine(Client.Editor.Workspace.EditorPaths.FindResourcesRoot(), "Levels", "unsaved.level.json");
         foreach (var node in nodes)
         {
             var worldPos = parentPos + Vector3.Transform(node.Position * parentScale, parentRot);
@@ -107,13 +108,13 @@ public sealed class LevelShadowSync : IDebugLineSource
 
             if (hasModel)
             {
-                var prefix = AssetPreviewResolver.ResolveModelKeyPrefix(node.Model, doc.FilePath, doc.Assets, catalogContains);
+                var prefix = AssetPreviewResolver.ResolveModelKeyPrefix(node.Model, docPath, doc.Assets, catalogContains);
                 if (prefix is not null && primaryModelPrefix is null)
                     primaryModelPrefix = prefix;
             }
 
             if (hasPrefab)
-                ExpandPrefabNode(doc, node, worldPos, worldRot, worldScale, ecs, catalogContains);
+                ExpandPrefabNode(doc, docPath, node, worldPos, worldRot, worldScale, ecs, catalogContains);
 
             if (hasMesh || hasLight)
             {
@@ -126,8 +127,8 @@ public sealed class LevelShadowSync : IDebugLineSource
                 {
                     ecs.Renderable.Set(entity, new Renderable
                     {
-                        Mesh = AssetPreviewResolver.Resolve(node.Mesh, doc.FilePath, doc.Assets, catalogContains),
-                        Material = AssetPreviewResolver.Resolve(node.Material, doc.FilePath, doc.Assets, catalogContains),
+                        Mesh = AssetPreviewResolver.Resolve(node.Mesh, docPath, doc.Assets, catalogContains),
+                        Material = AssetPreviewResolver.Resolve(node.Material, docPath, doc.Assets, catalogContains),
                     });
                 }
 
@@ -167,10 +168,10 @@ public sealed class LevelShadowSync : IDebugLineSource
         }
     }
 
-    private void ExpandPrefabNode(LevelDocument doc, LevelNode node, Vector3 worldPos, Quaternion worldRot,
+    private void ExpandPrefabNode(LevelDocument doc, string docPath, LevelNode node, Vector3 worldPos, Quaternion worldRot,
         Vector3 worldScale, NClientEcsWorld ecs, Func<AssetId, bool>? catalogContains)
     {
-        var path = AssetPreviewResolver.ResolveFilePath(node.Prefab, doc.FilePath, doc.Assets);
+        var path = AssetPreviewResolver.ResolveFilePath(node.Prefab, docPath, doc.Assets);
         if (path is null || !File.Exists(path)) return;
 
         var writeUtc = File.GetLastWriteTimeUtc(path);

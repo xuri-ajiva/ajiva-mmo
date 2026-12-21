@@ -48,6 +48,17 @@ public sealed class ModelSources(
         _meshBounds.TryGetValue(meshId, out bounds);
 
     /// <summary>
+    /// Resolves <paramref name="modelReference"/> relative to <paramref name="relativeTo"/>, falling back to
+    /// <see cref="SourceFiles.Resolve"/> (root-relative and unique filename lookup) before resolving <paramref name="part"/>.
+    /// </summary>
+    public AssetId ResolveRelative(string modelReference, string? relativeTo, string part)
+    {
+        var direct = relativeTo is not null ? Path.Combine(relativeTo, modelReference) : modelReference;
+        var resolved = File.Exists(direct) ? direct : files.Resolve(modelReference, relativeTo) ?? direct;
+        return Resolve(resolved, part);
+    }
+
+    /// <summary>
     /// The asset <paramref name="part"/> names in the model at <paramref name="modelPath"/>: <c>level</c>,
     /// <c>material/&lt;name&gt;</c>, <c>mesh/&lt;name&gt;</c>, or <c>mesh/&lt;index&gt;/&lt;name&gt;</c> when several
     /// meshes share the name. Cooks the model first unless this session already did.

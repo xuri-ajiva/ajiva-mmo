@@ -167,11 +167,17 @@ public static class ComponentInspector
             {
                 if (expected is AssetType.Mesh or AssetType.Material && ModelPartPicker.IsRawModelReference(dropped))
                 {
-                    EditorDragDrop.PendingModelPick = new(dropped, expected, documentFilePath, picked =>
+                    var defaultDir = Path.Combine(Client.Editor.Workspace.EditorPaths.FindResourcesRoot(), "Props");
+                    Action<string>? autoMat = null;
+                    if (expected == AssetType.Mesh && obj.ContainsKey("Material") &&
+                        string.IsNullOrWhiteSpace(obj["Material"]?.GetValue<string>()))
+                        autoMat = matRef => obj["Material"] = matRef;
+
+                    EditorDragDrop.PendingModelPick = new(dropped, expected, documentFilePath, defaultDir, picked =>
                     {
                         obj[name] = picked;
                         onAsyncChange?.Invoke();
-                    });
+                    }, autoMat);
                 }
                 else
                 {

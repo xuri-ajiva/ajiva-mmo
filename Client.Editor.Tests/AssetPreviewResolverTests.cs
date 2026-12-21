@@ -60,4 +60,17 @@ public sealed class AssetPreviewResolverTests
         var lampPath = AssetPreviewResolver.ResolveFilePath("@lamp", levelPath, aliases);
         Assert.Equal(Path.GetFullPath(Path.Combine(resourcesRoot, "Props", "lamp-post.prefab.json")), lampPath);
     }
+
+    [Fact]
+    public void Preserves_trailing_whitespace_in_mesh_names_and_resolves_unsaved_prefab_filenames()
+    {
+        var resourcesRoot = EditorPaths.FindResourcesRoot();
+        var prefabPath = Path.Combine(resourcesRoot, "Props", "dragon.prefab.json");
+
+        // OBJ group "g root " produces mesh name "root " with a trailing space.
+        Assert.Equal(AssetId.FromKey("props/dragon/mesh/0/root "),
+            AssetPreviewResolver.Resolve("Props/dragon.obj#mesh/root ", prefabPath));
+        Assert.Equal(AssetId.FromKey("props/shapes/mesh/0/Pillar"),
+            AssetPreviewResolver.Resolve("shapes.obj#mesh/Pillar", documentFilePath: null));
+    }
 }

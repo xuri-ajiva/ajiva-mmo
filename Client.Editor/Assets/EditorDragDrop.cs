@@ -38,7 +38,9 @@ public static class EditorDragDrop
         string ModelReference,
         AssetType TargetType,
         string? DocumentFilePath,
-        Action<string> OnSelected);
+        string? DefaultDirectory,
+        Action<string> OnSelected,
+        Action<string>? OnAutoMaterial = null);
 
     public static string PayloadFor(AssetType type) => type switch
     {

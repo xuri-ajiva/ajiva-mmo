@@ -11,25 +11,42 @@ namespace Client.Editor.Assets;
 /// </summary>
 public static class AssetPreviewResolver
 {
+    /// <summary>Parses a 32-hex <see cref="AssetId"/> string (such as one dragged from the Catalog).</summary>
+    public static bool TryParseDirectId(string? reference, out AssetId id)
+    {
+        id = default;
+        if (string.IsNullOrWhiteSpace(reference)) return false;
+        var trimmed = reference.Trim();
+        if (trimmed.Length == 32 &&
+            u128.TryParse(trimmed, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var raw))
+        {
+            id = new AssetId(raw);
+            return true;
+        }
+
+        return false;
+    }
+
     public static AssetId Resolve(string? reference, string? documentFilePath = null,
         IReadOnlyDictionary<string, string>? levelAliases = null, Func<AssetId, bool>? catalogContains = null)
     {
         if (string.IsNullOrWhiteSpace(reference)) return default;
-        var trimmed = reference.Trim();
 
         // 1. Direct 32-hex AssetId (e.g. dragged from Asset Browser -> Catalog).
-        if (trimmed.Length == 32 &&
-            u128.TryParse(trimmed, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var raw))
-            return new AssetId(raw);
+        if (TryParseDirectId(reference, out var direct))
+            return direct;
+
+        // Preserve trailing spaces inside #mesh/<name> or #material/<name> (some OBJ groups end in whitespace).
+        var leadingTrimmed = reference.TrimStart();
 
         // 2. Expand @alias prefix using LevelDocument.Assets if present.
-        var expanded = ExpandAlias(trimmed, levelAliases);
+        var expanded = ExpandAlias(leadingTrimmed, levelAliases);
 
         // 3. Model-part reference: <relativeModelPath>#mesh/<Name>, #mesh/<idx>/<Name>, or #material/<Name>
         var split = expanded.IndexOf('#');
         if (split > 0)
         {
-            var filePart = expanded[..split];
+            var filePart = expanded[..split].Trim();
             var subPart = expanded[(split + 1)..];
             var prefixes = CandidateModelPrefixes(filePart, documentFilePath);
             if (prefixes.Count > 0)
@@ -86,7 +103,7 @@ public static class AssetPreviewResolver
         }
 
         // 4. Direct catalog key.
-        return AssetId.FromKey(expanded);
+        return AssetId.FromKey(expanded.Trim());
     }
 
     /// <summary>Resolves an <c>@alias</c> or relative file reference to a full path on disk, or null if not a file path.</summary>
@@ -150,10 +167,36 @@ public static class AssetPreviewResolver
         {
             var fromDoc = Path.GetFullPath(Path.Combine(docDir, filePart));
             var fromRoot = Path.GetFullPath(Path.Combine(resourcesRoot, filePart));
-            fullModelPath = !File.Exists(fromDoc) && File.Exists(fromRoot) ? fromRoot : fromDoc;
+            var docRel = Path.GetRelativePath(resourcesRoot, docDir).Replace('\\', '/');
+            var duplicatedSubdir = !string.IsNullOrEmpty(docRel) && docRel != "." &&
+                filePart.Replace('\\', '/').StartsWith(docRel + "/", StringComparison.OrdinalIgnoreCase);
+            fullModelPath = !File.Exists(fromDoc) && (File.Exists(fromRoot) || duplicatedSubdir) ? fromRoot : fromDoc;
         }
         else
             fullModelPath = Path.GetFullPath(Path.Combine(resourcesRoot, filePart));
+
+        // If the file isn't at the literal relative path (e.g. unsaved prefab referring to "dragon.obj"),
+        // check Props/ and Levels/ first, then fall back to a unique filename match under Client/resources.
+        if (!File.Exists(fullModelPath) && Directory.Exists(resourcesRoot))
+        {
+            var inProps = Path.GetFullPath(Path.Combine(resourcesRoot, "Props", filePart));
+            var inLevels = Path.GetFullPath(Path.Combine(resourcesRoot, "Levels", filePart));
+            if (File.Exists(inProps))
+                fullModelPath = inProps;
+            else if (File.Exists(inLevels))
+                fullModelPath = inLevels;
+            else
+            {
+                var fileName = Path.GetFileName(filePart);
+                if (!string.IsNullOrEmpty(fileName))
+                {
+                    var matches = Directory.EnumerateFiles(resourcesRoot, fileName, SearchOption.AllDirectories)
+                        .Take(2).ToArray();
+                    if (matches.Length == 1)
+                        fullModelPath = Path.GetFullPath(matches[0]);
+                }
+            }
+        }
 
         var rel = Path.GetRelativePath(resourcesRoot, fullModelPath).Replace('\\', '/');
         if (rel.StartsWith("..", StringComparison.Ordinal)) return [];
