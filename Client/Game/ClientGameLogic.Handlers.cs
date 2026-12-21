@@ -29,8 +29,10 @@ public partial class ClientGameLogic
 
         var chunk = Grid.GetChunkData(coord);
         using var _ = chunk.UseLock();
+        // Sent whole although it is known, a chunk doesn't say where the ones that left went: maybe to another chunk
+        // that has yet to add them.
         foreach (var id in chunk.Entities.ToArray())
-            RemoveChunkEntity(chunk, id);
+            RemoveChunkEntity(chunk, id, UnknownChunkPatience);
         foreach (var id in entities)
             AddChunkEntity(chunk, AddEntity(id));
         ApplyComponents(coord, chunk, components);

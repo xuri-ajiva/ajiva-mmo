@@ -65,6 +65,22 @@ public sealed class MovedEntityTests
         Assert.Equal(0, _logic.EntityCount);
     }
 
+    /// <summary>After many departures at once a server sends the rest whole, without saying who left for where.</summary>
+    [Fact]
+    public void An_entity_stays_itself_if_its_old_chunk_is_sent_whole_without_it()
+    {
+        var local = OnlyEntity();
+        _logic.HandleChunkLoad(0, From, [], []);
+        Run(0.4f);
+        _logic.HandleChunkUpdate(0, To, [], [], [], [Entity], []);
+        Run(3);
+        Assert.Equal(local, OnlyEntity());
+
+        _logic.HandleChunkLoad(0, To, [], []); // and one that is really gone goes soon
+        Run(0.8f);
+        Assert.Equal(0, _logic.EntityCount);
+    }
+
     [Fact]
     public void An_entity_that_moved_to_an_unknown_chunk_goes_unless_that_comes_soon()
     {
