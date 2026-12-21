@@ -21,6 +21,7 @@ namespace Client.Editor.Documents;
 internal sealed class EditorDocumentManager : IEditorWidget
 {
     private const string TreeNodeDragPayload = "AJIVA_PREFAB_NODE_IDX";
+    private static readonly Vector4 ProblemColor = new(1f, 0.45f, 0.35f, 1f);
 
     private readonly EditorWorkspace _workspace;
     private readonly SourcePublisher _publisher;
@@ -41,6 +42,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private bool _openLiveSpawnModal;
     private string _liveSpawnRef = "";
     private Vector3 _liveSpawnPos;
+    private string? _liveSpawnProblem;
     private string _newAliasKey = "";
     private string _newAliasPath = "";
 
@@ -327,6 +329,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         if (_openLiveSpawnModal)
         {
             ImGui.OpenPopup("Spawn Prefab in Live World");
+            _liveSpawnProblem = null;
             _openLiveSpawnModal = false;
         }
 
@@ -337,6 +340,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ImGui.Text($"Prefab: {_liveSpawnRef}");
         ImGui.DragFloat3("Position", ref _liveSpawnPos, 0.25f);
         ImGui.TextDisabled($"Connected workers: {_management.Servers.Count}");
+        if (_liveSpawnProblem is not null) ImGui.TextColored(ProblemColor, _liveSpawnProblem);
         ImGui.Separator();
 
         if (ImGui.Button("Spawn"))
@@ -358,8 +362,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
                 id = AssetId.FromKey($"{key}/prefab");
             }
 
-            _management.SpawnTestEntities(id, revision: 0);
-            ImGui.CloseCurrentPopup();
+            _liveSpawnProblem = _management.SpawnAt(id, revision: 0, _liveSpawnPos);
+            if (_liveSpawnProblem is null) ImGui.CloseCurrentPopup();
         }
 
         ImGui.SameLine();
@@ -500,10 +504,10 @@ internal sealed class EditorDocumentManager : IEditorWidget
             ImGui.SameLine();
             if (ImGui.SmallButton("Spawn Live"))
             {
-                var key = Path.GetFileName(doc.FilePath)
-                    .Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase)
-                    .ToLowerInvariant();
-                _management.SpawnTestEntities(AssetId.FromKey($"{key}/prefab"), revision: 0);
+                _liveSpawnRef = Path.GetFileName(doc.FilePath);
+                var view = _workspace.LiveWorld.Camera.View;
+                _liveSpawnPos = view.Position + view.Rays.Forward * 5;
+                _openLiveSpawnModal = true;
             }
         }
 

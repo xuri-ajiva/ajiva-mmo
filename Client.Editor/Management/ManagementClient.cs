@@ -201,7 +201,7 @@ public sealed class ManagementClient(
         HyperAreaCoord area = new(new ChunkCoord(-2, 5, -2, 0), new ChunkExtent(4, 1, 4, 1));
         var size = game.Grid?.GridInfo.ChunkSize.ToVector4().AsVector3() ?? new Vector3(16, 16, 16);
 
-        var targets = new List<(PerServerManagementWorker Server, HyperAreaCoord Area)>();
+        var targets = new List<(PerServerManagementWorker Server, Vector3 Min, Vector3 Max)>();
         foreach (var server in _servers.Values)
         {
             var spawnArea = area.Intersect(server.Region.Area);
@@ -213,21 +213,42 @@ public sealed class ManagementClient(
                 return;
             }
 
-            targets.Add((server, spawnArea));
+            targets.Add((server, spawnArea.Min.ToVector4().AsVector3() * size, spawnArea.Max.ToVector4().AsVector3() * size));
         }
 
+        Spawn(prefab, revision, targets, 2);
+    }
+
+    /// <summary>Spawns one <paramref name="prefab"/>, on the worker whose region the place is in. Render thread only.</summary>
+    /// <param name="revision">The catalog revision the worker loads; 0 is the latest it sees.</param>
+    /// <returns>Why it can't, or null once the worker was asked; whether it could is in the log.</returns>
+    public string? SpawnAt(AssetId prefab, u64 revision, Vector3 position)
+    {
+        if (game.Grid is not { } grid) return "Not connected to a game server yet.";
+        using var trace = instrumentation.BeginTrace("spawn prefab");
+        var chunk = grid.GetChunkCoord(position, 0);
+        var owner = _servers.Values.FirstOrDefault(server => server.Region.Area.Contains(chunk));
+        if (owner is null) return $"No server has the region around {position}.";
+        if (owner.Spawn is null) return $"There is no management connection to {owner.Server.ServerId}, which has that region.";
+
+        // The worker fills an area with a grid; one smaller than its spacing holds a single point.
+        Spawn(prefab, revision, [(owner, position, position + Vector3.One)], 2);
+        return null;
+    }
+
+    private void Spawn(AssetId prefab, u64 revision, List<(PerServerManagementWorker Server, Vector3 Min, Vector3 Max)> targets,
+        f32 spacing)
+    {
         var transaction = new TransactionId(Guid.NewGuid());
         var collector = _spawns[transaction] = new SpawnCollector();
-        foreach (var (server, spawnArea) in targets)
+        foreach (var (server, min, max) in targets)
         {
             var spawn = server.Spawn!;
             collector.Waiting.Add(server.Server.ServerId);
             collector.Participants.Add(spawn);
             try
             {
-                spawn.Prepare(transaction, prefab, revision,
-                    spawnArea.Min.ToVector4().AsVector3() * size,
-                    spawnArea.Max.ToVector4().AsVector3() * size, 2);
+                spawn.Prepare(transaction, prefab, revision, min, max, spacing);
             }
             catch (RpcException e)
             {
@@ -236,8 +257,7 @@ public sealed class ManagementClient(
                 return;
             }
 
-            logger.LogInformation("Asked {ServerId} to prepare spawning in {Area}", server.Server.ServerId,
-                spawnArea.ToReadableSpan());
+            logger.LogInformation("Asked {ServerId} to prepare spawning from {Min} to {Max}", server.Server.ServerId, min, max);
         }
 
         logger.LogInformation("Spawn transaction {Transaction} sent to {Count} workers", transaction, targets.Count);
