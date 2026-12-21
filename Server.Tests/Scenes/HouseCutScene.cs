@@ -24,7 +24,7 @@ public sealed class HouseCutScene(ITestOutputHelper output)
         {
             Type = BodyType.Static, Position = new Vector3(0, -1, 0), Material = Plaster,
         });
-        var house = new StructureBody(world, new Structure(House()), RigidTransform.Identity, Plaster);
+        var house = new StructureBody(world, new Structure(StructureBuilders.BlockHouse()), RigidTransform.Identity, Plaster);
         var pieces = house.Structure.Count;
         var folder = Path.Combine(AppContext.BaseDirectory, "scenes", nameof(House_bored_then_sliced));
         Directory.CreateDirectory(folder);
@@ -65,37 +65,6 @@ public sealed class HouseCutScene(ITestOutputHelper output)
             Assert.True(piece.ComputeBounds(new RigidTransform(body.Origin, body.Rotation)).Min.Y > -0.05f, "a piece sank into the ground");
         }
     }
-
-    /// <summary>6 by 6 m, walls 0.3 m thick and 3 m high in rows of 1 m blocks, a roof of four slabs; the bottom row is anchored.</summary>
-    private static IEnumerable<StructurePiece> House()
-    {
-        const f32 half = 3, wall = 0.3f;
-        for (var row = 0; row < 3; row++)
-        {
-            var y = row + 0.5f;
-            var anchored = row == 0;
-            for (var x = 0; x < 6; x++)
-            {
-                yield return Block(new Vector3(-half + x + 0.5f, y, -half + wall / 2), new Vector3(0.5f, 0.5f, wall / 2), anchored);
-                yield return Block(new Vector3(-half + x + 0.5f, y, half - wall / 2), new Vector3(0.5f, 0.5f, wall / 2), anchored);
-            }
-
-            const f32 inner = 2 * (half - wall);
-            for (var z = 0; z < 5; z++)
-            {
-                var length = inner / 5;
-                var center = -half + wall + (z + 0.5f) * length;
-                yield return Block(new Vector3(-half + wall / 2, y, center), new Vector3(wall / 2, 0.5f, length / 2), anchored);
-                yield return Block(new Vector3(half - wall / 2, y, center), new Vector3(wall / 2, 0.5f, length / 2), anchored);
-            }
-        }
-
-        for (var i = 0; i < 4; i++)
-            yield return Block(new Vector3(i % 2 == 0 ? -1.5f : 1.5f, 3.15f, i < 2 ? -1.5f : 1.5f), new Vector3(1.5f, 0.15f, 1.5f), false);
-    }
-
-    private static StructurePiece Block(Vector3 center, Vector3 halfExtents, bool anchored) =>
-        new(ConvexHull.Box(halfExtents).Transformed(new RigidTransform(center, Quaternion.Identity)), anchored);
 
     private static void Run(PhysicsWorld world, f32 seconds)
     {

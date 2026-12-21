@@ -33,6 +33,9 @@ public sealed class StructureBody
     /// <summary>The static body of what stands; none once nothing does.</summary>
     public BodyId Standing { get; private set; }
 
+    /// <summary>The pieces of <see cref="Standing"/>, in the structure's frame; a new array after every change.</summary>
+    public ConvexHull[] StandingPieces { get; private set; } = [];
+
     /// <summary>Every group that came loose, newest last.</summary>
     public IReadOnlyList<LooseBody> Loose => _loose;
 
@@ -49,6 +52,17 @@ public sealed class StructureBody
         var normal = Transform.RotateInverse(worldPlane.Normal);
         var point = Transform.ApplyInverse(worldPlane.Normal * worldPlane.Offset);
         return Apply(Structure.Slice(CutPlane.Through(point, normal)));
+    }
+
+    /// <summary>Takes the structure and everything that came loose from it out of the world.</summary>
+    public void Remove()
+    {
+        if (_world.IsValid(Standing)) _world.DestroyBody(Standing);
+        Standing = BodyId.None;
+        StandingPieces = [];
+        foreach (var loose in _loose)
+            if (_world.IsValid(loose.Body)) _world.DestroyBody(loose.Body);
+        _loose.Clear();
     }
 
     private StructureCut Apply(StructureCut cut)
@@ -75,6 +89,7 @@ public sealed class StructureBody
         if (_world.IsValid(Standing)) _world.DestroyBody(Standing); // wakes what rested on it
         Standing = BodyId.None;
         var pieces = Structure.Pieces.Where(p => p is not null).Select(p => p!.Hull).ToArray();
+        StandingPieces = pieces;
         if (pieces.Length == 0) return;
         Standing = _world.CreateBody(new BodyDesc(Shape(pieces))
         {

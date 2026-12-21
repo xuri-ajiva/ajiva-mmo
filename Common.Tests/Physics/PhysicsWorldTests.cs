@@ -297,6 +297,15 @@ public sealed class PhysicsWorldTests
         Assert.Equal(0, Lowest(below), 0.03f);
         Assert.True(Lowest(stacked) > 0.45f, $"the upper L sank to {Lowest(stacked)}");
 
+        // Rays find the top of the stack, the mesh floor beside the L on it, and nothing in the sky.
+        var down = -Vector3.UnitY;
+        var top = world.RayCast(new Vector3(-6.5f, 20, 0), down, 50)!.Value;
+        Assert.Equal(stacked, top.Body);
+        Assert.True(top.Normal.Y > 0.5f, $"the normal {top.Normal} faces away from the ray");
+        var floor = world.RayCast(new Vector3(17, 20, 3), down, 50)!.Value;
+        Assert.Equal(18, floor.Distance, 1e-3f);
+        Assert.Null(world.RayCast(new Vector3(0, 20, 0), Vector3.UnitY, 50));
+
         f32 Lowest(BodyId id)
         {
             ref readonly var body = ref world.Get(id);

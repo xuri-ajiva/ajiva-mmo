@@ -167,6 +167,43 @@ public sealed class PhysicsWorld
         _bodyCount--;
     }
 
+    /// <summary>
+    /// The first body a ray meets within <paramref name="maxDistance"/>, if any. Checks every body's bounds, so it is
+    /// for the odd query (aiming, placing), not for thousands a step.
+    /// </summary>
+    /// <param name="direction">Needn't be unit length.</param>
+    /// <param name="ignore">Skips bodies for which it returns true.</param>
+    public RayHit? RayCast(Vector3 origin, Vector3 direction, f32 maxDistance, Func<BodyId, bool>? ignore = null)
+    {
+        direction = Vector3.Normalize(direction);
+        var inverse = new Vector3(1 / direction.X, 1 / direction.Y, 1 / direction.Z);
+        RayHit? best = null;
+        var reach = maxDistance;
+        for (var i = 0; i < _slotCount; i++)
+        {
+            ref readonly var body = ref _bodies[i];
+            if (!body.InUse || !EntersBox(body.Bounds, origin, inverse, reach)) continue;
+            var id = new BodyId(i, body.Generation);
+            if (ignore?.Invoke(id) == true) continue;
+            if (!RayCasts.Cast(body.Shape, body.Transform, origin, direction, reach, out var distance, out var normal)) continue;
+            reach = distance;
+            best = new RayHit(id, distance, origin + direction * distance, normal);
+        }
+
+        return best;
+    }
+
+    private static bool EntersBox(in Aabb box, Vector3 origin, Vector3 inverseDirection, f32 maxDistance)
+    {
+        var t1 = (box.Min - origin) * inverseDirection;
+        var t2 = (box.Max - origin) * inverseDirection;
+        var near = Vector3.Min(t1, t2);
+        var far = Vector3.Max(t1, t2);
+        var enter = MathF.Max(MathF.Max(near.X, near.Y), MathF.Max(near.Z, 0));
+        var exit = MathF.Min(MathF.Min(far.X, far.Y), MathF.Min(far.Z, maxDistance));
+        return enter <= exit;
+    }
+
     public bool IsValid(BodyId id) =>
         (u32)id.Index < (u32)_slotCount && _bodies[id.Index].InUse && _bodies[id.Index].Generation == id.Generation;
 
