@@ -24,15 +24,26 @@ public static class StructureCodec
             WriteHull(writer, piece.Hull);
         }
 
-        writer.Write(looseGroups.Count);
-        foreach (var group in looseGroups)
-        {
-            writer.Write(group.Length);
-            foreach (var hull in group) WriteHull(writer, hull);
-        }
-
+        WriteGroups(writer, looseGroups);
         writer.Flush();
         return stream.ToArray();
+    }
+
+    /// <summary>Only groups of pieces, for loose parts without their structure.</summary>
+    public static byte[] WriteGroups(IReadOnlyList<ConvexHull[]> groups)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        WriteGroups(writer, groups);
+        writer.Flush();
+        return stream.ToArray();
+    }
+
+    public static List<ConvexHull[]> ReadGroups(ReadOnlySpan<u8> data)
+    {
+        using var stream = new MemoryStream(data.ToArray());
+        using var reader = new BinaryReader(stream);
+        return ReadGroups(reader);
     }
 
     public static (Structure Structure, List<ConvexHull[]> LooseGroups) Read(ReadOnlySpan<u8> data)
@@ -49,6 +60,21 @@ public static class StructureCodec
             slots[i] = new StructurePiece(ReadHull(reader), anchored, cuts) { Support = support };
         }
 
+        return (Structure.FromSlots(slots), ReadGroups(reader));
+    }
+
+    private static void WriteGroups(BinaryWriter writer, IReadOnlyList<ConvexHull[]> groups)
+    {
+        writer.Write(groups.Count);
+        foreach (var group in groups)
+        {
+            writer.Write(group.Length);
+            foreach (var hull in group) WriteHull(writer, hull);
+        }
+    }
+
+    private static List<ConvexHull[]> ReadGroups(BinaryReader reader)
+    {
         var groups = new List<ConvexHull[]>();
         var groupCount = reader.ReadInt32();
         for (var g = 0; g < groupCount; g++)
@@ -58,7 +84,7 @@ public static class StructureCodec
             groups.Add(group);
         }
 
-        return (Structure.FromSlots(slots), groups);
+        return groups;
     }
 
     private static void WriteHull(BinaryWriter writer, ConvexHull hull)

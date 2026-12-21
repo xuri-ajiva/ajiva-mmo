@@ -96,9 +96,8 @@ public sealed class CrateDropScene(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The editor's drop on flat ground over four workers that meet at the origin, as in the cluster. Accounts for every
-    /// crate: on the client, or not sent because it left its worker's region, and over which border. Nothing else may
-    /// go missing.
+    /// The editor's drop on flat ground over four workers that meet at the origin, as in the cluster. The crates tumble
+    /// over the borders and are handed over (P11): there must always be all of them, each once.
     /// </summary>
     [Fact(Explicit = true)]
     public void Every_crate_over_four_workers_is_accounted_for()
@@ -117,35 +116,51 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                     spawned[(worker.Index, worker.SpawnRotatingBox(new Vector3(x, height, z)))] = new Vector3(x, height, z);
 
         var client = new SceneClient(grid, level);
+        var borders = new SceneBorders(workers, grid, client, delay: 1);
+        var lastSeen = new Dictionary<EntityId, i32>();
+        var longestGap = 0; // in no chunk between two, while a chunk that is sent less often is underway
+        var longestStray = new Dictionary<(i32, EntityId), i32>();
         for (var tick = 1; tick <= 550; tick++)
         {
-            foreach (var worker in workers) client.Receive(worker, worker.World.UpdateGrid());
+            foreach (var worker in workers) borders.Tick(worker, (u64)tick, Dt);
+            foreach (var worker in workers)
+            foreach (var stray in worker.World.Strays)
+                longestStray[(worker.Index, stray)] = longestStray.GetValueOrDefault((worker.Index, stray)) + 1;
+            foreach (var local in client.AllVisible(out _))
+            {
+                longestGap = Math.Max(longestGap, tick - lastSeen.GetValueOrDefault(local, tick) - 1);
+                lastSeen[local] = tick;
+            }
+
             foreach (var worker in workers) worker.Physics.Step(Dt);
             client.Physics.StepAll(Dt);
             client.Corrections.Clear();
         }
 
-        i32 shown = 0, overX = 0, overZ = 0, off = 0, unexplained = 0;
-        f32 drift = 0;
-        foreach (var ((index, id), start) in spawned)
+        i32 owned = 0, shown = 0, left = 0;
+        f32 farthest = 0;
+        var locals = new HashSet<EntityId>();
+        foreach (var worker in workers)
+        foreach (var id in worker.World.Query(worker.World.Spacial))
         {
-            var worker = workers[index];
+            owned++;
             var at = worker.World.Position.Get(id).Value;
-            drift += at.X - start.X;
-            if (at.Y < -1) off++;
-            else if (worker.Owns(At(at)))
-            {
-                if (client.Ids.TryGetValue((index, id), out var local) && client.Visible(local)) shown++;
-                else unexplained++;
-            }
-            else if (at.X < 0 != start.X < 0) overX++;
-            else overZ++;
+            if (!worker.Owns(At(at))) left++;
+            if (!client.Ids.TryGetValue((worker.Index, id), out var local) || !client.Visible(local) || !locals.Add(local)) continue;
+            shown++;
+            farthest = Math.Max(farthest, Vector3.Distance(at, client.World.Store<Position>().Get(local).Value));
         }
 
-        output.WriteLine($"{spawned.Count} crates, moved {drift / spawned.Count:F1} m along x on average: {shown} shown, {overX} lost over " +
-                         $"x = 0, {overZ} over z = 0, {off} fell off the ground, {unexplained} missing for no known reason; " +
-                         $"{client.Unreadable} unreadable updates");
-        Assert.Equal((0, 0), (unexplained, client.Unreadable));
+        client.AllVisible(out var twice);
+        var counts = workers.Select(worker => worker.Handover!.Counts).ToArray();
+        output.WriteLine($"{spawned.Count} crates: {owned} owned, {shown} shown, {twice} in two chunks, {lastSeen.Count} ever, in no chunk for up to " +
+                         $"{longestGap} ticks, {left} not in their owner's region; client off by up to {farthest * 100:F1} cm");
+        output.WriteLine($"Handovers: {counts.Sum(c => c.Taken)} taken ({counts.Sum(c => c.Insisted)} insisted), " +
+                         $"{counts.Sum(c => c.Disagreed)} disagreed, {counts.Sum(c => c.Late)} late; longest wait outside " +
+                         $"{(longestStray.Count == 0 ? 0 : longestStray.Values.Max() * Dt):F2} s, mean {longestStray.Values.DefaultIfEmpty().Average() * Dt:F2} s");
+        Assert.Equal((spawned.Count, spawned.Count, spawned.Count, 0, 0), (owned, shown, lastSeen.Count, twice, client.Unreadable));
+        Assert.True(longestGap < ChunkPacing.MaxInterval);
+        Assert.True(counts.Sum(c => c.Taken) > 100);
 
         static ChunkCoord At(Vector3 p) => new((i32)MathF.Floor(p.X / chunk), (i32)MathF.Floor(p.Y / chunk), (i32)MathF.Floor(p.Z / chunk), 0);
     }

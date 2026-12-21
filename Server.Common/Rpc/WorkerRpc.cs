@@ -8,7 +8,7 @@ using Common.Assets;
 namespace Server.Common.Rpc;
 
 // Editor (and other tools) <-> a worker's management port. Game clients never get these.
-// TODO: worker <-> worker (border proxies or entity migration) is not designed yet; see docs/worker-to-worker-plan.md.
+// Worker <-> worker (IBorder) is at the end; the design is in docs/physics-plan.md, "P10 + P11 design".
 
 /// <summary>
 /// Served by workers to <c>Management</c> peers: spawn a prefab on several workers at the same tick. The worker
@@ -62,3 +62,58 @@ public interface IWorkerDiagnostics : IRpcSystem
 
 [MemoryPackable]
 public partial record struct TransactionId(Guid Id);
+
+/// <summary>Why a worker didn't take an entity; it stays the sender's.</summary>
+public enum HandoverRefusal : u8
+{
+    /// <summary>Its trial body went somewhere else than the sender's: something is in the way on one side only.</summary>
+    Disagreed,
+
+    /// <summary>The offer arrived too late to compare at the tick of the check; check later next time.</summary>
+    Late,
+
+    /// <summary>It isn't in the receiver's region.</summary>
+    Elsewhere,
+}
+
+/// <summary>Where a body is, for comparing it (<see cref="IBorder.Check"/>).</summary>
+public readonly record struct HandoverPose(Vector3 Position, Quaternion Rotation);
+
+/// <summary>
+/// Served by workers to <c>Cluster</c> peers: entities that crossed into the receiver's region are handed over (P11).
+/// Each worker dials its neighbours and calls only on the connections it dialled, so a pair has two and answers go
+/// back on the answering worker's own.
+/// </summary>
+/// <remarks>
+/// <para>The old owner offers an entity and goes on simulating and sending it. The new owner simulates a trial body
+/// from the offered state; at the tick of the check it compares the two. If they agree the trial becomes its
+/// entity (<see cref="Took"/>) and the old owner deletes its own; if not, nothing changes hands (<see cref="Refused"/>).
+/// So one of them always has it.</para>
+/// <para>Entities are named by the old owner's ids throughout. An offer without an answer is sent again; a receiver
+/// that already took the entity answers <see cref="Took"/> again, so a lost connection doesn't leave two.</para>
+/// </remarks>
+[RpcSystem("cluster.border", 1)]
+public interface IBorder : IRpcSystem
+{
+    /// <summary>First on every connection: who is calling.</summary>
+    void Open(ServerId sender);
+
+    /// <param name="tick">The tick at whose start the components are the entities'.</param>
+    /// <param name="insist">
+    /// Take them without a trial. For entities refused before: past the border, the receiver's world is the right one.
+    /// </param>
+    /// <param name="components"><see cref="EntityColumns"/> of all <see cref="ComponentSync.Workers"/> components.</param>
+    /// <param name="pieces">
+    /// Of each entity its pieces if it is a <see cref="LoosePart"/>, else none (<c>StructureCodec.WriteGroups</c>).
+    /// Empty if there is no part among them.
+    /// </param>
+    void Offer(u64 tick, bool insist, ReadOnlySpan<EntityId> entities, ReadOnlySpan<u8> components, ReadOnlySpan<u8> pieces);
+
+    /// <summary>Where offered entities are at the start of <paramref name="tick"/>, for the receiver to compare.</summary>
+    void Check(u64 tick, ReadOnlySpan<EntityId> entities, ReadOnlySpan<HandoverPose> poses);
+
+    /// <summary>The caller has the entities now, as <paramref name="newIds"/>.</summary>
+    void Took(ReadOnlySpan<EntityId> entities, ReadOnlySpan<EntityId> newIds);
+
+    void Refused(ReadOnlySpan<EntityId> entities, ReadOnlySpan<HandoverRefusal> reasons);
+}

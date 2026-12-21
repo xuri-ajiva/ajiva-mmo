@@ -209,9 +209,10 @@ public sealed class EntityPageTests
         var frame = new WireFrame(new Vector3(-64, 32, 0), new Vector3(32, 16, 32), 0);
         for (var run = 0; run < 100_000; run++)
         {
-            // Also outside the frame, which clamps.
-            var position = frame.Origin + new Vector3(Next(), Next(), Next()) * frame.Size * 1.1f;
-            var local = Vector3.Clamp((position - frame.Origin) / frame.Size, Vector3.Zero, Vector3.One) * u16.MaxValue;
+            // Also outside the frame, which it reaches half its size past, and beyond that, which clamps.
+            var position = frame.Origin + (new Vector3(Next(), Next(), Next()) * 2.2f - new Vector3(0.6f)) * frame.Size;
+            var local = Vector3.Clamp((position - frame.Origin) / frame.Size * 0.5f + new Vector3(0.25f), Vector3.Zero,
+                Vector3.One) * u16.MaxValue;
             Assert.Equal(new PositionWire(Round(local.X), Round(local.Y), Round(local.Z)),
                 PositionWire.Encode(new Position(position), frame));
 

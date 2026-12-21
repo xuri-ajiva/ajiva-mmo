@@ -50,8 +50,9 @@ public partial class ClientGameLogic
         // marked for deletion.
         foreach (var id in removed)
         {
-            if (_networkToEcs.TryGetValue(id, out var local))
-                RemoveChunkEntity(chunk, local);
+            // One another server took over is gone only here: that server's chunk has it, or will.
+            if (_networkToEcs.TryGetValue(Current(id), out var local))
+                RemoveChunkEntity(chunk, local, _renamed.ContainsKey(id) ? MovedEntityPatience : 0);
         }
 
         if (movedTo.Length != moved.Length)
@@ -59,15 +60,36 @@ public partial class ClientGameLogic
                 movedTo.Length, moved.Length);
         for (var i = 0; i < moved.Length; i++)
         {
-            if (!_networkToEcs.TryGetValue(moved[i], out var local)) continue;
-            // A chunk this client doesn't have will never add it: it left the view.
-            var stays = i < movedTo.Length && Grid.HasChunk(movedTo[i]);
-            RemoveChunkEntity(chunk, local, moved: stays);
+            if (!_networkToEcs.TryGetValue(Current(moved[i]), out var local)) continue;
+            var stays = _renamed.ContainsKey(moved[i]) || i < movedTo.Length && Grid.HasChunk(movedTo[i]);
+            RemoveChunkEntity(chunk, local, stays ? MovedEntityPatience : UnknownChunkPatience);
         }
 
         foreach (var id in added)
             AddChunkEntity(chunk, AddEntity(id));
         ApplyComponents(coord, chunk, components);
+    }
+
+    /// <summary>See <see cref="Common.Rpc.IWorldStream.Transferred"/>.</summary>
+    public void HandleTransferred(ReadOnlySpan<NetEntId> from, ReadOnlySpan<NetEntId> to)
+    {
+        using var sync = World.Sync.EnterScope();
+        for (var i = 0; i < Math.Min(from.Length, to.Length); i++)
+        {
+            if (!_renamed.TryAdd(from[i], (to[i], _time))) continue; // the other server said it first
+            if (!_networkToEcs.Remove(from[i], out var local)) continue;
+            if (!_networkToEcs.TryAdd(to[i], local))
+            {
+                TryDeleteEntity(local, from[i]);
+                continue;
+            }
+
+            ref var state = ref World.NetState.Edit(local);
+            state.Id = to[i];
+            if (state.DeletedTick is null) continue;
+            state.DeletedTick = null;
+            state.GoneAt = _time + MovedEntityPatience;
+        }
     }
 
     public void HandleChunkUnload(ChunkCoord coord)

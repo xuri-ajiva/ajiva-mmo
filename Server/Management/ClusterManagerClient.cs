@@ -73,7 +73,6 @@ public partial class ClusterManagerClient(
     {
         logger.LogDebug("Received cluster map update with {Count} assignments", assignments.Length);
         clusterStateCache.UpdateClusterMap(assignments);
-        // TODO: connect to neighbour workers once worker <-> worker (border proxies or migration) is designed.
     }
 
     public void ServerMapUpdate(ServerInfo[] servers)

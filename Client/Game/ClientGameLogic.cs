@@ -43,6 +43,25 @@ public partial class ClientGameLogic : IDisposable
         if (Grid is null) return;
         foreach (var entity in World.Query(World.NetState))
             TryCleanUpEntity(entity);
+        // Removing while enumerating a Dictionary is allowed.
+        foreach (var (id, renamed) in _renamed)
+            if (_time - renamed.At > RenamedMemory) _renamed.Remove(id);
+    }
+
+    /// <summary>
+    /// How long an entity is known by the name of its last server, in seconds: until everything that server sent
+    /// before the handover has arrived.
+    /// </summary>
+    private const f64 RenamedMemory = 30;
+
+    /// <summary>What entities that changed servers are called now; see <see cref="HandleTransferred"/>.</summary>
+    private readonly Dictionary<NetEntId, (NetEntId To, f64 At)> _renamed = [];
+
+    /// <summary>Every handover gives a new name, so following them ends.</summary>
+    private NetEntId Current(NetEntId id)
+    {
+        while (_renamed.TryGetValue(id, out var renamed)) id = renamed.To;
+        return id;
     }
 
 
@@ -59,6 +78,12 @@ public partial class ClientGameLogic : IDisposable
     /// </summary>
     private const f64 MovedEntityPatience = 3;
 
+    /// <summary>
+    /// The same for a chunk this client doesn't have. Mostly it is out of view, but one that was empty until now comes
+    /// a few ticks later, as far chunks are sent less often.
+    /// </summary>
+    private const f64 UnknownChunkPatience = 0.6;
+
     private f64 _time;
 
     private void ClearWorld()
@@ -66,6 +91,7 @@ public partial class ClientGameLogic : IDisposable
         _logger.LogWarning("Clearing entire world state");
         // Clear all mappings
         _networkToEcs.Clear();
+        _renamed.Clear();
         _chunkMembership.Clear();
         LatestStateTick = 0;
 
@@ -81,7 +107,7 @@ public partial class ClientGameLogic : IDisposable
     }
 
     /// <summary>This client's entity for a server's, or <see cref="EntityId.Invalid"/>.</summary>
-    public EntityId EntityFor(NetEntId netEntId) => _networkToEcs.TryGetValue(netEntId, out var id) ? id : EntityId.Invalid;
+    public EntityId EntityFor(NetEntId netEntId) => _networkToEcs.TryGetValue(Current(netEntId), out var id) ? id : EntityId.Invalid;
 
     public NetEntId? GetNetworkId(EntityId ecsEntity)
     {
@@ -148,7 +174,7 @@ public partial class ClientGameLogic : IDisposable
 
         ref var state = ref World.NetState.Edit(id);
         state.DeletedTick = null;
-        state.MovedAt = null;
+        state.GoneAt = null;
         state.CreatedTick = _lastTick;
 
         state.GhostChunk = null;
@@ -164,16 +190,16 @@ public partial class ClientGameLogic : IDisposable
             chunk.Add(id, World.Version);
     }
 
-    /// <param name="moved">The entity still exists, so another chunk may add it soon.</param>
-    private void RemoveChunkEntity(SpatialChunk chunk, EntityId id, bool moved = false)
+    /// <param name="patience">How long another chunk may take to add it, in seconds; 0 if it no longer exists.</param>
+    private void RemoveChunkEntity(SpatialChunk chunk, EntityId id, f64 patience = 0)
     {
         chunk.Remove(id, World.Version);
         if (!_chunkMembership.TryGetValue(id, out var chunks)) return;
         chunks.Remove(chunk);
         if (chunks.Count != 0) return;
         _chunkMembership.Remove(id);
-        if (moved && World.NetState.Has(id))
-            World.NetState.Edit(id).MovedAt = _time;
+        if (patience > 0 && World.NetState.Has(id))
+            World.NetState.Edit(id).GoneAt = _time + patience;
         else if (World.NetState.TryGet(id, out var state))
             TryMarkEntityForDeletion(id, state.Id);
     }
@@ -182,7 +208,7 @@ public partial class ClientGameLogic : IDisposable
     private bool TryCleanUpEntity(EntityId entityId)
     {
         ref readonly var netState = ref World.NetState.Get(entityId);
-        if (netState.MovedAt is { } movedAt && _time - movedAt > MovedEntityPatience)
+        if (netState.GoneAt is { } goneAt && _time > goneAt)
             return TryDeleteEntity(entityId, netState.Id);
         if (!netState.DeletedTick.HasValue || netState.DeletedTick.Value + 2 >= _lastTick) return false;
     
@@ -206,8 +232,11 @@ public partial class ClientGameLogic : IDisposable
     }
 
     /// <summary>Brings back the entity if it is still being deleted, otherwise creates it.</summary>
-    private EntityId AddEntity(NetEntId netEntId) =>
-        TryResurrectEntity(netEntId, out var id) ? id : CreateEntity(netEntId);
+    private EntityId AddEntity(NetEntId netEntId)
+    {
+        netEntId = Current(netEntId);
+        return TryResurrectEntity(netEntId, out var id) ? id : CreateEntity(netEntId);
+    }
 
     private EntityId CreateEntity(NetEntId netEntId)
     {

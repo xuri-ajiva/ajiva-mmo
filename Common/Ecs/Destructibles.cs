@@ -64,6 +64,9 @@ public sealed class Destructibles : IBodyShapes
     private readonly Dictionary<EntityId, DestructibleState> _states = [];
     private readonly List<EntityId> _gone = [];
 
+    /// <summary>Loose parts whose structure this process may not have.</summary>
+    private readonly Dictionary<EntityId, (ConvexHull[] Pieces, CompoundShape Shape)> _adopted = [];
+
     /// <param name="resolve">This process's entity for a structure's <see cref="NetEntId"/>, or Invalid.</param>
     public Destructibles(EcsWorld world, PhysicsWorld physics, Func<NetEntId, EntityId> resolve)
     {
@@ -103,7 +106,22 @@ public sealed class Destructibles : IBodyShapes
             DestroyStanding(_states[entity]);
             _states.Remove(entity);
         }
+
+        _gone.Clear();
+        foreach (var part in _adopted.Keys)
+            if (!_world.IsAlive(part)) _gone.Add(part);
+        foreach (var part in _gone) _adopted.Remove(part);
     }
+
+    /// <summary>
+    /// Gives a <see cref="LoosePart"/> its pieces, so it no longer depends on its structure being here: it came from
+    /// another server, or this client never saw the structure.
+    /// </summary>
+    public void Adopt(EntityId part, ConvexHull[] pieces) =>
+        _adopted[part] = (pieces, Compound(pieces));
+
+    /// <summary>Whether this process has the structure a part came from.</summary>
+    public bool HasStructureOf(in LoosePart part) => _states.ContainsKey(_resolve(part.Structure));
 
     /// <summary>Cuts a structure with a tool in its own frame.</summary>
     public DestructibleCut Cut(EntityId entity, in CutTool tool)
@@ -177,17 +195,22 @@ public sealed class Destructibles : IBodyShapes
     /// <summary>The compound of a <see cref="LoosePart"/>'s pieces, once its structure's copy has them.</summary>
     public Shape? ShapeOf(EntityId entity)
     {
+        if (_adopted.TryGetValue(entity, out var adopted)) return adopted.Shape;
         if (!_loose.TryGet(entity, out var part)) return null;
         var structure = _resolve(part.Structure);
         if (!_states.TryGetValue(structure, out var state) || part.Group >= state.LooseGroups.Count) return null;
         if (state.LooseGroups[part.Group] is not { } pieces) return null;
-        return state.LooseShapes[part.Group] ??=
-            new CompoundShape([.. pieces.Select(p => new CompoundChild(p, RigidTransform.Identity))]);
+        return state.LooseShapes[part.Group] ??= Compound(pieces);
     }
 
+    private static CompoundShape Compound(ConvexHull[] pieces) =>
+        new([.. pieces.Select(p => new CompoundChild(p, RigidTransform.Identity))]);
+
     /// <summary>The pieces of a loose part, in its body's frame, once known.</summary>
-    public ConvexHull[]? PiecesOf(in LoosePart part)
+    public ConvexHull[]? PiecesOf(EntityId entity)
     {
+        if (_adopted.TryGetValue(entity, out var adopted)) return adopted.Pieces;
+        if (!_loose.TryGet(entity, out var part)) return null;
         var structure = _resolve(part.Structure);
         return _states.TryGetValue(structure, out var state) && part.Group < state.LooseGroups.Count
             ? state.LooseGroups[part.Group]
@@ -212,7 +235,7 @@ public sealed class Destructibles : IBodyShapes
         if (pieces.Length == 0) return;
         var frame = FrameOf(entity);
         state.Standing = _physics.CreateBody(new BodyDesc(
-            new CompoundShape([.. pieces.Select(p => new CompoundChild(p, RigidTransform.Identity))]))
+            Compound(pieces))
         {
             Type = BodyType.Static,
             Position = frame.Position,

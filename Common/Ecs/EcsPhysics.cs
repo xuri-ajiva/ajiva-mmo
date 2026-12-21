@@ -235,8 +235,10 @@ public sealed class EcsPhysics
     {
         var has = _rigidBody.TryGet(entity, out var definition);
         var scale = _scale.TryGet(entity, out var s) ? s.Value : Vector3.One;
+        var isNew = true;
         if (_link.TryGet(entity, out var existing))
         {
+            isNew = false;
             if (has && Same(existing.Definition, definition) && existing.Scale == scale) return;
             if (Physics.IsValid(existing.Body)) Physics.DestroyBody(existing.Body);
             _link.Remove(entity);
@@ -252,7 +254,7 @@ public sealed class EcsPhysics
         if (definition.Shape == ColliderShape.Pieces)
         {
             if (Shapes?.ShapeOf(entity) is not { } pieces) return; // not known yet; RebuildBody when it is
-            CreateBody(entity, definition, scale, position, pieces);
+            CreateBody(entity, definition, scale, position, pieces, isNew);
             return;
         }
 
@@ -263,10 +265,15 @@ public sealed class EcsPhysics
             return;
         }
 
-        CreateBody(entity, definition, scale, position, shape);
+        CreateBody(entity, definition, scale, position, shape, isNew);
     }
 
-    private void CreateBody(EntityId entity, in RigidBody definition, Vector3 scale, in Position position, Shape shape)
+    /// <param name="isNew">
+    /// The entity just got here. If it rests (it slept on the server it came from), it goes on sleeping; one whose body
+    /// is only built again wakes, as its shape may no longer fit where it is.
+    /// </param>
+    private void CreateBody(EntityId entity, in RigidBody definition, Vector3 scale, in Position position, Shape shape,
+        bool isNew)
     {
         var velocity = _velocity.TryGet(entity, out var v) ? v : default;
         var mode = ModeFor(entity, definition);
@@ -283,6 +290,7 @@ public sealed class EcsPhysics
             LinearVelocity = velocity.Linear,
             AngularVelocity = velocity.Angular,
             Material = SurfaceMaterials.Get(definition.Material),
+            StartAsleep = isNew && mode == BodyMode.Simulated && velocity.Resting && !HoldBodiesAtRest,
             UserData = Pack(entity),
         });
         _link.Set(entity, new PhysicsBody { Body = body, Definition = definition, Scale = scale, Mode = mode });

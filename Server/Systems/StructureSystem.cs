@@ -97,6 +97,20 @@ public sealed class StructureSystem(NServerEcs world, GameServerInstanceConfig c
         to.StructureState(_tick, structure, state.Cuts, _destructibles.Encode(structure.Entity));
     }
 
+    /// <summary>Sends a loose part's pieces to one player; see <see cref="IDestruction.RequestPart"/>.</summary>
+    public void SendPart(NetEntId part, IWorldStream to)
+    {
+        if (part.Server == config.Id && world.IsAlive(part.Entity) && _destructibles.PiecesOf(part.Entity) is { } pieces)
+            to.PartState(_tick, part, StructureCodec.WriteGroups([pieces]));
+    }
+
+    /// <summary>Whether <paramref name="at"/> is in this worker's region.</summary>
+    public bool Owns(Vector3 at)
+    {
+        world.ChunkFor(new Position(at), out var outside);
+        return !outside;
+    }
+
     /// <summary>A loose part starts at its pieces' mass centre, which is the origin of their frame.</summary>
     private void SpawnLoose(EntityId structure, NetEntId name, u16 group)
     {
@@ -141,9 +155,14 @@ internal sealed class DestructionHandler(IWorldStream client, StructureSystem st
 {
     public void RequestStructure(NetEntId structure) => structures.SendState(structure, client);
 
-    public void Build(Vector3 at, f32 yaw, u8 width, u8 depth, u8 rows) =>
+    public void RequestPart(NetEntId part) => structures.SendPart(part, client);
+
+    public void Build(Vector3 at, f32 yaw, u8 width, u8 depth, u8 rows)
+    {
+        if (!structures.Owns(at)) return;
         structures.Build(at, yaw, Math.Clamp(width, (u8)2, (u8)32), Math.Clamp(depth, (u8)2, (u8)32),
             Math.Clamp(rows, (u8)1, (u8)12));
+    }
 
     public void Cut(CutTool tool)
     {

@@ -98,6 +98,16 @@ public sealed class ClientDestruction(NClientEcsWorld world, ClientGameLogic log
         _restoredCount++;
     }
 
+    /// <summary>See <see cref="IWorldStream.PartState"/>.</summary>
+    public void OnPart(NetEntId part, ReadOnlySpan<u8> data)
+    {
+        if (_destructibles is null) return;
+        var entity = logic.EntityFor(part);
+        if (!world.IsAlive(entity) || StructureCodec.ReadGroups(data) is not [{ Length: > 0 } pieces]) return;
+        _destructibles.Adopt(entity, pieces); // gets its body before the next step
+        _requested.Remove(entity);
+    }
+
     /// <summary>Before physics steps: new and gone structures, copies behind, loose parts that can get their shape now.</summary>
     internal void BeforeStep()
     {
@@ -112,8 +122,17 @@ public sealed class ClientDestruction(NClientEcsWorld world, ClientGameLogic log
 
         _shapeless.Clear();
         var bodies = world.Store<PhysicsBody>();
-        foreach (var entity in world.Query(world.Store<LoosePart>()))
-            if (!bodies.Has(entity) && _destructibles.ShapeOf(entity) is not null) _shapeless.Add(entity);
+        var parts = world.Store<LoosePart>();
+        foreach (var entity in world.Query(parts))
+        {
+            if (_destructibles.ShapeOf(entity) is null)
+            {
+                if (!_destructibles.HasStructureOf(parts.Get(entity)) && logic.GetNetworkId(entity) is { } name)
+                    RequestPart(name, entity);
+            }
+            else if (!bodies.Has(entity)) _shapeless.Add(entity);
+        }
+
         foreach (var entity in _shapeless) _physics.RebuildBody(entity);
     }
 
@@ -131,7 +150,7 @@ public sealed class ClientDestruction(NClientEcsWorld world, ClientGameLogic log
         var parts = world.Store<LoosePart>();
         foreach (var entity in world.Query(parts))
         {
-            if (_destructibles.PiecesOf(parts.Get(entity)) is not { } pieces) continue;
+            if (_destructibles.PiecesOf(entity) is not { } pieces) continue;
             var transform = bodies.TryGet(entity, out var link) && _physics.Physics.IsValid(link.Body)
                 ? _physics.Physics.Get(link.Body).Transform
                 : _destructibles.FrameOf(entity);
@@ -143,7 +162,13 @@ public sealed class ClientDestruction(NClientEcsWorld world, ClientGameLogic log
         Volatile.Write(ref _drawsAt, Stopwatch.GetTimestamp());
     }
 
-    private void Request(NetEntId structure, EntityId entity, u32 cuts)
+    private void Request(NetEntId structure, EntityId entity, u32 cuts) =>
+        Request(structure, entity, cuts, server => server.RequestStructure(structure));
+
+    private void RequestPart(NetEntId part, EntityId entity) =>
+        Request(part, entity, 0, server => server.RequestPart(part));
+
+    private void Request(NetEntId structure, EntityId entity, u32 cuts, Action<IDestruction> ask)
     {
         var now = Stopwatch.GetTimestamp();
         if (_requested.TryGetValue(entity, out var last) && last.Cuts >= cuts &&
@@ -151,7 +176,7 @@ public sealed class ClientDestruction(NClientEcsWorld world, ClientGameLogic log
         if (!_servers.TryGetValue(structure.Server, out var server)) return;
         try
         {
-            server.RequestStructure(structure);
+            ask(server);
             _requested[entity] = (cuts, now);
             _requestCount++;
         }

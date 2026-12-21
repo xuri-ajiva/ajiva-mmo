@@ -3,6 +3,7 @@ using Common.Assets;
 using Common.Config;
 using Common.Networking.Rpc;
 using Common.Rpc;
+using Server.Border;
 using Server.Core;
 using Server.Management;
 using Server.Systems;
@@ -66,6 +67,8 @@ public class ServerRunner
         services.AddNetworkLatencyClientProxy();
         services.AddScoped<ManagementSystem>();
         services.AddSpawnCoordinatorProxy();
+        services.AddScoped<BorderSystem>();
+        services.AddBorderProxy();
         services.AddScoped<ChunkSystem>();
         services.AddScoped<GameLogicSystem>();
         services.AddScoped<FreeMotionSystem>();

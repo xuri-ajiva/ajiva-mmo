@@ -3,13 +3,15 @@ using Common;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
 using Common.Systems;
+using Server.Border;
 using Server.Common.Core;
 using Server.Common.Rpc;
 
 namespace Server.Systems;
 
 /// <summary>
-/// The management port: tools such as the editor connect here with a <see cref="LinkRole.Management"/> token.
+/// The management port: tools such as the editor connect here with a <see cref="LinkRole.Management"/> token,
+/// neighbouring workers with a <see cref="LinkRole.Cluster"/> one (<see cref="IBorder"/>).
 /// </summary>
 /// <remarks>
 /// Like the game port, the server belongs to this game instance's scope (<paramref name="services"/>), so it serves
@@ -26,6 +28,7 @@ public sealed class ManagementSystem(
     private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
         .Serve<IWorkerSpawn>(LinkRole.Management)
         .Serve<IWorkerDiagnostics>(LinkRole.Management)
+        .Serve<IBorder>(LinkRole.Cluster, _ => new BorderInbox(services.GetRequiredService<BorderSystem>().Handover))
         .Calls<ISpawnCoordinator>(LinkRole.Management);
 
     public IPEndPoint? LocalEndPoint => _server.LocalEndPoint;

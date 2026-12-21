@@ -58,9 +58,25 @@ public class NServerEcs : EcsWorld
 
     public SpacialGrid Grid { get; private set; } = null!;
 
+    /// <summary>The chunks this server owns, or null for all.</summary>
+    private HyperAreaCoord? _region;
+
+    /// <summary>Per page, the entities <see cref="FindMoved"/> saw outside the region.</summary>
+    private List<EntityId>[] _foundStrays = [];
+
+    /// <summary>
+    /// Entities seen outside this server's region, which another server should take over
+    /// (<see cref="Border.BorderHandover"/>). Until it does they stay in the last chunk of the region
+    /// (<see cref="ChunkFor"/>), so players go on seeing them. May still hold some that came back or are gone.
+    /// </summary>
+    public HashSet<EntityId> Strays { get; } = [];
+
     /// <summary>Empties the world for a new game server instance.</summary>
-    public void Reset(SpacialGridInfo gridInfo)
+    /// <param name="region">The chunks it owns; null if there are no others.</param>
+    public void Reset(SpacialGridInfo gridInfo, HyperAreaCoord? region = null)
     {
+        _region = region;
+        Strays.Clear();
         ClearAllEntities();
         DeletedBodies.Clear();
         _gridVersion = 0;
@@ -74,11 +90,26 @@ public class NServerEcs : EcsWorld
         return EntityGroup.For(chunk, Grid.TryGetChunk(chunk, out var there) ? there.Entities.Length : 0);
     }
 
+    /// <summary>
+    /// The chunk an entity at <paramref name="position"/> belongs in: the one it is in, or if that is another server's,
+    /// the nearest one of this server.
+    /// </summary>
+    public ChunkCoord ChunkFor(in Position position, out bool outside)
+    {
+        var chunk = Grid.GetChunkCoord(position.Value, position.Level);
+        outside = _region is { } region && !region.Contains(chunk);
+        if (!outside) return chunk;
+        var (min, max) = (_region!.Value.Min, _region.Value.Max);
+        return new ChunkCoord(Math.Clamp(chunk.X, min.X, max.X - 1), Math.Clamp(chunk.Y, min.Y, max.Y - 1),
+            Math.Clamp(chunk.Z, min.Z, max.Z - 1), chunk.Level);
+    }
+
     /// <summary>Puts a new entity into the chunk of its <see cref="Position"/>, which makes players see it.</summary>
     public void Place(EntityId entity)
     {
         ref readonly var position = ref Position.Get(entity);
-        var chunk = Grid.GetChunkCoord(position.Value, position.Level);
+        var chunk = ChunkFor(position, out var outside);
+        if (outside) Strays.Add(entity);
         Spacial.Set(entity, new SpacialData { CurrentChunk = chunk });
         Grid.GetChunkData(chunk).Add(entity, Version);
     }
@@ -95,7 +126,8 @@ public class NServerEcs : EcsWorld
         {
             var known = _moved.Length;
             Array.Resize(ref _moved, pages);
-            for (var page = known; page < pages; page++) _moved[page] = [];
+            Array.Resize(ref _foundStrays, pages);
+            for (var page = known; page < pages; page++) (_moved[page], _foundStrays[page]) = ([], []);
         }
 
         Query(Spacial, Position).ForEachPage(_findMoved);
@@ -104,6 +136,13 @@ public class NServerEcs : EcsWorld
         if (moves >= MinParallelMoves) LoopThreads.Shared.For(Shards, _moveShard);
         else if (moves > 0) MoveShard(0, 1);
         foreach (var moved in _moved) moved.Clear();
+        foreach (var strays in _foundStrays)
+        {
+            if (strays.Count == 0) continue;
+            Strays.UnionWith(strays);
+            strays.Clear();
+        }
+
         return _gridVersion = CloseVersion();
     }
 
@@ -131,7 +170,8 @@ public class NServerEcs : EcsWorld
             if (chunk is null || coord != current) chunk = Grid.GetChunkData(coord = current);
             chunk.Touch(Version);
             ref readonly var position = ref positions[slot];
-            var now = Grid.GetChunkCoord(position.Value, position.Level);
+            var now = ChunkFor(position, out var outside);
+            if (outside) _foundStrays[page.Index].Add(page.Id(slot));
             if (now == current) continue;
             places[slot].CurrentChunk = now;
             page.MarkChanged(Spacial, slot >> 6, 1UL << slot);

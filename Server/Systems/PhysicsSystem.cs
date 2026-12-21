@@ -167,7 +167,7 @@ public sealed class PhysicsSystem : IServerSystem
             if (!_ecs.WriteBack(body, quiet: true, out var entity)) continue;
             var due = ((u64)(u32)entity.Index + _steps) % interval == 0;
             if (due) _stats.Corrections++;
-            if (due || ChangedChunk(entity)) _ecs.MarkChanged(entity);
+            if (ChangedChunk(entity) || due) _ecs.MarkChanged(entity);
         }
 
         foreach (var body in physics.FellAsleep)
@@ -194,12 +194,17 @@ public sealed class PhysicsSystem : IServerSystem
         _ecs.EndStep();
     }
 
-    /// <summary>Whether physics moved the entity out of the chunk the grid has it in; the grid only sees marked moves.</summary>
+    /// <summary>
+    /// Whether physics moved the entity out of the chunk the grid has it in; the grid only sees marked moves. Also notes
+    /// one that is outside this server's region.
+    /// </summary>
     private bool ChangedChunk(EntityId entity)
     {
         if (!_world.Spacial.TryGet(entity, out var place)) return false;
         var position = _world.Position.Get(entity);
-        if (place.CurrentChunk == _world.Grid.GetChunkCoord(position.Value, position.Level)) return false;
+        var chunk = _world.ChunkFor(position, out var outside);
+        if (outside) _world.Strays.Add(entity);
+        if (place.CurrentChunk == chunk) return false;
         _stats.ChunkChanges++;
         return true;
     }

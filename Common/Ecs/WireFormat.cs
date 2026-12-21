@@ -23,19 +23,23 @@ public readonly record struct WireFrame(Vector3 Origin, Vector3 Size, i32 Level)
         new Vector3(grid.ChunkSize.X, grid.ChunkSize.Y, grid.ChunkSize.Z), chunk.Level);
 }
 
-/// <summary>A position as 16 bits per axis of the frame, about 0.5 mm in a 32 m chunk.</summary>
+/// <summary>
+/// A position as 16 bits per axis, about 1 mm in a 32 m chunk. Reaches half the frame's size past each side: a server
+/// keeps an entity that left its region in the last chunk there until another server took it over.
+/// </summary>
 [ExcludeFromInterception]
 public readonly record struct PositionWire(u16 X, u16 Y, u16 Z) : IWireFormat<PositionWire, Position>
 {
     public static PositionWire Encode(in Position value, in WireFrame frame)
     {
-        var local = Vector3.Clamp((value.Value - frame.Origin) / frame.Size, Vector3.Zero, Vector3.One) * u16.MaxValue;
+        var local = Vector3.Clamp((value.Value - frame.Origin) / frame.Size * 0.5f + new Vector3(0.25f), Vector3.Zero,
+            Vector3.One) * u16.MaxValue;
         var rounded = Vector128.ConvertToInt32(Vector128.Round(local.AsVector128()));
         return new PositionWire((u16)rounded[0], (u16)rounded[1], (u16)rounded[2]);
     }
 
     public Position Decode(in WireFrame frame) =>
-        new(frame.Origin + new Vector3(X, Y, Z) / u16.MaxValue * frame.Size) { Level = frame.Level };
+        new(frame.Origin + (new Vector3(X, Y, Z) / u16.MaxValue * 2 - new Vector3(0.5f)) * frame.Size) { Level = frame.Level };
 }
 
 /// <summary>A unit quaternion as 16 bits per component.</summary>

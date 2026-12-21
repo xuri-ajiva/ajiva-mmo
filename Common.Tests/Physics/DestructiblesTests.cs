@@ -60,7 +60,7 @@ public sealed class DestructiblesTests
         // Each loose part's body sits at its pieces' mass centre, not at the house's base.
         foreach (var part in server.LooseParts)
         {
-            Structure.Centered(server.Destructibles.PiecesOf(server.World.Store<LoosePart>().Get(part))!, out var center);
+            Structure.Centered(server.Destructibles.PiecesOf(part)!, out var center);
             Assert.True(center.Length() < 1e-3f, $"a loose part's mass is {center} from its origin");
         }
 

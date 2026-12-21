@@ -38,6 +38,15 @@ public partial class ClientNetworkManager : IWorldStream, ILatencyClient, INetwo
         destruction?.OnState(structure, cuts, state);
     }
 
+    public void Transferred(u64 tick, ReadOnlySpan<NetEntId> from, ReadOnlySpan<NetEntId> to) =>
+        GameLogic.HandleTransferred(from, to);
+
+    public void PartState(u64 tick, NetEntId part, ReadOnlySpan<u8> pieces)
+    {
+        using var sync = GameLogic.World.Sync.EnterScope();
+        destruction?.OnPart(part, pieces);
+    }
+
     /// <summary>
     /// Entities name the server that sent them, so requests about them go back on the connection they came on; only
     /// works while one of its calls is dispatched.
@@ -49,17 +58,16 @@ public partial class ClientNetworkManager : IWorldStream, ILatencyClient, INetwo
         if (!destruction.KnowsServer(server)) destruction.LearnServer(server, this.GetProxy<IDestruction>());
     }
 
-    /// <summary>Asks the server the player is on to build a house; see <see cref="IDestruction.Build"/>.</summary>
-    public bool BuildStructure(Vector3 at, f32 yaw, u8 width, u8 depth, u8 rows)
-    {
-        if (_primaryContext is not { Client.IsConnected: true } primary) return false;
-        primary.Destruction.Build(at, yaw, width, depth, rows);
-        return true;
-    }
+    /// <summary>Asks every connected server for a house; the one whose region it is in builds it (<see cref="IDestruction.Build"/>).</summary>
+    /// <returns>Whether any server was asked.</returns>
+    public bool BuildStructure(Vector3 at, f32 yaw, u8 width, u8 depth, u8 rows) =>
+        AskServers("build", destruction => destruction.Build(at, yaw, width, depth, rows)) > 0;
 
     /// <summary>Asks every connected server to cut its structures with a world-space tool; see <see cref="IDestruction.Cut"/>.</summary>
     /// <returns>How many servers were asked.</returns>
-    public i32 CutStructures(CutTool tool)
+    public i32 CutStructures(CutTool tool) => AskServers("cut", destruction => destruction.Cut(tool));
+
+    private i32 AskServers(string what, Action<IDestruction> ask)
     {
         var asked = 0;
         foreach (var context in _clients.Values)
@@ -67,12 +75,12 @@ public partial class ClientNetworkManager : IWorldStream, ILatencyClient, INetwo
             if (!context.Client.IsConnected) continue;
             try
             {
-                context.Destruction.Cut(tool);
+                ask(context.Destruction);
                 asked++;
             }
             catch (RpcException e)
             {
-                logger.LogDebug(e, "Could not ask {Server} to cut", context.Endpoint);
+                logger.LogDebug(e, "Could not ask {Server} to {What}", context.Endpoint, what);
             }
         }
 

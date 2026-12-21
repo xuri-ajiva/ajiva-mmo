@@ -64,7 +64,7 @@ public interface INetworkLatencyClient : IRpcSystem
 /// <see cref="WireFrame"/>. Their members are the chunk's, in the order they joined, so both ends keep that order. The
 /// contract therefore doesn't name any component, and a server can send ones it loaded after the client connected.
 /// </remarks>
-[RpcSystem("game.world", 6)]
+[RpcSystem("game.world", 7)]
 public interface IWorldStream : IRpcSystem
 {
     /// <summary>
@@ -99,6 +99,13 @@ public interface IWorldStream : IRpcSystem
     void ChunkUnload(ChunkCoord coord);
 
     /// <summary>
+    /// Entities another server took over: the one called <paramref name="from"/>[i] is <paramref name="to"/>[i] from now
+    /// on, so the client keeps the one it has. Both servers say it, the new owner before the chunk that adds
+    /// <paramref name="to"/>, the old one before the chunk that removes <paramref name="from"/>; either may come first.
+    /// </summary>
+    void Transferred(u64 tick, ReadOnlySpan<NetEntId> from, ReadOnlySpan<NetEntId> to);
+
+    /// <summary>
     /// A <see cref="Destructible"/> the client sees was cut: it cuts its copy with <paramref name="tool"/> and checks
     /// it got what the server got. If not, or if it missed a cut, it asks for the pieces
     /// (<see cref="IDestruction.RequestStructure"/>). Comes before the chunk update that adds the loose parts.
@@ -116,6 +123,12 @@ public interface IWorldStream : IRpcSystem
     /// </summary>
     /// <param name="cuts">The cut count they are after.</param>
     void StructureState(u64 tick, NetEntId structure, u32 cuts, ReadOnlySpan<u8> state);
+
+    /// <summary>
+    /// The pieces of one <see cref="LoosePart"/>, as asked for with <see cref="IDestruction.RequestPart"/>, as
+    /// <c>StructureCodec.WriteGroups</c> writes them.
+    /// </summary>
+    void PartState(u64 tick, NetEntId part, ReadOnlySpan<u8> pieces);
 }
 
 /// <summary>What a cut takes out: everything on one side of a plane, or a round beam.</summary>
@@ -139,13 +152,22 @@ public readonly partial record struct CutTool(CutToolKind Kind, Vector3 Origin, 
 /// Served by game servers to <c>Public</c> and <c>Management</c> peers: destruction. Building and cutting are for the
 /// demo and the editor (P13.1); a game will fire its tools through its own rules.
 /// </summary>
-[RpcSystem("game.destruction", 1)]
+[RpcSystem("game.destruction", 2)]
 public interface IDestruction : IRpcSystem
 {
     /// <summary>Asks for <see cref="IWorldStream.StructureState"/> of one of this server's structures.</summary>
     void RequestStructure(NetEntId structure);
 
-    /// <summary>Builds a block house standing at <paramref name="at"/>, turned <paramref name="yaw"/> radians about Y.</summary>
+    /// <summary>
+    /// Asks for <see cref="IWorldStream.PartState"/> of a loose part this server has, for a client that doesn't have the
+    /// structure it came from, such as after the part crossed into another server's region.
+    /// </summary>
+    void RequestPart(NetEntId part);
+
+    /// <summary>
+    /// Builds a block house standing at <paramref name="at"/>, turned <paramref name="yaw"/> radians about Y. A server
+    /// ignores it outside its region, so ask all of them.
+    /// </summary>
     void Build(Vector3 at, f32 yaw, u8 width, u8 depth, u8 rows);
 
     /// <summary>Cuts every structure of this server that <paramref name="tool"/> (in world space) reaches.</summary>

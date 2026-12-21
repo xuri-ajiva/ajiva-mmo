@@ -7,7 +7,9 @@ using Common.Physics;
 using Common.SpacialPartitioning;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Server.Border;
 using Server.Common.Core;
+using Server.Common.Rpc;
 using Server.Common.SpacialPartitioning;
 using Server.Core;
 using Server.Systems;
@@ -22,6 +24,14 @@ internal sealed class SceneWorker
     public readonly HyperAreaCoord Area;
     public readonly NServerEcs World;
     public readonly PhysicsSystem Physics;
+    public readonly ServerMetrics Metrics;
+
+    /// <summary>Its links to other workers, once a <see cref="SceneBorders"/> connects them.</summary>
+    public BorderHandover? Handover;
+
+    public ServerId Id => new((u16)(Index + 1));
+
+    public readonly Destructibles Destructibles;
     public readonly ChunkVisibility Visibility = new();
     public readonly ChunkViewer Viewer = new(); // a player at the origin, which sees the whole scene
 
@@ -30,14 +40,16 @@ internal sealed class SceneWorker
         Index = index;
         Area = area;
         var metrics = new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>();
-        World = new NServerEcs(new ServerMetrics(metrics));
-        World.Reset(grid);
+        World = new NServerEcs(Metrics = new ServerMetrics(metrics));
+        World.Reset(grid, area);
         Physics = new PhysicsSystem(World, new GameServerInstanceConfig
         {
             GridInfo = grid,
             InitialRegion = new RegionAssignment(new ServerId((u16)(index + 1)), area, 0),
         }, NullLogger<PhysicsSystem>.Instance);
         Physics.UseLevel(level);
+        Destructibles = new Destructibles(World, Physics.Physics, id => id.Server == Id ? id.Entity : EntityId.Invalid);
+        Physics.Shapes = Destructibles;
     }
 
     public bool Owns(ChunkCoord chunk) =>
@@ -47,18 +59,122 @@ internal sealed class SceneWorker
     /// <summary>The components the rotating-box prefab spawns with.</summary>
     public EntityId SpawnRotatingBox(Vector3 at)
     {
+        var id = SpawnBox(at, new Vector3(0.5f), BodyType.Dynamic);
+        World.Velocity.Set(id, new Velocity { Angular = Vector3.UnitZ });
+        return id;
+    }
+
+    public EntityId SpawnBox(Vector3 at, Vector3 halfExtents, BodyType type)
+    {
         var id = World.CreateEntity(World.GroupAt(at));
         World.Position.Set(id, new Position(at));
         World.Rotation.Set(id, new Rotation(Quaternion.Identity));
         World.Scale.Set(id, new Scale { Value = Vector3.One });
-        World.Velocity.Set(id, new Velocity { Angular = Vector3.UnitZ });
+        World.Velocity.Set(id, new Velocity());
         World.RigidBody.Set(id, new RigidBody
         {
-            Type = BodyType.Dynamic, Shape = ColliderShape.Box, Size = new Vector3(0.5f),
+            Type = type, Shape = ColliderShape.Box, Size = halfExtents,
             Material = SurfaceMaterial.Wood,
         });
         World.Place(id);
         return id;
+    }
+}
+
+/// <summary>
+/// Connects workers for handovers, with <paramref name="delay"/> ticks from one to another (0: a call arrives in the
+/// same tick at workers that come later in the list, else in the next).
+/// </summary>
+internal sealed class SceneBorders
+{
+    private readonly SceneWorker[] _workers;
+    private readonly SpacialGridInfo _grid;
+    private readonly SceneClient? _client;
+    private readonly u64 _delay;
+    private readonly List<(u64 Due, Action Deliver)>[] _underway;
+    private u64 _tick;
+
+    /// <summary>Calls from one worker to another that are lost, as when their connection drops.</summary>
+    public Func<ServerId, ServerId, bool> Lost = (_, _) => false;
+
+    public SceneBorders(SceneWorker[] workers, SpacialGridInfo grid, SceneClient? client, u64 delay = 0)
+    {
+        (_workers, _grid, _client, _delay) = (workers, grid, client, delay);
+        _underway = [.. workers.Select(_ => new List<(u64, Action)>())];
+        foreach (var worker in workers)
+            worker.Handover = new BorderHandover(worker.World, worker.Id, new Peers(this, worker),
+                () => worker.Destructibles, worker.Metrics,
+                NullLogger.Instance);
+    }
+
+    /// <summary>One worker's tick up to its physics: handovers, then its grid and what it sends the client.</summary>
+    public void Tick(SceneWorker worker, u64 tick, f32 deltaTime)
+    {
+        _tick = tick;
+        var underway = _underway[worker.Index];
+        foreach (var (_, deliver) in underway.Where(call => call.Due <= tick)) deliver();
+        underway.RemoveAll(call => call.Due <= tick);
+        worker.Handover!.Tick(tick, deltaTime);
+        var version = worker.World.UpdateGrid();
+        _client?.Receive(worker, version);
+    }
+
+    private sealed class Peers(SceneBorders borders, SceneWorker me) : IBorderPeers
+    {
+        public ServerId OwnerOf(ChunkCoord chunk) =>
+            borders._workers.FirstOrDefault(worker => worker.Owns(chunk))?.Id ?? ServerId.Invalid;
+
+        public bool Exists(ServerId server) => true;
+
+        public IBorder LinkTo(ServerId server) => new Link(borders, me.Id, borders._workers[server.Value - 1]);
+
+        public void Transferred(u64 tick, IReadOnlyList<Transfer> transfers) => borders._client?.Transferred(transfers);
+    }
+
+    private sealed class Link : IBorder
+    {
+        private readonly SceneBorders _borders;
+        private readonly ServerId _from;
+        private readonly SceneWorker _to;
+        private readonly BorderInbox _inbox;
+
+        public Link(SceneBorders borders, ServerId from, SceneWorker to)
+        {
+            (_borders, _from, _to, _inbox) = (borders, from, to, new BorderInbox(to.Handover!));
+            _inbox.Open(from);
+        }
+
+        public void Open(ServerId sender) => throw new NotSupportedException();
+
+        public void Offer(u64 tick, bool insist, ReadOnlySpan<EntityId> entities, ReadOnlySpan<u8> components,
+            ReadOnlySpan<u8> pieces)
+        {
+            var (e, c, p) = (entities.ToArray(), components.ToArray(), pieces.ToArray());
+            Later(() => _inbox.Offer(tick, insist, e, c, p));
+        }
+
+        public void Check(u64 tick, ReadOnlySpan<EntityId> entities, ReadOnlySpan<HandoverPose> poses)
+        {
+            var (e, p) = (entities.ToArray(), poses.ToArray());
+            Later(() => _inbox.Check(tick, e, p));
+        }
+
+        public void Took(ReadOnlySpan<EntityId> entities, ReadOnlySpan<EntityId> newIds)
+        {
+            var (e, n) = (entities.ToArray(), newIds.ToArray());
+            Later(() => _inbox.Took(e, n));
+        }
+
+        public void Refused(ReadOnlySpan<EntityId> entities, ReadOnlySpan<HandoverRefusal> reasons)
+        {
+            var (e, r) = (entities.ToArray(), reasons.ToArray());
+            Later(() => _inbox.Refused(e, r));
+        }
+
+        private void Later(Action deliver)
+        {
+            if (!_borders.Lost(_from, _to.Id)) _borders._underway[_to.Index].Add((_borders._tick + _borders._delay, deliver));
+        }
     }
 }
 
@@ -103,6 +219,25 @@ internal sealed class SceneClient
         foreach (var members in _chunks.Values)
             if (members.Contains(local)) return true;
         return false;
+    }
+
+    /// <summary>Every entity some chunk has, and how many are in more than one.</summary>
+    public HashSet<EntityId> AllVisible(out i32 twice)
+    {
+        var all = new HashSet<EntityId>();
+        twice = 0;
+        foreach (var members in _chunks.Values)
+        foreach (var member in members)
+            if (!all.Add(member)) twice++;
+        return all;
+    }
+
+    /// <summary>The new names stand for the entities it has; the old ones still find them.</summary>
+    public void Transferred(IReadOnlyList<Transfer> transfers)
+    {
+        foreach (var (_, from, to) in transfers)
+            if (Ids.TryGetValue((from.Server.Value - 1, from.Entity), out var local))
+                Ids.TryAdd((to.Server.Value - 1, to.Entity), local);
     }
 
     /// <summary>Takes in what the worker sends now, at once.</summary>

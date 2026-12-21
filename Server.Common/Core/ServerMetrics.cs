@@ -38,6 +38,7 @@ public sealed class ServerMetrics
     private readonly Counter<i64> _playersBehind;
     private readonly Counter<i64> _transactions;
     private readonly Histogram<i64> _transactionLateTicks;
+    private readonly Counter<i64> _handovers;
     private i64 _players;
     private i64 _entities;
 
@@ -59,6 +60,8 @@ public sealed class ServerMetrics
             "Players left out of a tick's chunk updates because too much was still queued for them.");
         _transactions = meter.CreateCounter<i64>("server.transactions", "{transaction}",
             "Transaction steps by outcome.");
+        _handovers = meter.CreateCounter<i64>("server.handovers", "{entity}",
+            "Entities other workers offered to this one, by outcome.");
         _transactionLateTicks = meter.CreateHistogram<i64>("server.transaction.late_ticks", "{tick}",
             "Ticks a transaction executed after the agreed tick; 0 when on time.");
     }
@@ -88,6 +91,9 @@ public sealed class ServerMetrics
         _chunkUpdates.Add(calls);
         _chunkUpdateBytes.Add(bytes);
     }
+
+    /// <param name="outcome">"took", or why not.</param>
+    public void Handover(string outcome) => _handovers.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
 
     public void Transaction(TransactionOutcome outcome)
         => _transactions.Add(1, new KeyValuePair<string, object?>("outcome", outcome switch

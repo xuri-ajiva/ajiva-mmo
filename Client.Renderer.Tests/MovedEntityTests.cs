@@ -66,10 +66,18 @@ public sealed class MovedEntityTests
     }
 
     [Fact]
-    public void An_entity_that_moved_out_of_view_goes_at_once()
+    public void An_entity_that_moved_to_an_unknown_chunk_goes_unless_that_comes_soon()
     {
-        _logic.HandleChunkUpdate(0, From, [], [Entity], [new ChunkCoord(40, 0, 0, 0)], [], []);
-        Run(0.1f);
+        var local = OnlyEntity();
+        var empty = new ChunkCoord(11, 0, 0, 0); // so not sent until now
+        _logic.HandleChunkUpdate(0, From, [], [Entity], [empty], [], []);
+        Run(0.4f);
+        _logic.HandleChunkLoad(0, empty, [Entity], []);
+        Run(1);
+        Assert.Equal(local, OnlyEntity());
+
+        _logic.HandleChunkUpdate(0, empty, [], [Entity], [new ChunkCoord(40, 0, 0, 0)], [], []);
+        Run(0.7f);
         Assert.Equal(0, _logic.EntityCount);
     }
 
@@ -79,6 +87,37 @@ public sealed class MovedEntityTests
         _logic.HandleChunkUpdate(0, From, [Entity], [], [], [], []);
         Run(0.1f);
         Assert.Equal(0, _logic.EntityCount);
+    }
+
+    /// <summary>Another server takes the entity over. Both say so, and their chunks come in any order.</summary>
+    [Theory]
+    [InlineData("new name, new chunk, old name, old chunk")]
+    [InlineData("old name, old chunk, new name, new chunk")]
+    [InlineData("new name, old chunk, new chunk")]
+    [InlineData("old chunk, new name, new chunk")]
+    [InlineData("new name, new chunk, old chunk still has it, old chunk")]
+    public void An_entity_that_changes_servers_stays_itself(string order)
+    {
+        var local = OnlyEntity();
+        NetEntId[] from = [Entity], to = [new NetEntId(new ServerId(2), new EntityId(70, 3))];
+        foreach (var step in order.Split(", "))
+        {
+            switch (step)
+            {
+                case "new name" or "old name": _logic.HandleTransferred(from, to); break;
+                case "new chunk": _logic.HandleChunkUpdate(0, To, [], [], [], to, []); break;
+                case "old chunk": _logic.HandleChunkUpdate(0, From, from, [], [], [], []); break;
+                case "old chunk still has it": _logic.HandleChunkLoad(0, From, from, []); break;
+            }
+
+            _logic.Update(new UpdateInfo(++_tick, 0.02f, 0));
+            Assert.Equal(local, OnlyEntity());
+        }
+
+        Run(4);
+        Assert.Equal(local, OnlyEntity());
+        Assert.Equal(to[0], _logic.GetNetworkId(local));
+        Assert.Equal(local, _logic.EntityFor(from[0]));
     }
 
     private EntityId OnlyEntity()
