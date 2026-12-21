@@ -15,10 +15,12 @@ public sealed record ModelCookOptions(string KeyPrefix, VertexLayout Layout, f32
     TextureCookOptions? Textures = null, string? TextureKeyPrefix = null, bool TreatWarningsAsErrors = false);
 
 /// <summary>What <see cref="ModelCooker.Cook"/> made from a model.</summary>
+/// <param name="Scene">The model's static instances and local mesh bounds, reusable by <see cref="LevelCooker"/>.</param>
 /// <param name="Meshes">In mesh index order; several meshes can share a name.</param>
 /// <param name="Materials">By material name.</param>
 public sealed record CookedModel(
     AssetId Level,
+    StaticScene Scene,
     IReadOnlyList<(string Name, AssetId Id)> Meshes,
     IReadOnlyDictionary<string, AssetId> Materials);
 
@@ -58,16 +60,51 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             var (min, max) = MeshCooker.Bounds(model.Meshes[index].Positions);
             return new StaticMeshBounds(meshes[index], min, max);
         })];
-        var scene = MemoryPackSerializer.Serialize(new StaticScene(instances, bounds));
+        var staticScene = new StaticScene(instances, bounds);
+        var boundsByMesh = bounds.ToDictionary(b => b.Mesh, b => (b.Min, b.Max));
+        var renderData = new LevelRenderData(staticScene, Environment: null, Lights: [], Probes: [], Zones: [],
+            SubLevels: [], UseDemoLights: true);
+        var colliders = new LevelColliderInstance[instances.Length];
+        for (var i = 0; i < instances.Length; i++)
+        {
+            var inst = instances[i];
+            var (worldMin, worldMax) = TransformBounds(boundsByMesh[inst.Mesh], inst.Transform);
+            colliders[i] = new LevelColliderInstance(inst.Mesh, inst.Transform, worldMin, worldMax);
+        }
+
+        var collisionData = new LevelCollisionData([], colliders, []);
+        var logicData = new LevelLogicData([], [], [], new Dictionary<string, AssetId>(), []);
         session.Add(new AssetEntry(level, AssetType.Level, options.KeyPrefix,
-            [session.WriteBlob(AssetChannels.Render | AssetChannels.Collision | AssetChannels.Logic, 0, scene)],
+            [
+                session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(renderData)),
+                session.WriteBlob(AssetChannels.Collision, 0, MemoryPackSerializer.Serialize(collisionData)),
+                session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(logicData)),
+            ],
             [
                 .. meshes.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render | AssetChannels.Collision)),
                 .. materials.Values.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render)),
             ]));
         Dictionary<string, AssetId> materialsByName = [];
         foreach (var (index, id) in materials) materialsByName[model.Materials[index].Name] = id;
-        return new CookedModel(level, [.. model.Meshes.Select((mesh, i) => (mesh.Name, meshes[i]))], materialsByName);
+        return new CookedModel(level, staticScene, [.. model.Meshes.Select((mesh, i) => (mesh.Name, meshes[i]))], materialsByName);
+    }
+
+    internal static (Vector3 Min, Vector3 Max) TransformBounds((Vector3 Min, Vector3 Max) local, Matrix4x4 transform)
+    {
+        var min = new Vector3(f32.PositiveInfinity);
+        var max = new Vector3(f32.NegativeInfinity);
+        for (var corner = 0; corner < 8; corner++)
+        {
+            var point = new Vector3(
+                (corner & 1) == 0 ? local.Min.X : local.Max.X,
+                (corner & 2) == 0 ? local.Min.Y : local.Max.Y,
+                (corner & 4) == 0 ? local.Min.Z : local.Max.Z);
+            var world = Vector3.Transform(point, transform);
+            min = Vector3.Min(min, world);
+            max = Vector3.Max(max, world);
+        }
+
+        return (min, max);
     }
 
     private AssetId CookMesh(MeshSource mesh, i32 index, ModelCookOptions options)

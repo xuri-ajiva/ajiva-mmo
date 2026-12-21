@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Client.Renderer.Culling;
 using Client.Renderer.Pipelines;
 using Client.Renderer.Shadows;
+using Common.Assets;
 using Interception;
 using GlmSharp;
 
@@ -10,7 +11,7 @@ namespace Client.Renderer.PbrRenderer;
 
 using Client.Wgsl;
 
-/// <summary>The sun, a few demo lights and any number of extra ones to try out many.</summary>
+/// <summary>The sun, the loaded level's lights (or demo lights when none are authored), and optional extra lights.</summary>
 [ExcludeFromInterception] // Runs over every light each frame.
 internal class SceneLights
 {
@@ -21,18 +22,30 @@ internal class SceneLights
     private const f32 MostExtraRadius = 6;
     private const i32 MostOverlap = 48;
 
+    private readonly record struct PointEntry(
+        u64 Id,
+        Vector3 Position,
+        Vector3 Color,
+        f32 Radius,
+        bool CastShadows);
+
     public u32 LightCount => (u32)_lightData.Count;
 
     /// <summary>What <see cref="Build"/> made, the sun first.</summary>
     public ReadOnlySpan<LightData> LightData => CollectionsMarshal.AsSpan(_lightData);
 
-    /// <summary>Every point light, in and out of view.</summary>
-    public ReadOnlySpan<ShadowLight> Points => CollectionsMarshal.AsSpan(_points);
+    /// <summary>Every shadow-casting point light, in and out of view.</summary>
+    public ReadOnlySpan<ShadowLight> Points => CollectionsMarshal.AsSpan(_shadowPoints);
+
+    /// <summary>Total active point lights (shadow-casting and unshadowed).</summary>
+    public i32 PointCount => _allPoints.Count;
 
     private f32 _time;
+    private IReadOnlyList<LevelLight> _levelLights = [];
+    private bool _useDemoLights = true;
 
-    private readonly List<ShadowLight> _points = [];
-    private readonly List<Vector3> _colors = []; // Of each point.
+    private readonly List<PointEntry> _allPoints = [];
+    private readonly List<ShadowLight> _shadowPoints = [];
     private readonly List<LightData> _lightData = [];
     private readonly List<(Vector3 Center, f32 Speed)> _extra = [];
     private (i32 Count, Vector3 Min, Vector3 Max) _strewn;
@@ -40,20 +53,34 @@ internal class SceneLights
 
     public SceneLights() => Animate(0);
 
-    /// <summary>Moves the lights, some of them around a small circle.</summary>
+    /// <summary>Replaces the authored level lights; procedural/bare-model scenes keep demo lights.</summary>
+    public void SetLevelLights(IReadOnlyList<LevelLight>? lights, bool useDemoLights)
+    {
+        _levelLights = lights ?? [];
+        _useDemoLights = useDemoLights;
+        Animate(0);
+    }
+
+    /// <summary>Updates animated lights (level lights or demo lights, plus extra scattered lights).</summary>
     public void Animate(f32 deltaTime)
     {
         _time += deltaTime;
-        _points.Clear();
-        _colors.Clear();
-        AddDemoLights();
+        _allPoints.Clear();
+        _shadowPoints.Clear();
+
+        if (_useDemoLights)
+            AddDemoLights();
+        else
+            AddLevelLights();
+
         var scale = _extraRadius / MostExtraRadius;
         for (var i = 0; i < _extra.Count; i++)
         {
             var (center, speed) = _extra[i];
             var (sin, cos) = MathF.SinCos(_time * speed);
             var position = speed == 0 ? center : center + new Vector3(cos, 0, sin);
-            Add(position, HueColor(i * 0.61803399f) * (ExtraIntensity * scale * scale), _extraRadius, speed != 0);
+            Add(position, HueColor(i * 0.61803399f) * (ExtraIntensity * scale * scale), _extraRadius,
+                moves: speed != 0, castShadows: true);
         }
     }
 
@@ -94,29 +121,65 @@ internal class SceneLights
             Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
             Color = new vec3(sunColor.X, sunColor.Y, sunColor.Z),
         });
-        for (var i = 0; i < _points.Count; i++)
+        for (var i = 0; i < _allPoints.Count; i++)
         {
-            var point = _points[i];
+            var point = _allPoints[i];
             var reach = new Vector3(point.Radius);
             if (!view.Intersects(point.Position - reach, point.Position + reach)) continue;
             var light = new LightData
             {
                 Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
                 Type = 1,
-                Color = new vec3(_colors[i].X, _colors[i].Y, _colors[i].Z),
+                Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
                 Radius = point.Radius,
             };
-            shadows.Apply(point.Id, ref light);
+            if (point.CastShadows) shadows.Apply(point.Id, ref light);
             _lightData.Add(light);
         }
 
         return LightData;
     }
 
-    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves)
+    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows)
     {
-        _points.Add(new ShadowLight((u64)_points.Count, position, radius, moves));
-        _colors.Add(color);
+        var id = (u64)_allPoints.Count;
+        _allPoints.Add(new PointEntry(id, position, color, radius, castShadows));
+        if (castShadows)
+            _shadowPoints.Add(new ShadowLight(id, position, radius, moves));
+    }
+
+    private void AddLevelLights()
+    {
+        for (var i = 0; i < _levelLights.Count; i++)
+        {
+            var light = _levelLights[i];
+            var position = light.Position;
+            var intensity = light.Intensity;
+            var moves = false;
+
+            if (light.Motion is { } motion)
+            {
+                switch (motion.Kind)
+                {
+                    case LevelLightMotionKind.Orbit:
+                        var angle = _time * motion.Speed + motion.Phase;
+                        var (sin, cos) = MathF.SinCos(angle);
+                        position += new Vector3(
+                            motion.Radius * sin,
+                            motion.BobAmplitude * MathF.Sin(angle),
+                            motion.Radius * cos);
+                        moves = motion.Speed != 0 && (motion.Radius != 0 || motion.BobAmplitude != 0);
+                        break;
+                    case LevelLightMotionKind.Flicker:
+                        var t = _time * motion.Speed + motion.Phase;
+                        var wave = 0.65f * MathF.Sin(t) + 0.35f * MathF.Sin(t * 2.37f + 1.1f);
+                        intensity = MathF.Max(0f, intensity * (1f + motion.IntensityAmplitude * wave));
+                        break;
+                }
+            }
+
+            Add(position, light.Color * intensity, light.Radius, moves, light.CastShadows);
+        }
     }
 
     private static Vector3 HueColor(f32 hue)
@@ -128,75 +191,15 @@ internal class SceneLights
 
     private void AddDemoLights()
     {
-        var a = MathF.Sin(_time) * 0.5f + 0.5f;
-        var b = MathF.Cos(_time) * 0.5f + 0.5f;
-        var c = -MathF.Sin(_time) * 0.5f + 0.5f;
-        var d = -MathF.Cos(_time) * 0.5f + 0.5f;
-
-        /*
-        var i = 0;
-        const f32 circleRadius = 4;
-        
-        var (sin, cos) = MathF.SinCos(_time + MathF.Tau * 0 / 4f);
-        _lightData[i++] = Light(
-            x: circleRadius * sin, z: circleRadius * cos,
-            y: 0.5f + a * 4,
-            col: (1, 0.5f, 0),
-            intensity: 3, radius: 10
-        );
-        (sin, cos) = MathF.SinCos(_time + MathF.Tau * 1 / 4f);
-        _lightData[i++] = Light(
-            x: circleRadius * sin, z: circleRadius * cos,
-            y: 0.5f + b * 4,
-            col: (0, 0.5f, 1),
-            intensity: 3, radius: 10
-        );
-        (sin, cos) = MathF.SinCos(_time + MathF.Tau * 2 / 4f);
-        _lightData[i++] = Light(
-            x: circleRadius * sin, z: circleRadius * cos,
-            y: 0.5f + c * 4,
-            col: (0.5f, 0, 1),
-            intensity: 3, radius: 10
-        );
-        (sin, cos) = MathF.SinCos(_time + MathF.Tau * 3 / 4f);
-        _lightData[i++] = Light(
-            x: circleRadius * sin, z: circleRadius * cos,
-            y: 0.5f + d * 4,
-            col: (0, 1, 0.5f),
-            intensity: 3, radius: 10
-        );
-
-        _lightData[i++] = Light(
-            x: -7.5f, y: 0, z: -6,
-            col: (1, 1, 1),
-            intensity: 2, radius: 10
-        );
-        _lightData[i++] = Light(
-            x: 7.5f, y: 0, z: -6,
-            col: (1, 1, 1),
-            intensity: 2, radius: 10
-        );
-        _lightData[i++] = Light(
-            x: -7.5f, y: 0, z: 6,
-            col: (1, 1, 1),
-            intensity: 2, radius: 10
-        );
-        _lightData[i++] = Light(
-            x: 7.5f, y: 0, z: 6,
-            col: (1, 1, 1),
-            intensity: 2, radius: 10
-        );
-        */
-
         for (var i = 0; i < 4; i++)
         {
             var (sin, cos) = MathF.SinCos(_time + MathF.Tau * i / 4);
             const f32 circleRadius = 4;
             Add(new Vector3(circleRadius * sin, 1f + MathF.Sin(_time), circleRadius * cos), new Vector3(1, 0.5f, 0) * 3, 10,
-                moves: true);
+                moves: true, castShadows: true);
         }
 
         foreach (var (x, z) in (ReadOnlySpan<(f32, f32)>)[(-7.5f, -6), (7.5f, -6), (-7.5f, 6), (7.5f, 6)])
-            Add(new Vector3(x, 0, z), new Vector3(2), 10, moves: false);
+            Add(new Vector3(x, 0, z), new Vector3(2), 10, moves: false, castShadows: true);
     }
 }

@@ -50,8 +50,9 @@ internal static class ShotCommand
         var blob = level.Blobs.First(AssetResources.IsRenderBlob);
         using var stream = blobs.OpenRead(blob.Hash)
                            ?? throw new InvalidDataException($"The store has no blob for level {level.Name}.");
-        var scene = MemoryPackSerializer.Deserialize<StaticScene>(ReadAll(stream))
-                    ?? throw new InvalidDataException($"Level {level.Name} is empty.");
+        var levelData = MemoryPackSerializer.Deserialize<LevelRenderData>(ReadAll(stream))
+                        ?? throw new InvalidDataException($"Level {level.Name} is empty.");
+        var scene = levelData.Geometry;
         var meshes = scene.Meshes.ToDictionary(m => m.Mesh);
         var (min, max) = (new Vector3(float.PositiveInfinity), new Vector3(float.NegativeInfinity));
         foreach (var instance in scene.Instances)
@@ -106,9 +107,17 @@ internal static class ShotCommand
         {
             foreach (var entry in store.Latest?.Entries.Where(e => e.Type == AssetType.Level) ?? [])
             {
-                var (min, max) = WorldBounds(store.Blobs, entry);
-                Console.WriteLine(FormattableString.Invariant(
-                    $"{entry.Name}  x {min.X:F1}..{max.X:F1}  y {min.Y:F1}..{max.Y:F1}  z {min.Z:F1}..{max.Z:F1}"));
+                try
+                {
+                    var (min, max) = WorldBounds(store.Blobs, entry);
+                    Console.WriteLine(FormattableString.Invariant(
+                        $"{entry.Name}  x {min.X:F1}..{max.X:F1}  y {min.Y:F1}..{max.Y:F1}  z {min.Z:F1}..{max.Z:F1}"));
+                }
+                catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or MemoryPackSerializationException)
+                {
+                    logger.LogWarning(e, "Level {Level} cannot be read (needs recook)", entry.Name);
+                    Console.WriteLine($"{entry.Name}  (unreadable / needs recook)");
+                }
             }
 
             return 0;
@@ -305,21 +314,40 @@ internal static class ShotCommand
             }
         }
 
-        private void Apply(ShotFile shot)
+        private void ResetDefaults()
         {
-            renderer.ColorGrading = new ColorGrading(shot.Exposure, shot.ToneMapper);
-            renderer.AutoExposure = shot.AutoExposure ?? new AutoExposure(Enabled: false);
+            renderer.ColorGrading = new ColorGrading();
+            renderer.AutoExposure = new AutoExposure(Enabled: false);
+            renderer.RenderPath = _renderPath;
+            renderer.Fog = _fog;
+            renderer.Bloom = _bloom;
+            renderer.IndirectLighting = _indirectLighting;
+            renderer.Sun = _sun;
+            renderer.SkyLight = _skyLight;
+            renderer.SunShadows = _sunShadows;
+            renderer.AmbientColor = Vector3.Zero;
+        }
+
+        private void ApplyOverrides(ShotFile shot, bool hasLevelEnvironment)
+        {
+            if (shot.Exposure is not null || shot.ToneMapper is not null)
+                renderer.ColorGrading = new ColorGrading(
+                    shot.Exposure ?? renderer.ColorGrading.Exposure,
+                    shot.ToneMapper ?? renderer.ColorGrading.ToneMapper);
+            if (shot.AutoExposure is { } autoExposure)
+                renderer.AutoExposure = autoExposure;
+            else if (!hasLevelEnvironment)
+                renderer.AutoExposure = new AutoExposure(Enabled: false);
             // Without time passing it would never get anywhere.
             if (shot.FrameSeconds == 0)
                 renderer.AutoExposure = renderer.AutoExposure with { BrightenSeconds = 0, DarkenSeconds = 0 };
-            renderer.RenderPath = shot.RenderPath ?? _renderPath;
-            renderer.Fog = shot.Fog is { } fog ? fog with { Enabled = true } : _fog;
-            renderer.Bloom = shot.Bloom ?? _bloom;
-            renderer.IndirectLighting = shot.IndirectLighting ?? _indirectLighting;
-            renderer.Sun = shot.Sun ?? _sun;
-            renderer.SkyLight = shot.SkyLight ?? _skyLight;
-            renderer.SunShadows = shot.SunShadows ?? _sunShadows;
-            renderer.LightShadows = LightShadowsOf(shot) with { Enabled = false }; // Until the level is there.
+            if (shot.RenderPath is { } path) renderer.RenderPath = path;
+            if (shot.Fog is { } fog) renderer.Fog = fog with { Enabled = true };
+            if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
+            if (shot.IndirectLighting is { } indirect) renderer.IndirectLighting = indirect;
+            if (shot.Sun is { } sun) renderer.Sun = sun;
+            if (shot.SkyLight is { } sky) renderer.SkyLight = sky;
+            if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
             renderer.ExtraLights = shot.ExtraLights;
             renderer.OcclusionCulling = shot.OcclusionCulling;
         }
@@ -335,13 +363,16 @@ internal static class ShotCommand
         private async Task<List<CameraTiming>?> RunAsync(ShotFile shot, string output, GpuTimer? timer, u32 timedFrames,
             Microsoft.Extensions.Logging.ILogger logger)
         {
-            Apply(shot);
+            ResetDefaults();
+            renderer.LightShadows = LightShadowsOf(shot) with { Enabled = false }; // Until the level is there.
             _frame = 0;
             var timings = new List<CameraTiming>();
             var entities = new List<EntityId>();
             try
             {
                 if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return null;
+                renderer.SyncLevelData();
+                ApplyOverrides(shot, scene.CurrentLevelData?.Environment is not null);
                 foreach (var entity in shot.Entities ?? []) entities.Add(Spawn(entity));
                 // Lights keep the shadow maps they got, so had they been on while loading, the pictures would depend on
                 // how many frames that took.
@@ -511,7 +542,7 @@ internal static class ShotCommand
 /// <param name="FrameSeconds">How much time passes per frame, to measure with lights that move.</param>
 /// <param name="OcclusionCulling">False draws what is hidden too, to see what that costs; the picture stays the same.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
-    u32 Height = 720, f32 Exposure = ColorGrading.DefaultExposure, ToneMapper ToneMapper = ToneMapper.PbrNeutral, RenderPath? RenderPath = null,
+    u32 Height = 720, f32? Exposure = null, ToneMapper? ToneMapper = null, RenderPath? RenderPath = null,
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
     Sun? Sun = null, SkyLight? SkyLight = null,
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,

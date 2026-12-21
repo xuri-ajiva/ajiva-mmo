@@ -10,6 +10,7 @@ using Client.Renderer.Resources;
 using Client.Renderer.VirtualFramebuffers;
 using Client.WebGpu;
 using Client.Wgsl;
+using Common.Assets;
 using Common.Ecs;
 using Common.Systems;
 using GlmSharp;
@@ -38,6 +39,7 @@ public class Instanced3dDeferredRenderer(
 
     internal readonly RenderableInstanceCollection DynamicInstances = new();
     private RenderableInstanceCollection? _sceneRenderCollection;
+    private LevelRenderData? _appliedLevelData;
 
     private GBuffer? _sceneGBuffer;
     private RenderTexture? _finalSceneTexture;
@@ -147,6 +149,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>Linear light arriving from every direction alike, on top of the sky's; read every frame.</summary>
     public Vector3 AmbientColor { get; set; }
+
+    /// <summary>Applies a loaded level's environment settings automatically when the level swaps in.</summary>
+    public bool ApplyLevelEnvironment { get; set; } = true;
 
     public void Initiallize()
     {
@@ -326,6 +331,7 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     public void Render(UpdateInfo info, RenderTarget target, Extent3D sceneViewport)
     {
+        SyncLevelData();
         _camera.AspectRatio = sceneViewport.Width / (f32)sceneViewport.Height;
         _view = _camera.View;
         if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
@@ -420,6 +426,95 @@ public class Instanced3dDeferredRenderer(
         {
             buffer.CreateAndWriteBuffers(queue, _loader);
         }
+    }
+
+    /// <summary>Applies the loaded level's lights and environment once whenever <see cref="Scene.CurrentLevelData"/> changes.</summary>
+    internal void SyncLevelData()
+    {
+        var current = _scene.CurrentLevelData;
+        if (ReferenceEquals(current, _appliedLevelData)) return;
+        _appliedLevelData = current;
+        _sceneLights.SetLevelLights(current?.Lights, current?.UseDemoLights ?? true);
+        if (!ApplyLevelEnvironment || current?.Environment is not { } env) return;
+
+        ApplyEnvironment(env);
+    }
+
+    internal void ApplyEnvironment(LevelEnvironment env)
+    {
+        var defaultSun = new Sun();
+        Sun = env.Sun is { } s
+            ? new Sun(s.TimeOfDay ?? defaultSun.TimeOfDay, s.SunriseHeading ?? defaultSun.SunriseHeading)
+            : defaultSun;
+
+        var defaultSky = new SkyLight();
+        SkyLight = env.Sky is { } sk
+            ? new SkyLight(sk.Enabled ?? defaultSky.Enabled, sk.Brightness ?? defaultSky.Brightness)
+            : defaultSky;
+
+        var defaultFog = new Fog();
+        Fog = env.Fog is { } f
+            ? new Fog(
+                Enabled: f.Enabled ?? true,
+                Density: f.Density ?? defaultFog.Density,
+                Height: f.Height ?? defaultFog.Height,
+                Falloff: f.Falloff ?? defaultFog.Falloff,
+                Color: f.Color,
+                Anisotropy: f.Anisotropy ?? defaultFog.Anisotropy,
+                Distance: f.Distance ?? defaultFog.Distance,
+                SunStrength: f.SunStrength ?? defaultFog.SunStrength,
+                LampStrength: f.LampStrength ?? defaultFog.LampStrength,
+                SkyStrength: f.SkyStrength ?? defaultFog.SkyStrength,
+                StartDistance: f.StartDistance ?? defaultFog.StartDistance,
+                FadeDistance: f.FadeDistance ?? defaultFog.FadeDistance,
+                TemporalBlend: f.TemporalBlend ?? defaultFog.TemporalBlend,
+                BeamSaturation: f.BeamSaturation ?? defaultFog.BeamSaturation)
+            : defaultFog;
+
+        var defaultGrading = new ColorGrading();
+        ColorGrading = env.ColorGrading is { } cg
+            ? new ColorGrading(
+                cg.Exposure ?? defaultGrading.Exposure,
+                cg.ToneMapper is { } tm ? (ToneMapper)(u32)tm : defaultGrading.ToneMapper)
+            : defaultGrading;
+
+        var defaultAutoExposure = new AutoExposure();
+        AutoExposure = env.AutoExposure is { } ae
+            ? new AutoExposure(
+                Enabled: ae.Enabled ?? defaultAutoExposure.Enabled,
+                Strength: ae.Strength ?? defaultAutoExposure.Strength,
+                Compensation: ae.Compensation ?? defaultAutoExposure.Compensation,
+                Least: ae.Least ?? defaultAutoExposure.Least,
+                Most: ae.Most ?? defaultAutoExposure.Most,
+                BrightenSeconds: ae.BrightenSeconds ?? defaultAutoExposure.BrightenSeconds,
+                DarkenSeconds: ae.DarkenSeconds ?? defaultAutoExposure.DarkenSeconds)
+            : defaultAutoExposure;
+
+        var defaultBloom = new Bloom();
+        Bloom = env.Bloom is { } b
+            ? new Bloom(
+                Enabled: b.Enabled ?? defaultBloom.Enabled,
+                Strength: b.Strength ?? defaultBloom.Strength,
+                Threshold: b.Threshold ?? defaultBloom.Threshold,
+                Knee: b.Knee ?? defaultBloom.Knee,
+                Spread: b.Spread ?? defaultBloom.Spread,
+                Levels: b.Levels ?? defaultBloom.Levels,
+                Damping: b.Damping ?? defaultBloom.Damping)
+            : defaultBloom;
+
+        var defaultIndirect = new IndirectLighting();
+        IndirectLighting = env.IndirectLighting is { } il
+            ? new IndirectLighting(
+                Enabled: il.Enabled ?? defaultIndirect.Enabled,
+                Radius: il.Radius ?? defaultIndirect.Radius,
+                Thickness: il.Thickness ?? defaultIndirect.Thickness,
+                SliceCount: il.SliceCount ?? defaultIndirect.SliceCount,
+                StepCount: il.StepCount ?? defaultIndirect.StepCount,
+                AoStrength: il.AoStrength ?? defaultIndirect.AoStrength,
+                IndirectStrength: il.IndirectStrength ?? defaultIndirect.IndirectStrength)
+            : defaultIndirect;
+
+        AmbientColor = env.AmbientColor ?? Vector3.Zero;
     }
 
     /// <summary>Chooses the lights' shadow maps and writes the lights with them.</summary>
