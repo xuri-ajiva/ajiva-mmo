@@ -49,6 +49,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private readonly IAssetSource? _assets;
     private readonly EcsPhysics _physics;
     private readonly ClientDestruction? _destruction;
+    private readonly WalkingPlayer? _player;
     private readonly PoseSmoothing _smoothing = new();
     private PeriodicUpdater.UpdateHandle? _updateHandle;
     private CancellationTokenSource? _levelLoad;
@@ -58,7 +59,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     public ClientPhysicsSystem(NClientEcsWorld world, ClientNetworkManager network, Scene scene, ICamera camera,
         ILogger<ClientPhysicsSystem> logger, PeriodicUpdater? updater = null, IAssetSource? assets = null,
-        ClientDestruction? destruction = null)
+        ClientDestruction? destruction = null, WalkingPlayer? player = null)
     {
         _world = world;
         _network = network;
@@ -69,6 +70,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         _assets = assets;
         _physics = new EcsPhysics(world, world.DeletedBodies, logger) { HoldBodiesAtRest = true, Corrections = [] };
         _destruction = destruction;
+        _player = player;
         destruction?.Attach(_physics);
         _physics.SetStaticWorld(
         [
@@ -105,6 +107,25 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     public void Update(UpdateInfo info)
     {
         FollowLevel();
+        using var sync = _world.Sync.EnterScope();
+        TakeLevel();
+        StepBodies();
+        // At the pace of the picture, not of the ticks, so that walking is smooth.
+        if (_player?.Exists == true) _player.Step(Physics, MathF.Min(info.DeltaTime, 0.1f));
+    }
+
+    private void TakeLevel()
+    {
+        if (Interlocked.Exchange(ref _pendingLevel, null) is not { } level) return;
+        var triangles = _physics.SetStaticWorld(level.Colliders, level.Volumes);
+        Level = level;
+        _logger.LogInformation("Level {Level} collides: {Colliders} meshes, {Triangles} triangles",
+            _levelName, level.Colliders.Count, triangles);
+    }
+
+    /// <summary>Catches up with the cluster's ticks; without a connection there are none, and no bodies.</summary>
+    private void StepBodies()
+    {
         if (_network.GlobalTicks is not { } schedule)
         {
             _tick = 0;
@@ -115,15 +136,6 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         if (now == 0) return;
         if (_tick == 0 || now < _tick || now - _tick > MaxCatchUpSteps) _tick = now - 1;
         var deltaTime = (f32)schedule.Interval.TotalSeconds;
-
-        using var sync = _world.Sync.EnterScope();
-        if (Interlocked.Exchange(ref _pendingLevel, null) is { } level)
-        {
-            var triangles = _physics.SetStaticWorld(level.Colliders, level.Volumes);
-            Level = level;
-            _logger.LogInformation("Level {Level} collides: {Colliders} meshes, {Triangles} triangles",
-                _levelName, level.Colliders.Count, triangles);
-        }
 
         _physics.Focus = _camera.View.Position;
         if (_world.Grid is { } grid)

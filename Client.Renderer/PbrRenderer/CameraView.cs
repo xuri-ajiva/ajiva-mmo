@@ -21,3 +21,17 @@ public readonly record struct CameraView(Vector3 Position, Matrix4x4 ViewMatrix,
             new Vector3(ViewMatrix.M11, ViewMatrix.M21, ViewMatrix.M31) / ProjectionMatrix.M11,
             new Vector3(ViewMatrix.M12, ViewMatrix.M22, ViewMatrix.M32) / ProjectionMatrix.M22);
 }
+
+/// <summary>
+/// The two sides of a camera, which are the same one unless somebody looks on from outside.
+/// </summary>
+/// <param name="View">The camera the game goes by: what is culled, simulated and streamed.</param>
+/// <param name="Shown">What the picture is taken from.</param>
+public readonly record struct CameraViews(CameraView View, CameraView Shown)
+{
+    public CameraViews(CameraView view) : this(view, view)
+    {
+    }
+
+    public bool IsObserved => View != Shown;
+}

@@ -1,0 +1,171 @@
+using System.Numerics;
+using Client.Common;
+using Client.Renderer.PbrRenderer;
+using Common.Systems;
+
+namespace Client.Game;
+
+/// <summary>Whether a second camera has been taken off the player, and what it is for.</summary>
+public enum DetachedCamera
+{
+    None,
+
+    /// <summary>It takes over: what is culled, simulated and streamed goes by it. The player stays where it is.</summary>
+    Free,
+
+    /// <summary>
+    /// It only looks: everything goes on by the player's camera, so one sees from outside what that leaves out.
+    /// </summary>
+    Observer,
+}
+
+/// <summary>
+/// The game's camera. The player's own either flies or sits in the head of the <see cref="WalkingPlayer"/>; a second,
+/// flying one can be detached from it in two ways (<see cref="DetachedCamera"/>). The keyboard and mouse move the one
+/// that is looked through. Keys: <see cref="WalkKey"/>, <see cref="FreeKey"/>, <see cref="ObserveKey"/>.
+/// </summary>
+public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
+{
+    public const AjivaKey WalkKey = AjivaKey.G, FreeKey = AjivaKey.F, ObserveKey = AjivaKey.V;
+
+    private const f32 WalkSpeed = 4.5f, RunSpeed = 9;
+
+    private readonly Lock _lock = new();
+    private readonly FreeCamera _own = new(), _detached = new();
+
+    /// <summary>Keys that are down, as holding one repeats its event.</summary>
+    private readonly HashSet<AjivaKey> _down = [];
+
+    private DetachedCamera _mode;
+    private bool _walks;
+    private bool _jump;
+    private bool _inputEnabled = true;
+
+    public f32 AspectRatio
+    {
+        set
+        {
+            _own.AspectRatio = value;
+            _detached.AspectRatio = value;
+        }
+    }
+
+    public CameraView View => Views.View;
+
+    public CameraViews Views
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return _mode switch
+            {
+                DetachedCamera.Free => new CameraViews(_detached.View),
+                DetachedCamera.Observer => new CameraViews(_own.View, _detached.View),
+                _ => new CameraViews(_own.View),
+            };
+        }
+    }
+
+    /// <summary>Whether the player is on foot. Turning it on puts it where its camera is.</summary>
+    public bool Walks
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return _walks;
+        }
+        set
+        {
+            using var scope = _lock.EnterScope();
+            if (_walks == value) return;
+            _walks = value;
+            _own.Flies = !value;
+            if (value) player.Start(_own.View.Position);
+            else player.Stop();
+        }
+    }
+
+    /// <summary>A camera that is detached starts where the player's is.</summary>
+    public DetachedCamera Detached
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return _mode;
+        }
+        set
+        {
+            using var scope = _lock.EnterScope();
+            if (_mode == value) return;
+            if (_mode == DetachedCamera.None) _detached.LookLike(_own);
+            _mode = value;
+            // Whoever loses the keyboard must not go on walking.
+            _own.SetInputEnabled(false);
+            _detached.SetInputEnabled(false);
+            Controlled.SetInputEnabled(_inputEnabled);
+        }
+    }
+
+    private FreeCamera Controlled => _mode == DetachedCamera.None ? _own : _detached;
+
+    public void SetInputEnabled(bool enabled)
+    {
+        using var scope = _lock.EnterScope();
+        _inputEnabled = enabled;
+        if (!enabled) _down.Clear();
+        Controlled.SetInputEnabled(enabled);
+    }
+
+    public void Update(UpdateInfo info)
+    {
+        using var scope = _lock.EnterScope();
+        if (_mode != DetachedCamera.None) _detached.Update(info);
+        if (!_walks)
+        {
+            _own.Update(info);
+            return;
+        }
+
+        var (direction, sprint) = _own.WantedOnGround;
+        player.Want(direction * (sprint ? RunSpeed : WalkSpeed), _jump);
+        _jump = false;
+        if (player.Eye is { } eye) _own.SetPosition(eye);
+    }
+
+    public void OnEvent(ref AjivaEvent<AjivaMouseEvent> inputEvent)
+    {
+        using var scope = _lock.EnterScope();
+        Controlled.OnEvent(ref inputEvent);
+    }
+
+    public void OnEvent(ref AjivaEvent<AjivaKeyboardEvent> inputEvent)
+    {
+        using var scope = _lock.EnterScope();
+        if (!_inputEnabled) return;
+        var key = inputEvent.EventData.KeyCode;
+        if (inputEvent.EventData.IsPressed != AjivaKeyboardEventType.KeyDown)
+        {
+            _down.Remove(key);
+        }
+        else if (_down.Add(key) && (inputEvent.EventData.Modifiers & (AjivaKeyModifiers.Control | AjivaKeyModifiers.Alt)) == 0)
+        {
+            switch (key)
+            {
+                case WalkKey:
+                    Walks = !Walks;
+                    return;
+                case FreeKey:
+                    Detached = Detached == DetachedCamera.Free ? DetachedCamera.None : DetachedCamera.Free;
+                    return;
+                case ObserveKey:
+                    Detached = Detached == DetachedCamera.Observer ? DetachedCamera.None : DetachedCamera.Observer;
+                    return;
+                case AjivaKey.Space when _walks && _mode == DetachedCamera.None:
+                    _jump = true;
+                    return;
+            }
+        }
+
+        Controlled.OnEvent(ref inputEvent);
+    }
+}

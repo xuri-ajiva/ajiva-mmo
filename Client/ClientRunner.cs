@@ -35,7 +35,9 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         // Platform and core systems
         services.AddSingleton<Scene>();
         services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
-        services.AddSingleton<ICamera, FreeCamera>();
+        services.AddSingleton<WalkingPlayer>();
+        services.AddSingleton<PlayerCamera>();
+        services.AddSingleton<ICamera>(provider => provider.GetRequiredService<PlayerCamera>());
 
         // Asset management
         var assetConfiguration = builder.Configuration.GetSection(AssetClientConfiguration.Section)

@@ -39,7 +39,9 @@ public class Instanced3dDeferredRenderer(
     private readonly IRenderableInstanceCollectionBuilder _renderBuilder = renderBuilder;
     private readonly NClientEcsWorld _world = world;
     private readonly ICamera _camera = camera;
-    private CameraView _view; // The camera of this frame.
+    private CameraView _view; // What this frame's picture is taken from.
+    private CameraView _cullView; // What decides what is in it; the same, unless somebody looks on from outside.
+    private bool _observed;
 
     internal readonly RenderableInstanceCollection DynamicInstances = new();
 
@@ -379,7 +381,8 @@ public class Instanced3dDeferredRenderer(
     public void Render(UpdateInfo info, RenderTarget target, Extent3D sceneViewport)
     {
         _camera.AspectRatio = sceneViewport.Width / (f32)sceneViewport.Height;
-        _view = _camera.View;
+        var views = _camera.Views;
+        (_cullView, _view, _observed) = (views.View, views.Shown, views.IsObserved);
         SyncLevelData();
         ApplyActiveZones();
         if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
@@ -535,7 +538,7 @@ public class Instanced3dDeferredRenderer(
     internal void ApplyActiveZones(Vector3? positionOverride = null)
     {
         if (!ApplyLevelEnvironment || _appliedLevelData is not { Zones.Count: > 0 } data) return;
-        var resolved = EnvironmentBlender.Evaluate(data.Environment, data.Zones, positionOverride ?? _view.Position);
+        var resolved = EnvironmentBlender.Evaluate(data.Environment, data.Zones, positionOverride ?? _cullView.Position);
         if (positionOverride is null && _lastZoneEnvironment == resolved) return;
         _lastZoneEnvironment = resolved;
         ApplyResolvedEnvironment(resolved);
@@ -705,16 +708,21 @@ public class Instanced3dDeferredRenderer(
         commands.FinishAndSubmit(queue);
     }
 
+    /// <summary>
+    /// What hides what is found with the depth of the picture. Seen from outside, that isn't the depth the camera sees.
+    /// </summary>
+    private bool CullsHidden => OcclusionCulling && !_observed;
+
     /// <summary>Records the culling of what <see cref="_cameraView"/> draws this frame.</summary>
     private void CullCameraMeshlets(CommandEncoder commands, Queue queue, Extent3D sceneViewport)
     {
-        _cameraDraws.Build(_view.ViewProjectionMatrix, _view.Position, _sceneRenderCollection!.Meshes,
+        _cameraDraws.Build(_cullView.ViewProjectionMatrix, _cullView.Position, _sceneRenderCollection!.Meshes,
             _scene.DrawPendingMeshes, DynamicInstances.Meshes);
         var draws = _cameraView!.Draws;
         draws.Clear();
         foreach (var draw in _cameraDraws.Draws) draws.Add(draw, opaqueTextures: true);
-        _meshletPipeline!.Cull(commands, queue, _cameraView, new Frustum(_view.ViewProjectionMatrix),
-            new Vector4(_view.Position, 1), OcclusionCulling ? (sceneViewport.Width, sceneViewport.Height) : null,
+        _meshletPipeline!.Cull(commands, queue, _cameraView, new Frustum(_cullView.ViewProjectionMatrix),
+            new Vector4(_cullView.Position, 1), CullsHidden ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
     }
 
@@ -728,7 +736,7 @@ public class Instanced3dDeferredRenderer(
 
     private bool TryCullHiddenMeshlets(CommandEncoder commands, Queue queue, TextureView depth, bool multisampled)
     {
-        if (!OcclusionCulling || !_cameraView!.Drawable) return false;
+        if (!CullsHidden || !_cameraView!.Drawable) return false;
         _meshletPipeline!.CullHidden(commands, queue, _cameraView, depth, multisampled, _view.ViewMatrix,
             _view.ProjectionMatrix, GpuTimer);
         _depthPyramidIsCurrent = true;
@@ -758,8 +766,8 @@ public class Instanced3dDeferredRenderer(
         var draws = _transparentView!.Draws;
         draws.Clear();
         foreach (var draw in _cameraDraws.Transparent) draws.Add(draw, opaqueTextures: true);
-        _meshletPipeline!.Cull(commands, queue, _transparentView, new Frustum(_view.ViewProjectionMatrix),
-            new Vector4(_view.Position, 1), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
+        _meshletPipeline!.Cull(commands, queue, _transparentView, new Frustum(_cullView.ViewProjectionMatrix),
+            new Vector4(_cullView.Position, 1), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
         _transparentPipeline!.Draw(commands, _transparentView, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!,
             _fogPipeline!, _probePipeline!, GpuTimer?.Pass(RenderPassNames.Transparent));
@@ -795,10 +803,7 @@ public class Instanced3dDeferredRenderer(
     public VirtualFramebuffer.ColorTargetView? Render(UpdateInfo info, RenderTarget target, u32 width, u32 height,
         bool isSceneViewHovered)
     {
-        if (_camera is FreeCamera freeCamera)
-        {
-            freeCamera.SetInputEnabled(isSceneViewHovered);
-        }
+        _camera.SetInputEnabled(isSceneViewHovered);
 
         if (_sceneGBuffer is null || _finalSceneTexture is null)
         {

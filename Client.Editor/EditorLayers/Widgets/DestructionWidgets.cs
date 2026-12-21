@@ -45,7 +45,7 @@ internal sealed class DestructionWidgets(
         if (ImGui.Begin("Destruction", ref _windowOpen))
         {
             ImGui.TextWrapped("Aims at the middle of the view. The servers build and cut; every client sees it.");
-            var view = camera.View;
+            var view = camera.Views.Shown;
             var (forward, right, _) = view.Rays;
             forward = Vector3.Normalize(forward);
 

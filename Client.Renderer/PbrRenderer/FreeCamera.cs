@@ -41,6 +41,9 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
     public f32 MinPitchRadians { get; set; } = -MathF.PI / 2.0f + 0.01f; // Limit looking straight down
     public f32 MaxPitchRadians { get; set; } = MathF.PI / 2.0f - 0.01f; // Limit looking straight up
 
+    /// <summary>Off, it only turns, and whoever owns it moves it; see <see cref="WantedOnGround"/>.</summary>
+    public bool Flies { get; set; } = true;
+
     private bool _inputEnabled = true;
 
     private bool _moveForward;
@@ -103,10 +106,38 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
     public void Update(UpdateInfo info)
     {
         using var scope = _lock.EnterScope();
-        if (ProcessInput(info.DeltaTime))
+        if (Flies && ProcessInput(info.DeltaTime))
         {
             _needsUpdate = true;
         }
+    }
+
+    /// <summary>Where the keyboard wants to go along the ground: a unit direction or zero, and whether in a hurry.</summary>
+    public (Vector3 Direction, bool Sprint) WantedOnGround
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            var ahead = new Vector3(MathF.Cos(_yaw), 0, MathF.Sin(_yaw));
+            var direction = Vector3.Zero;
+            if (_moveForward) direction += ahead;
+            if (_moveBackward) direction -= ahead;
+            if (_moveLeft) direction -= _right;
+            if (_moveRight) direction += _right;
+            return (direction.LengthSquared() < 0.01f ? Vector3.Zero : Vector3.Normalize(direction), _sprint);
+        }
+    }
+
+    /// <summary>Takes over another camera's place, direction and lens.</summary>
+    public void LookLike(FreeCamera other)
+    {
+        Vector3 position;
+        f32 yaw, pitch, fieldOfView;
+        using (other._lock.EnterScope())
+            (position, yaw, pitch, fieldOfView) = (other._position, other._yaw, other._pitch, other._fieldOfViewRadians);
+        using var scope = _lock.EnterScope();
+        (_position, _yaw, _pitch, _fieldOfViewRadians) = (position, yaw, pitch, fieldOfView);
+        UpdateVectors();
     }
 
     public void SetPosition(Vector3 newPosition)

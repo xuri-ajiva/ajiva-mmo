@@ -68,7 +68,7 @@ public sealed class ParticleWidgets(
             ImGui.SliderFloat("Spawn distance", ref _spawnDistance, 1.5f, 20f, "%.1f m");
             ImGui.SliderFloat("Effect scale", ref _scale, 0.25f, 3f, "%.2f");
 
-            var view = camera.View;
+            var view = camera.Views.Shown;
             var (forward, _, _) = view.Rays;
             var spawnPos = view.Position + forward * _spawnDistance;
 
