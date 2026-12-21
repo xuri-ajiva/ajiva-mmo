@@ -71,7 +71,8 @@ public sealed class EcsPhysics
     /// contacts only this world sees can't move it, until the authority sends it moving again. Zero velocity alone
     /// doesn't hold a body: a part that just came loose starts at rest and must fall here too.
     /// The authority tells when its bodies wake, so nothing is missed; without this, a body could settle somewhere
-    /// else and stay there, since a sleeping body gets no corrections.
+    /// else and stay there, since a sleeping body gets no corrections. A body that falls asleep only here stays
+    /// simulated, so what bumps into it wakes it: <see cref="Velocity.Resting"/> is the authority's to write.
     /// </summary>
     public bool HoldBodiesAtRest { get; init; }
 
@@ -107,6 +108,12 @@ public sealed class EcsPhysics
     /// crate is then off by half a g·t², about 5 cm for 0.1 s, instead of by its speed times the lag.
     /// </summary>
     public f32 Lead { get; set; }
+
+    /// <summary>
+    /// Where given, every body that an authority's state moved is added: what it showed before and what it has now, so
+    /// what is drawn can glide there (<see cref="PoseSmoothing"/>). The one who reads the list clears it.
+    /// </summary>
+    public List<PoseCorrection>? Corrections { get; init; }
 
     /// <summary>Replaces the static world (level geometry, a stand-in ground) with <paramref name="colliders"/>.</summary>
     /// <returns>Triangles in the new static world.</returns>
@@ -202,13 +209,14 @@ public sealed class EcsPhysics
             ref var velocity = ref quiet ? ref _velocity.EditQuietly(entity) : ref _velocity.Edit(entity);
             velocity.Linear = body.LinearVelocity;
             velocity.Angular = body.AngularVelocity;
-            velocity.Resting = !body.IsAwake;
+            if (!HoldBodiesAtRest) velocity.Resting = !body.IsAwake;
         }
         else
         {
             _velocity.Set(entity, new Velocity
             {
-                Linear = body.LinearVelocity, Angular = body.AngularVelocity, Resting = !body.IsAwake,
+                Linear = body.LinearVelocity, Angular = body.AngularVelocity,
+                Resting = !HoldBodiesAtRest && !body.IsAwake,
             });
         }
 
@@ -312,9 +320,16 @@ public sealed class EcsPhysics
     private bool Remode(EntityId entity, in PhysicsBody link)
     {
         if (ModeFor(entity, link.Definition) == link.Mode) return false;
-        if (Physics.IsValid(link.Body)) Physics.DestroyBody(link.Body);
+        RigidTransform? before = null;
+        if (Physics.IsValid(link.Body))
+        {
+            before = Physics.Get(link.Body).Transform;
+            Physics.DestroyBody(link.Body);
+        }
+
         _link.Remove(entity);
         Rebuild(entity);
+        if (before is { } from && _link.TryGet(entity, out var rebuilt)) Corrected(entity, from, Physics.Get(rebuilt.Body).Transform);
         return true;
     }
 
@@ -338,7 +353,13 @@ public sealed class EcsPhysics
             origin = center - Vector3.Transform(localCenter, rotation);
         }
 
+        Corrected(entity, body.Transform, new RigidTransform(origin, rotation));
         Physics.SetTransform(link.Body, origin, rotation);
+    }
+
+    private void Corrected(EntityId entity, in RigidTransform from, in RigidTransform to)
+    {
+        if (Corrections is not null && from != to) Corrections.Add(new PoseCorrection(entity, from, to));
     }
 
     private void ApplyVelocity(EntityId entity)

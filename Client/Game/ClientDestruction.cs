@@ -118,7 +118,8 @@ public sealed class ClientDestruction(NClientEcsWorld world, ClientGameLogic log
     }
 
     /// <summary>After physics stepped: where everything is now.</summary>
-    internal void AfterStep()
+    /// <param name="smoothing">What corrections moved, so parts glide there instead of jumping.</param>
+    internal void AfterStep(PoseSmoothing smoothing)
     {
         if (_destructibles is null || _physics is null) return;
         var draws = new List<DestructionDraw>();
@@ -134,7 +135,7 @@ public sealed class ClientDestruction(NClientEcsWorld world, ClientGameLogic log
             var transform = bodies.TryGet(entity, out var link) && _physics.Physics.IsValid(link.Body)
                 ? _physics.Physics.Get(link.Body).Transform
                 : _destructibles.FrameOf(entity);
-            draws.Add(new DestructionDraw(pieces, transform, true, entity));
+            draws.Add(new DestructionDraw(pieces, smoothing.Shown(entity, transform), true, entity));
         }
 
         if (draws.Count == 0 && _draws.Length == 0) return;

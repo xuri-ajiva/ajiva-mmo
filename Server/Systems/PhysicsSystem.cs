@@ -20,7 +20,8 @@ namespace Server.Systems;
 /// <para>Physics writes poses and velocities quietly (<see cref="ComponentStore{T}.EditQuietly"/>): clients run the same
 /// physics, so a body only goes out when they can't know what it does (P5). It is marked as changed when it wakes, falls
 /// asleep, hits something (<see cref="PhysicsWorld.Impacts"/>), or enters another chunk (the grid must move it, and
-/// the new chunk's viewers need it), and every few seconds as a correction, staggered by entity. Edits by others are
+/// the new chunk's viewers need it), and as a correction now and then, staggered by entity and often while it touches
+/// something (<see cref="CorrectionIntervals"/>). Edits by others are
 /// marked by them; physics' own marks show up as changes too, and are told apart by value.</para>
 /// <para>Sleeping and static bodies cost nothing per tick and send nothing.</para>
 /// </remarks>
@@ -31,6 +32,9 @@ public sealed class PhysicsSystem : IServerSystem
     private const f32 GroundTop = 0;
     private const f32 MaxGroundHalfExtent = 4096;
 
+    /// <summary>Corrections for all awake bodies that touch something together, about 20 KB/s to a player who sees every one of them.</summary>
+    private const f32 CorrectionsPerSecond = 500;
+
     private readonly NServerEcs _world;
     private readonly ILogger<PhysicsSystem> _logger;
     private readonly GameServerInstanceConfig _config;
@@ -38,6 +42,9 @@ public sealed class PhysicsSystem : IServerSystem
     private readonly IAssetSource? _assets;
     private readonly EcsPhysics _ecs;
     private readonly Action _tickLocked;
+
+    /// <summary>Awake bodies that touched something in the step before.</summary>
+    private i32 _touching;
     private LevelColliderSet? _pendingLevel;
     private u64 _steps;
     private PhysicsSyncStats _stats;
@@ -71,13 +78,18 @@ public sealed class PhysicsSystem : IServerSystem
     public PhysicsSyncStats LastStep => _stats;
 
     /// <summary>
-    /// How many ticks apart an awake body's corrections are: 5 s with up to 1000 awake bodies, growing to 30 s at 20000.
-    /// A sleeping body gets none; it doesn't move.
+    /// How many ticks apart an awake body's corrections are; a sleeping one gets none.
+    /// <para>One that touches something: as often as <see cref="CorrectionsPerSecond"/> for all <paramref name="touching"/>
+    /// ones allows, between 0.1 s and 30 s. A tumbling pile goes its own way on a client within a few tenths of a second,
+    /// and must be put right before that shows.</para>
+    /// <para>One in free flight: every 5 s with up to 1000 awake bodies, growing to 30 s at 20000.</para>
     /// </summary>
-    public static u64 CorrectionInterval(i32 awake, f32 deltaTime)
+    public static (u64 Touching, u64 Free) CorrectionIntervals(i32 touching, i32 awake, f32 deltaTime)
     {
-        var seconds = 5 + 25 * Math.Clamp((awake - 1000) / 19000f, 0, 1);
-        return (u64)Math.Max(1, MathF.Round(seconds / deltaTime));
+        return (Ticks(Math.Clamp(touching / CorrectionsPerSecond, 0.1f, 30)),
+            Ticks(5 + 25 * Math.Clamp((awake - 1000) / 19000f, 0, 1)));
+
+        u64 Ticks(f32 seconds) => (u64)Math.Max(1, MathF.Round(seconds / deltaTime));
     }
 
     /// <summary>The level geometry in use, or null while the stand-in ground is.</summary>
@@ -144,10 +156,14 @@ public sealed class PhysicsSystem : IServerSystem
         _steps++;
         _stats = default;
 
-        var interval = CorrectionInterval(physics.AwakeCount, _deltaTime);
+        var intervals = CorrectionIntervals(_touching, physics.AwakeCount, _deltaTime);
+        _touching = 0;
         for (var i = 0; i < physics.AwakeCount; i++)
         {
             var body = physics.AwakeBody(i);
+            var touches = physics.Get(body).IsTouching;
+            if (touches) _touching++;
+            var interval = touches ? intervals.Touching : intervals.Free;
             if (!_ecs.WriteBack(body, quiet: true, out var entity)) continue;
             var due = ((u64)(u32)entity.Index + _steps) % interval == 0;
             if (due) _stats.Corrections++;

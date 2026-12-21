@@ -49,6 +49,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private readonly IAssetSource? _assets;
     private readonly EcsPhysics _physics;
     private readonly ClientDestruction? _destruction;
+    private readonly PoseSmoothing _smoothing = new();
     private PeriodicUpdater.UpdateHandle? _updateHandle;
     private CancellationTokenSource? _levelLoad;
     private string? _levelName;
@@ -66,7 +67,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         _logger = logger;
         _updater = updater;
         _assets = assets;
-        _physics = new EcsPhysics(world, world.DeletedBodies, logger) { HoldBodiesAtRest = true };
+        _physics = new EcsPhysics(world, world.DeletedBodies, logger) { HoldBodiesAtRest = true, Corrections = [] };
         _destruction = destruction;
         destruction?.Attach(_physics);
         _physics.SetStaticWorld(
@@ -142,11 +143,12 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
             if (_tick % RefreshModesEvery == 0) _physics.RefreshModes();
             _physics.StepAll(deltaTime);
             _physics.Lead = 0; // taken in by the first step
+            _smoothing.Update(_physics.Corrections!, deltaTime);
         }
 
         // Only after a tick: the draws are interpolated from one tick's poses to the next, so publishing the same poses
         // again on a frame without a tick would restart that and stall the parts.
-        if (stepped) _destruction?.AfterStep();
+        if (stepped) _destruction?.AfterStep(_smoothing);
     }
 
     /// <summary>Loads the collision of the level the scene shows, when that changes.</summary>

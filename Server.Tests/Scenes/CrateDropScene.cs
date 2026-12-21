@@ -46,10 +46,10 @@ public sealed class CrateDropScene(ITestOutputHelper output)
     [Fact(Explicit = true)]
     public void Crates_dropped_over_two_workers()
     {
-        Worker[] workers =
+        SceneWorker[] workers =
         [
-            new(0, new HyperAreaCoord(new ChunkCoord(-100, -100, -100, 0), new ChunkExtent(100, 200, 200, 1))),
-            new(1, new HyperAreaCoord(new ChunkCoord(0, -100, -100, 0), new ChunkExtent(100, 200, 200, 1))),
+            new(0, new HyperAreaCoord(new ChunkCoord(-100, -100, -100, 0), new ChunkExtent(100, 200, 200, 1)), Grid, Level),
+            new(1, new HyperAreaCoord(new ChunkCoord(0, -100, -100, 0), new ChunkExtent(100, 200, 200, 1)), Grid, Level),
         ];
         // As ManagementClient.SpawnTestEntities: chunks -2..2 at height 5, every 2 m, each worker its part.
         foreach (var worker in workers)
@@ -60,7 +60,8 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                     worker.SpawnRotatingBox(new Vector3(x, 80, z));
         }
 
-        var client = new MergingClient();
+        // As the game client, with its simulation radius smaller, so the outer crates are only extrapolated (P6).
+        var client = new SceneClient(Grid, Level, new Vector3(0, 40, 0), simulationRadius: 40);
         var folder = Path.Combine(AppContext.BaseDirectory, "scenes", nameof(Crates_dropped_over_two_workers));
         Directory.CreateDirectory(folder);
         i32[] snapshots = [60, 120, 200, 300, 500];
@@ -135,7 +136,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
         (i32)MathF.Floor(position.Y / ChunkSize), (i32)MathF.Floor(position.Z / ChunkSize), 0);
 
     /// <returns>What the client lacks or has wrong, and what sank, which must all stay zero once things rest.</returns>
-    private (i32 Missing, i32 Unreadable, i32 Sunk, i32 Awake) Report(i32 tick, Worker[] workers, MergingClient client)
+    private (i32 Missing, i32 Unreadable, i32 Sunk, i32 Awake) Report(i32 tick, SceneWorker[] workers, SceneClient client)
     {
         i32 bodies = 0, awake = 0, outside = 0, sunk = 0, missing = 0, wrong = 0;
         f32 fastest = 0, worstError = 0, worstExtrapolated = 0;
@@ -194,7 +195,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
     /// Top row: servers (left; grey is asleep, colour per worker is awake) and client (right) from above at an angle;
     /// bottom row: the same from the side, up to the spawn height.
     /// </summary>
-    private static void Render(string path, Worker[] workers, MergingClient client)
+    private static void Render(string path, SceneWorker[] workers, SceneClient client)
     {
         const i32 panel = 700;
         var image = new SceneImage(panel * 2, panel * 2);
@@ -258,123 +259,6 @@ public sealed class CrateDropScene(ITestOutputHelper output)
             var color = line == 0 ? SceneImage.Rgb(220, 60, 60) : SceneImage.Rgb(95, 98, 95);
             image.Line(new Vector3(line, 0, -extent), new Vector3(line, 0, extent), color);
             if (line != 0) image.Line(new Vector3(-extent, 0, line), new Vector3(extent, 0, line), color);
-        }
-    }
-
-    private sealed class Worker
-    {
-        public readonly i32 Index;
-        public readonly HyperAreaCoord Area;
-        public readonly NServerEcs World;
-        public readonly PhysicsSystem Physics;
-        public readonly ChunkVisibility Visibility = new();
-        public readonly ChunkViewer Viewer = new(); // a player at the origin, which sees the whole scene
-
-        public Worker(i32 index, HyperAreaCoord area)
-        {
-            Index = index;
-            Area = area;
-            var metrics = new ServiceCollection().AddMetrics().BuildServiceProvider().GetRequiredService<IMeterFactory>();
-            World = new NServerEcs(new ServerMetrics(metrics));
-            World.Reset(Grid);
-            Physics = new PhysicsSystem(World, new GameServerInstanceConfig
-            {
-                GridInfo = Grid,
-                InitialRegion = new RegionAssignment(new ServerId((u16)(index + 1)), area, 0),
-            }, NullLogger<PhysicsSystem>.Instance);
-            Physics.UseLevel(Level);
-        }
-
-        public bool Owns(ChunkCoord chunk) =>
-            chunk.X >= Area.Min.X && chunk.X < Area.Max.X && chunk.Y >= Area.Min.Y && chunk.Y < Area.Max.Y &&
-            chunk.Z >= Area.Min.Z && chunk.Z < Area.Max.Z;
-
-        /// <summary>The components the rotating-box prefab spawns with.</summary>
-        public void SpawnRotatingBox(Vector3 at)
-        {
-            var id = World.CreateEntity(World.GroupAt(at));
-            World.Position.Set(id, new Position(at));
-            World.Rotation.Set(id, new Rotation(Quaternion.Identity));
-            World.Scale.Set(id, new Scale { Value = Vector3.One });
-            World.Velocity.Set(id, new Velocity { Angular = Vector3.UnitZ });
-            World.RigidBody.Set(id, new RigidBody
-            {
-                Type = BodyType.Dynamic, Shape = ColliderShape.Box, Size = new Vector3(0.5f),
-                Material = SurfaceMaterial.Wood,
-            });
-            World.Place(id);
-        }
-    }
-
-    /// <summary>
-    /// Takes chunk streams from several workers into one grid, as ClientGameLogic does: a chunk is one member list
-    /// whoever sends it, a full load replaces it, and components are read for the members in order. Each worker plans
-    /// its deliveries with <see cref="ChunkVisibility"/> as ChunkSystem does.
-    /// </summary>
-    private sealed class MergingClient
-    {
-        public readonly EcsWorld World = new(EcsSide.Client);
-
-        /// <summary>The client runs the same physics on what it has, as the game client does.</summary>
-        public readonly EcsPhysics Physics;
-
-        public MergingClient()
-        {
-            // As the game client, with its simulation radius smaller, so the outer crates are only extrapolated (P6).
-            Physics = new EcsPhysics(World, World.DeletedBodies, NullLogger.Instance)
-            {
-                HoldBodiesAtRest = true, Focus = new Vector3(0, 40, 0), SimulationRadius = 40,
-            };
-            Physics.SetStaticWorld(Level.Colliders);
-        }
-        public readonly Dictionary<(i32 Server, EntityId Entity), EntityId> Ids = [];
-        public i32 Unreadable;
-
-        /// <summary>Component bytes received since the last report.</summary>
-        public i64 Bytes;
-
-        private readonly Dictionary<ChunkCoord, List<EntityId>> _chunks = [];
-        private readonly ChunkUpdate _update = new();
-
-        public bool Visible(EntityId local)
-        {
-            foreach (var members in _chunks.Values)
-                if (members.Contains(local)) return true;
-            return false;
-        }
-
-        public void Receive(Worker worker, u32 version)
-        {
-            var (server, world) = (worker.Index, worker.World);
-            Func<EntityId, ChunkCoord> chunkOf = id => world.Spacial.Get(id).CurrentChunk;
-            worker.Visibility.Plan(world.Grid, [worker.Viewer], version, worker.Area);
-            foreach (var index in worker.Viewer.Deliveries)
-            {
-                var (coord, chunk, seen, _) = worker.Visibility.Deliveries[index];
-                _update.Build(world, Grid, coord, chunk, seen, chunkOf);
-
-                if (!_chunks.TryGetValue(coord, out var members)) _chunks[coord] = members = [];
-                if (seen == ChunkUpdate.NothingSeen) members.Clear();
-                foreach (var entity in _update.Removed.Concat(_update.Moved))
-                    if (Ids.TryGetValue((server, entity), out var local)) members.Remove(local);
-                foreach (var entity in _update.Added)
-                {
-                    if (!Ids.TryGetValue((server, entity), out var local))
-                        Ids[(server, entity)] = local = World.CreateEntity();
-                    members.Add(local);
-                }
-
-                Bytes += _update.Components.Count;
-                try
-                {
-                    EntityColumns.Read(CollectionsMarshal.AsSpan(_update.Components), World,
-                        CollectionsMarshal.AsSpan(members), ComponentSync.Clients, WireFrame.ForChunk(coord, Grid));
-                }
-                catch (InvalidDataException)
-                {
-                    Unreadable++; // the game client logs these and drops the update
-                }
-            }
         }
     }
 }
