@@ -96,6 +96,36 @@ public sealed class PhysicsWorld
         WakeInVolumes();
     }
 
+    public ReadOnlySpan<PhysicsVolume> Volumes => _volumes;
+
+    /// <summary>Gravity, and the wind and its drag, at a point.</summary>
+    public (Vector3 Gravity, Vector3 Wind, f32 Drag) SurroundingsAt(Vector3 point)
+    {
+        // Volumes are in order of priority, so the last one with an effect wins.
+        var gravity = _settings.Gravity;
+        var wind = Vector3.Zero;
+        var drag = 0f;
+        for (var i = 0; i < _volumes.Length; i++)
+        {
+            ref readonly var volume = ref _volumes[i];
+            if (!volume.Moves || !_volumeBounds[i].Contains(new Aabb(point, point)) || !volume.Contains(point)) continue;
+            gravity = volume.Gravity ?? gravity;
+            if (volume.Drag is not { } slows) continue;
+            (wind, drag) = (volume.Wind, slows);
+        }
+
+        return (gravity, wind, drag);
+    }
+
+    /// <summary>Whether a straight way goes through a volume with <see cref="PhysicsVolume.Discards"/>.</summary>
+    public bool IsDiscarded(Vector3 from, Vector3 to)
+    {
+        var way = new Aabb(Vector3.Min(from, to), Vector3.Max(from, to));
+        for (var i = 0; i < _volumes.Length; i++)
+            if (_volumes[i].Discards && way.Overlaps(_volumeBounds[i]) && _volumes[i].Crosses(from, to)) return true;
+        return false;
+    }
+
     private void WakeInVolumes()
     {
         for (var i = 0; i < _volumes.Length; i++)
@@ -215,6 +245,48 @@ public sealed class PhysicsWorld
         }
 
         return best;
+    }
+
+    /// <summary>Adds the bodies whose bounds overlap a box to <paramref name="found"/>.</summary>
+    public void Find(in Aabb box, List<BodyId> found)
+    {
+        _found.Clear();
+        FindNear(box, _found);
+        foreach (var index in _found) found.Add(IdOf(index));
+    }
+
+    internal void FindNear(in Aabb box, List<i32> found)
+    {
+        var first = found.Count;
+        _grid.Query(box, found, _slotCount);
+        var kept = first;
+        for (var i = first; i < found.Count; i++)
+            if (_bodies[found[i]].Bounds.Overlaps(box)) found[kept++] = found[i];
+        found.RemoveRange(kept, found.Count - kept);
+        foreach (var index in _awake)
+            if (_bodies[index].Bounds.Overlaps(box)) found.Add(index);
+    }
+
+    /// <summary><see cref="RayCast"/> against some bodies only.</summary>
+    internal RayHit? RayCastAmong(List<i32> bodies, Vector3 origin, Vector3 direction, f32 maxDistance)
+    {
+        RayHit? best = null;
+        foreach (var i in bodies)
+        {
+            ref readonly var body = ref _bodies[i];
+            if (!RayCasts.Cast(body.Shape, body.Transform, origin, direction, maxDistance, out var distance, out var normal)) continue;
+            maxDistance = distance;
+            best = new RayHit(IdOf(i), distance, origin + direction * distance, normal);
+        }
+
+        return best;
+    }
+
+    /// <summary>Adds the contacts of a shape that is no body with some bodies, normals from the shape to them.</summary>
+    internal void CollideWith(Shape shape, in RigidTransform at, List<i32> bodies, List<ShapeContact> contacts)
+    {
+        foreach (var i in bodies)
+            _narrowphase.CollideAll(shape, at, _bodies[i].Shape, _bodies[i].Transform, 0, contacts);
     }
 
     private static bool EntersBox(in Aabb box, Vector3 origin, Vector3 inverseDirection, f32 maxDistance)
@@ -422,21 +494,10 @@ public sealed class PhysicsWorld
         _wokePending.Clear();
     }
 
-    /// <summary>Works out what pulls a body this step. Volumes are in order of priority, so the last one with an effect wins.</summary>
+    /// <summary>Works out what pulls a body this step.</summary>
     private void ApplyVolumes(ref Body body)
     {
-        var gravity = _settings.Gravity;
-        var wind = Vector3.Zero;
-        var drag = 0f;
-        for (var i = 0; i < _volumes.Length; i++)
-        {
-            ref readonly var volume = ref _volumes[i];
-            if (!volume.Moves || !_volumeBounds[i].Contains(new Aabb(body.Center, body.Center)) || !volume.Contains(body.Center)) continue;
-            gravity = volume.Gravity ?? gravity;
-            if (volume.Drag is not { } slows) continue;
-            (wind, drag) = (volume.Wind, slows);
-        }
-
+        var (gravity, wind, drag) = SurroundingsAt(body.Center);
         body.Pull = gravity * body.GravityScale + wind * drag;
         body.VolumeDrag = drag;
     }
@@ -447,15 +508,7 @@ public sealed class PhysicsWorld
         foreach (var index in _awake)
         {
             ref readonly var body = ref _bodies[index];
-            if (!body.IsDynamic) continue;
-            var way = new Aabb(Vector3.Min(body.StartCenter, body.Center), Vector3.Max(body.StartCenter, body.Center));
-            for (var i = 0; i < _volumes.Length; i++)
-            {
-                if (!_volumes[i].Discards || !way.Overlaps(_volumeBounds[i]) ||
-                    !_volumes[i].Crosses(body.StartCenter, body.Center)) continue;
-                _discarded.Add(IdOf(index));
-                break;
-            }
+            if (body.IsDynamic && IsDiscarded(body.StartCenter, body.Center)) _discarded.Add(IdOf(index));
         }
     }
 
