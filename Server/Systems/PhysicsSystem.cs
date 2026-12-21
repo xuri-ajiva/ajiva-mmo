@@ -16,7 +16,8 @@ namespace Server.Systems;
 /// </summary>
 /// <remarks>
 /// <para>The static world is the level's collision geometry near the worker's region (<see cref="ServerConfiguration.Level"/>),
-/// loaded from the asset server in the background. Until it is there, or without a level, a flat ground stands in.</para>
+/// loaded from the asset server in the background. Until it is there, or without a level, a flat ground stands in. The
+/// entities the level starts with come with it, those in the worker's region.</para>
 /// <para>Physics writes poses and velocities quietly (<see cref="ComponentStore{T}.EditQuietly"/>): clients run the same
 /// physics, so a body only goes out when they can't know what it does (P5). It is marked as changed when it wakes, falls
 /// asleep, hits something (<see cref="PhysicsWorld.Impacts"/>), or enters another chunk (the grid must move it, and
@@ -35,7 +36,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     /// <summary>Corrections for all awake bodies that touch something together, about 20 KB/s to a player who sees every one of them.</summary>
     private const f32 CorrectionsPerSecond = 500;
 
-    private sealed record PendingLevel(string Name, LevelColliderSet Colliders, bool ClearEntities);
+    private sealed record PendingLevel(string Name, LevelColliderSet Colliders, bool ClearEntities, LevelEntities? Entities);
 
     private readonly NServerEcs _world;
     private readonly ILogger<PhysicsSystem> _logger;
@@ -52,6 +53,11 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     private IReadOnlySet<AssetId> _loadedAssets = new HashSet<AssetId>();
     private CancellationTokenSource? _levelLoad;
     private PendingLevel? _pendingLevel;
+
+    /// <summary>What the level's entities were made from, and those of them that are still this worker's.</summary>
+    private IReadOnlySet<BlobHash> _levelContent = new HashSet<BlobHash>();
+    private readonly List<EntityId> _levelEntities = [];
+
     private u64 _steps;
     private PhysicsSyncStats _stats;
     private f32 _deltaTime;
@@ -133,8 +139,12 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     }
 
     /// <summary>Replaces the static world with <paramref name="level"/> at the start of the next tick.</summary>
-    public void UseLevel(LevelColliderSet level, string? levelName = null, bool clearEntities = false)
-        => Volatile.Write(ref _pendingLevel, new PendingLevel(levelName ?? _levelName ?? "(set directly)", level, clearEntities));
+    /// <param name="entities">
+    /// Replace those of the level before, unless they are the same: then the ones that are there stay as players left
+    /// them. Null changes none.
+    /// </param>
+    public void UseLevel(LevelColliderSet level, string? levelName = null, bool clearEntities = false, LevelEntities? entities = null) =>
+        Volatile.Write(ref _pendingLevel, new PendingLevel(levelName ?? _levelName ?? "(set directly)", level, clearEntities, entities));
 
     /// <summary>Loads <paramref name="levelName"/> in the background and swaps it in on the next tick once ready.</summary>
     public void LoadLevel(string levelName, bool clearEntities = false)
@@ -187,9 +197,10 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
             var (min, max) = RegionBounds(_config, margin: 1);
             var level = await LevelColliders.LoadAsync(assets, levelName,
                 (lower, upper) => lower.X <= max.X && upper.X >= min.X && lower.Z <= max.Y && upper.Z >= min.Y, token);
+            var entities = await LoadEntitiesAsync(levelName, assets, token);
             if (token.IsCancellationRequested) return;
-            lock (_levelLock) _loadedAssets = level.ClosureAssets;
-            UseLevel(level, levelName, clearEntities);
+            lock (_levelLock) _loadedAssets = level.ClosureAssets.Union(entities?.Assets ?? new HashSet<AssetId>()).ToHashSet();
+            UseLevel(level, levelName, clearEntities, entities);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -197,6 +208,22 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         catch (Exception e)
         {
             _logger.LogWarning(e, "Level {Level} has no collision: it could not be loaded; a flat ground stands in", levelName);
+        }
+    }
+
+    /// <returns>Null if they can't be loaded; the level is there without them then.</returns>
+    private async Task<LevelEntities?> LoadEntitiesAsync(string levelName, IAssetSource assets, CancellationToken token)
+    {
+        try
+        {
+            var entities = await LevelEntities.LoadAsync(assets, levelName, token);
+            foreach (var problem in entities.Problems) _logger.LogError("Level {Level} starts without {Problem}", levelName, problem);
+            return entities;
+        }
+        catch (Exception e) when (!token.IsCancellationRequested)
+        {
+            _logger.LogError(e, "Level {Level} starts without its entities: they could not be loaded", levelName);
+            return null;
         }
     }
 
@@ -220,6 +247,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
             _logger.LogInformation(
                 "Level {Level} collides: {Colliders} meshes, {Triangles} triangles near this region ({Skipped} instances left out), revision {Revision}",
                 pending.Name, level.Colliders.Count, triangles, level.Skipped, level.Revision);
+            if (pending.Entities is { } entities) ReplaceLevelEntities(pending.Name, entities, pending.ClearEntities);
         }
 
         _world.Grips.Step(_deltaTime);
@@ -273,6 +301,28 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         }
 
         _ecs.EndStep();
+    }
+
+    /// <remarks>One that went to another worker in the meantime is no longer known here, and stays there.</remarks>
+    private void ReplaceLevelEntities(string level, LevelEntities next, bool cleared)
+    {
+        if (!cleared && next.Content.SetEquals(_levelContent)) return;
+        foreach (var entity in _levelEntities) _world.DeleteEntity(entity);
+        _levelEntities.Clear();
+        _levelContent = next.Content;
+        foreach (var (spawn, prefab) in next.Spawns)
+        {
+            _world.ChunkFor(new Position(spawn.Position), out var outside);
+            if (outside) continue;
+            foreach (var entity in PrefabSpawner.Spawn(_world, prefab, spawn.Position, spawn.Rotation, _world.GroupAt(spawn.Position),
+                         spawn.Scale, spawn.Components))
+            {
+                _world.Place(entity);
+                _levelEntities.Add(entity);
+            }
+        }
+
+        _logger.LogInformation("Level {Level} starts with {Entities} entities in this region", level, _levelEntities.Count);
     }
 
     private void ClearOwnedEntities()

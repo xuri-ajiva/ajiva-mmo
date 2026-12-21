@@ -202,6 +202,75 @@ public sealed class PhysicsSystemTests
         Assert.True(worker.World.IsAlive(mirror));
     }
 
+    /// <summary>
+    /// Every worker spawns the level's entities that are in its region, and a new revision replaces them only if it
+    /// changed them.
+    /// </summary>
+    [Fact]
+    public void A_level_brings_its_entities_to_the_worker_that_owns_their_place()
+    {
+        var grid = new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1));
+        var ground = new LevelColliderSet([
+            new StaticCollider(ConvexHull.Box(new Vector3(50, 1, 50)), new RigidTransform(new Vector3(0, -1, 0), Quaternion.Identity),
+                SurfaceMaterials.Get(SurfaceMaterial.Stone), "ground"),
+        ], 0, 0);
+        var east = new Scenes.SceneWorker(0, new HyperAreaCoord(new ChunkCoord(0, -10, -10, 0), new ChunkExtent(10, 20, 20, 1)), grid, ground);
+        var west = new Scenes.SceneWorker(1, new HyperAreaCoord(new ChunkCoord(-10, -10, -10, 0), new ChunkExtent(10, 20, 20, 1)), grid, ground);
+
+        // Three crates in the east, two of which are in each other, and one in the west.
+        var level = Level(1, new Vector3(5, 0.5f, 0), new Vector3(5.4f, 0.5f, 0), new Vector3(9, 0.5f, 0), new Vector3(-5, 0.5f, 0));
+        foreach (var worker in (Scenes.SceneWorker[])[east, west])
+        {
+            worker.Physics.UseLevel(ground, entities: level);
+            for (var tick = 0; tick < 20; tick++) worker.Physics.Step(Dt);
+        }
+
+        Assert.Equal([5, 5.4f, 9], Places(east));
+        Assert.Equal([-5], Places(west));
+        Assert.Equal(0, east.Physics.Physics.AwakeCount); // they rest, although two overlap
+
+        // Once something touches one of the two, both come apart; the third stays asleep.
+        var crates = Crates(east);
+        east.World.Velocity.Set(crates[0], new Velocity { Linear = new Vector3(0, 0, 0.5f) });
+        for (var tick = 0; tick < 60; tick++) east.Physics.Step(Dt);
+        var places = Places(east);
+        Assert.True(places[1] - places[0] > 0.95f, $"still in each other: {places[0]} and {places[1]}");
+        Assert.Equal(9, places[2]);
+
+        // The same content again leaves them where they were pushed; other content starts over.
+        east.Physics.UseLevel(ground, entities: level with { Spawns = [.. level.Spawns] });
+        east.Physics.Step(Dt);
+        Assert.All(places.Zip(Places(east)), pair => AssertNear(pair.First, pair.Second, "crate"));
+        east.Physics.UseLevel(ground, entities: Level(2, new Vector3(7, 0.5f, 0)));
+        east.Physics.Step(Dt);
+        Assert.Equal([7], Places(east));
+
+        static List<EntityId> Crates(Scenes.SceneWorker worker)
+        {
+            List<EntityId> crates = [];
+            foreach (var entity in worker.World.Query(worker.World.RigidBody)) crates.Add(entity);
+            return [.. crates.OrderBy(entity => worker.World.Position.Get(entity).Value.X)];
+        }
+
+        static f32[] Places(Scenes.SceneWorker worker) => [.. Crates(worker).Select(entity => worker.World.Position.Get(entity).Value.X)];
+
+        static LevelEntities Level(u8 content, params Vector3[] places)
+        {
+            PrefabComponent[] crate =
+            [
+                PrefabComponent.Of(new RigidBody
+                {
+                    Type = BodyType.Dynamic, Shape = ColliderShape.Box, Size = new Vector3(0.5f), Material = SurfaceMaterial.Wood,
+                }),
+                PrefabComponent.Of(new Velocity { Resting = true }),
+            ];
+            var prefab = new PrefabData([new PrefabEntity(-1, crate)]);
+            return new LevelEntities(
+                [.. places.Select(at => (new LevelSpawn("Crate", default, at, Quaternion.Identity, Vector3.One, []), prefab))],
+                new HashSet<BlobHash> { BlobHash.Compute([content]) }, new HashSet<AssetId>(), []);
+        }
+    }
+
     private static List<EntityId> Changed(ComponentStore store, u32 version)
     {
         var changed = new List<EntityId>();

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Numerics;
 using Common.Assets;
 using Common.Ecs;
-using MemoryPack;
 using Server.Common.Rpc;
 using Server.Common.Management.Transactions;
 
@@ -60,28 +59,8 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs, 
         if (assets is null)
             throw new InvalidOperationException("This worker has no asset server configured (Assets:Address).");
 
-        var closure = await assets.LoadAsync(Prefab, Revision, AssetChannels.Logic | AssetChannels.Collision,
-            token: cancellationToken);
-        var entry = closure.Assets.First(asset => asset.Id == Prefab);
-        if (entry.Type != AssetType.Prefab)
-            throw new InvalidDataException($"Asset {entry.Name} ({Prefab}) is a {entry.Type}, not a prefab.");
-        var blob = entry.Blobs.SingleOrDefault(blob => blob.Channel == AssetChannels.Logic);
-        if (blob.Hash == default)
-            throw new InvalidDataException($"Prefab {entry.Name} has no logic blob.");
-
-        u8[] bytes;
-        await using (var stream = assets.Blobs.OpenRead(blob.Hash)
-                                  ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache."))
-        {
-            bytes = new u8[blob.Size];
-            await stream.ReadExactlyAsync(bytes, cancellationToken);
-        }
-
-        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(bytes)
-                     ?? throw new InvalidDataException($"Prefab {entry.Name} is empty.");
-        PrefabSpawner.Validate(prefab);
+        var (entry, _, prefab) = await PrefabAssets.LoadAsync(assets, Prefab, Revision, cancellationToken);
         _prefab = prefab;
-        logger.LogInformation("Prepared spawn transaction {TransactionId}: prefab {Name} at revision {Revision}",
-            Id, entry.Name, closure.Revision);
+        logger.LogInformation("Prepared spawn transaction {TransactionId}: prefab {Name}", Id, entry.Name);
     }
 }
