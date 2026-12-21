@@ -46,6 +46,7 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<ClientGameLogic>();
         services.AddSingleton<NClientEcsWorld>();
         services.AddService<PlayerInputSystem>();
+        services.AddService<ClientPhysicsSystem>();
 
         // UI/Rendering
         services.AddService<LayerStack>();

@@ -1,0 +1,136 @@
+using System.Diagnostics;
+using System.Numerics;
+using Client.Networking;
+using Client.Renderer;
+using Common.Assets;
+using Common.Ecs;
+using Common.Physics;
+using Common.Systems;
+using Interception;
+
+namespace Client.Game;
+
+/// <summary>
+/// Moves the bodies this client sees between the servers' updates (P5): the same <see cref="EcsPhysics"/> the workers
+/// run, stepped on the cluster's tick schedule. Servers send a body when the client can't work it out (it wakes, falls
+/// asleep, hits something, changes chunk) and as a correction every few seconds; the renderer glides to those.
+/// </summary>
+/// <remarks>
+/// The static world is the collision of the level the <see cref="Scene"/> shows, loaded in the background; until then,
+/// or without an asset server, a flat ground at y = 0 stands in, like on the workers. Bodies the server put to sleep
+/// stay where the server has them (<see cref="EcsPhysics.HoldBodiesAtRest"/>).
+/// </remarks>
+[ExcludeFromInterception]
+public sealed class ClientPhysicsSystem : IHostedService, IDisposable
+{
+    /// <summary>Behind by more ticks than this (a hitch, a fresh clock), the client skips ahead instead of catching up.</summary>
+    private const u64 MaxCatchUpSteps = 5;
+
+    private const f32 GroundHalfExtent = 4096;
+
+    private readonly NClientEcsWorld _world;
+    private readonly ClientNetworkManager _network;
+    private readonly Scene _scene;
+    private readonly ILogger<ClientPhysicsSystem> _logger;
+    private readonly PeriodicUpdater? _updater;
+    private readonly IAssetSource? _assets;
+    private readonly EcsPhysics _physics;
+    private PeriodicUpdater.UpdateHandle? _updateHandle;
+    private CancellationTokenSource? _levelLoad;
+    private string? _levelName;
+    private LevelColliderSet? _pendingLevel;
+    private u64 _tick;
+
+    public ClientPhysicsSystem(NClientEcsWorld world, ClientNetworkManager network, Scene scene,
+        ILogger<ClientPhysicsSystem> logger, PeriodicUpdater? updater = null, IAssetSource? assets = null)
+    {
+        _world = world;
+        _network = network;
+        _scene = scene;
+        _logger = logger;
+        _updater = updater;
+        _assets = assets;
+        _physics = new EcsPhysics(world, world.DeletedBodies, logger) { HoldBodiesAtRest = true };
+        _physics.SetStaticWorld(
+        [
+            new StaticCollider(ConvexHull.Box(new Vector3(GroundHalfExtent, 1, GroundHalfExtent)),
+                new RigidTransform(new Vector3(0, -1, 0), Quaternion.Identity), SurfaceMaterials.Get(SurfaceMaterial.Stone),
+                "ground"),
+        ]);
+    }
+
+    public PhysicsWorld Physics => _physics.Physics;
+
+    /// <summary>The level collision in use, or null while the stand-in ground is.</summary>
+    public LevelColliderSet? Level { get; private set; }
+
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        _updateHandle = _updater?.RegisterUpdate(UpdateCycle.Update, Update);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken)
+    {
+        Dispose();
+        return Task.CompletedTask;
+    }
+
+    public void Dispose()
+    {
+        _updateHandle?.Dispose();
+        _updateHandle = null;
+        _levelLoad?.Cancel();
+    }
+
+    public void Update(UpdateInfo info)
+    {
+        FollowLevel();
+        if (_network.GlobalTicks is not { } schedule)
+        {
+            _tick = 0;
+            return;
+        }
+
+        var now = schedule.TickAt(Stopwatch.GetTimestamp());
+        if (now == 0) return;
+        if (_tick == 0 || now < _tick || now - _tick > MaxCatchUpSteps) _tick = now - 1;
+        var deltaTime = (f32)schedule.Interval.TotalSeconds;
+
+        using var sync = _world.Sync.EnterScope();
+        if (Interlocked.Exchange(ref _pendingLevel, null) is { } level)
+        {
+            var triangles = _physics.SetStaticWorld(level.Colliders);
+            Level = level;
+            _logger.LogInformation("Level {Level} collides: {Colliders} meshes, {Triangles} triangles",
+                _levelName, level.Colliders.Count, triangles);
+        }
+
+        for (; _tick < now; _tick++) _physics.StepAll(deltaTime);
+    }
+
+    /// <summary>Loads the collision of the level the scene shows, when that changes.</summary>
+    private void FollowLevel()
+    {
+        var name = _scene.AssetLevel?.Level;
+        if (name == _levelName || name is null || _assets is null) return;
+        _levelName = name;
+        _levelLoad?.Cancel();
+        var load = _levelLoad = new CancellationTokenSource();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                Volatile.Write(ref _pendingLevel, await LevelColliders.LoadAsync(_assets, name, token: load.Token));
+            }
+            catch (OperationCanceledException) when (load.IsCancellationRequested)
+            {
+            }
+            catch (Exception e)
+            {
+                _logger.LogWarning(e, "Level {Level} has no collision here: it could not be loaded; a flat ground stands in",
+                    name);
+            }
+        }, CancellationToken.None);
+    }
+}
