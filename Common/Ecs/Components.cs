@@ -63,6 +63,18 @@ public partial struct RigidBody
     public SurfaceMaterial Material;
 }
 
+/// <summary>The body <see cref="EcsPhysics"/> made for the entity's <see cref="RigidBody"/>. Stays in this process.</summary>
+[EcsComponent]
+public partial struct PhysicsBody
+{
+    public BodyId Body;
+
+    /// <summary>What the body was built from; it is rebuilt only when these change.</summary>
+    public RigidBody Definition;
+
+    public Vector3 Scale;
+}
+
 [EcsComponent]
 public partial struct PlayerInput
 {

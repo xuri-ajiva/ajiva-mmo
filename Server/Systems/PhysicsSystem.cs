@@ -12,22 +12,17 @@ using Server.Core;
 namespace Server.Systems;
 
 /// <summary>
-/// Runs a <see cref="PhysicsWorld"/> for the entities with a <see cref="RigidBody"/>, and keeps it and the ECS in step.
+/// Runs <see cref="EcsPhysics"/> for the worker's entities, on its static world, and decides which bodies clients get.
 /// </summary>
 /// <remarks>
-/// <para>Each tick, under the world lock: destroy the bodies of deleted entities; create, rebuild or destroy bodies
-/// whose <see cref="RigidBody"/> changed; apply edits that others made to a body's position, rotation or velocity;
-/// step; then write position, rotation and velocity of awake bodies, and once more of bodies that fell asleep.
-/// Sleeping and static bodies cost nothing per tick and send nothing.</para>
 /// <para>The static world is the level's collision geometry near the worker's region (<see cref="ServerConfiguration.Level"/>),
 /// loaded from the asset server in the background. Until it is there, or without a level, a flat ground stands in.</para>
 /// <para>Physics writes poses and velocities quietly (<see cref="ComponentStore{T}.EditQuietly"/>): clients run the same
 /// physics, so a body only goes out when they can't know what it does (P5). It is marked as changed when it wakes, falls
 /// asleep, hits something (<see cref="PhysicsWorld.Impacts"/>), or enters another chunk (the grid must move it, and
 /// the new chunk's viewers need it), and every few seconds as a correction, staggered by entity. Edits by others are
-/// marked by them; physics' own marks show up as changes too, and are told apart by value as before.</para>
-/// <para>PROTOTYPE: one physics world for all of <see cref="Position.Level"/>, so bodies on different levels collide;
-/// a world per level comes when levels are used for that.</para>
+/// marked by them; physics' own marks show up as changes too, and are told apart by value.</para>
+/// <para>Sleeping and static bodies cost nothing per tick and send nothing.</para>
 /// </remarks>
 [ExcludeFromInterception]
 public sealed class PhysicsSystem : IServerSystem
@@ -41,18 +36,12 @@ public sealed class PhysicsSystem : IServerSystem
     private readonly GameServerInstanceConfig _config;
     private readonly string? _levelName;
     private readonly IAssetSource? _assets;
-    private readonly List<BodyId> _staticBodies = [];
-    private BodyId _ground;
+    private readonly EcsPhysics _ecs;
+    private readonly Action _tickLocked;
     private LevelColliderSet? _pendingLevel;
     private u64 _steps;
     private PhysicsSyncStats _stats;
-    private readonly PhysicsWorld _physics = new();
-    private readonly Dictionary<(ColliderShape, Vector3), Shape> _shapes = [];
-    private readonly Action _tickLocked;
     private f32 _deltaTime;
-
-    /// <summary>Changes after this version are looked at next tick; physics' own writes are newer, too.</summary>
-    private u32 _seenVersion;
 
     /// <param name="server">Names the level to load; without it the stand-in ground stays.</param>
     /// <param name="assets">Where the level comes from; null when the worker has no asset server.</param>
@@ -64,11 +53,12 @@ public sealed class PhysicsSystem : IServerSystem
         _config = config;
         _levelName = server?.Level;
         _assets = assets;
+        _ecs = new EcsPhysics(world, world.DeletedBodies, logger);
         _tickLocked = TickLocked;
-        AddGround(config);
+        _ecs.SetStaticWorld(Ground(config));
     }
 
-    public PhysicsWorld Physics => _physics;
+    public PhysicsWorld Physics => _ecs.Physics;
 
     /// <summary>What the last step marked for sending, by reason.</summary>
     public PhysicsSyncStats LastStep => _stats;
@@ -132,202 +122,63 @@ public sealed class PhysicsSystem : IServerSystem
 
     private void TickLocked()
     {
-        if (Interlocked.Exchange(ref _pendingLevel, null) is { } level) ApplyLevel(level);
+        if (Interlocked.Exchange(ref _pendingLevel, null) is { } level)
+        {
+            var triangles = _ecs.SetStaticWorld(level.Colliders);
+            Level = level;
+            _logger.LogInformation(
+                "Level {Level} collides: {Colliders} meshes, {Triangles} triangles near this region ({Skipped} instances left out), revision {Revision}",
+                _levelName ?? "(set directly)", level.Colliders.Count, triangles, level.Skipped, level.Revision);
+        }
 
-        foreach (var body in _world.DeletedBodies)
-            if (_physics.IsValid(body)) _physics.DestroyBody(body);
-        _world.DeletedBodies.Clear();
-
-        foreach (var entity in _world.RigidBody.ChangedSince(_seenVersion)) Rebuild(entity);
-        foreach (var entity in _world.Scale.ChangedSince(_seenVersion)) Rebuild(entity);
-        foreach (var entity in _world.Position.ChangedSince(_seenVersion)) ApplyPose(entity);
-        foreach (var entity in _world.Rotation.ChangedSince(_seenVersion)) ApplyPose(entity);
-        foreach (var entity in _world.Velocity.ChangedSince(_seenVersion)) ApplyVelocity(entity);
-
-        _physics.Step(_deltaTime);
+        _ecs.SyncIn();
+        var physics = _ecs.Physics;
+        physics.Step(_deltaTime);
         _steps++;
         _stats = default;
 
-        var interval = CorrectionInterval(_physics.AwakeCount, _deltaTime);
-        for (var i = 0; i < _physics.AwakeCount; i++)
+        var interval = CorrectionInterval(physics.AwakeCount, _deltaTime);
+        for (var i = 0; i < physics.AwakeCount; i++)
         {
-            var body = _physics.AwakeBody(i);
-            var due = ((u64)(u32)Unpack(_physics.Get(body).UserData).Index + _steps) % interval == 0;
-            if (WriteBack(body, due) && due) _stats.Corrections++;
+            var body = physics.AwakeBody(i);
+            if (!_ecs.WriteBack(body, quiet: true, out var entity)) continue;
+            var due = ((u64)(u32)entity.Index + _steps) % interval == 0;
+            if (due) _stats.Corrections++;
+            if (due || ChangedChunk(entity)) _ecs.MarkChanged(entity);
         }
 
-        foreach (var body in _physics.FellAsleep)
-            if (_physics.IsValid(body) && WriteBack(body, mark: true)) _stats.FellAsleep++;
-        foreach (var body in _physics.WokeUp)
-            if (Mark(body)) _stats.WokeUp++;
-        foreach (var body in _physics.Impacts)
-            if (Mark(body)) _stats.Impacts++;
+        foreach (var body in physics.FellAsleep)
+        {
+            if (!_ecs.WriteBack(body, quiet: true, out var entity)) continue;
+            _ecs.MarkChanged(entity);
+            _stats.FellAsleep++;
+        }
 
-        // Our writes are in the current version; anything after them in this tick is too, and is caught by value.
-        _seenVersion = _world.Version - 1;
+        foreach (var body in physics.WokeUp)
+        {
+            if (!_ecs.TryGetEntity(body, out var entity)) continue;
+            _ecs.MarkChanged(entity);
+            _stats.WokeUp++;
+        }
+
+        foreach (var body in physics.Impacts)
+        {
+            if (!_ecs.TryGetEntity(body, out var entity)) continue;
+            _ecs.MarkChanged(entity);
+            _stats.Impacts++;
+        }
+
+        _ecs.EndStep();
     }
 
-    private void Rebuild(EntityId entity)
+    /// <summary>Whether physics moved the entity out of the chunk the grid has it in; the grid only sees marked moves.</summary>
+    private bool ChangedChunk(EntityId entity)
     {
-        var has = _world.RigidBody.TryGet(entity, out var definition);
-        var scale = _world.Scale.TryGet(entity, out var s) ? s.Value : Vector3.One;
-        if (_world.PhysicsBody.TryGet(entity, out var existing))
-        {
-            if (has && Same(existing.Definition, definition) && existing.Scale == scale) return;
-            if (_physics.IsValid(existing.Body)) _physics.DestroyBody(existing.Body);
-            _world.PhysicsBody.Remove(entity);
-        }
-
-        if (!has) return;
-        if (!_world.Position.TryGet(entity, out var position))
-        {
-            _logger.LogWarning("{Entity} has a RigidBody but no Position; it gets no body", entity);
-            return;
-        }
-
-        if (ShapeFor(definition, scale) is not { } shape)
-        {
-            _logger.LogWarning("{Entity} has a {Shape} RigidBody of size {Size} at scale {Scale}; it gets no body",
-                entity, definition.Shape, definition.Size, scale);
-            return;
-        }
-
-        var velocity = _world.Velocity.TryGet(entity, out var v) ? v : default;
-        var body = _physics.CreateBody(new BodyDesc(shape)
-        {
-            Type = definition.Type,
-            Position = position.Value,
-            Rotation = _world.Rotation.TryGet(entity, out var rotation) ? rotation.Value : Quaternion.Identity,
-            LinearVelocity = velocity.Linear,
-            AngularVelocity = velocity.Angular,
-            Material = SurfaceMaterials.Get(definition.Material),
-            UserData = Pack(entity),
-        });
-        _world.PhysicsBody.Set(entity, new PhysicsBody { Body = body, Definition = definition, Scale = scale });
-    }
-
-    private void ApplyPose(EntityId entity)
-    {
-        if (!_world.PhysicsBody.TryGet(entity, out var link) || !_physics.IsValid(link.Body)) return;
-        ref readonly var body = ref _physics.Get(link.Body);
-        var origin = _world.Position.Get(entity).Value;
-        var rotation = _world.Rotation.TryGet(entity, out var r) ? r.Value : body.Rotation;
-        if (origin == body.Origin && rotation == body.Rotation) return;
-        _physics.SetTransform(link.Body, origin, rotation);
-    }
-
-    private void ApplyVelocity(EntityId entity)
-    {
-        if (!_world.PhysicsBody.TryGet(entity, out var link) || !_physics.IsValid(link.Body)) return;
-        ref readonly var body = ref _physics.Get(link.Body);
-        if (body.Type == BodyType.Static || !_world.Velocity.TryGet(entity, out var velocity)) return;
-        if (velocity.Linear == body.LinearVelocity && velocity.Angular == body.AngularVelocity) return;
-        _physics.SetVelocity(link.Body, velocity.Linear, velocity.Angular);
-    }
-
-    /// <summary>Copies a body's state into its entity, quietly unless <paramref name="mark"/> or it changed chunk.</summary>
-    /// <returns>Whether the body has an entity that got it.</returns>
-    private bool WriteBack(BodyId id, bool mark)
-    {
-        ref readonly var body = ref _physics.Get(id);
-        if (body.UserData == 0) return false; // a body without an entity, such as the ground
-        var entity = Unpack(body.UserData);
-        if (!_world.Position.Has(entity)) return false;
-
-        ref var position = ref _world.Position.EditQuietly(entity);
-        position.Value = body.Origin;
-        if (_world.Rotation.Has(entity)) _world.Rotation.EditQuietly(entity).Value = body.Rotation;
-        else _world.Rotation.Set(entity, new Rotation(body.Rotation));
-        if (_world.Velocity.Has(entity))
-        {
-            ref var velocity = ref _world.Velocity.EditQuietly(entity);
-            velocity.Linear = body.LinearVelocity;
-            velocity.Angular = body.AngularVelocity;
-        }
-        else
-        {
-            _world.Velocity.Set(entity, new Velocity { Linear = body.LinearVelocity, Angular = body.AngularVelocity });
-        }
-
-        if (!mark && _world.Spacial.TryGet(entity, out var place) &&
-            place.CurrentChunk != _world.Grid.GetChunkCoord(position.Value, position.Level))
-        {
-            mark = true;
-            _stats.ChunkChanges++;
-        }
-
-        if (mark) MarkEntity(entity);
+        if (!_world.Spacial.TryGet(entity, out var place)) return false;
+        var position = _world.Position.Get(entity);
+        if (place.CurrentChunk == _world.Grid.GetChunkCoord(position.Value, position.Level)) return false;
+        _stats.ChunkChanges++;
         return true;
-    }
-
-    /// <summary>Marks a body's pose and velocity as changed, for its viewers; the values are already written.</summary>
-    private bool Mark(BodyId id)
-    {
-        if (!_physics.IsValid(id)) return false;
-        var data = _physics.Get(id).UserData;
-        if (data == 0) return false;
-        var entity = Unpack(data);
-        if (!_world.Position.Has(entity)) return false;
-        MarkEntity(entity);
-        return true;
-    }
-
-    private void MarkEntity(EntityId entity)
-    {
-        _world.Position.MarkChanged(entity);
-        if (_world.Rotation.Has(entity)) _world.Rotation.MarkChanged(entity);
-        if (_world.Velocity.Has(entity)) _world.Velocity.MarkChanged(entity);
-    }
-
-    /// <summary>Shapes are shared by every body with the same kind and size, so a thousand crates make one hull.</summary>
-    private Shape? ShapeFor(in RigidBody definition, Vector3 scale)
-    {
-        var size = definition.Size * scale;
-        var valid = definition.Shape switch
-        {
-            ColliderShape.Box => size is { X: > 0, Y: > 0, Z: > 0 },
-            ColliderShape.Sphere => size.X > 0,
-            ColliderShape.Capsule => size is { X: > 0, Y: >= 0 },
-            _ => false,
-        };
-        if (!valid) return null;
-
-        if (_shapes.TryGetValue((definition.Shape, size), out var shape)) return shape;
-        shape = definition.Shape switch
-        {
-            ColliderShape.Box => ConvexHull.Box(size),
-            ColliderShape.Sphere => new SphereShape(size.X),
-            _ => new CapsuleShape(size.Y, size.X),
-        };
-        _shapes.Add((definition.Shape, size), shape);
-        return shape;
-    }
-
-    private void ApplyLevel(LevelColliderSet level)
-    {
-        foreach (var body in _staticBodies)
-            if (_physics.IsValid(body)) _physics.DestroyBody(body);
-        _staticBodies.Clear();
-        if (_physics.IsValid(_ground)) _physics.DestroyBody(_ground); // wakes what rested on it
-        _ground = BodyId.None;
-
-        var triangles = 0;
-        foreach (var collider in level.Colliders)
-        {
-            _staticBodies.Add(_physics.CreateBody(new BodyDesc(collider.Shape)
-            {
-                Type = BodyType.Static,
-                Position = collider.Transform.Position,
-                Rotation = collider.Transform.Rotation,
-                Material = collider.Material,
-            }));
-            if (collider.Shape is TriangleMeshShape mesh) triangles += mesh.TriangleCount;
-        }
-
-        Level = level;
-        _logger.LogInformation(
-            "Level {Level} collides: {Colliders} meshes, {Triangles} triangles near this region ({Skipped} instances left out), revision {Revision}",
-            _levelName ?? "(set directly)", level.Colliders.Count, triangles, level.Skipped, level.Revision);
     }
 
     /// <summary>The region's ground-plane bounds (x, z), grown by <paramref name="margin"/> chunks.</summary>
@@ -340,26 +191,21 @@ public sealed class PhysicsSystem : IServerSystem
             new Vector2(area.Max.X * (f32)chunk.X, area.Max.Z * (f32)chunk.Z) + grow);
     }
 
-    private void AddGround(GameServerInstanceConfig config)
+    /// <summary>A flat stone box under the region, top at y = 0, standing in for the level.</summary>
+    private static StaticCollider[] Ground(GameServerInstanceConfig config)
     {
         var (min, max) = RegionBounds(config, margin: 1);
         var center = (min + max) / 2;
         // Larger boxes lose precision in the contact maths; regions beyond this get ground only near their middle.
         var half = Vector2.Min((max - min) / 2, new Vector2(MaxGroundHalfExtent));
-        if (half.X <= 0 || half.Y <= 0) return;
-        _ground = _physics.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(half.X, 1, half.Y)))
-        {
-            Type = BodyType.Static,
-            Position = new Vector3(center.X, GroundTop - 1, center.Y),
-            Material = SurfaceMaterials.Get(SurfaceMaterial.Stone),
-        });
+        if (half.X <= 0 || half.Y <= 0) return [];
+        return
+        [
+            new StaticCollider(ConvexHull.Box(new Vector3(half.X, 1, half.Y)),
+                new RigidTransform(new Vector3(center.X, GroundTop - 1, center.Y), Quaternion.Identity),
+                SurfaceMaterials.Get(SurfaceMaterial.Stone), "ground"),
+        ];
     }
-
-    private static bool Same(in RigidBody a, in RigidBody b) =>
-        a.Type == b.Type && a.Shape == b.Shape && a.Size == b.Size && a.Material == b.Material;
-
-    private static u64 Pack(EntityId entity) => (u64)(u32)entity.Index << 32 | entity.Generation;
-    private static EntityId Unpack(u64 data) => new((i32)(data >> 32), (u32)data);
 }
 
 /// <summary>How many bodies a physics step marked for sending, by reason. A body can count under several.</summary>
