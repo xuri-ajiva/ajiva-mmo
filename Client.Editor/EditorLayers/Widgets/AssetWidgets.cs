@@ -59,17 +59,20 @@ public class AssetWidgets(
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
         if (ImGui.Begin("Asset Client", ref _windowOpen))
-        {
-            Refresh();
-            RenderConnection();
-            RenderLevel();
-            RenderUploads();
-            RenderDownloads();
-            RenderResources();
-            RenderBuiltIns();
-        }
+            RenderContent();
 
         ImGui.End();
+    }
+
+    internal void RenderContent()
+    {
+        Refresh();
+        RenderConnection();
+        RenderLevel();
+        RenderUploads();
+        RenderDownloads();
+        RenderResources();
+        RenderBuiltIns();
     }
 
     private void Refresh()

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Client.Desktop.Platform;
 using Client.Renderer;
 using Client.Renderer.Instancing;
@@ -13,12 +14,14 @@ namespace Client.Editor.Workspace;
 
 /// <summary>
 /// Manages the permanent Live World and any open isolated Shadow Worlds (prefab/level editors or previews),
-/// rendering the world tab bar above the 3D Scene viewport and switching <see cref="Instanced3dDeferredRenderer"/>.
+/// rendering the world tab bar + gizmo toolbar above the 3D Scene viewport and switching
+/// <see cref="Instanced3dDeferredRenderer"/>.
 /// </summary>
 public sealed class EditorWorkspace(
     Instanced3dDeferredRenderer renderer,
     ResourceManager loader,
     GpuUploadQueue uploads,
+    EditorSelection selection,
     IAssetSource? assetSource = null,
     AssetResources? sharedAssets = null) : IViewportHeader, IDisposable
 {
@@ -33,6 +36,16 @@ public sealed class EditorWorkspace(
 
     /// <summary>The world currently bound to <see cref="Instanced3dDeferredRenderer"/>.</summary>
     public RenderWorld ActiveWorld => renderer.ActiveWorld;
+
+    public EditorSelection Selection => selection;
+    public UndoStack Undo { get; } = new();
+    public TransformGizmo Gizmo { get; } = new();
+
+    /// <summary>Optional hook for Shadow World document editors (E3/E4) to supply and edit the selected node's transform.</summary>
+    public Func<RenderWorld, string, (Vector3 Position, Quaternion Rotation, Vector3 Scale)?>? TryGetDocumentTransform { get; set; }
+
+    /// <summary>Optional hook called while/after dragging the gizmo on a document node.</summary>
+    public Action<RenderWorld, string, Vector3, Quaternion, Vector3, bool>? ApplyDocumentTransform { get; set; }
 
     public event Action<RenderWorld>? ActiveWorldChanged;
 
@@ -108,6 +121,88 @@ public sealed class EditorWorkspace(
 
         if (toClose is not null)
             CloseShadowWorld(toClose);
+
+        RenderViewportToolbar();
+    }
+
+    private void RenderViewportToolbar()
+    {
+        var isShadow = !ActiveWorld.IsLive;
+        ImGui.BeginDisabled(!isShadow);
+        if (ImGui.RadioButton("Move (W)", Gizmo.Mode == GizmoMode.Translate)) Gizmo.Mode = GizmoMode.Translate;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Rot (E)", Gizmo.Mode == GizmoMode.Rotate)) Gizmo.Mode = GizmoMode.Rotate;
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Scale (R)", Gizmo.Mode == GizmoMode.Scale)) Gizmo.Mode = GizmoMode.Scale;
+        ImGui.SameLine();
+        if (ImGui.SmallButton(Gizmo.Space == GizmoSpace.World ? "World" : "Local"))
+            Gizmo.Space = Gizmo.Space == GizmoSpace.World ? GizmoSpace.Local : GizmoSpace.World;
+        ImGui.SameLine();
+        var snap = Gizmo.Snap;
+        if (ImGui.Checkbox("Snap", ref snap)) Gizmo.Snap = snap;
+        ImGui.EndDisabled();
+
+        if (!isShadow)
+        {
+            ImGui.SameLine();
+            ImGui.TextDisabled("Live World (read-only selection)");
+        }
+    }
+
+    public void RenderOverlay(Vector2 imageMin, Vector2 imageSize, bool isHovered)
+    {
+        var io = ImGui.GetIO();
+        if (isHovered && !ImGui.IsMouseDown(ImGuiMouseButton.Right) && !io.WantTextInput)
+        {
+            if (ImGui.IsKeyPressed(ImGuiKey.W)) Gizmo.Mode = GizmoMode.Translate;
+            else if (ImGui.IsKeyPressed(ImGuiKey.E)) Gizmo.Mode = GizmoMode.Rotate;
+            else if (ImGui.IsKeyPressed(ImGuiKey.R)) Gizmo.Mode = GizmoMode.Scale;
+        }
+
+        if (io.KeyCtrl && !io.WantTextInput)
+        {
+            if (ImGui.IsKeyPressed(ImGuiKey.Z)) Undo.Undo();
+            else if (ImGui.IsKeyPressed(ImGuiKey.Y)) Undo.Redo();
+        }
+
+        var view = ActiveWorld.Camera.Views.Shown;
+        if (ActiveWorld.IsLive)
+        {
+            if (selection.Kind == SelectionKind.LiveEntity)
+            {
+                Placement placement;
+                bool has;
+                using (ActiveWorld.World.Sync.EnterScope())
+                    has = ActiveWorld.World.TryGetPlacement(selection.LiveEntity, out placement);
+
+                if (has)
+                {
+                    var pos = placement.Position;
+                    var rot = placement.Rotation;
+                    var scale = placement.Scale;
+                    Gizmo.DrawAndInteract(imageMin, imageSize, view, ref pos, ref rot, ref scale, readOnly: true,
+                        out _, out _);
+                }
+            }
+        }
+        else if (selection.Kind == SelectionKind.DocumentNode &&
+                 ReferenceEquals(selection.DocumentWorld, ActiveWorld) &&
+                 selection.DocumentNodeId is { } nodeId &&
+                 TryGetDocumentTransform?.Invoke(ActiveWorld, nodeId) is var (pos, rot, scale))
+        {
+            var changed = Gizmo.DrawAndInteract(imageMin, imageSize, view, ref pos, ref rot, ref scale, readOnly: false,
+                out _, out var dragEnded);
+            if (changed || dragEnded)
+                ApplyDocumentTransform?.Invoke(ActiveWorld, nodeId, pos, rot, scale, dragEnded);
+        }
+
+        if (isHovered && !Gizmo.IsDragging && ImGui.IsMouseClicked(ImGuiMouseButton.Left) &&
+            renderer.PixelReadResult is { } pick && pick.ObjectId > 0)
+        {
+            var picked = ActiveWorld.RenderBuilder.GetEntityId(pick.ObjectId, pick.InstanceId);
+            if (picked != EntityId.Invalid && ActiveWorld.IsLive)
+                selection.SelectLiveEntity(picked);
+        }
     }
 
     public void Dispose()

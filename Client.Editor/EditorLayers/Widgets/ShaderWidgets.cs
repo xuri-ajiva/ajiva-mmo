@@ -32,13 +32,16 @@ public class ShaderWidgets(
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
         if (ImGui.Begin("Shader Validation", ref _windowOpen))
-        {
-            RenderPublishing();
-            ImGui.Separator();
-            RenderResults();
-        }
+            RenderContent();
 
         ImGui.End();
+    }
+
+    internal void RenderContent()
+    {
+        RenderPublishing();
+        ImGui.Separator();
+        RenderResults();
     }
 
     private void RenderPublishing()

@@ -46,6 +46,22 @@ public sealed class ManagementClient(
 
     public ConnectionState ClusterState => _clusterManager?.State ?? ConnectionState.Disconnected;
 
+    /// <summary>Tells the cluster manager to switch all workers and connected clients to <paramref name="level"/>.</summary>
+    public bool SwitchLevel(string level, bool clearEntities)
+    {
+        if (_clusterManager is not { IsConnected: true } || string.IsNullOrWhiteSpace(level)) return false;
+        try
+        {
+            _clusterManager.GetProxy<IClusterControl>().SwitchLevel(level.Trim(), clearEntities);
+            return true;
+        }
+        catch (RpcException e)
+        {
+            logger.LogWarning(e, "Could not switch cluster level to {Level}", level);
+            return false;
+        }
+    }
+
     /// <summary>The workers in the cluster. Render thread only.</summary>
     public IReadOnlyDictionary<ServerId, PerServerManagementWorker> Servers => _servers;
 

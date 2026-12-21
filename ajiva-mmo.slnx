@@ -21,6 +21,7 @@
         <File Path="native/Natives.targets" />
     </Folder>
     <Folder Name="/Tests/">
+        <Project Path="Client.Editor.Tests/Client.Editor.Tests.csproj" />
         <Project Path="Client.Renderer.Tests/Client.Renderer.Tests.csproj" />
         <Project Path="Client.WebGpu.Tests/Client.WebGpu.Tests.csproj" />
         <Project Path="Common.Tests/Common.Tests.csproj" />

@@ -82,7 +82,6 @@ public class EditorLayer(IEnumerable<IEditorWidget> widgets, ILogger<EditorLayer
 
     private void LeftStatus()
     {
-        ImGui.Text("Left Info");
         foreach (var widget in _widgets.OfType<IEditorWidgetStatusLeft>())
         {
             widget.RenderStatusLeft();
@@ -91,7 +90,6 @@ public class EditorLayer(IEnumerable<IEditorWidget> widgets, ILogger<EditorLayer
 
     private void CenterStatus()
     {
-        ImGui.Text("Centered Title or Status");
         foreach (var widget in _widgets.OfType<IEditorWidgetStatusCenter>())
         {
             widget.RenderStatusCenter();

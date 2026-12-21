@@ -36,13 +36,16 @@ internal sealed class PublishWidgets(SourcePublisher publisher) : IEditorWidget
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
         if (ImGui.Begin("Publish Sources", ref _windowOpen))
-        {
-            RenderInput();
-            RenderActions();
-            RenderResult();
-        }
+            RenderContent();
 
         ImGui.End();
+    }
+
+    internal void RenderContent()
+    {
+        RenderInput();
+        RenderActions();
+        RenderResult();
     }
 
     private void RenderInput()

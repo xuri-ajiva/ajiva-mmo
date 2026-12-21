@@ -69,20 +69,31 @@ builder.Services.AddSingleton(builder.Configuration.GetSection("Window").Get<Win
 var clientConfiguration = new ClientConfiguration { ShadersFromSource = true };
 builder.Configuration.GetSection(nameof(ClientConfiguration)).Bind(clientConfiguration);
 var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfiguration);
+builder.Services.AddSingleton<EditorSelection>();
 builder.Services.AddSingleton<EditorWorkspace>();
 builder.Services.AddSingleton<IViewportHeader>(provider => provider.GetRequiredService<EditorWorkspace>());
 builder.Services.AddScoped<EditorLayer>();
-builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();
-builder.Services.AddScoped<IEditorWidget, EntityWidgets>();
-builder.Services.AddScoped<IEditorWidget, RenderSettingsWidgets>();
-builder.Services.AddScoped<IEditorWidget, ParticleWidgets>();
+
+// Inner widget implementations reused by the unified panels.
+builder.Services.AddScoped<RenderSettingsWidgets>();
+builder.Services.AddScoped<ParticleWidgets>();
 if (clientConfiguration.ShadersFromSource)
-    builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
-builder.Services.AddScoped<IEditorWidget, AssetWidgets>();
-builder.Services.AddScoped<IEditorWidget, AssetBrowserWidgets>();
-builder.Services.AddScoped<IEditorWidget, PublishWidgets>();
-builder.Services.AddScoped<IEditorWidget, DestructionWidgets>();
-builder.Services.AddScoped<IEditorWidget, CameraWidgets>();
+    builder.Services.AddScoped<ShaderWidgets>();
+builder.Services.AddScoped<AssetWidgets>();
+builder.Services.AddScoped<AssetBrowserWidgets>();
+builder.Services.AddScoped<PublishWidgets>();
+builder.Services.AddScoped<DestructionWidgets>();
+builder.Services.AddScoped<CameraWidgets>();
+
+// Unified 6-panel editor shell (plus Viewport in ViewPortRenderer).
+builder.Services.AddScoped<SceneTreePanel>();
+builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<SceneTreePanel>());
+builder.Services.AddScoped<InspectorPanel>();
+builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<InspectorPanel>());
+builder.Services.AddScoped<IEditorWidget, AssetHubPanel>();
+builder.Services.AddScoped<IEditorWidget, RenderingPanel>();
+builder.Services.AddScoped<IEditorWidget, LiveToolsPanel>();
+
 builder.Services.AddAssetPublishing();
 builder.Services.AddSingleton<SessionPublisher>();
 builder.Services.AddSingleton<ShaderPublisher>();
@@ -92,6 +103,7 @@ builder.Services.AddService<ManagementClient>();
 builder.Services.AddAsRpcSystem<IClusterMapListener, ManagementClient>();
 builder.Services.AddAsRpcSystem<ISpawnCoordinator, ManagementClient>();
 builder.Services.AddClusterObservationProxy();
+builder.Services.AddClusterControlProxy();
 builder.Services.AddWorkerSpawnProxy();
 builder.Services.AddWorkerDiagnosticsProxy();
 var host = builder.Build();

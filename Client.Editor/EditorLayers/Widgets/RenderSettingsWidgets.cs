@@ -45,26 +45,37 @@ public sealed class RenderSettingsWidgets(
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
         if (ImGui.Begin("Render Settings", ref _windowOpen))
-        {
-            RenderMeasurement();
-            ImGui.Separator();
-            RenderGeometry();
-            RenderPathSettings();
-            RenderSun();
-            RenderSunShadows();
-            RenderLights();
-            RenderSky();
-            RenderFog();
-            RenderIndirectLight();
-            RenderTransparency();
-            RenderGizmos();
-            RenderBloom();
-            RenderAutoExposure();
-            RenderColorGrading();
-            RenderAllPasses();
-        }
+            RenderContent(active: true);
 
         ImGui.End();
+    }
+
+    internal void SetActive(bool active)
+    {
+        UpdateTimer(active && _measure);
+        renderer.CountMeshlets = active;
+        renderer.ReadExposure = active;
+    }
+
+    internal void RenderContent(bool active)
+    {
+        SetActive(active);
+        RenderMeasurement();
+        ImGui.Separator();
+        RenderGeometry();
+        RenderPathSettings();
+        RenderSun();
+        RenderSunShadows();
+        RenderLights();
+        RenderSky();
+        RenderFog();
+        RenderIndirectLight();
+        RenderTransparency();
+        RenderGizmos();
+        RenderBloom();
+        RenderAutoExposure();
+        RenderColorGrading();
+        RenderAllPasses();
     }
 
     public void RenderMenu()

@@ -11,6 +11,9 @@ namespace Client.Desktop.Platform;
 public interface IViewportHeader
 {
     void RenderHeader();
+
+    /// <summary>Called right after the 3D viewport image is submitted, with its screen-space bounds and hover state.</summary>
+    void RenderOverlay(Vector2 imageMin, Vector2 imageSize, bool isHovered) { }
 }
 
 public class ViewPortRenderer(Instanced3dDeferredRenderer renderer, IViewportHeader? header = null) : IRenderLayer
@@ -58,6 +61,8 @@ public class ViewPortRenderer(Instanced3dDeferredRenderer renderer, IViewportHea
                 ImGui.Image(new ImTextureRef(texId: colorOutput.View.ImGuiId), new Vector2(width, height));
                 _isSceneViewHovered = ImGui.IsItemHovered();
             }
+
+            header?.RenderOverlay(imageOrigin, new Vector2(width, height), _isSceneViewHovered);
         }
 
         ImGui.End();

@@ -80,22 +80,27 @@ public sealed class AssetBrowserWidgets(
             return;
         }
 
-        FollowCatalog();
-        _inventory.Refresh(scene.Assets);
         if (ImGui.Begin("Asset Browser", ref _windowOpen))
-        {
-            RenderToolbar();
-            if (ImGui.BeginChild("list", new Vector2(ImGui.GetContentRegionAvail().X * 0.35f, 0),
-                    ImGuiChildFlags.Borders | ImGuiChildFlags.ResizeX))
-                RenderList();
-            ImGui.EndChild();
-            ImGui.SameLine();
-            if (ImGui.BeginChild("selection", Vector2.Zero, ImGuiChildFlags.Borders))
-                RenderSelection();
-            ImGui.EndChild();
-        }
+            RenderContent();
 
         ImGui.End();
+    }
+
+    internal void ClearPreview() => _preview.Clear();
+
+    internal void RenderContent()
+    {
+        FollowCatalog();
+        _inventory.Refresh(scene.Assets);
+        RenderToolbar();
+        if (ImGui.BeginChild("list", new Vector2(ImGui.GetContentRegionAvail().X * 0.35f, 0),
+                ImGuiChildFlags.Borders | ImGuiChildFlags.ResizeX))
+            RenderList();
+        ImGui.EndChild();
+        ImGui.SameLine();
+        if (ImGui.BeginChild("selection", Vector2.Zero, ImGuiChildFlags.Borders))
+            RenderSelection();
+        ImGui.EndChild();
     }
 
     private void Refresh() => _refresh = client.ListAsync(AssetType.None);
