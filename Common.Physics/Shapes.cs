@@ -8,6 +8,9 @@ public enum ShapeKind : u8
     Capsule,
     Hull,
 
+    /// <summary>After the convex kinds, so the narrowphase sees it second against them.</summary>
+    Compound,
+
     /// <summary>Last, so the narrowphase always sees it as the second shape.</summary>
     Mesh,
 }
@@ -299,5 +302,74 @@ public sealed class ConvexHull : Shape
         f32 max = 0;
         foreach (var v in vertices) max = MathF.Max(max, MathF.Max(MathF.Abs(v.X), MathF.Max(MathF.Abs(v.Y), MathF.Abs(v.Z))));
         return max;
+    }
+}
+
+/// <summary>A convex shape placed in a <see cref="CompoundShape"/>'s frame.</summary>
+public readonly record struct CompoundChild(Shape Shape, RigidTransform Transform);
+
+/// <summary>
+/// Several convex shapes moving as one body, such as the pieces of a wall that came loose together. Children are
+/// spheres, capsules or hulls in the compound's frame; a body gets one contact per touching child.
+/// </summary>
+public sealed class CompoundShape : Shape
+{
+    public CompoundShape(IReadOnlyList<CompoundChild> children)
+    {
+        if (children.Count == 0) throw new ArgumentException("A compound needs at least one child.", nameof(children));
+        foreach (var child in children)
+            if (child.Shape.Kind is not (ShapeKind.Sphere or ShapeKind.Capsule or ShapeKind.Hull))
+                throw new ArgumentException($"A compound's children are convex, not {child.Shape.Kind}.", nameof(children));
+        Children = [.. children];
+    }
+
+    public override ShapeKind Kind => ShapeKind.Compound;
+
+    public CompoundChild[] Children { get; }
+
+    /// <summary>The children's masses added, their inertia moved to the common centre of mass (parallel axes).</summary>
+    public override MassProperties ComputeMass(f32 density)
+    {
+        f32 mass = 0;
+        var weighted = Vector3.Zero;
+        Span<MassProperties> parts = Children.Length <= 64 ? stackalloc MassProperties[Children.Length] : new MassProperties[Children.Length];
+        for (var i = 0; i < Children.Length; i++)
+        {
+            var child = Children[i];
+            var m = child.Shape.ComputeMass(density);
+            parts[i] = m with { Center = child.Transform.Apply(m.Center), Inertia = m.Inertia.Rotated(child.Transform.Rotation) };
+            mass += m.Mass;
+            weighted += parts[i].Center * m.Mass;
+        }
+
+        var center = weighted / mass;
+        var inertia = Matrix3.Zero;
+        foreach (var part in parts)
+        {
+            var r = part.Center - center;
+            inertia += part.Inertia + (Matrix3.Identity * Vector3.Dot(r, r) - Matrix3.Outer(r, r)) * part.Mass;
+        }
+
+        return new MassProperties(mass, center, inertia);
+    }
+
+    public override Aabb ComputeBounds(in RigidTransform transform)
+    {
+        var bounds = Children[0].Shape.ComputeBounds(transform.Child(Children[0].Transform));
+        for (var i = 1; i < Children.Length; i++)
+        {
+            var b = Children[i].Shape.ComputeBounds(transform.Child(Children[i].Transform));
+            bounds = new Aabb(Vector3.Min(bounds.Min, b.Min), Vector3.Max(bounds.Max, b.Max));
+        }
+
+        return bounds;
+    }
+
+    public override f32 ExtentFrom(Vector3 localPoint)
+    {
+        f32 extent = 0;
+        foreach (var child in Children)
+            extent = MathF.Max(extent, child.Shape.ExtentFrom(child.Transform.ApplyInverse(localPoint)));
+        return extent;
     }
 }

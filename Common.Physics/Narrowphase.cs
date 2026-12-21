@@ -22,8 +22,11 @@ internal struct ManifoldPoints
     private ManifoldPoint _element;
 }
 
-/// <summary>One manifold against a mesh, keyed by the lowest triangle that contributed to it.</summary>
-internal struct MeshContact
+/// <summary>
+/// One of the manifolds between two shapes. <see cref="Feature"/> tells apart the several a pair can have: the lowest
+/// triangle of a mesh contact, the children of compounds; 0 for two convex shapes.
+/// </summary>
+internal struct ShapeContact
 {
     public i32 Feature;
     public Manifold Manifold;
@@ -153,12 +156,86 @@ internal sealed class Narrowphase
     }
 
     /// <summary>
+    /// Appends every contact between two shapes of any kind to <paramref name="output"/>, normals from
+    /// <paramref name="a"/> to <paramref name="b"/>: one for two convex shapes, one per touching child of a compound,
+    /// and per group of mesh triangles.
+    /// </summary>
+    public void CollideAll(Shape a, in RigidTransform ta, Shape b, in RigidTransform tb, f32 margin, List<ShapeContact> output)
+    {
+        if (a.Kind > b.Kind)
+        {
+            var first = output.Count;
+            CollideAll(b, tb, a, ta, margin, output);
+            for (var i = first; i < output.Count; i++)
+            {
+                var contact = output[i];
+                contact.Manifold.Flip();
+                output[i] = contact;
+            }
+
+            return;
+        }
+
+        if (a is CompoundShape compound)
+        {
+            // Each child against b; b is a compound or a mesh too, or the kinds would be the other way round.
+            var bBounds = b.ComputeBounds(tb);
+            for (var i = 0; i < compound.Children.Length; i++)
+            {
+                var child = compound.Children[i];
+                var placed = ta.Child(child.Transform);
+                if (!child.Shape.ComputeBounds(placed).Expanded(margin).Overlaps(bBounds)) continue;
+                var first = output.Count;
+                CollideAll(child.Shape, placed, b, tb, margin, output);
+                for (var k = first; k < output.Count; k++)
+                {
+                    var contact = output[k];
+                    contact.Feature = Combine(i, contact.Feature);
+                    output[k] = contact;
+                }
+            }
+
+            return;
+        }
+
+        switch (b)
+        {
+            case TriangleMeshShape mesh:
+                CollideMesh(a, ta, mesh, tb, margin, output);
+                return;
+            case CompoundShape compoundB:
+            {
+                var aBounds = a.ComputeBounds(ta).Expanded(margin);
+                for (var j = 0; j < compoundB.Children.Length; j++)
+                {
+                    var child = compoundB.Children[j];
+                    var placed = tb.Child(child.Transform);
+                    if (!child.Shape.ComputeBounds(placed).Overlaps(aBounds)) continue;
+                    Collide(a, ta, child.Shape, placed, margin, out var manifold);
+                    if (manifold.Count > 0) output.Add(new ShapeContact { Feature = j, Manifold = manifold });
+                }
+
+                return;
+            }
+            default:
+            {
+                Collide(a, ta, b, tb, margin, out var manifold);
+                if (manifold.Count > 0) output.Add(new ShapeContact { Feature = 0, Manifold = manifold });
+                return;
+            }
+        }
+    }
+
+    /// <summary>A child's index mixed into the feature of its contact; a clash only costs warm starting.</summary>
+    private static i32 Combine(i32 child, i32 feature) => (child + 1) * 0x01000193 ^ feature;
+
+    /// <summary>
     /// Appends contacts between a convex shape and the triangles of <paramref name="mesh"/> near it to
     /// <paramref name="output"/>, normals pointing from the convex shape to the mesh. Each triangle collides as a prism
     /// behind it, facing the convex shape's centre; contacts on triangles sharing a normal are merged.
     /// </summary>
     public void CollideMesh(Shape convex, in RigidTransform tc, TriangleMeshShape mesh, in RigidTransform tm, f32 margin,
-        List<MeshContact> output)
+        List<ShapeContact> output)
     {
         // In the mesh's frame; only the merged manifolds go back to the world.
         var local = new RigidTransform(tm.ApplyInverse(tc.Position), Quaternion.Conjugate(tm.Rotation) * tc.Rotation);
@@ -232,7 +309,7 @@ internal sealed class Narrowphase
         manifold = face;
     }
 
-    private static void Merge(List<MeshContact> output, i32 first, i32 feature, in Manifold manifold)
+    private static void Merge(List<ShapeContact> output, i32 first, i32 feature, in Manifold manifold)
     {
         for (var i = first; i < output.Count; i++)
         {
@@ -245,11 +322,11 @@ internal sealed class Narrowphase
             for (var p = 0; p < manifold.Count; p++) points[count++] = manifold.Points[p];
             var merged = new Manifold { Normal = existing.Manifold.Normal };
             ReduceTo4(points[..count], merged.Normal, ref merged);
-            output[i] = new MeshContact { Feature = Math.Min(existing.Feature, feature), Manifold = merged };
+            output[i] = new ShapeContact { Feature = Math.Min(existing.Feature, feature), Manifold = merged };
             return;
         }
 
-        output.Add(new MeshContact { Feature = feature, Manifold = manifold });
+        output.Add(new ShapeContact { Feature = feature, Manifold = manifold });
     }
 
     private static void Spheres(Vector3 ca, f32 ra, Vector3 cb, f32 rb, f32 margin, ref Manifold manifold)

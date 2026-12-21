@@ -72,6 +72,9 @@ public readonly record struct RigidTransform(Vector3 Position, Quaternion Rotati
     public Vector3 ApplyInverse(Vector3 world) => Vector3.Transform(world - Position, Quaternion.Conjugate(Rotation));
     public Vector3 Rotate(Vector3 local) => Vector3.Transform(local, Rotation);
     public Vector3 RotateInverse(Vector3 world) => Vector3.Transform(world, Quaternion.Conjugate(Rotation));
+
+    /// <summary>Where a child is in the world, given where it is in this transform's frame.</summary>
+    public RigidTransform Child(in RigidTransform local) => new(Apply(local.Position), Rotation * local.Rotation);
 }
 
 /// <summary>An axis-aligned box in world space.</summary>

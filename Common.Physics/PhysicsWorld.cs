@@ -35,7 +35,7 @@ public sealed class PhysicsWorld
     private i32 _contactCount;
     private Dictionary<ContactKey, CachedContact> _cache = [];
     private Dictionary<ContactKey, CachedContact> _nextCache = [];
-    private readonly List<MeshContact> _meshContacts = [];
+    private readonly List<ShapeContact> _shapeContacts = [];
 
     // Scratch, kept between steps so a step doesn't allocate once sizes have settled.
     private readonly List<(i32 A, i32 B)> _pairs = [];
@@ -352,8 +352,9 @@ public sealed class PhysicsWorld
     {
         ref readonly var a = ref _bodies[awake];
         ref readonly var b = ref _bodies[sleeping];
-        _narrowphase.Collide(a.Shape, a.Transform, b.Shape, b.Transform, Margin(a, b, deltaTime), out var manifold);
-        return manifold.Count > 0;
+        _shapeContacts.Clear();
+        _narrowphase.CollideAll(a.Shape, a.Transform, b.Shape, b.Transform, Margin(a, b, deltaTime), _shapeContacts);
+        return _shapeContacts.Count > 0;
     }
 
     private f32 Margin(in Body a, in Body b, f32 deltaTime) =>
@@ -370,26 +371,9 @@ public sealed class PhysicsWorld
             var ib = Math.Max(first, second);
             ref readonly var a = ref _bodies[ia];
             ref readonly var b = ref _bodies[ib];
-            var margin = Margin(a, b, deltaTime);
-            if (a.Shape is TriangleMeshShape || b.Shape is TriangleMeshShape)
-            {
-                // Static meshes only pair with dynamic bodies, so exactly one of the two is a mesh.
-                var meshIsA = a.Shape is TriangleMeshShape;
-                _meshContacts.Clear();
-                if (meshIsA) _narrowphase.CollideMesh(b.Shape, b.Transform, (TriangleMeshShape)a.Shape, a.Transform, margin, _meshContacts);
-                else _narrowphase.CollideMesh(a.Shape, a.Transform, (TriangleMeshShape)b.Shape, b.Transform, margin, _meshContacts);
-                foreach (var contact in _meshContacts)
-                {
-                    var manifold = contact.Manifold;
-                    if (meshIsA) manifold.Flip();
-                    AddContact(ia, ib, contact.Feature, manifold);
-                }
-
-                continue;
-            }
-
-            _narrowphase.Collide(a.Shape, a.Transform, b.Shape, b.Transform, margin, out var single);
-            if (single.Count > 0) AddContact(ia, ib, 0, single);
+            _shapeContacts.Clear();
+            _narrowphase.CollideAll(a.Shape, a.Transform, b.Shape, b.Transform, Margin(a, b, deltaTime), _shapeContacts);
+            foreach (var contact in _shapeContacts) AddContact(ia, ib, contact.Feature, contact.Manifold);
         }
     }
 

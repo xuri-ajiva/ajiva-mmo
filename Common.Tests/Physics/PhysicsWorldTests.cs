@@ -267,6 +267,43 @@ public sealed class PhysicsWorldTests
         Assert.True(Vector3.Distance(iceStart, world.Get(ice).Origin) > 2, "frictionless box didn't slide down the ramp");
     }
 
+    [Fact]
+    public void CompoundBodiesWeighTheirPartsAndRestOnTheGroundMeshesAndEachOther()
+    {
+        // An L: a 2 m beam with a post on one end. Its mass is the parts' (density 1000).
+        var shape = new CompoundShape([
+            new CompoundChild(ConvexHull.Box(new Vector3(1, 0.25f, 0.25f)), RigidTransform.Identity),
+            new CompoundChild(ConvexHull.Box(new Vector3(0.25f, 0.5f, 0.25f)), new RigidTransform(new Vector3(0.75f, 0.75f, 0), Quaternion.Identity)),
+        ]);
+        Assert.Equal(1000 * (2 * 0.5f * 0.5f + 0.5f * 1 * 0.5f), shape.ComputeMass(1000).Mass, 0.5f);
+
+        var world = new PhysicsWorld();
+        Ground(world);
+        world.CreateBody(new BodyDesc(Grid(8, 4, clockwise: false)) { Type = BodyType.Static, Position = new Vector3(20, 2, 0) });
+        var tumbling = world.CreateBody(new BodyDesc(shape)
+        {
+            Position = new Vector3(0, 3, 0),
+            Rotation = Quaternion.CreateFromYawPitchRoll(0.3f, 0.2f, 0.4f),
+        });
+        var onMesh = world.CreateBody(new BodyDesc(shape) { Position = new Vector3(20, 4, 0) });
+        var below = world.CreateBody(new BodyDesc(shape) { Position = new Vector3(-6, 0.25f, 0) });
+        var stacked = world.CreateBody(new BodyDesc(shape) { Position = new Vector3(-6, 1.5f, 0) });
+
+        Run(world, 4);
+
+        Assert.Equal(0, world.AwakeCount);
+        Assert.Equal(0, Lowest(tumbling), 0.03f); // came down on some side of the L, not into the ground
+        Assert.Equal(2, Lowest(onMesh), 0.03f);
+        Assert.Equal(0, Lowest(below), 0.03f);
+        Assert.True(Lowest(stacked) > 0.45f, $"the upper L sank to {Lowest(stacked)}");
+
+        f32 Lowest(BodyId id)
+        {
+            ref readonly var body = ref world.Get(id);
+            return body.Shape.ComputeBounds(new RigidTransform(body.Origin, body.Rotation)).Min.Y;
+        }
+    }
+
     /// <summary>A square floor of <paramref name="cells"/>² cells at y = 0, two triangles each.</summary>
     internal static TriangleMeshShape Grid(f32 size, i32 cells, bool clockwise)
     {
