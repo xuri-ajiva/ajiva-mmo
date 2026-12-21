@@ -354,41 +354,24 @@ internal sealed class LiveToolsPanel(
     private void UpdateRegionGizmos()
     {
         if (scene.RenderableInstances.GizmoMeshes.FirstOrDefault() is not { } gizmos) return;
-        foreach (var worker in managementClient.Servers)
+        gizmos._instanceInfos.Clear();
+        if (!_serverRegionGizmos) return;
+        foreach (var (id, worker) in managementClient.Servers)
         {
-            if (_serverRegionGizmos)
-            {
-                u32 index;
-                if (worker.Value.RegionGizmoEntityId is null)
-                {
-                    index = (u32)gizmos.InstanceInfos.Length;
-                    worker.Value.RegionGizmoEntityId = index;
-                    gizmos._instanceInfos.Add(new TransformInstance());
-                }
-                else
-                {
-                    index = worker.Value.RegionGizmoEntityId.Value;
-                }
+            var area = worker.Region.Area;
+            var chunkSize = gameLogic.Grid?.GridInfo.ChunkSize.ToVector4().AsVector3() ?? new Vector3(16, 16, 16);
+            var minWorld = area.Min.ToVector4().AsVector3() * chunkSize;
+            var maxWorld = area.Max.ToVector4().AsVector3() * chunkSize;
+            var sizeWorld = maxWorld - minWorld;
+            var centerWorld = (minWorld + maxWorld) * 0.5f;
+            sizeWorld.Y = 100;
+            centerWorld.Y = 50;
 
-                var area = worker.Value.Region.Area;
-                var chunkSize = gameLogic.Grid?.GridInfo.ChunkSize.ToVector4().AsVector3() ?? new Vector3(16, 16, 16);
-                var minWorld = area.Min.ToVector4().AsVector3() * chunkSize;
-                var maxWorld = area.Max.ToVector4().AsVector3() * chunkSize;
-                var sizeWorld = maxWorld - minWorld;
-                var centerWorld = (minWorld + maxWorld) * 0.5f;
-                sizeWorld.Y = 100;
-                centerWorld.Y = 50;
-
-                // DefaultGizmoCubeMesh spans [-1, +1] (2x2x2), so scale by half-extents.
-                var instance = new TransformInstance();
-                instance.SetTransform(Matrix4x4.CreateScale(sizeWorld * 0.5f) * Matrix4x4.CreateTranslation(centerWorld));
-                instance.HighlightColorRef = RegionColors[(worker.Key.Value - 1) % RegionColors.Length];
-                gizmos.InstanceInfos[(i32)index] = instance;
-            }
-            else if (worker.Value.RegionGizmoEntityId is { } entityId)
-            {
-                gizmos.InstanceInfos[(i32)entityId] = new TransformInstance();
-            }
+            // DefaultGizmoCubeMesh spans [-1, +1] (2x2x2), so scale by half-extents.
+            var instance = new TransformInstance();
+            instance.SetTransform(Matrix4x4.CreateScale(sizeWorld * 0.5f) * Matrix4x4.CreateTranslation(centerWorld));
+            instance.HighlightColorRef = RegionColors[(id.Value - 1) % RegionColors.Length];
+            gizmos._instanceInfos.Add(instance);
         }
     }
 

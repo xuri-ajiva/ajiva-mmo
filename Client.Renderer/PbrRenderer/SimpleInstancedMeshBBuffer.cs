@@ -20,6 +20,7 @@ public class SimpleInstancedMeshBBuffer<TAttributes, TInstance>(
     public void CreateAndWriteBuffers(Queue queue, ResourceManager loader)
     {
         ReadOnlySpan<TInstance> data = InstanceInfos;
+        if (data.IsEmpty) return;
         if (InstanceBuffer.Count < (u64)data.Length)
         {
             InstanceBuffer.ResizeWithoutDataPreserve((u64)data.Length);

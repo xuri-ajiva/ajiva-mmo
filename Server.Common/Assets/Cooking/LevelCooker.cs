@@ -164,7 +164,7 @@ public sealed class LevelCooker(
 
         var staticScene = new StaticScene(staticInstances,
             [.. meshBounds.Select(pair => new StaticMeshBounds(pair.Key, pair.Value.Min, pair.Value.Max))]);
-        var renderData = new LevelRenderData(staticScene, environment, lights, probes, zones, subLevels, UseDemoLights: false);
+        var renderData = new LevelRenderData(staticScene, environment, lights, probes, zones, subLevels);
         var collisionData = new LevelCollisionData(physicsMaterials, colliders, triggers);
         var logicData = new LevelLogicData(spawns, markers, scripts, preloadMap, subLevels);
 

@@ -496,9 +496,7 @@ public sealed class AssetBrowserWidgets(
                     lines.Add(("Static meshes", render.Geometry.Meshes.Count.ToString(CultureInfo.InvariantCulture)));
                     lines.Add(("Materials", render.Geometry.Instances.Select(i => i.Material).Distinct().Count()
                         .ToString(CultureInfo.InvariantCulture)));
-                    lines.Add(("Lights", render.UseDemoLights
-                        ? $"{render.Lights.Count} (demo lights)"
-                        : render.Lights.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Lights", render.Lights.Count.ToString(CultureInfo.InvariantCulture)));
                     lines.Add(("Probes", render.Probes.Count.ToString(CultureInfo.InvariantCulture)));
                     lines.Add(("Zones", render.Zones.Count.ToString(CultureInfo.InvariantCulture)));
                     lines.Add(("Sub-levels", render.SubLevels.Count.ToString(CultureInfo.InvariantCulture)));

@@ -9,10 +9,10 @@ namespace Client.Renderer.Tests;
 public sealed class SceneLightsTests
 {
     [Fact]
-    public void Level_lights_replace_demo_lights_and_respect_castShadows()
+    public void Level_lights_respect_castShadows()
     {
         var lights = new SceneLights();
-        Assert.True(lights.PointCount > 0); // Demo lights by default.
+        Assert.Equal(0, lights.PointCount);
 
         lights.SetLevelLights(
         [
@@ -20,23 +20,11 @@ public sealed class SceneLightsTests
                 new Vector3(1, 0.5f, 0.25f), 4f, 12f, CastShadows: true),
             new LevelLight("Fill", LevelLightKind.Point, new Vector3(-4, 2, 0), -Vector3.UnitZ,
                 new Vector3(0.2f, 0.6f, 1f), 2f, 10f, CastShadows: false),
-        ], useDemoLights: false);
+        ]);
 
         Assert.Equal(2, lights.PointCount);
         Assert.Equal(1, lights.Points.Length); // Only the shadow-casting light enters the shadow pool.
         Assert.Equal(new Vector3(1, 2, 3), lights.Points[0].Position);
-    }
-
-    [Fact]
-    public void Empty_authored_level_lights_have_zero_points_while_demo_mode_keeps_demo_lights()
-    {
-        var lights = new SceneLights();
-        lights.SetLevelLights([], useDemoLights: false);
-        Assert.Equal(0, lights.PointCount);
-        Assert.Equal(0, lights.Points.Length);
-
-        lights.SetLevelLights([], useDemoLights: true);
-        Assert.True(lights.PointCount > 0);
     }
 
     [Fact]
@@ -48,7 +36,7 @@ public sealed class SceneLightsTests
             new LevelLight("Wisp", LevelLightKind.Point, new Vector3(0, 2, 0), -Vector3.UnitZ,
                 Vector3.One, 5f, 10f, CastShadows: true,
                 Motion: new LevelLightMotion(LevelLightMotionKind.Orbit, Radius: 3f, Speed: 1f, Phase: 0f, BobAmplitude: 0.5f)),
-        ], useDemoLights: false);
+        ]);
 
         var start = lights.Points[0];
         Assert.True(start.Moves);
@@ -86,7 +74,6 @@ public sealed class SceneLightsTests
         });
 
         var lights = new SceneLights();
-        lights.SetLevelLights([], useDemoLights: false);
         lights.Animate(0f, world);
 
         Assert.Equal(2, lights.PointCount);

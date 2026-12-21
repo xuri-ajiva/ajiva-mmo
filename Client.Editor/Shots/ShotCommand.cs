@@ -617,7 +617,7 @@ internal static class ShotCommand
 /// <param name="Fog">For example <c>{ "density": 0.05, "color": [1, 0.8, 0.9] }</c>; none when left out.</param>
 /// <param name="AutoExposure">For example <c>{ "strength": 1 }</c>; off when left out, so that pictures can be compared.</param>
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
-/// <param name="ExtraLights">Lights strewn over the level besides the demo lights.</param>
+/// <param name="ExtraLights">Lights strewn over the level besides its own.</param>
 /// <param name="Colliders">Shows what the level collides with, as lines.</param>
 /// <param name="Volumes">Shows its triggers and mood zones, as lines.</param>
 /// <param name="FrameSeconds">How much time passes per frame, to measure with lights that move.</param>

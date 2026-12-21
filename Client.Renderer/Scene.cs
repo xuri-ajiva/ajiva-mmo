@@ -95,14 +95,13 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     }
 
     /// <summary>
-    /// Loads a level built in code (a floor, a grid of PBR cubes, the demo glass and the gizmo), for hosts
+    /// Loads a level built in code (a floor and a grid of PBR cubes), for hosts
     /// without an asset server.
     /// </summary>
     public void LoadProceduralLevel()
     {
         var newCollection = new RenderableInstanceCollection();
         newCollection.Meshes.AddRange(CreateProceduralCubes());
-        newCollection.Meshes.AddRange(CreateDemoGlass());
         newCollection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         Replace(newCollection, null);
     }
@@ -246,7 +245,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
             var uploadCount = level.MeshUsers.Count + level.TextureUsers.Count;
             Volatile.Write(ref _pendingUploads, uploadCount);
-            Replace(CreateCollection(level, levelData.UseDemoLights), levelData);
+            Replace(CreateCollection(level), levelData);
             loaded = new LoadedLevel(closure, false);
             status = status with
             {
@@ -338,7 +337,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                     return;
                 }
 
-                Replace(CreateCollection(next, levelData.UseDemoLights), levelData);
+                Replace(CreateCollection(next), levelData);
                 var duration = Stopwatch.GetElapsedTime(heardAt);
                 AssetLevel = new LevelLoadStatus(levelName, closure.Root, LevelLoadPhase.Loaded, heardAt)
                 {
@@ -368,11 +367,10 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         public i32 GetHashCode(AssetEntry entry) => entry.Id.GetHashCode();
     }
 
-    private RenderableInstanceCollection CreateCollection(StaticSceneDraws level, bool includeDemoGlass)
+    private RenderableInstanceCollection CreateCollection(StaticSceneDraws level)
     {
         var collection = new RenderableInstanceCollection();
         collection.Meshes.AddRange(level.Buffers);
-        if (includeDemoGlass) collection.Meshes.AddRange(CreateDemoGlass());
         collection.GizmoMeshes.Add(CreateGizmoMeshBuffers());
         return collection;
     }
@@ -639,50 +637,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         ];
     }
 
-    /// <summary>
-    /// Glass above the origin: a stained-glass pane lying flat and colored cubes around it, far enough apart that their
-    /// light doesn't overlap.
-    /// </summary>
-    private PbrInstancedMeshBuffer[] CreateDemoGlass()
-    {
-        const f32 height = 8;
-        var pane = Create(new vec4(1), Matrix4x4.CreateScale(3, 0.03f, 3) * Matrix4x4.CreateTranslation(4, height, 4));
-        SetTexture(pane, TextureSlot.BaseColor, _loader.StainedGlassTexture.Reference());
-        return
-        [
-            pane,
-            Create(new vec4(1, 0.25f, 0.2f, 0.5f), Cube(-5, -5)),
-            Create(new vec4(0.3f, 1, 0.35f, 0.5f), Cube(13, -5)),
-            Create(new vec4(0.25f, 0.4f, 1, 0.5f), Cube(-5, 13)),
-            Create(new vec4(1, 0.7f, 0.2f, 0.5f), Cube(13, 13)),
-        ];
-
-        static Matrix4x4 Cube(f32 x, f32 z) =>
-            Matrix4x4.CreateScale(1.5f) * Matrix4x4.CreateTranslation(x, height, z);
-
-        PbrInstancedMeshBuffer Create(vec4 color, Matrix4x4 transform)
-        {
-            var instance = new SceneInstance();
-            instance.SetTransform(transform);
-            var glass = new PbrMaterial(
-                baseColorFactor: color, metallicFactor: 0, roughnessFactor: 0.1f, occlusionStrength: 1, objectId: 0,
-                materialId: 4, emissiveFactor: new vec3(0), normalScale: 1, textureFlags: 0, alphaCutoff: 0.5f,
-                alphaMode: (u32)AlphaMode.Blend);
-            return new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), glass, instance);
-        }
-    }
-
-    private SimpleInstancedMeshBBuffer<GizmoVertex, TransformInstance>
-        CreateGizmoMeshBuffers()
-    {
-        var instance = new TransformInstance();
-        instance.SetTransform(Matrix4x4.Identity);
-        instance.HighlightColor = new vec4(0, 1, 0, 1);
-
-        return new SimpleInstancedMeshBBuffer<GizmoVertex, TransformInstance>(
-            _loader.DefaultGizmoCubeMesh,
-            _loader.CreateBuffer<TransformInstance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
-                "CreateGizmoMeshBuffers::InstanceBuffer"),
-            instance);
-    }
+    /// <summary>Boxes that tools add to show areas; none at first.</summary>
+    private SimpleInstancedMeshBBuffer<GizmoVertex, TransformInstance> CreateGizmoMeshBuffers() => new(
+        _loader.DefaultGizmoCubeMesh,
+        _loader.CreateBuffer<TransformInstance>(BufferUsage.Vertex | BufferUsage.CopyDst, 1,
+            "CreateGizmoMeshBuffers::InstanceBuffer"));
 }

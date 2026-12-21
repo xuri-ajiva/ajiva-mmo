@@ -109,9 +109,8 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         _services.GetRequiredService<GpuRetireQueue>().Flush();
     }
 
-    // Without the demo glass every level gets.
     private float[] DrawnRed() => [.. _scene.RenderableInstances.Meshes
-        .Where(draw => !draw.Transparent).Select(draw => draw.Material.BaseColorFactorRef.X).Order()];
+        .Select(draw => draw.Material.BaseColorFactorRef.X).Order()];
 
     private bool LevelIsAt(ulong revision) =>
         _scene.AssetLevel is { Phase: LevelLoadPhase.Loaded } level && level.Revision == revision && _scene.PendingUploads == 0;

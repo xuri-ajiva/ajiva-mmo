@@ -13,7 +13,7 @@ namespace Client.Renderer.PbrRenderer;
 
 using Client.Wgsl;
 
-/// <summary>The sun, the loaded level's lights (or demo lights when none are authored), and optional extra lights.</summary>
+/// <summary>The sun, the loaded level's lights, those of entities, and optional extra lights.</summary>
 [ExcludeFromInterception] // Runs over every light each frame.
 internal class SceneLights
 {
@@ -44,7 +44,6 @@ internal class SceneLights
 
     private f32 _time;
     private IReadOnlyList<LevelLight> _levelLights = [];
-    private bool _useDemoLights = true;
 
     private readonly List<PointEntry> _allPoints = [];
     private readonly List<ShadowLight> _shadowPoints = [];
@@ -56,25 +55,21 @@ internal class SceneLights
 
     public SceneLights() => Animate(0);
 
-    /// <summary>Replaces the authored level lights; procedural/bare-model scenes keep demo lights.</summary>
-    public void SetLevelLights(IReadOnlyList<LevelLight>? lights, bool useDemoLights)
+    /// <summary>Replaces the level's lights; null is none.</summary>
+    public void SetLevelLights(IReadOnlyList<LevelLight>? lights)
     {
         _levelLights = lights ?? [];
-        _useDemoLights = useDemoLights;
         Animate(0);
     }
 
-    /// <summary>Updates animated lights (level lights or demo lights, plus extra scattered lights).</summary>
+    /// <summary>Moves on what the lights do over time, and takes in those of entities.</summary>
     public void Animate(f32 deltaTime, NClientEcsWorld? world = null)
     {
         _time += deltaTime;
         _allPoints.Clear();
         _shadowPoints.Clear();
 
-        if (_useDemoLights)
-            AddDemoLights();
-        else
-            AddLevelLights();
+        AddLevelLights();
 
         if (world is not null)
             AddEntityLights(world);
@@ -255,19 +250,5 @@ internal class SceneLights
         var h = (hue - MathF.Floor(hue)) * 6;
         var color = new Vector3(MathF.Abs(h - 3) - 1, 2 - MathF.Abs(h - 2), 2 - MathF.Abs(h - 4));
         return Vector3.Lerp(Vector3.One, Vector3.Clamp(color, Vector3.Zero, Vector3.One), 0.7f);
-    }
-
-    private void AddDemoLights()
-    {
-        for (var i = 0; i < 4; i++)
-        {
-            var (sin, cos) = MathF.SinCos(_time + MathF.Tau * i / 4);
-            const f32 circleRadius = 4;
-            Add(new Vector3(circleRadius * sin, 1f + MathF.Sin(_time), circleRadius * cos), new Vector3(1, 0.5f, 0) * 3, 10,
-                moves: true, castShadows: true);
-        }
-
-        foreach (var (x, z) in (ReadOnlySpan<(f32, f32)>)[(-7.5f, -6), (7.5f, -6), (-7.5f, 6), (7.5f, 6)])
-            Add(new Vector3(x, 0, z), new Vector3(2), 10, moves: false, castShadows: true);
     }
 }

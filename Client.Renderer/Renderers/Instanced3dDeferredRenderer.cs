@@ -68,7 +68,7 @@ public class Instanced3dDeferredRenderer(
 
         ActiveWorld = next;
         _sceneRenderCollection = null;
-        _appliedLevelData = null;
+        (_appliedLevelData, _levelDataApplied) = (null, false);
         _lastZoneEnvironment = null;
         _depthPyramidIsCurrent = false;
         PixelReadResult = null;
@@ -95,6 +95,9 @@ public class Instanced3dDeferredRenderer(
     private i32 _extrasDrawn;
     private RenderableInstanceCollection? _sceneRenderCollection;
     private LevelRenderData? _appliedLevelData;
+
+    /// <summary>False until the active world's level data, or that it has none, reached the lights and probes.</summary>
+    private bool _levelDataApplied;
     private ResolvedEnvironment? _lastZoneEnvironment;
 
     private GBuffer? _sceneGBuffer;
@@ -190,7 +193,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Hours of the day that pass per second while <see cref="SunMoves"/>.</summary>
     public f32 SunSpeed { get; set; } = 0.5f;
 
-    /// <summary>Whether the demo lights circle; off, they stay where they are.</summary>
+    /// <summary>Whether lights that orbit or flicker do; off, they stay as they are.</summary>
     public bool LightsMove { get; set; } = true;
 
     /// <summary>Opaque draws the camera's view kept in the last frame, and those outside it.</summary>
@@ -576,10 +579,10 @@ public class Instanced3dDeferredRenderer(
     internal void SyncLevelData()
     {
         var current = _scene.CurrentLevelData;
-        if (ReferenceEquals(current, _appliedLevelData)) return;
-        _appliedLevelData = current;
+        if (_levelDataApplied && ReferenceEquals(current, _appliedLevelData)) return;
+        (_appliedLevelData, _levelDataApplied) = (current, true);
         _lastZoneEnvironment = null;
-        _sceneLights.SetLevelLights(current?.Lights, current?.UseDemoLights ?? true);
+        _sceneLights.SetLevelLights(current?.Lights);
         _probePipeline?.SetProbes(_loader.Gpu.Queue, current?.Probes);
         if (!ApplyLevelEnvironment || current?.Environment is not { } env) return;
 
@@ -835,12 +838,12 @@ public class Instanced3dDeferredRenderer(
 
             foreach (var instances in _sceneRenderCollection!.GizmoMeshes)
             {
-                _gizmoPipeline.DrawGizmos(pass, instances);
+                if (!instances.InstanceInfos.IsEmpty) _gizmoPipeline.DrawGizmos(pass, instances);
             }
 
             foreach (var instances in DynamicInstances.GizmoMeshes)
             {
-                _gizmoPipeline.DrawGizmos(pass, instances);
+                if (!instances.InstanceInfos.IsEmpty) _gizmoPipeline.DrawGizmos(pass, instances);
             }
         }
 

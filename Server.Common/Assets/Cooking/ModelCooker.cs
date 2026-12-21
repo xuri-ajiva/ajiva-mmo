@@ -76,7 +76,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         var staticScene = new StaticScene(instances, bounds);
         var boundsByMesh = bounds.ToDictionary(b => b.Mesh, b => (b.Min, b.Max));
         var renderData = new LevelRenderData(staticScene, Environment: null, Lights: [], Probes: [], Zones: [],
-            SubLevels: [], UseDemoLights: true);
+            SubLevels: []);
         var colliders = new LevelColliderInstance[instances.Length];
         for (var i = 0; i < instances.Length; i++)
         {

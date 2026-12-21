@@ -249,7 +249,6 @@ public sealed class LevelCookerTests
         var logic = ReadBlob<LevelLogicData>(session, entry, AssetChannels.Logic);
 
         // 1 wall + 2 baked entities from StaticCrates = 3 static render instances, 3 colliders
-        Assert.False(render.UseDemoLights);
         Assert.Equal(3, render.Geometry.Instances.Count);
         Assert.Equal(3, collision.Instances.Count);
 

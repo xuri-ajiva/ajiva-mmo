@@ -230,6 +230,7 @@ public sealed partial record LevelSubLevel(
 /// Render-channel blob of an <see cref="AssetType.Level"/> asset: flattened static meshes, lighting, environment,
 /// probes, mood zones, and soft references to streamed/procedural sub-levels.
 /// </summary>
+/// <param name="UseDemoLights">Nothing reads it; without it, no level cooked so far could be read.</param>
 [MemoryPackable]
 public sealed partial record LevelRenderData(
     StaticScene Geometry,
