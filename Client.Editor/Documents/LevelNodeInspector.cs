@@ -1,0 +1,196 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Text.Json.Nodes;
+using Common.Assets;
+using Hexa.NET.ImGui;
+
+namespace Client.Editor.Documents;
+
+/// <summary>
+/// Edits what a level node has besides its transform and references: light, volumes, physics, and components, which
+/// make an entity of it. The defaults shown are those of <see cref="Server.Common.Assets.Cooking.LevelCooker"/>.
+/// </summary>
+[RequiresUnreferencedCode("Reflects over registered ECS component structs for editor UI.")]
+internal static class LevelNodeInspector
+{
+    private sealed record Feature(string Key, string Label, Func<JsonObject> Create, Func<LevelDocument, LevelNode, JsonObject, bool> Draw);
+
+    private static readonly Feature[] Features =
+    [
+        new("physics", "Physics", () => new JsonObject { ["body"] = "static" }, DrawPhysics),
+        new("light", "Point Light", () => new JsonObject
+        {
+            ["type"] = "point", ["color"] = PrefabDocument.WriteVec3(Vector3.One), ["intensity"] = 10f, ["radius"] = 10f,
+        }, DrawLight),
+        new("trigger", "Trigger / Physics Volume", () => new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(4)) }, DrawTrigger),
+        new("zone", "Mood Zone", () => new JsonObject
+        {
+            ["size"] = PrefabDocument.WriteVec3(new Vector3(10, 6, 10)), ["blendDistance"] = 2f,
+            ["fog"] = new JsonObject { ["enabled"] = true, ["density"] = 0.1f },
+        }, DrawZone),
+        new("probe", "Reflection Probe", () => new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(10, 6, 10)) }, DrawProbe),
+    ];
+
+    /// <summary>Draws every feature of the node and a list to add more. Returns whether anything changed.</summary>
+    /// <param name="onAsyncChange">Called when a dialog changed something later.</param>
+    public static bool Draw(LevelDocument doc, LevelNode node, Action onAsyncChange)
+    {
+        var changed = false;
+        foreach (var feature in Features)
+        {
+            if (node.Extras.GetValueOrDefault(feature.Key) is not JsonObject source) continue;
+            ImGui.PushID(feature.Key);
+            if (JsonFields.RemovableHeader(feature.Label, feature.Key, out var remove)) changed |= feature.Draw(doc, node, source);
+            ImGui.PopID();
+            if (remove) changed |= node.Extras.Remove(feature.Key);
+        }
+
+        changed |= DrawMarker(node);
+        changed |= DrawComponents(doc, node, onAsyncChange);
+        if (!ImGui.BeginCombo("##add_level_feature", "+ Add Feature")) return changed;
+        foreach (var feature in Features)
+        {
+            if (node.Extras.ContainsKey(feature.Key) || !ImGui.Selectable(feature.Label)) continue;
+            node.Extras[feature.Key] = feature.Create();
+            changed = true;
+        }
+
+        if (!node.Extras.ContainsKey("marker") && ImGui.Selectable("Marker"))
+        {
+            node.Extras["marker"] = "player_spawn";
+            changed = true;
+        }
+
+        var components = ComponentsKey(node);
+        if (!node.Extras.ContainsKey(components) &&
+            ImGui.Selectable(components == "overrides" ? "Overrides of the prefab's components" : "Entity components"))
+        {
+            node.Extras[components] = new JsonObject();
+            changed = true;
+        }
+
+        ImGui.EndCombo();
+        return changed;
+    }
+
+    private static bool DrawPhysics(LevelDocument doc, LevelNode node, JsonObject physics)
+    {
+        var changed = JsonFields.Choice(physics, "body", "Body", PhysicsBodyKind.Static, name => name.ToLowerInvariant());
+        var material = physics["material"] is JsonValue value && value.TryGetValue<string>(out var name) ? name : "";
+        if (ImGui.BeginCombo("Material", material.Length == 0 ? "(none)" : material))
+        {
+            // Only those the level declares cook.
+            if (ImGui.Selectable("(none)", material.Length == 0)) changed |= physics.Remove("material");
+            foreach (var (declared, _) in doc.PhysicsMaterials ?? [])
+            {
+                if (!ImGui.Selectable(declared, declared == material)) continue;
+                physics["material"] = declared;
+                changed = true;
+            }
+
+            ImGui.EndCombo();
+        }
+
+        return changed | JsonFields.Checkbox(physics, "anchor", "Anchor", false);
+    }
+
+    private static bool DrawLight(LevelDocument doc, LevelNode node, JsonObject light)
+    {
+        var changed = JsonFields.Color(light, "color", "Color", Vector3.One) |
+                      JsonFields.Drag(light, "intensity", "Intensity", 3, 0.1f, 0, 5000) |
+                      JsonFields.Drag(light, "radius", "Radius", 10, 0.1f, 0.1f, 500) |
+                      JsonFields.Checkbox(light, "castShadows", "Casts shadows", true);
+        var motion = light["motion"] as JsonObject;
+        var moves = motion is not null;
+        if (ImGui.Checkbox("Moves or flickers", ref moves))
+        {
+            if (moves) light["motion"] = motion = new JsonObject { ["kind"] = "flicker", ["intensityAmplitude"] = 0.2f };
+            else light.Remove("motion");
+            changed = true;
+        }
+
+        if (!moves || motion is null) return changed;
+        ImGui.Indent();
+        ImGui.PushID("motion");
+        changed |= JsonFields.Choice(motion, "kind", "Kind", LevelLightMotionKind.None, name => name.ToLowerInvariant()) |
+                   JsonFields.Drag(motion, "radius", "Orbit radius", 0, 0.05f, 0, 100) |
+                   JsonFields.Drag(motion, "speed", "Speed", 1, 0.02f, -50, 50) |
+                   JsonFields.Drag(motion, "phase", "Phase", 0, 0.02f, -10, 10) |
+                   JsonFields.Drag(motion, "bobAmplitude", "Bob", 0, 0.02f, 0, 100) |
+                   JsonFields.Slider(motion, "intensityAmplitude", "Flicker", 0, 0, 1, "%.2f");
+        ImGui.PopID();
+        ImGui.Unindent();
+        return changed;
+    }
+
+    private static bool DrawTrigger(LevelDocument doc, LevelNode node, JsonObject trigger)
+    {
+        // A volume that is a mood zone too has the zone's size unless it says otherwise.
+        var size = PrefabDocument.ReadVec3((node.Extras.GetValueOrDefault("zone") as JsonObject)?["size"], new Vector3(4));
+        return JsonFields.Vector(trigger, "size", "Size", size, 0.1f, 0.1f, 5000) |
+               JsonFields.Vector(trigger, "gravity", "Gravity", new Vector3(0, -9.81f, 0), 0.1f) |
+               JsonFields.Vector(trigger, "wind", "Wind", Vector3.Zero, 0.1f) |
+               JsonFields.Drag(trigger, "drag", "Drag", 0, 0.02f, 0, 20) |
+               JsonFields.Checkbox(trigger, "delete", "Deletes entities", false) |
+               JsonFields.Integer(trigger, "priority", "Priority", 0, -100, 100);
+    }
+
+    private static bool DrawZone(LevelDocument doc, LevelNode node, JsonObject zone)
+    {
+        var changed = JsonFields.Vector(zone, "size", "Size", new Vector3(10, 6, 10), 0.1f, 0.1f, 5000) |
+                      JsonFields.Drag(zone, "blendDistance", "Blend distance", 2, 0.05f, 0, 100) |
+                      JsonFields.Integer(zone, "priority", "Priority", 0, -100, 100);
+        ImGui.TextDisabled("Inside, it replaces:");
+        return changed | EnvironmentInspector.Draw(zone["environment"] as JsonObject ?? zone);
+    }
+
+    private static bool DrawProbe(LevelDocument doc, LevelNode node, JsonObject probe) =>
+        JsonFields.Vector(probe, "size", "Size", new Vector3(10, 6, 10), 0.1f, 0.5f, 500) |
+        JsonFields.Drag(probe, "blendDistance", "Blend distance", 1, 0.05f, 0, 100) |
+        JsonFields.Integer(probe, "priority", "Priority", 0, -100, 100);
+
+    private static bool DrawMarker(LevelNode node)
+    {
+        if (node.Extras.GetValueOrDefault("marker") is not JsonValue value || !value.TryGetValue<string>(out var role)) return false;
+        var changed = false;
+        if (JsonFields.RemovableHeader("Marker", "marker", out var remove) && ImGui.InputText("Role", ref role, 64) && role.Length > 0)
+        {
+            node.Extras["marker"] = role;
+            changed = true;
+        }
+
+        return changed | (remove && node.Extras.Remove("marker"));
+    }
+
+    /// <summary>Of a prefab, components replace its own; without one, they are all the entity has.</summary>
+    private static string ComponentsKey(LevelNode node) =>
+        !string.IsNullOrEmpty(node.Prefab) && !node.Extras.ContainsKey("components") ? "overrides" : "components";
+
+    private static bool DrawComponents(LevelDocument doc, LevelNode node, Action onAsyncChange)
+    {
+        var key = ComponentsKey(node);
+        if (node.Extras.GetValueOrDefault(key) is not JsonObject source) return false;
+        ImGui.PushID(key);
+        var changed = false;
+        var open = JsonFields.RemovableHeader(key == "overrides" ? "Prefab overrides" : "Entity", key, out var remove);
+        if (open)
+        {
+            ImGui.Indent();
+            var components = source.Where(pair => pair.Value is JsonObject)
+                .ToDictionary(pair => pair.Key, pair => (JsonObject)pair.Value!, StringComparer.OrdinalIgnoreCase);
+            if (ComponentInspector.Draw(components, doc.FilePath, onAsyncChange))
+            {
+                foreach (var name in source.Select(pair => pair.Key).ToArray())
+                    if (!components.ContainsKey(name)) source.Remove(name);
+                foreach (var (name, component) in components)
+                    if (!source.ContainsKey(name)) source[name] = component;
+                changed = true;
+            }
+
+            ImGui.Unindent();
+        }
+
+        ImGui.PopID();
+        return changed | (remove && node.Extras.Remove(key));
+    }
+}

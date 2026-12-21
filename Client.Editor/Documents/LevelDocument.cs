@@ -76,12 +76,15 @@ public sealed class LevelDocument
                 ["fog"] = new JsonObject { ["enabled"] = false },
             },
         };
+        doc.Assets["cube"] = "../Props/cube.obj";
+        doc.Assets["shapes"] = "../Props/shapes.obj";
         doc.Nodes.Add(new LevelNode
         {
             Name = "Ground",
             Position = new Vector3(0, -1, 0),
             Scale = new Vector3(40, 2, 40),
-            Channels = "solid",
+            Mesh = "@cube#mesh/Cube",
+            Material = "@shapes#material/Stone",
         });
         return doc;
     }
@@ -306,7 +309,7 @@ public sealed class LevelDocument
 
     public LevelNode AddNode(LevelNode? parent = null, string? name = null)
     {
-        var node = new LevelNode { Name = name ?? "NewNode", Channels = "solid" };
+        var node = new LevelNode { Name = name ?? "NewNode" };
         if (parent is not null) parent.Children.Add(node);
         else Nodes.Add(node);
         Dirty = true;

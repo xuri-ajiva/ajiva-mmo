@@ -6,7 +6,7 @@ namespace Client.Editor.Assets;
 
 /// <summary>What to cook from source files, and how.</summary>
 /// <param name="Path">A model, a prefab, a level (<c>*.level.json</c>), or a folder of prefabs/levels.</param>
-/// <param name="Source">Where models and textures are keyed from; null for the folder or nearest <c>tags.json</c> root.</param>
+/// <param name="Source">Where models and textures are keyed from; null for the project a level or prefab is in, or the folder.</param>
 /// <param name="Key">The key of a single model, prefab, or level; null for its file name. Not for folders.</param>
 internal sealed record SourceCookInput(string Path, string? Source = null, string? Key = null, f32 Scale = 1,
     i32 Bc7UberLevel = 1, bool Strict = false, i32 MaxTextureResolution = 4096, bool AllowNewTags = false);
@@ -31,7 +31,8 @@ internal static class SourceCook
         var start = Directory.Exists(input.Path)
             ? Path.GetFullPath(input.Path)
             : Path.GetDirectoryName(Path.GetFullPath(input.Path))!;
-        if (IsLevelFile(input.Path) || Directory.Exists(input.Path))
+        // Levels and prefabs refer to models in the folders next to theirs.
+        if (IsLevelFile(input.Path) || IsPrefabFile(input.Path) || Directory.Exists(input.Path))
         {
             if (AssetProject.FindUpwards(start) is { } project) return project.RootDirectory;
             if (FindTagRoot(start) is { } tagRoot) return tagRoot;

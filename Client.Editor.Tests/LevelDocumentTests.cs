@@ -1,5 +1,10 @@
 using System.Numerics;
+using Client.Editor.Assets;
 using Client.Editor.Documents;
+using Client.Editor.Workspace;
+using Common.Assets;
+using Microsoft.Extensions.Logging.Abstractions;
+using Server.Common.Assets.Cooking;
 using Xunit;
 
 namespace Client.Editor.Tests;
@@ -40,5 +45,48 @@ public sealed class LevelDocumentTests
         Assert.Equal(new Vector3(2, 3, 4), roundTripped.Nodes[1].Children[0].Position);
         Assert.Contains("trigger", roundTripped.Nodes[0].Extras.Keys);
         Assert.Contains("physics", roundTripped.Nodes[1].Extras.Keys);
+    }
+
+    [Fact]
+    public void A_new_level_has_ground_that_cooks()
+    {
+        using var folder = new TemporaryFolder();
+        var project = folder.Copy(EditorPaths.FindResourcesRoot(), AssetProject.FileName, "Props/cube.obj", "Props/cube.mtl",
+            "Props/shapes.obj", "Props/shapes.mtl");
+        var path = Path.Combine(project, "Levels", "new.level.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        LevelDocument.CreateEmpty().Save(path);
+
+        var session = new CookSession(new MemoryBlobStore());
+        SourceCook.Cook(session, new SourceCookInput(path), new Dictionary<AssetId, AssetType>(), NullLogger.Instance);
+
+        Assert.Contains(session.Entries, entry => entry.Id == AssetId.FromKey("new/level"));
+    }
+
+    [Theory]
+    [InlineData("Props/crate-stack.prefab.json")]
+    [InlineData("Levels/lantern-hall.level.json")]
+    public void Prefabs_and_levels_cook_from_the_project_they_are_in(string file) =>
+        Assert.Equal(Path.GetFullPath(EditorPaths.FindResourcesRoot()),
+            SourceCook.SourceFolder(new SourceCookInput(Path.Combine(EditorPaths.FindResourcesRoot(), file))));
+
+    private sealed class TemporaryFolder : IDisposable
+    {
+        private readonly string _path = Directory.CreateTempSubdirectory("ajiva-level-").FullName;
+
+        /// <summary>Copies files to the same places under this folder, and returns it.</summary>
+        public string Copy(string root, params string[] files)
+        {
+            foreach (var file in files)
+            {
+                var target = Path.Combine(_path, file);
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(Path.Combine(root, file), target);
+            }
+
+            return _path;
+        }
+
+        public void Dispose() => Directory.Delete(_path, recursive: true);
     }
 }

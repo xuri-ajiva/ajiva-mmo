@@ -17,15 +17,15 @@ namespace Client.Editor.Documents;
 public static class ComponentInspector
 {
     /// <summary>
-    /// Draws editable fields for all components on <paramref name="node"/> plus an Add Component dropdown.
+    /// Draws editable fields for all <paramref name="components"/> by name, plus an Add Component dropdown.
     /// Returns true if any component was added, removed, or modified.
     /// </summary>
-    public static bool Draw(PrefabNode node, string? documentFilePath = null, Action? onAsyncChange = null)
+    public static bool Draw(Dictionary<string, JsonObject> components, string? documentFilePath = null, Action? onAsyncChange = null)
     {
         var changed = false;
         string? toRemove = null;
 
-        foreach (var (compName, compObj) in node.Components.ToArray())
+        foreach (var (compName, compObj) in components.ToArray())
         {
             // Transform components are edited via the unified Transform section above.
             if (compName.Equals("Position", StringComparison.OrdinalIgnoreCase) ||
@@ -33,10 +33,8 @@ public static class ComponentInspector
                 compName.Equals("Scale", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var open = ImGui.CollapsingHeader($"{compName}###comp_{compName}", ImGuiTreeNodeFlags.DefaultOpen);
-            ImGui.SameLine(MathF.Max(120, ImGui.GetContentRegionAvail().X - 55));
-            if (ImGui.SmallButton($"Remove##rm_{compName}"))
-                toRemove = compName;
+            var open = JsonFields.RemovableHeader(compName, $"comp_{compName}", out var remove);
+            if (remove) toRemove = compName;
 
             if (!open) continue;
 
@@ -57,7 +55,7 @@ public static class ComponentInspector
 
         if (toRemove is not null)
         {
-            node.Components.Remove(toRemove);
+            components.Remove(toRemove);
             changed = true;
         }
 
@@ -68,12 +66,12 @@ public static class ComponentInspector
             {
                 if (!type.Serializable) continue;
                 var shortName = type.ClrType.Name;
-                if (node.Components.ContainsKey(shortName)) continue;
+                if (components.ContainsKey(shortName)) continue;
                 if (shortName is "Position" or "Rotation" or "Scale") continue;
 
                 if (ImGui.Selectable(shortName))
                 {
-                    node.Components[shortName] = CreateDefaultJson(type.ClrType);
+                    components[shortName] = CreateDefaultJson(type.ClrType);
                     changed = true;
                 }
             }
