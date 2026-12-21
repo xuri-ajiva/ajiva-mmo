@@ -163,6 +163,29 @@ public sealed class Structure
     }
 
     /// <summary>Takes pieces out of the structure, such as a group that came loose; their bonds go with them.</summary>
+    /// <summary>
+    /// Pieces moved so their mass centre is the origin, for a body of their own: a body whose origin is far from its
+    /// mass (the structure's base under a roof block) leads, smooths and side-tests about the wrong point.
+    /// </summary>
+    /// <param name="center">Where the mass centre was, in the pieces' old frame: the body goes there.</param>
+    public static ConvexHull[] Centered(IReadOnlyList<ConvexHull> hulls, out Vector3 center)
+    {
+        var mass = 0f;
+        var sum = Vector3.Zero;
+        foreach (var hull in hulls)
+        {
+            var properties = hull.ComputeMass(1);
+            mass += properties.Mass;
+            sum += properties.Center * properties.Mass;
+        }
+
+        center = mass > 0 ? sum / mass : Vector3.Zero;
+        var shift = new RigidTransform(-center, Quaternion.Identity);
+        var result = new ConvexHull[hulls.Count];
+        for (var i = 0; i < result.Length; i++) result[i] = hulls[i].Transformed(shift);
+        return result;
+    }
+
     public void Detach(IEnumerable<i32> pieces)
     {
         foreach (var index in pieces) Remove(index);

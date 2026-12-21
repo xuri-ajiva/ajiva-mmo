@@ -40,7 +40,12 @@ public sealed class HouseCutScene(ITestOutputHelper output)
         // What was over the hole rests on too little now (P8b): it comes down, the roof stays.
         Assert.NotEmpty(bored.Loose);
         var fromHole = house.Loose.Count;
-        Assert.All(house.Loose, part => Assert.True(part.Pieces.All(p => p.ComputeBounds(RigidTransform.Identity).Min.Y > 1.4f)));
+        Assert.All(house.Loose, part =>
+        {
+            ref readonly var body = ref world.Get(part.Body); // pieces are centred on their body, which the house placed
+            var placed = new RigidTransform(body.Origin, body.Rotation);
+            Assert.True(part.Pieces.All(p => p.ComputeBounds(placed).Min.Y > 1.4f));
+        });
         Run(world, 1.5f);
         Render(Path.Combine(folder, "1-bored.png"), house, world);
 

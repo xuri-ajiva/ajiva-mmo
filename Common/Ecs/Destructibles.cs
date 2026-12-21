@@ -17,8 +17,17 @@ public sealed class DestructibleState(Structure structure)
     /// <summary>The pieces of <see cref="Standing"/>; a new array whenever they change, so it can key a mesh.</summary>
     public ConvexHull[] StandingPieces { get; internal set; } = [];
 
-    /// <summary>Every group that came loose, by <see cref="LoosePart.Group"/>; null where this process missed one.</summary>
+    /// <summary>
+    /// Every group that came loose, by <see cref="LoosePart.Group"/>, centred on its mass (see <see cref="LooseCenters"/>);
+    /// null where this process missed one.
+    /// </summary>
     public List<ConvexHull[]?> LooseGroups { get; } = [];
+
+    /// <summary>
+    /// Where each loose group's body starts, in the structure's frame: its mass centre, which is its pieces' origin.
+    /// Zero for groups this copy got from <see cref="Destructibles.Restore"/>, which only authorities' spawns need.
+    /// </summary>
+    public List<Vector3> LooseCenters { get; } = [];
 
     /// <summary>The cuts this copy has had; <see cref="Destructible.Cuts"/> is the authority's.</summary>
     public u32 Cuts { get; internal set; }
@@ -113,7 +122,9 @@ public sealed class Destructibles : IBodyShapes
         var firstGroup = state.LooseGroups.Count;
         foreach (var group in cut.Loose)
         {
-            state.LooseGroups.Add([.. group.Select(i => state.Structure.Pieces[i]!.Hull)]);
+            state.LooseGroups.Add(Structure.Centered([.. group.Select(i => state.Structure.Pieces[i]!.Hull)],
+                out var center));
+            state.LooseCenters.Add(center);
             state.LooseShapes.Add(null);
             state.Structure.Detach(group);
         }
@@ -151,10 +162,12 @@ public sealed class Destructibles : IBodyShapes
         state.Structure = structure;
         state.Cuts = cuts;
         state.LooseGroups.Clear();
+        state.LooseCenters.Clear();
         state.LooseShapes.Clear();
         foreach (var group in groups)
         {
             state.LooseGroups.Add(group.Length == 0 ? null : group);
+            state.LooseCenters.Add(Vector3.Zero);
             state.LooseShapes.Add(null);
         }
 

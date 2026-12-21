@@ -57,6 +57,13 @@ public sealed class DestructiblesTests
         Assert.True(loose > 0, "the slice freed nothing");
         Assert.Equal(server.Volume(onServer), client.Volume(client.Entity(onServer)), 1e-4f);
 
+        // Each loose part's body sits at its pieces' mass centre, not at the house's base.
+        foreach (var part in server.LooseParts)
+        {
+            Structure.Centered(server.Destructibles.PiecesOf(server.World.Store<LoosePart>().Get(part))!, out var center);
+            Assert.True(center.Length() < 1e-3f, $"a loose part's mass is {center} from its origin");
+        }
+
         // The loose parts get their shapes from the structure and fall the same on both sides.
         var starts = server.LooseParts.Select(e => server.Position(e)).ToArray();
         for (var i = 0; i < 100; i++)
@@ -107,7 +114,8 @@ public sealed class DestructiblesTests
         public Side(EcsSide side)
         {
             World = new EcsWorld(side);
-            Physics = new EcsPhysics(World, World.DeletedBodies, NullLogger.Instance);
+            // As a game client has it: a part that comes loose at rest must still fall there.
+            Physics = new EcsPhysics(World, World.DeletedBodies, NullLogger.Instance) { HoldBodiesAtRest = side == EcsSide.Client };
             Physics.SetStaticWorld([
                 new StaticCollider(ConvexHull.Box(new Vector3(100, 1, 100)), new RigidTransform(new Vector3(0, -1, 0),
                     Quaternion.Identity), SurfaceMaterials.Get(SurfaceMaterial.Stone), "ground"),
@@ -131,13 +139,13 @@ public sealed class DestructiblesTests
 
         public EntityId Entity(EntityId serverEntity) => _names[new NetEntId(Server, serverEntity)];
 
-        /// <summary>As the server spawns one and the client receives it: at the structure, with its group.</summary>
+        /// <summary>As the server spawns one and the client receives it: at its mass centre, with its group.</summary>
         public void AddLoose(EntityId serverStructure, u16 group)
         {
             var structure = Entity(serverStructure);
             var frame = Destructibles.FrameOf(structure);
             var entity = World.CreateEntity();
-            World.Store<Position>().Set(entity, new Position(frame.Position));
+            World.Store<Position>().Set(entity, new Position(frame.Apply(Destructibles.States[structure].LooseCenters[group])));
             World.Store<Rotation>().Set(entity, new Rotation(frame.Rotation));
             World.Store<Velocity>().Set(entity, new Velocity());
             World.Store<RigidBody>().Set(entity, new RigidBody

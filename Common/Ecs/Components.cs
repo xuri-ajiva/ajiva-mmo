@@ -34,6 +34,12 @@ public partial struct Velocity
 {
     public Vector3 Linear;
     public Vector3 Angular;
+
+    /// <summary>
+    /// The authority's body is asleep, so clients hold it still (<see cref="EcsPhysics.HoldBodiesAtRest"/>). Not the same
+    /// as zero velocity: a part that just came loose starts at rest and falls.
+    /// </summary>
+    public bool Resting;
 }
 
 public enum ColliderShape : u8

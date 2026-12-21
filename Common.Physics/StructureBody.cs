@@ -69,10 +69,10 @@ public sealed class StructureBody
     {
         foreach (var group in cut.Loose)
         {
-            var pieces = group.Select(i => Structure.Pieces[i]!.Hull).ToArray();
+            var pieces = Structure.Centered([.. group.Select(i => Structure.Pieces[i]!.Hull)], out var center);
             var body = _world.CreateBody(new BodyDesc(Shape(pieces))
             {
-                Position = Transform.Position,
+                Position = Transform.Apply(center),
                 Rotation = Transform.Rotation,
                 Material = _material,
             });

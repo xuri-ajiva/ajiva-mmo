@@ -97,12 +97,13 @@ public sealed class StructureSystem(NServerEcs world, GameServerInstanceConfig c
         to.StructureState(_tick, structure, state.Cuts, _destructibles.Encode(structure.Entity));
     }
 
-    /// <summary>Loose parts start where the structure stands; their pieces are in its frame.</summary>
+    /// <summary>A loose part starts at its pieces' mass centre, which is the origin of their frame.</summary>
     private void SpawnLoose(EntityId structure, NetEntId name, u16 group)
     {
         var frame = _destructibles.FrameOf(structure);
-        var entity = world.CreateEntity(world.GroupAt(frame.Position));
-        world.Position.Set(entity, new Position(frame.Position) { Level = world.Position.Get(structure).Level });
+        var at = frame.Apply(_destructibles.States[structure].LooseCenters[group]);
+        var entity = world.CreateEntity(world.GroupAt(at));
+        world.Position.Set(entity, new Position(at) { Level = world.Position.Get(structure).Level });
         world.Rotation.Set(entity, new Rotation(frame.Rotation));
         world.Scale.Set(entity, new Scale { Value = Vector3.One });
         world.Velocity.Set(entity, new Velocity());

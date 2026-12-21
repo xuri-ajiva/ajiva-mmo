@@ -66,9 +66,10 @@ public sealed class EcsPhysics
     public PhysicsWorld Physics { get; }
 
     /// <summary>
-    /// For a world that follows an authority, such as a game client. A dynamic body whose velocity is exactly zero is
-    /// one the authority put to sleep (sleeping zeroes it), or one that was never moving: here it is static where the
-    /// authority has it, so contacts only this world sees can't move it, until the authority sends it moving again.
+    /// For a world that follows an authority, such as a game client. A dynamic body the authority put to sleep
+    /// (<see cref="Velocity.Resting"/>), or one without a velocity, is static here where the authority has it, so
+    /// contacts only this world sees can't move it, until the authority sends it moving again. Zero velocity alone
+    /// doesn't hold a body: a part that just came loose starts at rest and must fall here too.
     /// The authority tells when its bodies wake, so nothing is missed; without this, a body could settle somewhere
     /// else and stay there, since a sleeping body gets no corrections.
     /// </summary>
@@ -201,10 +202,14 @@ public sealed class EcsPhysics
             ref var velocity = ref quiet ? ref _velocity.EditQuietly(entity) : ref _velocity.Edit(entity);
             velocity.Linear = body.LinearVelocity;
             velocity.Angular = body.AngularVelocity;
+            velocity.Resting = !body.IsAwake;
         }
         else
         {
-            _velocity.Set(entity, new Velocity { Linear = body.LinearVelocity, Angular = body.AngularVelocity });
+            _velocity.Set(entity, new Velocity
+            {
+                Linear = body.LinearVelocity, Angular = body.AngularVelocity, Resting = !body.IsAwake,
+            });
         }
 
         return true;
@@ -295,8 +300,7 @@ public sealed class EcsPhysics
     private BodyMode ModeFor(EntityId entity, in RigidBody definition)
     {
         if (definition.Type != BodyType.Dynamic) return BodyMode.Simulated;
-        if (HoldBodiesAtRest && (!_velocity.TryGet(entity, out var velocity) ||
-                                 (velocity.Linear == Vector3.Zero && velocity.Angular == Vector3.Zero)))
+        if (HoldBodiesAtRest && (!_velocity.TryGet(entity, out var velocity) || velocity.Resting))
             return BodyMode.Held;
         if (Focus is { } focus && SimulationRadius > 0 && _position.TryGet(entity, out var position) &&
             Vector3.DistanceSquared(position.Value, focus) > SimulationRadius * SimulationRadius)
@@ -324,11 +328,14 @@ public sealed class EcsPhysics
         if (origin == body.Origin && rotation == body.Rotation) return;
         if (Lead > 0 && link.Mode != BodyMode.Held && _velocity.TryGet(entity, out var velocity))
         {
-            origin += velocity.Linear * Lead;
+            // The velocities are the mass centre's, so the centre is what moves on and what the body turns about.
+            var localCenter = Vector3.Transform(body.Center - body.Origin, Quaternion.Conjugate(body.Rotation));
+            var center = origin + Vector3.Transform(localCenter, rotation) + velocity.Linear * Lead;
             var turn = velocity.Angular.Length() * Lead;
             if (turn > 1e-6f)
                 rotation = Quaternion.Normalize(Quaternion.Concatenate(rotation,
                     Quaternion.CreateFromAxisAngle(Vector3.Normalize(velocity.Angular), turn)));
+            origin = center - Vector3.Transform(localCenter, rotation);
         }
 
         Physics.SetTransform(link.Body, origin, rotation);
