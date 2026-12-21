@@ -35,14 +35,24 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
     private readonly Dictionary<string, PrefabSource> _prefabs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _problems = [];
     private readonly List<PreviewShape> _shapes = [];
-    private readonly List<PreviewCollider> _colliders = [];
+    private readonly List<LevelColliderInstance> _colliders = [];
+    private readonly List<PhysicsMaterialData> _physicsMaterials = [];
     private readonly List<LevelTriggerVolume> _triggers = [];
     private readonly List<LevelLight> _lights = [];
     private readonly List<LevelProbe> _probes = [];
     private readonly List<LevelZone> _zones = [];
 
     /// <summary>Whether mood zones change the picture when the camera is in them.</summary>
-    public bool ZonesApply { get; set; } = true;
+    public bool ZonesApply
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            if (shadow.Scene.CurrentLevelData is { } shown) Publish(shown with { Zones = value ? [.. _zones] : [] });
+        }
+    } = true;
 
     public string? SelectedNode { get; set; }
     public IReadOnlyList<PreviewShape> Shapes => _shapes;
@@ -50,8 +60,8 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
     /// <summary>The mood zones, also while they don't apply.</summary>
     public IReadOnlyList<LevelZone> Zones => _zones;
 
-    /// <summary>The level's fixed geometry and its triggers, as a cook would make them collide.</summary>
-    public (IReadOnlyList<PreviewCollider> Colliders, IReadOnlyList<LevelTriggerVolume> Triggers) Collision => (_colliders, _triggers);
+    /// <summary>The level's fixed geometry and its triggers, as a cook would make them collide, but without bounds.</summary>
+    public LevelCollisionData Collision => new([.. _physicsMaterials], [.. _colliders], [.. _triggers]);
 
     /// <summary>The volumes around a point, such as the camera, and how far into a zone's blend it is.</summary>
     public string DescribeVolumesAt(Vector3 point)
@@ -72,8 +82,8 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
     /// <summary>Why a node can't be shown or wouldn't cook, or null.</summary>
     public string? ProblemOf(string node) => _problems.GetValueOrDefault(node);
 
-    /// <summary>Why the environment wouldn't cook, or null.</summary>
-    public string? EnvironmentProblem { get; private set; }
+    /// <summary>Why the environment or the physics materials wouldn't cook, or null.</summary>
+    public string? LevelProblem { get; private set; }
 
     /// <summary>Reads prefabs again on the next <see cref="Sync"/>, such as when the catalog has new parts for them.</summary>
     public void ForgetPrefabs() => _prefabs.Clear();
@@ -92,10 +102,14 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         _problems.Clear();
         _shapes.Clear();
         _colliders.Clear();
+        _physicsMaterials.Clear();
         _triggers.Clear();
         _lights.Clear();
         _probes.Clear();
         _zones.Clear();
+
+        LevelProblem = null;
+        ReadPhysicsMaterials(doc);
 
         var world = shadow.World;
         using (world.Sync.EnterScope())
@@ -119,9 +133,21 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         shadow.Scene.SetLevelData(data);
     }
 
+    private void ReadPhysicsMaterials(LevelDocument doc)
+    {
+        if (doc.PhysicsMaterials is not { } materials) return;
+        try
+        {
+            _physicsMaterials.AddRange(LevelCooker.ReadPhysicsMaterials(materials));
+        }
+        catch (InvalidDataException e)
+        {
+            LevelProblem = e.Message;
+        }
+    }
+
     private LevelEnvironment ReadEnvironment(LevelDocument doc, Context context)
     {
-        EnvironmentProblem = null;
         try
         {
             return doc.Environment is { } environment
@@ -130,7 +156,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         }
         catch (InvalidDataException e)
         {
-            EnvironmentProblem = e.Message;
+            LevelProblem = e.Message;
             return shadow.Scene.CurrentLevelData?.Environment ?? new LevelEnvironment();
         }
     }
@@ -157,9 +183,11 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
     {
         // First what can't fail, so a mistake in a node's features doesn't hide its mesh.
         var features = default(LevelNodeFeatures);
+        var body = (PhysicsBodyKind.Static, -1);
         InvalidDataException? broken = null;
         try
         {
+            body = BodyOf(node);
             features = LevelCooker.ReadFeatures(FeatureSource(node), at.Position, at.Rotation, at.Scale, context.Resolve);
         }
         catch (InvalidDataException e)
@@ -168,7 +196,6 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         }
 
         var solid = features.Channels ?? AssetChannels.Render | AssetChannels.Collision;
-        var body = BodyOf(node);
         if (!string.IsNullOrEmpty(node.Model)) ShowModel(node, at, solid, body, context);
         if (!string.IsNullOrEmpty(node.Mesh))
             ShowMesh(node, context.Resolve(node.Mesh), context.Resolve(node.Material ?? ""), at.Matrix, solid, body);
@@ -183,7 +210,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
             throw new InvalidDataException("A mesh needs a material to be drawn.");
     }
 
-    private void ShowModel(LevelNode node, in Placement at, AssetChannels channels, PhysicsBodyKind body, Context context)
+    private void ShowModel(LevelNode node, in Placement at, AssetChannels channels, (PhysicsBodyKind Kind, i32 Material) body, Context context)
     {
         var key = AssetPreviewResolver.ResolveModelKeyPrefix(node.Model, context.Path, context.Doc.Assets, context.CatalogContains)
                   ?? throw new InvalidDataException($"There is no model {node.Model}.");
@@ -196,9 +223,10 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
     }
 
     private void ShowMesh(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, AssetChannels channels,
-        PhysicsBodyKind body)
+        (PhysicsBodyKind Kind, i32 Material) body)
     {
-        if ((channels & AssetChannels.Collision) != 0) _colliders.Add(new PreviewCollider(mesh, transform, body));
+        if ((channels & AssetChannels.Collision) != 0)
+            _colliders.Add(new LevelColliderInstance(mesh, transform, default, default, body.Kind, body.Material));
         if ((channels & AssetChannels.Render) == 0) return;
         if (!_looks.TryGetValue((mesh, material), out var look))
             _looks[(mesh, material)] = look = [PrefabComponent.Of(new Renderable { Mesh = mesh, Material = material })];
@@ -208,7 +236,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         Place(_entities.Take(node.Id, look), new Placement(transform, position, rotation, scale));
     }
 
-    private void ShowPrefab(LevelNode node, in Placement at, AssetChannels? channels, PhysicsBodyKind body, Context context)
+    private void ShowPrefab(LevelNode node, in Placement at, AssetChannels? channels, (PhysicsBodyKind Kind, i32 Material) body, Context context)
     {
         var path = AssetPreviewResolver.ResolveFilePath(node.Prefab, context.Path, context.Doc.Assets);
         if (path is null || !File.Exists(path))
@@ -316,11 +344,19 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         return source;
     }
 
-    private static PhysicsBodyKind BodyOf(LevelNode node) =>
-        node.Extras.GetValueOrDefault("physics") is JsonObject physics && physics["body"] is JsonValue body &&
-        body.TryGetValue<string>(out var name) && Enum.TryParse<PhysicsBodyKind>(name, ignoreCase: true, out var kind)
-            ? kind
-            : PhysicsBodyKind.Static;
+    /// <exception cref="InvalidDataException">The level doesn't declare the physics material.</exception>
+    private (PhysicsBodyKind Kind, i32 Material) BodyOf(LevelNode node)
+    {
+        if (node.Extras.GetValueOrDefault("physics") is not JsonObject physics) return (PhysicsBodyKind.Static, -1);
+        var kind = Enum.TryParse<PhysicsBodyKind>(Text("body"), ignoreCase: true, out var read) ? read : PhysicsBodyKind.Static;
+        if (Text("material") is not { Length: > 0 } name) return (kind, -1);
+        var material = _physicsMaterials.FindIndex(known => known.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        return material >= 0
+            ? (kind, material)
+            : throw new InvalidDataException($"Unknown physics material '{name}'; the level has to declare it.");
+
+        string? Text(string key) => physics[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+    }
 
     public void AddLines(DebugLines lines, in CameraViews camera)
     {
@@ -355,6 +391,3 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
             Vector3.Transform(position, Matrix), Quaternion.Normalize(Rotation * rotation), Scale * scale);
     }
 }
-
-/// <summary>Fixed geometry of a previewed level: a mesh and where it is.</summary>
-public readonly record struct PreviewCollider(AssetId Mesh, Matrix4x4 Transform, PhysicsBodyKind Body);

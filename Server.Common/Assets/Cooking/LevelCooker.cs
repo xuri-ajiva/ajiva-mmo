@@ -114,20 +114,9 @@ public sealed class LevelCooker(
         }
 
         // Build physics material table.
-        var physicsMaterials = new List<PhysicsMaterialData>();
+        var physicsMaterials = ConvertPhysicsMaterials(source.PhysicsMaterials, $"Level {key}");
         var physicsMaterialIndices = new Dictionary<string, i32>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (matName, mat) in source.PhysicsMaterials ?? [])
-        {
-            if (string.IsNullOrWhiteSpace(matName))
-                throw new InvalidDataException($"Level {key}: physics material name must not be empty.");
-            physicsMaterialIndices[matName] = physicsMaterials.Count;
-            physicsMaterials.Add(new PhysicsMaterialData(
-                matName,
-                mat.Density ?? 1000f,
-                mat.Friction ?? 0.5f,
-                mat.Restitution ?? 0.1f,
-                mat.BondStrength ?? 0f));
-        }
+        for (var i = 0; i < physicsMaterials.Count; i++) physicsMaterialIndices[physicsMaterials[i].Name] = i;
 
         var environment = ConvertEnvironment(source.Environment, $"Level {key}", reference =>
         {
@@ -760,6 +749,25 @@ public sealed class LevelCooker(
     /// <inheritdoc cref="ReadFeatures"/>
     public static LevelEnvironment ReadEnvironment(JsonObject environment, Func<string, AssetId> resolveTexture) =>
         ConvertEnvironment(ReadSource<LevelEnvironmentSource>(environment, "Environment"), "Level", resolveTexture)!;
+
+    /// <summary>The materials a level source declares under <c>physicsMaterials</c>.</summary>
+    /// <exception cref="InvalidDataException">They would not cook.</exception>
+    public static IReadOnlyList<PhysicsMaterialData> ReadPhysicsMaterials(JsonObject materials) =>
+        ConvertPhysicsMaterials(ReadSource<Dictionary<string, PhysicsMaterialSource>>(materials, "Physics materials"), "Level");
+
+    private static List<PhysicsMaterialData> ConvertPhysicsMaterials(Dictionary<string, PhysicsMaterialSource>? materials, string context)
+    {
+        List<PhysicsMaterialData> converted = [];
+        foreach (var (name, material) in materials ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                throw new InvalidDataException($"{context}: physics material name must not be empty.");
+            converted.Add(new PhysicsMaterialData(name, material.Density ?? 1000f, material.Friction ?? 0.5f,
+                material.Restitution ?? 0.1f, material.BondStrength ?? 0f));
+        }
+
+        return converted;
+    }
 
     private static T ReadSource<T>(JsonObject source, string context)
     {

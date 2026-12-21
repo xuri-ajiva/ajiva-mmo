@@ -222,6 +222,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
                 pending.Name, level.Colliders.Count, triangles, level.Skipped, level.Revision);
         }
 
+        _world.Grips.Step(_deltaTime);
         _ecs.SyncIn();
         var physics = _ecs.Physics;
         physics.Step(_deltaTime);

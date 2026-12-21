@@ -63,13 +63,23 @@ public partial class ClientNetworkManager : IWorldStream, ILatencyClient, INetwo
     /// <summary>Asks every connected server for a house; the one whose region it is in builds it (<see cref="IDestruction.Build"/>).</summary>
     /// <returns>Whether any server was asked.</returns>
     public bool BuildStructure(Vector3 at, f32 yaw, u8 width, u8 depth, u8 rows) =>
-        AskServers("build", destruction => destruction.Build(at, yaw, width, depth, rows)) > 0;
+        AskServers("build", server => server.Destruction.Build(at, yaw, width, depth, rows)) > 0;
 
     /// <summary>Asks every connected server to cut its structures with a world-space tool; see <see cref="IDestruction.Cut"/>.</summary>
     /// <returns>How many servers were asked.</returns>
-    public i32 CutStructures(CutTool tool) => AskServers("cut", destruction => destruction.Cut(tool));
+    public i32 CutStructures(CutTool tool) => AskServers("cut", server => server.Destruction.Cut(tool));
 
-    private i32 AskServers(string what, Action<IDestruction> ask)
+    /// <inheritdoc cref="IPlayerInput.Hold"/>
+    public void HoldBody(NetEntId entity, Vector3 at) => AskServers("hold", server => server.Input.Hold(entity, at));
+
+    /// <inheritdoc cref="IPlayerInput.Release"/>
+    public void ReleaseBody(NetEntId entity) => AskServers("release", server => server.Input.Release(entity));
+
+    /// <inheritdoc cref="IPlayerInput.Throw"/>
+    public void ThrowBody(NetEntId entity, Vector3 velocity) =>
+        AskServers("throw", server => server.Input.Throw(entity, velocity));
+
+    private i32 AskServers(string what, Action<ClientConnectionContext> ask)
     {
         var asked = 0;
         foreach (var context in _clients.Values)
@@ -77,7 +87,7 @@ public partial class ClientNetworkManager : IWorldStream, ILatencyClient, INetwo
             if (!context.Client.IsConnected) continue;
             try
             {
-                ask(context.Destruction);
+                ask(context);
                 asked++;
             }
             catch (RpcException e)

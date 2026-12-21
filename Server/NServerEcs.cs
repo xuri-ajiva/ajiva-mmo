@@ -44,6 +44,7 @@ public class NServerEcs : EcsWorld
         EntityOwnership = Dense<EntityOwnership>();
         RigidBody = Sparse<RigidBody>();
         PhysicsBody = Sparse<PhysicsBody>();
+        Grips = new BodyGrips(this, Mirrors.Contains);
     }
 
     public DenseStore<Position> Position { get; }
@@ -83,6 +84,9 @@ public class NServerEcs : EcsWorld
     /// </summary>
     public HashSet<EntityId> Players { get; } = [];
 
+    /// <summary>What players hold (<c>IPlayerInput.Hold</c>); physics pulls it to them.</summary>
+    public BodyGrips Grips { get; }
+
     /// <summary>Empties the world for a new game server instance.</summary>
     /// <param name="region">The chunks it owns; null if there are no others.</param>
     public void Reset(SpacialGridInfo gridInfo, HyperAreaCoord? region = null)
@@ -91,6 +95,7 @@ public class NServerEcs : EcsWorld
         Strays.Clear();
         Mirrors.Clear();
         Players.Clear();
+        Grips.Clear();
         ClearAllEntities();
         DeletedBodies.Clear();
         _gridVersion = 0;

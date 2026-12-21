@@ -37,6 +37,38 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     public MeshBounds? Bounds(AssetId mesh) =>
         mesh.IsEmpty || mesh == BuiltInAssets.CapsuleMesh ? BuiltIn : Get(_bounds, mesh, LoadBoundsAsync).Value;
 
+    /// <summary>What a level's bodies collide with. Meshes that aren't cooked, or not with collision, are left out.</summary>
+    public async Task<LevelColliderSet> CollidersAsync(LevelCollisionData level, CancellationToken token)
+    {
+        var blobs = new ConcurrentDictionary<AssetId, u8[]>();
+        await Task.WhenAll(level.Instances.Select(instance => instance.Mesh).Distinct().Select(async mesh =>
+        {
+            try
+            {
+                if (await LoadCollisionAsync(mesh, token) is { } blob) blobs[mesh] = blob;
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                logger.LogInformation(e, "{Mesh} doesn't collide in the editor", mesh);
+            }
+        }));
+        token.ThrowIfCancellationRequested();
+        return LevelColliders.Build(level, mesh => blobs.GetValueOrDefault(mesh));
+    }
+
+    private async Task<u8[]?> LoadCollisionAsync(AssetId mesh, CancellationToken token)
+    {
+        var closure = await assets.Source.ResolveAsync(mesh, 0, AssetChannels.Collision, token);
+        var blob = closure.Assets.First(asset => asset.Id == mesh).Blobs.FirstOrDefault(blob => blob.Channel == AssetChannels.Collision);
+        if (blob.Hash == default) return null;
+        await assets.Source.FetchAsync([blob.Hash], token);
+        await using var stream = assets.Source.Blobs.OpenRead(blob.Hash)
+                                 ?? throw new AssetLoadException($"Blob {blob.Hash} of {mesh} is not in the cache.");
+        var bytes = new u8[blob.Size];
+        await stream.ReadExactlyAsync(bytes, token);
+        return bytes;
+    }
+
     /// <summary>Waits until nothing is loading, for tools without frames.</summary>
     public Task IdleAsync() => Task.WhenAll([.. _models.Values.Select(slot => slot.Load), .. _bounds.Values.Select(slot => slot.Load)]);
 

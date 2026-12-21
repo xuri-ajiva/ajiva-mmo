@@ -491,7 +491,7 @@ internal static class ShotCommand
             foreach (var node in document.AllNodes())
                 if (_document.ProblemOf(node.Id) is { } problem)
                     logger.LogWarning("{Node}: {Problem}", node.Name, problem);
-            if (_document.EnvironmentProblem is { } environment) logger.LogWarning("Environment: {Problem}", environment);
+            if (_document.LevelProblem is { } environment) logger.LogWarning("Environment: {Problem}", environment);
             return true;
         }
 

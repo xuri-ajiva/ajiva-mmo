@@ -30,6 +30,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private readonly ModelPartPicker _modelPicker;
     private readonly Dictionary<RenderWorld, (PrefabDocument Doc, PrefabShadowSync Sync)> _prefabs = [];
     private readonly Dictionary<RenderWorld, (LevelDocument Doc, LevelShadowSync Sync)> _levels = [];
+    private readonly PlayMode _play;
+    private readonly LiveGravityGunTarget _liveBodies;
     private u64 _lastCatalogRevision;
     private i32? _previewVersion;
     private string _dragMergeKey = "";
@@ -53,8 +55,12 @@ internal sealed class EditorDocumentManager : IEditorWidget
         InspectorPanel inspector,
         SourcePublisher publisher,
         ManagementClient management,
-        AssetBrowserWidgets browser)
+        AssetBrowserWidgets browser,
+        LiveGravityGunTarget liveBodies,
+        ILogger<EditorDocumentManager> logger)
     {
+        _play = new PlayMode(logger);
+        _liveBodies = liveBodies;
         _workspace = workspace;
         _publisher = publisher;
         _management = management;
@@ -67,32 +73,64 @@ internal sealed class EditorDocumentManager : IEditorWidget
         workspace.ApplyDocumentTransform = ApplyDocumentTransform;
         workspace.PreviewOf = PreviewOf;
         workspace.RenderDocumentToolbar = RenderToolbar;
+        workspace.GravityGunTargetOf = GravityGunTargetOf;
         workspace.OnViewportAssetDropped = OnViewportAssetDropped;
         workspace.WorldClosed += OnWorldClosed;
     }
 
-    private void SyncPrefab(PrefabDocument doc, PrefabShadowSync sync, RenderWorld world) =>
+    /// <summary>Shows the document as it is; a world that plays stops, as its entities are elsewhere by now.</summary>
+    private void SyncPrefab(PrefabDocument doc, PrefabShadowSync sync, RenderWorld world)
+    {
+        if (_play.Stop(world)) sync.Clear();
         sync.Sync(doc, _browser.ContainsAsset);
+    }
 
-    private void SyncLevel(LevelDocument doc, LevelShadowSync sync, RenderWorld world) =>
+    /// <inheritdoc cref="SyncPrefab"/>
+    private void SyncLevel(LevelDocument doc, LevelShadowSync sync, RenderWorld world)
+    {
+        if (_play.Stop(world)) sync.Clear();
         sync.Sync(doc, _browser.ContainsAsset);
+    }
+
+    private IGravityGunTarget? GravityGunTargetOf(RenderWorld world) => world.IsLive
+        ? _workspace.GravityGun.Enabled ? _liveBodies : null
+        : _play.SessionOf(world);
+
+    private void RenderPlayButtons(RenderWorld world)
+    {
+        ImGui.SameLine();
+        switch (_play.DrawButtons(world))
+        {
+            case PlayMode.Request.Start when _prefabs.ContainsKey(world):
+                _play.Start(world, colliders: null);
+                break;
+            case PlayMode.Request.Start when _levels.TryGetValue(world, out var level):
+                var collision = level.Sync.Collision;
+                _play.Start(world, _workspace.Assets is { } assets ? token => assets.CollidersAsync(collision, token) : null);
+                break;
+            case PlayMode.Request.Stop when _prefabs.TryGetValue(world, out var prefab):
+                SyncPrefab(prefab.Doc, prefab.Sync, world);
+                break;
+            case PlayMode.Request.Stop when _levels.TryGetValue(world, out var level):
+                SyncLevel(level.Doc, level.Sync, world);
+                break;
+        }
+    }
 
     private void OnWorldClosed(RenderWorld world)
     {
+        _play.Stop(world);
         _prefabs.Remove(world);
         _levels.Remove(world);
     }
 
     private void RenderToolbar(RenderWorld world)
     {
+        if (PreviewOf(world) is not null) RenderPlayButtons(world);
         if (!_levels.TryGetValue(world, out var level)) return;
         ImGui.SameLine();
         var zonesApply = level.Sync.ZonesApply;
-        if (ImGui.Checkbox("Zones", ref zonesApply))
-        {
-            level.Sync.ZonesApply = zonesApply;
-            SyncLevel(level.Doc, level.Sync, world);
-        }
+        if (ImGui.Checkbox("Zones", ref zonesApply)) level.Sync.ZonesApply = zonesApply;
 
         if (ImGui.IsItemHovered())
             ImGui.SetTooltip("Mood zones change the picture while the camera is in them");
@@ -259,7 +297,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
         {
             _lastCatalogRevision = _browser.CatalogRevision;
             _workspace.Assets?.Refresh();
-            foreach (var (w, (doc, sync)) in _prefabs) SyncPrefab(doc, sync, w);
+            foreach (var (w, (doc, sync)) in _prefabs)
+                if (!_play.IsActive(w)) SyncPrefab(doc, sync, w);
             foreach (var (_, sync) in _levels.Values) sync.ForgetPrefabs();
             _previewVersion = null;
         }
@@ -268,10 +307,12 @@ internal sealed class EditorDocumentManager : IEditorWidget
         if (_workspace.Assets is { } assets && _previewVersion != assets.Version)
         {
             _previewVersion = assets.Version;
-            foreach (var (w, (doc, sync)) in _levels) SyncLevel(doc, sync, w);
+            foreach (var (w, (doc, sync)) in _levels)
+                if (!_play.IsActive(w)) SyncLevel(doc, sync, w);
         }
 
         var io = ImGui.GetIO();
+        _play.Update(_workspace.ActiveWorld, io.DeltaTime);
         if (io.KeyCtrl && !io.WantTextInput && ImGui.IsKeyPressed(ImGuiKey.S))
             SaveOrSaveAsActive();
 
@@ -685,6 +726,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     private (Vector3 Position, Quaternion Rotation, Vector3 Scale)? TryGetDocumentTransform(RenderWorld world, string nodeId)
     {
+        if (_play.IsActive(world)) return null;
         if (_levels.TryGetValue(world, out var lvlEntry))
             return lvlEntry.Doc.ComputeWorldTransform(nodeId);
         if (!_prefabs.TryGetValue(world, out var entry)) return null;
@@ -760,7 +802,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         if (ImGui.CollapsingHeader("Environment###lvl_env"))
         {
             var environment = doc.Environment ?? [];
-            if (sync.EnvironmentProblem is { } environmentProblem) ImGui.TextColored(ProblemColor, environmentProblem);
+            if (sync.LevelProblem is { } levelProblem) ImGui.TextColored(ProblemColor, levelProblem);
             var envChanged = EnvironmentInspector.Draw(environment);
             if (envChanged)
             {

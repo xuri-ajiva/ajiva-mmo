@@ -89,6 +89,9 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     public PhysicsWorld Physics => _physics.Physics;
 
+    /// <inheritdoc cref="EcsPhysics.TryGetEntity"/>
+    public bool TryGetEntity(BodyId body, out EntityId entity) => _physics.TryGetEntity(body, out entity);
+
     /// <summary>The level collision in use, or null while the stand-in ground is.</summary>
     public LevelColliderSet? Level { get; private set; }
 

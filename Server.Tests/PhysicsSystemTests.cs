@@ -106,6 +106,42 @@ public sealed class PhysicsSystemTests
         f32 Y(EntityId id) => world.Position.Get(id).Value.Y;
     }
 
+    /// <summary>A sleeping crate follows whoever holds it, falls once nobody does any more, and can be thrown.</summary>
+    [Fact]
+    public void A_held_body_follows_until_the_hold_ends()
+    {
+        var grid = new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1));
+        var worker = new Scenes.SceneWorker(0, new HyperAreaCoord(new ChunkCoord(-10, -10, -10, 0), new ChunkExtent(20, 20, 20, 1)), grid,
+            new LevelColliderSet([], 0, 0));
+        var (world, grips) = (worker.World, worker.World.Grips);
+        var crate = worker.SpawnBox(new Vector3(0, 5, 0), new Vector3(0.5f), BodyType.Dynamic);
+        world.Velocity.Set(crate, new Velocity { Resting = true });
+        var wall = worker.SpawnBox(new Vector3(20, 5, 0), new Vector3(0.5f), BodyType.Static);
+        var mirror = worker.SpawnBox(new Vector3(40, 5, 0), new Vector3(0.5f), BodyType.Dynamic);
+        world.Mirrors.Add(mirror);
+
+        var target = new Vector3(3, 8, 0);
+        for (var tick = 0; tick < 40; tick++)
+        {
+            foreach (var entity in new[] { crate, wall, mirror }) grips.Hold(entity, target);
+            worker.Physics.Step(Dt);
+        }
+
+        Assert.InRange(Vector3.Distance(target, world.Position.Get(crate).Value), 0, 0.1f);
+        Assert.Equal(new Vector3(20, 5, 0), world.Position.Get(wall).Value);
+        Assert.True(Vector3.Distance(target, world.Position.Get(mirror).Value) > 10);
+
+        for (var tick = 0; tick < 20; tick++) worker.Physics.Step(Dt); // nobody renews it: half a second later it falls
+        Assert.True(world.Position.Get(crate).Value.Y < target.Y - 0.5f);
+
+        grips.Throw(crate, new Vector3(1000, 0, 0));
+        worker.Physics.Step(Dt);
+        Assert.InRange(world.Velocity.Get(crate).Linear.X, 40, 50);
+        grips.Hold(crate, new Vector3(f32.NaN));
+        worker.Physics.Step(Dt);
+        Assert.True(f32.IsFinite(world.Position.Get(crate).Value.X));
+    }
+
     /// <summary>
     /// Entities whose body enters a deleting volume, or passes through it within a tick, are deleted. A mirror is its
     /// owner's to delete, and a player's body is kinematic, so both stay.

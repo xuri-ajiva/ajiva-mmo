@@ -10,11 +10,23 @@ namespace Common.Rpc;
 // implementation and dispatches them from its frame loop; the server dispatches from its tick, under the world lock.
 
 /// <summary>Served by game servers to <c>Public</c> and <c>Management</c> peers: the player's own input.</summary>
-[RpcSystem("game.player", 2)]
+[RpcSystem("game.player", 3)]
 public interface IPlayerInput : IRpcSystem
 {
     /// <summary>Where the player is and how fast it moves; also decides which chunks the server streams to this client.</summary>
     void Move(Position position, Rotation rotation, Vector3 velocity);
+
+    /// <summary>
+    /// Holds one of this server's dynamic bodies at <paramref name="at"/> for half a second, so a client that holds on
+    /// repeats it. Servers ignore entities that aren't theirs; an entity that crosses a border has a new name there.
+    /// </summary>
+    void Hold(NetEntId entity, Vector3 at);
+
+    /// <summary>Lets go of a held body, which keeps its speed.</summary>
+    void Release(NetEntId entity);
+
+    /// <summary>Sends off one of this server's dynamic bodies, held or not.</summary>
+    void Throw(NetEntId entity, Vector3 velocity);
 }
 
 /// <summary>

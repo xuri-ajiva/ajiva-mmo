@@ -103,6 +103,21 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
         world.Velocity.Set(PrimaryEntity, new Velocity { Linear = teleport ? Vector3.Zero : clampedVelocity });
     }
 
+    public void Hold(NetEntId entity, Vector3 at)
+    {
+        if (entity.Server == serverId) world.Grips.Hold(entity.Entity, at);
+    }
+
+    public void Release(NetEntId entity)
+    {
+        if (entity.Server == serverId) world.Grips.Release(entity.Entity);
+    }
+
+    public void Throw(NetEntId entity, Vector3 velocity)
+    {
+        if (entity.Server == serverId) world.Grips.Throw(entity.Entity, velocity);
+    }
+
     private void TrySendOwnEntity(NetEntId entity)
     {
         try

@@ -68,6 +68,20 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
         }
     }
 
+    public WalkingPlayer Player => player;
+
+    /// <summary>Whether something steps the player, without which one on foot would be stuck.</summary>
+    public bool CanWalk
+    {
+        get;
+        set
+        {
+            using var scope = _lock.EnterScope();
+            field = value;
+            if (!value) Walks = false;
+        }
+    } = true;
+
     /// <summary>Whether the player is on foot. Turning it on puts it where its camera is.</summary>
     public bool Walks
     {
@@ -79,7 +93,7 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
         set
         {
             using var scope = _lock.EnterScope();
-            if (_walks == value) return;
+            if (_walks == value || (value && !CanWalk)) return;
             _walks = value;
             _own.Flies = !value;
             if (value) player.Start(_own.View.Position);

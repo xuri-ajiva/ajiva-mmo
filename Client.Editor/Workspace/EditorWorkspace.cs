@@ -2,6 +2,7 @@ using System.Numerics;
 using Client.Desktop.Platform;
 using Client.Editor.Assets;
 using Client.Editor.Documents;
+using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
@@ -46,6 +47,7 @@ public sealed class EditorWorkspace(
     public EditorSelection Selection => selection;
     public UndoStack Undo { get; } = new();
     public TransformGizmo Gizmo { get; } = new();
+    public GravityGun GravityGun { get; } = new();
     public Instanced3dDeferredRenderer Renderer => renderer;
 
     /// <summary>Optional hook for Shadow World document editors (E3/E4) to supply and edit the selected node's transform.</summary>
@@ -56,6 +58,9 @@ public sealed class EditorWorkspace(
 
     /// <summary>What each part of the picture belongs to, for shadow worlds that show a document.</summary>
     public Func<RenderWorld, IDocumentPreview?>? PreviewOf { get; set; }
+
+    /// <summary>The world's bodies while the gravity gun may move them.</summary>
+    public Func<RenderWorld, IGravityGunTarget?>? GravityGunTargetOf { get; set; }
 
     /// <summary>What previews read from cooked assets; null without an asset source.</summary>
     public PreviewAssets? Assets { get; } = sharedAssets is null ? null : new PreviewAssets(sharedAssets, loader.Logger);
@@ -88,7 +93,7 @@ public sealed class EditorWorkspace(
         var label = string.IsNullOrWhiteSpace(name) ? $"Shadow {_nextUntitled++}" : name;
         var ecs = new NClientEcsWorld();
         var scene = new Scene(loader, uploads, assetSource, sharedAssets);
-        var camera = new FreeCamera();
+        var camera = new PlayerCamera(new WalkingPlayer()) { CanWalk = false };
         var builder = new UnifiedRenderableInstanceCollectionBuilder(ecs, loader, scene, camera);
         List<IDebugLineSource> lines = [StudioGridLines.Instance];
         var world = new RenderWorld(label, isLive: false, ecs, scene, builder, camera, debugLineSources: lines);
@@ -198,6 +203,10 @@ public sealed class EditorWorkspace(
         if (!isShadow)
         {
             ImGui.SameLine();
+            var gun = GravityGun.Enabled;
+            if (ImGui.Checkbox("Gravity gun", ref gun)) GravityGun.Enabled = gun;
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip(GravityGun.Help);
+            ImGui.SameLine();
             ImGui.TextDisabled("Live World (read-only selection)");
         }
         else RenderDocumentToolbar?.Invoke(ActiveWorld);
@@ -255,7 +264,8 @@ public sealed class EditorWorkspace(
                 ApplyDocumentTransform?.Invoke(ActiveWorld, nodeId, pos, rot, scale, dragEnded);
         }
 
-        if (isHovered && !Gizmo.IsDragging && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+        if (!GravityGun.Update(GravityGunTargetOf?.Invoke(ActiveWorld), screen, isHovered && !Gizmo.IsDragging) &&
+            isHovered && !Gizmo.IsDragging && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
             Pick(preview, screen, ImGui.GetMousePos());
 
         // Accept asset drops directly onto the 3D viewport (previous ImGui item is the viewport InvisibleButton).
