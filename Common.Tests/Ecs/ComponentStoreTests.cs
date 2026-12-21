@@ -116,4 +116,16 @@ public sealed class ComponentStoreTests
 
         Assert.Throws<InvalidOperationException>(() => store.ChangedSince(0));
     }
+
+    /// <summary>Prefabs cooked before Velocity got its Resting flag hold 24 bytes and must keep loading.</summary>
+    [Fact]
+    public void Data_stored_before_a_component_grew_still_reads()
+    {
+        var type = ComponentTypes.Get<Velocity>();
+        var stored = type.ToData(new Velocity { Linear = new(1, 2, 3), Angular = new(4, 5, 6), Resting = true });
+
+        Assert.Equal(new Velocity { Linear = new(1, 2, 3), Angular = new(4, 5, 6) }, type.Read(stored.AsSpan(..24)));
+        Assert.True(type.Read(stored).Resting);
+        Assert.Throws<InvalidDataException>(() => type.Read(stored.AsSpan(..20)));
+    }
 }

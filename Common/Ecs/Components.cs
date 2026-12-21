@@ -30,6 +30,7 @@ public partial struct Scale
 
 /// <summary>Sent to clients too: they move bodies themselves between the server's corrections.</summary>
 [EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+[GrewFrom(24)] // Resting
 public partial struct Velocity
 {
     public Vector3 Linear;

@@ -24,6 +24,16 @@ public sealed class EcsComponentAttribute : Attribute
     public Type? WireFormat { get; init; }
 }
 
+/// <summary>
+/// The component had this many bytes before fields were added at its end. Stored data of that size, such as in prefabs
+/// cooked back then, still reads; the new fields are zero. Any other size is refused, as without this.
+/// </summary>
+[AttributeUsage(AttributeTargets.Struct)]
+public sealed class GrewFromAttribute(i32 bytes) : Attribute
+{
+    public i32 Bytes { get; } = bytes;
+}
+
 /// <summary>Which worlds can hold a component.</summary>
 [Flags]
 public enum ComponentScope : u8

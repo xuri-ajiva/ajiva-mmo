@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Interception;
@@ -30,7 +31,7 @@ public interface IEcsComponent<TSelf> where TSelf : struct, IEcsComponent<TSelf>
 /// </summary>
 /// <remarks>
 /// An unmanaged component is stored and sent as its memory: the struct's layout, little-endian, padding included.
-/// Changing its fields means cooking stored data again. Other components go through their MemoryPack formatter.
+/// Changing its fields means cooking stored data again, unless they were added at the end (<see cref="GrewFromAttribute"/>). Other components go through their MemoryPack formatter.
 /// </remarks>
 public abstract class ComponentType
 {
@@ -106,6 +107,9 @@ public class ComponentType<T>(ComponentScope scope, ComponentStorage storage, Co
     /// <summary>Set while the type is registered, so looking a type up by <typeparamref name="T"/> is a field read.</summary>
     internal static ComponentType<T>? Registered;
 
+    /// <summary>See <see cref="GrewFromAttribute"/>; -1 if the component never grew.</summary>
+    private static readonly i32 GrewFrom = typeof(T).GetCustomAttribute<GrewFromAttribute>()?.Bytes ?? -1;
+
     internal override ComponentStore CreateStore(EcsWorld world) => Storage switch
     {
         ComponentStorage.Dense => new DenseStore<T>(world, this),
@@ -147,6 +151,13 @@ public class ComponentType<T>(ComponentScope scope, ComponentStorage storage, Co
             {
                 throw new InvalidDataException($"The data is not a {Name}: {e.Message}", e);
             }
+        }
+
+        if (data.Length == GrewFrom)
+        {
+            T grown = default;
+            data.CopyTo(MemoryMarshal.AsBytes(new Span<T>(ref grown)));
+            return grown;
         }
 
         if (data.Length != Unsafe.SizeOf<T>())
