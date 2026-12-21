@@ -136,6 +136,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         var lag = stateTick == 0 || stateTick >= _tick ? 0 : Math.Min(_tick - stateTick, MaxLeadTicks);
         _physics.Lead = lag * deltaTime;
         _destruction?.BeforeStep();
+        var stepped = _tick < now;
         for (; _tick < now; _tick++)
         {
             if (_tick % RefreshModesEvery == 0) _physics.RefreshModes();
@@ -143,7 +144,9 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
             _physics.Lead = 0; // taken in by the first step
         }
 
-        _destruction?.AfterStep();
+        // Only after a tick: the draws are interpolated from one tick's poses to the next, so publishing the same poses
+        // again on a frame without a tick would restart that and stall the parts.
+        if (stepped) _destruction?.AfterStep();
     }
 
     /// <summary>Loads the collision of the level the scene shows, when that changes.</summary>
