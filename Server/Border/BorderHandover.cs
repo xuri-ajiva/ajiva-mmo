@@ -51,7 +51,7 @@ public readonly record struct Transfer(ChunkCoord Chunk, NetEntId From, NetEntId
 /// <para>Not covered: an entity deleted here between a resting offer and its answer lives on over there.</para>
 /// </remarks>
 [ExcludeFromInterception]
-public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers peers, Func<Destructibles?> destructibles,
+public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers peers, Func<PhysicsWorld> physics, Func<Destructibles?> destructibles,
     ServerMetrics metrics, ILogger logger)
 {
     /// <summary>Entities per call; about 150 bytes each, and a pile that slides over a border comes at once.</summary>
@@ -108,7 +108,7 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
         public readonly HandoverPose[] Poses = new HandoverPose[History];
     }
 
-    private readonly BorderMirrors _mirrors = new(world, peers, destructibles, logger);
+    private readonly BorderMirrors _mirrors = new(world, peers, physics, destructibles, logger);
     private readonly ConcurrentQueue<BorderInbox> _closed = new();
 
     /// <summary>Each neighbour's newest connection to this worker.</summary>

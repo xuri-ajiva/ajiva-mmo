@@ -59,6 +59,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
     private readonly List<NetEntId> _from = [], _to = [];
     private NetworkSystem _network = null!;
     private StructureSystem _structures = null!;
+    private PhysicsSystem _physics = null!;
     private Task _dialling = Task.CompletedTask;
 
     public BorderSystem(ILogger<BorderSystem> logger, LinkEndpointFactory factory, Instrumentation instrumentation,
@@ -72,7 +73,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
         _config = config;
         _world = world;
         _tokens = tokens;
-        Handover = new BorderHandover(world, config.Id, this, () => _structures.Destructibles, metrics, logger);
+        Handover = new BorderHandover(world, config.Id, this, () => _physics.Physics, () => _structures.Destructibles, metrics, logger);
     }
 
     public BorderHandover Handover { get; }
@@ -81,6 +82,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
     {
         _network = manager.GetSystem<NetworkSystem>()!;
         _structures = manager.GetSystem<StructureSystem>()!;
+        _physics = manager.GetSystem<PhysicsSystem>()!;
         return Task.CompletedTask;
     }
 

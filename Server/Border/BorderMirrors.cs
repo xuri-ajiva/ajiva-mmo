@@ -1,3 +1,5 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Common.Ecs;
 using Common.Networking.Rpc;
 using Common.Physics;
@@ -12,8 +14,11 @@ namespace Server.Border;
 /// <see cref="BorderHandover"/>, which receives the messages and decides who owns what.
 /// </summary>
 /// <remarks>
-/// <para>Each worker sends what collides within a chunk of a neighbour's region: everything about an entity when it
-/// gets there or changes, then only its motion, and only while it moves. Resting piles cost nothing.</para>
+/// <para>Each worker sends a neighbour what its bodies can touch: what is within <see cref="Margin"/> of its region or
+/// gets there soon, and what lies against something of the neighbour's that reaches in farther than that, such as a
+/// big box. All about an entity at first and when it changes, then only its motion, and only while it moves: resting
+/// piles cost nothing. A mirror that is no longer needed goes after <see cref="Linger"/>.</para>
+/// <para>Only looks a chunk deep: something centred farther from the border than that isn't mirrored, however big.</para>
 /// <para>A mirror (<see cref="NServerEcs.Mirrors"/>) is a body with its real mass that is put where its owner has it
 /// every tick (<see cref="PhysicsWorld.Follow"/>), and stands still while the owner's sleeps. When two crates hit across
 /// a border, each side works out the hit for both and keeps its own crate's share. As immovable bodies instead,
@@ -21,9 +26,22 @@ namespace Server.Border;
 /// <para>Mirrors are in no chunk, so they are never sent to players, handed over or mirrored on.</para>
 /// </remarks>
 [ExcludeFromInterception]
-internal sealed class BorderMirrors(NServerEcs world, IBorderPeers peers, Func<Destructibles?> destructibles, ILogger logger)
+internal sealed class BorderMirrors(NServerEcs world, IBorderPeers peers, Func<PhysicsWorld> physics,
+    Func<Destructibles?> destructibles, ILogger logger)
 {
     private const i32 MaxBatch = 512;
+
+    /// <summary>
+    /// In metres. More makes more mirrors than bodies on a crowded border; the neighbour's bodies push against what is
+    /// this deep, and what is behind that shows in how it moves.
+    /// </summary>
+    private const f32 Margin = 1;
+
+    /// <summary>How far ahead a body's motion counts, in seconds; its mirror must be there before it hits something.</summary>
+    private const f32 Lookahead = 0.2f;
+
+    /// <summary>Ticks a mirror stays after it was last needed, so one at the margin doesn't come and go.</summary>
+    private const u64 Linger = 50;
 
     /// <summary>What a neighbour was sent about one entity.</summary>
     private sealed class Sent
@@ -31,6 +49,7 @@ internal sealed class BorderMirrors(NServerEcs world, IBorderPeers peers, Func<D
         public MirrorMotion Motion;
         public u32 Cuts;
         public u64 SeenAt;
+        public u64 NeededAt;
     }
 
     private sealed class Peer
@@ -48,6 +67,7 @@ internal sealed class BorderMirrors(NServerEcs world, IBorderPeers peers, Func<D
     private readonly List<EntityId> _new = [], _moved = [], _gone = [];
     private readonly List<ServerId> _left = [];
     private readonly List<MirrorMotion> _motions = [];
+    private readonly List<Aabb> _reaching = [];
 
     /// <summary>Copies of neighbours' entities here.</summary>
     public i32 Count => _mirrors.Count;
@@ -98,17 +118,23 @@ internal sealed class BorderMirrors(NServerEcs world, IBorderPeers peers, Func<D
         _moved.Clear();
         _motions.Clear();
         _gone.Clear();
+        var near = InMetres(neighbour.Area).Expanded(Margin);
+        FindReaching(neighbour.Id, near);
         foreach (var (coord, chunk) in world.Grid.Chunks)
         {
             if (!IsNear(coord, neighbour.Area)) continue;
             foreach (var entity in chunk.Entities)
             {
                 if (!Collides(entity) || offeredTo(entity) == neighbour.Id) continue;
+                var known = peer.Entities.TryGetValue(entity, out var sent);
+                var needed = IsNeeded(entity, near);
+                if (!needed && (sent is null || tick - sent.NeededAt > Linger)) continue;
                 var motion = MotionOf(entity);
-                if (!peer.Entities.TryGetValue(entity, out var sent)) peer.Entities[entity] = sent = new Sent();
-                else if (!IsRedefined(entity, peer.Version))
+                if (sent is null) peer.Entities[entity] = sent = new Sent();
+                if (needed) sent.NeededAt = tick;
+                sent.SeenAt = tick;
+                if (known && !IsRedefined(entity, peer.Version))
                 {
-                    sent.SeenAt = tick;
                     if (motion == sent.Motion) continue;
                     sent.Motion = motion;
                     _moved.Add(entity);
@@ -116,7 +142,6 @@ internal sealed class BorderMirrors(NServerEcs world, IBorderPeers peers, Func<D
                     continue;
                 }
 
-                sent.SeenAt = tick;
                 sent.Motion = motion;
                 _new.Add(entity);
             }
@@ -128,6 +153,53 @@ internal sealed class BorderMirrors(NServerEcs world, IBorderPeers peers, Func<D
             _gone.Add(entity);
             peer.Entities.Remove(entity); // allowed while enumerating
         }
+    }
+
+    /// <summary>
+    /// The bodies that reach out of the neighbour's surroundings into this worker's region and are simulated over there,
+    /// or will be in a moment: its own, and this worker's that are on their way to it. What they touch here it needs too.
+    /// A small body on the border never reaches out, so one mirror doesn't bring the next through a whole pile.
+    /// </summary>
+    private void FindReaching(ServerId neighbour, in Aabb near)
+    {
+        _reaching.Clear();
+        foreach (var (name, mirror) in _mirrors)
+            if (name.Server == neighbour) Add(mirror, near);
+        foreach (var stray in world.Strays)
+            if (world.IsAlive(stray) && near.Overlaps(Aabb.Around(world.Position.Get(stray).Value, Vector3.Zero))) Add(stray, near);
+
+        void Add(EntityId entity, in Aabb near)
+        {
+            if (world.Store<Destructible>().Has(entity)) return; // nothing pushes a house
+            if (BoundsOf(entity) is not { } bounds || near.Contains(bounds)) return;
+            _reaching.Add(bounds.Expanded(Margin));
+        }
+    }
+
+    private bool IsNeeded(EntityId entity, in Aabb near)
+    {
+        if (BoundsOf(entity) is not { } bounds) return false; // it gets its body in this tick
+        if (near.Overlaps(bounds)) return true;
+        foreach (ref readonly var reaching in CollectionsMarshal.AsSpan(_reaching))
+            if (reaching.Overlaps(bounds)) return true;
+        return false;
+    }
+
+    /// <summary>Where the entity's body is and gets to soon, or null if it has none.</summary>
+    private Aabb? BoundsOf(EntityId entity)
+    {
+        var id = world.PhysicsBody.TryGet(entity, out var link) ? link.Body :
+            destructibles()?.States.TryGetValue(entity, out var structure) == true ? structure.Standing : default;
+        if (!physics().IsValid(id)) return null;
+        ref readonly var body = ref physics().Get(id);
+        return body.Bounds.Swept(body.LinearVelocity * Lookahead);
+    }
+
+    private Aabb InMetres(in HyperAreaCoord area)
+    {
+        var size = world.Grid.GridInfo.ChunkSize;
+        return new Aabb(new Vector3((f32)area.Min.X * size.X, (f32)area.Min.Y * size.Y, (f32)area.Min.Z * size.Z),
+            new Vector3((f32)area.Max.X * size.X, (f32)area.Max.Y * size.Y, (f32)area.Max.Z * size.Z));
     }
 
     private bool Send(u64 tick, in BorderNeighbour neighbour, Peer peer)

@@ -93,7 +93,7 @@ public struct Body
 
     internal u32 Generation;
     internal bool InUse;
-    internal Aabb Bounds;
+    public Aabb Bounds;
     internal f32 SleepTime;
 
     /// <summary>The group a sleeping body fell asleep with; waking one wakes all. -1 while awake or static.</summary>

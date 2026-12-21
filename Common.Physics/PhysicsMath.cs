@@ -97,6 +97,11 @@ public readonly record struct Aabb(Vector3 Min, Vector3 Max)
         Min.Y <= other.Max.Y && Max.Y >= other.Min.Y &&
         Min.Z <= other.Max.Z && Max.Z >= other.Min.Z;
 
+    public bool Contains(in Aabb other) =>
+        Min.X <= other.Min.X && Max.X >= other.Max.X &&
+        Min.Y <= other.Min.Y && Max.Y >= other.Max.Y &&
+        Min.Z <= other.Min.Z && Max.Z >= other.Max.Z;
+
     public Aabb Expanded(f32 margin) => new(Min - new Vector3(margin), Max + new Vector3(margin));
 
     /// <summary>Grown in the direction of <paramref name="motion"/> only, to cover where a body goes this step.</summary>

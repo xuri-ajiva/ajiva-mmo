@@ -119,7 +119,7 @@ public interface IBorder : IRpcSystem
     void Move(u64 tick, ReadOnlySpan<EntityId> entities, ReadOnlySpan<MirrorMotion> motions);
 
     /// <summary>
-    /// They went away from the border or no longer exist. Not sent for an entity that is offered to the receiver, which
+    /// The receiver's bodies can't touch them any more, or they no longer exist. Not sent for an entity that is offered to the receiver, which
     /// drops the mirror then.
     /// </summary>
     void Unmirror(ReadOnlySpan<EntityId> entities);

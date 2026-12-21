@@ -112,7 +112,7 @@ internal sealed class SceneBorders
         _underway = [.. workers.Select(_ => new List<(u64, Action)>())];
         foreach (var worker in workers)
             worker.Handover = new BorderHandover(worker.World, worker.Id, new Peers(this, worker),
-                () => worker.Destructibles, worker.Metrics,
+                () => worker.Physics.Physics, () => worker.Destructibles, worker.Metrics,
                 NullLogger.Instance);
     }
 

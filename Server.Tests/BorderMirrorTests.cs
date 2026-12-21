@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Common.Assets;
 using Common.Ecs;
@@ -53,16 +54,17 @@ public sealed class BorderMirrorTests(ITestOutputHelper output)
         Assert.True(split.RestAt < 500, "the heap didn't come to rest");
         Assert.True(split.Deepest < alone.Deepest + 0.05f);
         Assert.True(split.Height > 0.8f * alone.Height, "the border pushed the heap apart");
+        Assert.Equal(split, Heap(split: true)); // to the last bit: what goes wrong in lockstep can be looked at again
     }
 
     [Fact]
     public void Mirrors_follow_what_happens_to_their_entity_and_go_with_the_connection()
     {
         var (east, west, borders) = Pair();
-        var near = east.SpawnBox(new Vector3(5, 0.5f, 4), new Vector3(0.5f), BodyType.Dynamic);
-        east.SpawnBox(new Vector3(40, 0.5f, 4), new Vector3(0.5f), BodyType.Dynamic); // more than a chunk away
+        var near = east.SpawnBox(new Vector3(1, 0.5f, 4), new Vector3(0.5f), BodyType.Dynamic);
+        east.SpawnBox(new Vector3(4, 0.5f, 4), new Vector3(0.5f), BodyType.Dynamic); // nothing of the west's touches it
         var house = east.World.CreateEntity();
-        east.World.Position.Set(house, new Position(new Vector3(8, 0, 10)));
+        east.World.Position.Set(house, new Position(new Vector3(2, 0, 10)));
         east.World.Rotation.Set(house, new Rotation(Quaternion.Identity));
         east.World.Store<Destructible>().Set(house, new Destructible { Width = 3, Depth = 3, Rows = 2, Material = SurfaceMaterial.Stone });
         east.World.Place(house);
@@ -111,6 +113,52 @@ public sealed class BorderMirrorTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// A beam of the west's reaches 10 m into the east and sweeps a crate along. The west has the crate while the beam
+    /// is near it, or the beam wouldn't feel it, and no other; and drops it once the beam is gone.
+    /// </summary>
+    [Fact]
+    public void What_a_big_body_reaches_over_the_border_is_mirrored_while_it_does()
+    {
+        var (east, west, borders) = Pair();
+        var beam = west.SpawnBox(new Vector3(-2, 0.5f, 3), new Vector3(12, 0.5f, 0.5f), BodyType.Dynamic);
+        var crate = east.SpawnBox(new Vector3(8, 0.5f, 9), new Vector3(0.5f), BodyType.Dynamic);
+        east.SpawnBox(new Vector3(8, 0.5f, -4), new Vector3(0.5f), BodyType.Dynamic); // out of the beam's way
+        var tick = 0ul;
+        Run(20);
+        Assert.Equal(0, west.Handover!.MirrorCount); // the beam isn't near anything yet
+        Assert.Equal(1, east.Handover!.MirrorCount);
+
+        west.World.Velocity.Edit(beam).Linear = new Vector3(0, 0, 6);
+        var most = 0;
+        Run(110, () =>
+        {
+            most = Math.Max(most, west.Handover.MirrorCount);
+            Assert.True(Overlap(BoxOf(west, beam), new Vector3(24, 1, 1), BoxOf(east, crate), Vector3.One) < 0.1f, $"tick {tick}: the crate is in the beam");
+        });
+        var (pushed, turned) = (east.World.Position.Get(crate).Value, west.World.Velocity.Get(beam).Angular.Y);
+        output.WriteLine($"Crate pushed to {pushed:F2}, the beam turns {turned:F3} rad/s from it");
+        Assert.Equal(1, most);
+        Assert.True(pushed.Z > 9.5f, "the beam didn't push the crate");
+        Assert.True(MathF.Abs(turned) > 0.001f, "the beam didn't feel the crate");
+
+        west.World.Velocity.Edit(beam).Linear = new Vector3(-10, 0, 0);
+        Run(100 + 60);
+        Assert.Equal((0, 0), (west.Handover.MirrorCount, east.Handover.MirrorCount));
+
+        void Run(i32 ticks, Action? check = null)
+        {
+            for (var i = 0; i < ticks; i++)
+            {
+                Step(borders, ++tick, east, west);
+                check?.Invoke();
+            }
+        }
+
+        static (Vector3, Quaternion) BoxOf(SceneWorker worker, EntityId id) =>
+            (worker.World.Position.Get(id).Value, worker.World.Rotation.Get(id).Value);
+    }
+
+    /// <summary>
     /// Two layers of crates, one falling onto the other where four workers meet. A worker that is too slow falls behind
     /// in its ticks, by <paramref name="behind"/> here, and the workers' numbers for the same moment differ from then on.
     /// </summary>
@@ -123,6 +171,8 @@ public sealed class BorderMirrorTests(ITestOutputHelper output)
     public void Two_layers_dropped_where_four_workers_meet(i32 count, i32 behind)
     {
         const i32 half = 12;
+        var clock = Stopwatch.StartNew();
+        i64 mirrors = 0;
         var grid = new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1));
         var level = Ground(0.7f);
         SceneWorker[] workers = count == 1
@@ -136,7 +186,12 @@ public sealed class BorderMirrorTests(ITestOutputHelper output)
         {
             foreach (var worker in workers) borders.Tick(worker, ++ticks[worker.Index], Dt, (u64)step);
             foreach (var worker in workers) worker.Physics.Step(Dt);
-            if (step is 300 or 600 or 900) output.WriteLine($"{count} workers, {behind} ticks apart, {step * Dt:F0} s: {Report()}");
+            mirrors += workers.Sum(worker => worker.Handover!.MirrorCount);
+            if (step is 300 or 600 or 900)
+            {
+                output.WriteLine($"{count} workers, {behind} ticks apart, {step * Dt:F0} s: {Report()}");
+                mirrors = 0;
+            }
         }
 
         var boxes = Boxes(workers);
@@ -159,7 +214,7 @@ public sealed class BorderMirrorTests(ITestOutputHelper output)
         {
             var now = Boxes(workers);
             var deepest = Deepest(now, out var pairs);
-            return $"{now.Count} of {spawned} crates, {now.Count(box => box.Awake)} awake, {pairs} pairs deeper than 3 cm, worst {deepest * 100:F0} cm, " +
+            return $"{clock.Elapsed.TotalSeconds:F1} s of work, {mirrors / 300} mirrors on average, {borders.MirrorBytes >> 10} KiB; {now.Count} of {spawned} crates, {now.Count(box => box.Awake)} awake, {pairs} pairs deeper than 3 cm, worst {deepest * 100:F0} cm, " +
                    $"lowest {now.Min(box => box.At.Y):F2} m; {string.Join(", ", workers.Select(w => w.Handover!.Counts).Select(c => $"{c.Taken}/{c.Insisted}/{c.Disagreed}/{c.Late}"))} taken/insisted/disagreed/late";
         }
     }
@@ -232,8 +287,11 @@ public sealed class BorderMirrorTests(ITestOutputHelper output)
                                                               $"; {borders.MirrorBytes / 1024} KiB of mirrors");
     }
 
-    /// <summary>How deep two boxes of 1 m are in each other: the least overlap over the axes that can separate them.</summary>
-    private static f32 Overlap((Vector3 At, Quaternion Turned) a, (Vector3 At, Quaternion Turned) b)
+    private static f32 Overlap((Vector3 At, Quaternion Turned) a, (Vector3 At, Quaternion Turned) b) =>
+        Overlap(a, Vector3.One, b, Vector3.One);
+
+    /// <summary>How deep two boxes are in each other: the least overlap over the axes that can separate them.</summary>
+    private static f32 Overlap((Vector3 At, Quaternion Turned) a, Vector3 sizeA, (Vector3 At, Quaternion Turned) b, Vector3 sizeB)
     {
         Vector3[] units = [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ];
         var (ofA, ofB) = (units.Select(u => Vector3.Transform(u, a.Turned)).ToArray(), units.Select(u => Vector3.Transform(u, b.Turned)).ToArray());
@@ -242,7 +300,9 @@ public sealed class BorderMirrorTests(ITestOutputHelper output)
         {
             if (axis.LengthSquared() < 1e-4f) continue;
             var along = Vector3.Normalize(axis);
-            var reach = ofA.Concat(ofB).Sum(edge => MathF.Abs(Vector3.Dot(edge, along))) * 0.5f;
+            var reach = 0f;
+            for (var i = 0; i < 3; i++)
+                reach += (MathF.Abs(Vector3.Dot(ofA[i], along)) * sizeA[i] + MathF.Abs(Vector3.Dot(ofB[i], along)) * sizeB[i]) * 0.5f;
             least = Math.Min(least, reach - MathF.Abs(Vector3.Dot(b.At - a.At, along)));
         }
 
