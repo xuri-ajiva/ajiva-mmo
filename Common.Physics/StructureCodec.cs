@@ -20,6 +20,7 @@ public static class StructureCodec
             if (piece is null) continue;
             writer.Write(piece.Anchored);
             writer.Write((u8)Math.Min(piece.Cuts, u8.MaxValue));
+            writer.Write(piece.Support);
             WriteHull(writer, piece.Hull);
         }
 
@@ -44,7 +45,8 @@ public static class StructureCodec
             if (!reader.ReadBoolean()) continue;
             var anchored = reader.ReadBoolean();
             var cuts = reader.ReadByte();
-            slots[i] = new StructurePiece(ReadHull(reader), anchored, cuts);
+            var support = reader.ReadSingle();
+            slots[i] = new StructurePiece(ReadHull(reader), anchored, cuts) { Support = support };
         }
 
         var groups = new List<ConvexHull[]>();

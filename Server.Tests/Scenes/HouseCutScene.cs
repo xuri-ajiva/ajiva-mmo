@@ -37,8 +37,11 @@ public sealed class HouseCutScene(ITestOutputHelper output)
         output.WriteLine($"bored: {bored.Removed.Count} pieces cut into {bored.Added.Count}, {bored.Debris.Count} debris, " +
                          $"{bored.Loose.Count} loose; {pieces} pieces before, {house.Structure.Count} now");
         Assert.Equal(2 * 2, bored.Removed.Count); // two blocks in each wall: the beam is 1 m wide, centred on a joint
-        Assert.Empty(bored.Loose);
-        Run(world, 0.5f);
+        // What was over the hole rests on too little now (P8b): it comes down, the roof stays.
+        Assert.NotEmpty(bored.Loose);
+        var fromHole = house.Loose.Count;
+        Assert.All(house.Loose, part => Assert.True(part.Pieces.All(p => p.ComputeBounds(RigidTransform.Identity).Min.Y > 1.4f)));
+        Run(world, 1.5f);
         Render(Path.Combine(folder, "1-bored.png"), house, world);
 
         // A plane rising 24° towards -x: 1 m up at the right wall, through the roof towards the left one. What is above
@@ -47,7 +50,7 @@ public sealed class HouseCutScene(ITestOutputHelper output)
         var sliced = house.Slice(CutPlane.Through(new Vector3(0, 2.4f, 0), normal));
         output.WriteLine($"sliced: {sliced.Removed.Count} pieces cut into {sliced.Added.Count}, {sliced.Debris.Count} " +
                          $"debris, {sliced.Loose.Count} loose groups of {string.Join(", ", sliced.Loose.Select(g => g.Length))}");
-        var top = Assert.Single(house.Loose);
+        var top = Assert.Single(house.Loose.Skip(fromHole));
         var start = world.Get(top.Body).Center;
         Render(Path.Combine(folder, "2-sliced.png"), house, world);
 
