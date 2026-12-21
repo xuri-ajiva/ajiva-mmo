@@ -76,12 +76,21 @@ public class EcsWorld(EcsSide side)
 
     internal EntityId IdAt(i32 index) => new(index, _generations[index]);
 
+    /// <summary>
+    /// The <see cref="PhysicsBody"/> bodies of entities deleted since <see cref="EcsPhysics"/> last looked; it destroys
+    /// them and clears the list.
+    /// </summary>
+    public List<Common.Physics.BodyId> DeletedBodies { get; } = [];
+
     /// <summary>Removes the entity with all its components.</summary>
     /// <returns>False if it doesn't exist (any more).</returns>
     public virtual bool DeleteEntity(EntityId id)
     {
         if (!IsAlive(id)) return false;
         RequireNoPass();
+        if (FindStore(ComponentTypes.Get<PhysicsBody>()) is ComponentStore<PhysicsBody> bodies &&
+            bodies.TryGet(id, out var body))
+            DeletedBodies.Add(body.Body);
         foreach (var store in _used)
         {
             if (store.HasSlot(id.Index)) store.RemoveSlot(id.Index);
@@ -95,6 +104,8 @@ public class EcsWorld(EcsSide side)
     public virtual void ClearAllEntities()
     {
         RequireNoPass();
+        if (FindStore(ComponentTypes.Get<PhysicsBody>()) is SparseStore<PhysicsBody> bodies)
+            foreach (var link in bodies.Values) DeletedBodies.Add(link.Body);
         foreach (var store in _used) store.Clear();
         for (var index = 0; index < _generations.Length; index++)
         {

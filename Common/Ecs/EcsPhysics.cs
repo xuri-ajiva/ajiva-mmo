@@ -58,6 +58,15 @@ public sealed class EcsPhysics
 
     public PhysicsWorld Physics { get; }
 
+    /// <summary>
+    /// For a world that follows an authority, such as a game client. A dynamic body whose velocity is exactly zero is
+    /// one the authority put to sleep (sleeping zeroes it), or one that was never moving: here it is static where the
+    /// authority has it, so contacts only this world sees can't move it, until the authority sends it moving again.
+    /// The authority tells when its bodies wake, so nothing is missed; without this, a body could settle somewhere
+    /// else and stay there, since a sleeping body gets no corrections.
+    /// </summary>
+    public bool HoldBodiesAtRest { get; init; }
+
     /// <summary>Replaces the static world (level geometry, a stand-in ground) with <paramref name="colliders"/>.</summary>
     /// <returns>Triangles in the new static world.</returns>
     public i32 SetStaticWorld(IReadOnlyList<StaticCollider> colliders)
@@ -94,6 +103,21 @@ public sealed class EcsPhysics
         foreach (var entity in _position.ChangedSince(_seenVersion)) ApplyPose(entity);
         foreach (var entity in _rotation.ChangedSince(_seenVersion)) ApplyPose(entity);
         foreach (var entity in _velocity.ChangedSince(_seenVersion)) ApplyVelocity(entity);
+    }
+
+    /// <summary>
+    /// A whole step for a world that only shows the bodies, such as a game client's: take in changes, step, write every
+    /// body that moved or fell asleep back as a change, and close the world's version, so the next step only looks at
+    /// what came after.
+    /// </summary>
+    public void StepAll(f32 deltaTime)
+    {
+        SyncIn();
+        Physics.Step(deltaTime);
+        for (var i = 0; i < Physics.AwakeCount; i++) WriteBack(Physics.AwakeBody(i), quiet: false, out _);
+        foreach (var body in Physics.FellAsleep) WriteBack(body, quiet: false, out _);
+        _world.CloseVersion();
+        EndStep();
     }
 
     /// <summary>Ends a step: what was written up to now, physics' own writes included, is not looked at again.</summary>
@@ -180,9 +204,10 @@ public sealed class EcsPhysics
         }
 
         var velocity = _velocity.TryGet(entity, out var v) ? v : default;
+        var held = HeldAtRest(entity, definition);
         var body = Physics.CreateBody(new BodyDesc(shape)
         {
-            Type = definition.Type,
+            Type = held ? BodyType.Static : definition.Type,
             Position = position.Value,
             Rotation = _rotation.TryGet(entity, out var rotation) ? rotation.Value : Quaternion.Identity,
             LinearVelocity = velocity.Linear,
@@ -190,12 +215,28 @@ public sealed class EcsPhysics
             Material = SurfaceMaterials.Get(definition.Material),
             UserData = Pack(entity),
         });
-        _link.Set(entity, new PhysicsBody { Body = body, Definition = definition, Scale = scale });
+        _link.Set(entity, new PhysicsBody { Body = body, Definition = definition, Scale = scale, Held = held });
+    }
+
+    /// <summary>Whether the body should be held still for the authority; see <see cref="HoldBodiesAtRest"/>.</summary>
+    private bool HeldAtRest(EntityId entity, in RigidBody definition) =>
+        HoldBodiesAtRest && definition.Type == BodyType.Dynamic &&
+        (!_velocity.TryGet(entity, out var velocity) || (velocity.Linear == Vector3.Zero && velocity.Angular == Vector3.Zero));
+
+    /// <summary>Builds the body again when the authority started or stopped holding it still.</summary>
+    private bool Rehold(EntityId entity, in PhysicsBody link)
+    {
+        if (HeldAtRest(entity, link.Definition) == link.Held) return false;
+        if (Physics.IsValid(link.Body)) Physics.DestroyBody(link.Body);
+        _link.Remove(entity);
+        Rebuild(entity);
+        return true;
     }
 
     private void ApplyPose(EntityId entity)
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
+        if (Rehold(entity, link)) return;
         ref readonly var body = ref Physics.Get(link.Body);
         var origin = _position.Get(entity).Value;
         var rotation = _rotation.TryGet(entity, out var r) ? r.Value : body.Rotation;
@@ -206,6 +247,7 @@ public sealed class EcsPhysics
     private void ApplyVelocity(EntityId entity)
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
+        if (Rehold(entity, link)) return;
         ref readonly var body = ref Physics.Get(link.Body);
         if (body.Type == BodyType.Static || !_velocity.TryGet(entity, out var velocity)) return;
         if (velocity.Linear == body.LinearVelocity && velocity.Angular == body.AngularVelocity) return;

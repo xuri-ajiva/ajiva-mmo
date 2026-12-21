@@ -56,8 +56,6 @@ public class NServerEcs : EcsWorld
     public SparseStore<RigidBody> RigidBody { get; }
     public SparseStore<PhysicsBody> PhysicsBody { get; }
 
-    /// <summary>Bodies of entities deleted since physics last looked; it destroys them and clears the list.</summary>
-    public List<BodyId> DeletedBodies { get; } = [];
     public SpacialGrid Grid { get; private set; } = null!;
 
     /// <summary>Empties the world for a new game server instance.</summary>
@@ -169,7 +167,6 @@ public class NServerEcs : EcsWorld
     {
         if (Spacial.TryGet(id, out var spacial) && Grid.TryGetChunk(spacial.CurrentChunk, out var chunk))
             chunk.Remove(id, Version);
-        if (PhysicsBody.TryGet(id, out var body)) DeletedBodies.Add(body.Body);
         return base.DeleteEntity(id);
     }
 

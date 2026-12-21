@@ -64,7 +64,7 @@ public partial struct RigidBody
 }
 
 /// <summary>The body <see cref="EcsPhysics"/> made for the entity's <see cref="RigidBody"/>. Stays in this process.</summary>
-[EcsComponent]
+[EcsComponent(Storage = ComponentStorage.Sparse)]
 public partial struct PhysicsBody
 {
     public BodyId Body;
@@ -73,6 +73,12 @@ public partial struct PhysicsBody
     public RigidBody Definition;
 
     public Vector3 Scale;
+
+    /// <summary>
+    /// Held still for the authority: a client's copy of a body the server put to sleep, static here until the server
+    /// sends it moving (<see cref="EcsPhysics.HoldBodiesAtRest"/>).
+    /// </summary>
+    public bool Held;
 }
 
 [EcsComponent]

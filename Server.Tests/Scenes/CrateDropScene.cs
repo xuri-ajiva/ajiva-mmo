@@ -76,6 +76,8 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                 marked += worker.Physics.LastStep;
             }
 
+            client.Physics.StepAll(Dt);
+
             if (!snapshots.Contains(tick)) continue;
             output.WriteLine($"  since the last report: {client.Bytes / 1024.0:F0} KiB of components to the client, marked " +
                              $"{marked.Total} (corrections {marked.Corrections}, woke {marked.WokeUp}, impacts {marked.Impacts}, " +
@@ -304,6 +306,15 @@ public sealed class CrateDropScene(ITestOutputHelper output)
     private sealed class MergingClient
     {
         public readonly EcsWorld World = new(EcsSide.Client);
+
+        /// <summary>The client runs the same physics on what it has, as the game client does.</summary>
+        public readonly EcsPhysics Physics;
+
+        public MergingClient()
+        {
+            Physics = new EcsPhysics(World, World.DeletedBodies, NullLogger.Instance) { HoldBodiesAtRest = true };
+            Physics.SetStaticWorld(Level.Colliders);
+        }
         public readonly Dictionary<(i32 Server, EntityId Entity), EntityId> Ids = [];
         public i32 Unreadable;
 
