@@ -1,0 +1,7 @@
+{
+  // The physics test level; run with: Client.Editor shot shots/physics-test.shot.json --store <store>
+  "level": "physics-test",
+  "cameras": [
+    { "name": "physics-test-overview", "position": [0, 38, 62], "yaw": -90, "pitch": -32 }
+  ]
+}
