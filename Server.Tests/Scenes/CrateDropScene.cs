@@ -76,6 +76,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                 marked += worker.Physics.LastStep;
             }
 
+            if (tick % 10 == 0) client.Physics.RefreshModes();
             client.Physics.StepAll(Dt);
 
             if (!snapshots.Contains(tick)) continue;
@@ -137,7 +138,8 @@ public sealed class CrateDropScene(ITestOutputHelper output)
     private (i32 Missing, i32 Unreadable, i32 Sunk, i32 Awake) Report(i32 tick, Worker[] workers, MergingClient client)
     {
         i32 bodies = 0, awake = 0, outside = 0, sunk = 0, missing = 0, wrong = 0;
-        f32 fastest = 0, worstError = 0;
+        f32 fastest = 0, worstError = 0, worstExtrapolated = 0;
+        var extrapolated = 0;
         foreach (var worker in workers)
         {
             awake += worker.Physics.Physics.AwakeCount;
@@ -162,12 +164,18 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                 var error = Vector3.Distance(client.World.Store<Position>().Get(local).Value, position);
                 worstError = MathF.Max(worstError, error);
                 if (error > 0.1f) wrong++;
+                if (client.World.Store<PhysicsBody>().TryGet(local, out var copy) && copy.Mode == BodyMode.Extrapolated)
+                {
+                    extrapolated++;
+                    worstExtrapolated = MathF.Max(worstExtrapolated, error);
+                }
             }
         }
 
         output.WriteLine($"tick {tick} ({tick * Dt:F1} s): {bodies} bodies, {awake} awake, fastest {fastest:F1} m/s, " +
                          $"{outside} outside their worker (not sent), {sunk} below 0.45 m | client: {missing} missing, " +
-                         $"{wrong} more than 0.1 m off (worst {worstError:F1} m), {client.Unreadable} unreadable updates");
+                         $"{wrong} more than 0.1 m off (worst {worstError:F1} m; {extrapolated} extrapolated, worst " +
+                         $"{worstExtrapolated:F1} m), {client.Unreadable} unreadable updates");
         return (missing + wrong, client.Unreadable, sunk, awake);
     }
 
@@ -312,7 +320,11 @@ public sealed class CrateDropScene(ITestOutputHelper output)
 
         public MergingClient()
         {
-            Physics = new EcsPhysics(World, World.DeletedBodies, NullLogger.Instance) { HoldBodiesAtRest = true };
+            // As the game client, with its simulation radius smaller, so the outer crates are only extrapolated (P6).
+            Physics = new EcsPhysics(World, World.DeletedBodies, NullLogger.Instance)
+            {
+                HoldBodiesAtRest = true, Focus = new Vector3(0, 40, 0), SimulationRadius = 40,
+            };
             Physics.SetStaticWorld(Level.Colliders);
         }
         public readonly Dictionary<(i32 Server, EntityId Entity), EntityId> Ids = [];

@@ -74,11 +74,27 @@ public partial struct PhysicsBody
 
     public Vector3 Scale;
 
+    /// <summary>How this world moves the body; see <see cref="BodyMode"/>.</summary>
+    public BodyMode Mode;
+}
+
+/// <summary>How a world that follows an authority moves its copy of a dynamic body; the authority always simulates.</summary>
+public enum BodyMode : u8
+{
+    /// <summary>Dynamic, like the authority's.</summary>
+    Simulated,
+
     /// <summary>
-    /// Held still for the authority: a client's copy of a body the server put to sleep, static here until the server
-    /// sends it moving (<see cref="EcsPhysics.HoldBodiesAtRest"/>).
+    /// Static where the authority has it: it put the body to sleep, until it sends it moving
+    /// (<see cref="EcsPhysics.HoldBodiesAtRest"/>).
     /// </summary>
-    public bool Held;
+    Held,
+
+    /// <summary>
+    /// Kinematic, moving on along its last velocity from the authority: beyond <see cref="EcsPhysics.SimulationRadius"/>,
+    /// where this world may lack what the body touches. Simulated bodies bump into it as into something pushed.
+    /// </summary>
+    Extrapolated,
 }
 
 [EcsComponent]

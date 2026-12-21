@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using Client.Networking;
 using Client.Renderer;
+using Client.Renderer.PbrRenderer;
 using Common.Assets;
 using Common.Ecs;
 using Common.Physics;
@@ -18,7 +19,9 @@ namespace Client.Game;
 /// <remarks>
 /// The static world is the collision of the level the <see cref="Scene"/> shows, loaded in the background; until then,
 /// or without an asset server, a flat ground at y = 0 stands in, like on the workers. Bodies the server put to sleep
-/// stay where the server has them (<see cref="EcsPhysics.HoldBodiesAtRest"/>).
+/// stay where the server has them (<see cref="EcsPhysics.HoldBodiesAtRest"/>). Bodies farther than
+/// <see cref="SimulationChunks"/> chunks from the camera only move on along their last velocity (P6): the client has
+/// chunks up to 16 away, so what it simulates never touches what it doesn't have.
 /// </remarks>
 [ExcludeFromInterception]
 public sealed class ClientPhysicsSystem : IHostedService, IDisposable
@@ -31,9 +34,16 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     private const f32 GroundHalfExtent = 4096;
 
+    /// <summary>How many chunks around the camera the client simulates contacts in; inside the 16 it loads.</summary>
+    public const i32 SimulationChunks = 12;
+
+    /// <summary>Bodies are checked against the simulation radius every this many steps.</summary>
+    private const u64 RefreshModesEvery = 10;
+
     private readonly NClientEcsWorld _world;
     private readonly ClientNetworkManager _network;
     private readonly Scene _scene;
+    private readonly ICamera _camera;
     private readonly ILogger<ClientPhysicsSystem> _logger;
     private readonly PeriodicUpdater? _updater;
     private readonly IAssetSource? _assets;
@@ -44,12 +54,13 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private LevelColliderSet? _pendingLevel;
     private u64 _tick;
 
-    public ClientPhysicsSystem(NClientEcsWorld world, ClientNetworkManager network, Scene scene,
+    public ClientPhysicsSystem(NClientEcsWorld world, ClientNetworkManager network, Scene scene, ICamera camera,
         ILogger<ClientPhysicsSystem> logger, PeriodicUpdater? updater = null, IAssetSource? assets = null)
     {
         _world = world;
         _network = network;
         _scene = scene;
+        _camera = camera;
         _logger = logger;
         _updater = updater;
         _assets = assets;
@@ -109,12 +120,20 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
                 _levelName, level.Colliders.Count, triangles);
         }
 
+        _physics.Focus = _camera.View.Position;
+        if (_world.Grid is { } grid)
+        {
+            var chunk = grid.GridInfo.ChunkSize;
+            _physics.SimulationRadius = SimulationChunks * (f32)Math.Max(chunk.X, chunk.Z);
+        }
+
         // What arrived since the last step describes the start of LatestStateTick; this world is at _tick.
         var stateTick = _network.GameLogic.LatestStateTick;
         var lag = stateTick == 0 || stateTick >= _tick ? 0 : Math.Min(_tick - stateTick, MaxLeadTicks);
         _physics.Lead = lag * deltaTime;
         for (; _tick < now; _tick++)
         {
+            if (_tick % RefreshModesEvery == 0) _physics.RefreshModes();
             _physics.StepAll(deltaTime);
             _physics.Lead = 0; // taken in by the first step
         }

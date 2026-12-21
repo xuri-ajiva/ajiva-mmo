@@ -68,6 +68,17 @@ public sealed class EcsPhysics
     public bool HoldBodiesAtRest { get; init; }
 
     /// <summary>
+    /// For a world that only knows the surroundings of <see cref="Focus"/>, such as a game client its loaded chunks:
+    /// dynamic bodies farther than this from it are extrapolated (<see cref="BodyMode.Extrapolated"/>), so nothing
+    /// simulated touches what this world doesn't have. Without a focus, or at 0, everything is simulated. Bodies
+    /// cross it when <see cref="RefreshModes"/> runs.
+    /// </summary>
+    public f32 SimulationRadius { get; set; }
+
+    /// <summary>The centre of <see cref="SimulationRadius"/>, such as the player.</summary>
+    public Vector3? Focus { get; set; }
+
+    /// <summary>
     /// How far, in seconds, the states that others write lag behind this world, such as a server's states arriving at
     /// a client. A pose taken in is moved forward that far along its velocity, without contacts or gravity: a falling
     /// crate is then off by half a g·t², about 5 cm for 0.1 s, instead of by its speed times the lag.
@@ -211,10 +222,15 @@ public sealed class EcsPhysics
         }
 
         var velocity = _velocity.TryGet(entity, out var v) ? v : default;
-        var held = HeldAtRest(entity, definition);
+        var mode = ModeFor(entity, definition);
         var body = Physics.CreateBody(new BodyDesc(shape)
         {
-            Type = held ? BodyType.Static : definition.Type,
+            Type = mode switch
+            {
+                BodyMode.Held => BodyType.Static,
+                BodyMode.Extrapolated => BodyType.Kinematic,
+                _ => definition.Type,
+            },
             Position = position.Value,
             Rotation = _rotation.TryGet(entity, out var rotation) ? rotation.Value : Quaternion.Identity,
             LinearVelocity = velocity.Linear,
@@ -222,18 +238,42 @@ public sealed class EcsPhysics
             Material = SurfaceMaterials.Get(definition.Material),
             UserData = Pack(entity),
         });
-        _link.Set(entity, new PhysicsBody { Body = body, Definition = definition, Scale = scale, Held = held });
+        _link.Set(entity, new PhysicsBody { Body = body, Definition = definition, Scale = scale, Mode = mode });
     }
 
-    /// <summary>Whether the body should be held still for the authority; see <see cref="HoldBodiesAtRest"/>.</summary>
-    private bool HeldAtRest(EntityId entity, in RigidBody definition) =>
-        HoldBodiesAtRest && definition.Type == BodyType.Dynamic &&
-        (!_velocity.TryGet(entity, out var velocity) || (velocity.Linear == Vector3.Zero && velocity.Angular == Vector3.Zero));
-
-    /// <summary>Builds the body again when the authority started or stopped holding it still.</summary>
-    private bool Rehold(EntityId entity, in PhysicsBody link)
+    /// <summary>
+    /// Builds again the bodies whose mode changed while nothing about them arrived, such as ones the focus moved away
+    /// from. Costs a look at every body, so not every step.
+    /// </summary>
+    /// <returns>How many changed mode.</returns>
+    public i32 RefreshModes()
     {
-        if (HeldAtRest(entity, link.Definition) == link.Held) return false;
+        _remoded.Clear();
+        foreach (var entity in _world.Query(_link))
+            if (ModeFor(entity, _link.Get(entity).Definition) != _link.Get(entity).Mode) _remoded.Add(entity);
+        foreach (var entity in _remoded) Remode(entity, _link.Get(entity));
+        return _remoded.Count;
+    }
+
+    private readonly List<EntityId> _remoded = [];
+
+    /// <summary>How this world should move the entity's body now; see <see cref="BodyMode"/>.</summary>
+    private BodyMode ModeFor(EntityId entity, in RigidBody definition)
+    {
+        if (definition.Type != BodyType.Dynamic) return BodyMode.Simulated;
+        if (HoldBodiesAtRest && (!_velocity.TryGet(entity, out var velocity) ||
+                                 (velocity.Linear == Vector3.Zero && velocity.Angular == Vector3.Zero)))
+            return BodyMode.Held;
+        if (Focus is { } focus && SimulationRadius > 0 && _position.TryGet(entity, out var position) &&
+            Vector3.DistanceSquared(position.Value, focus) > SimulationRadius * SimulationRadius)
+            return BodyMode.Extrapolated;
+        return BodyMode.Simulated;
+    }
+
+    /// <summary>Builds the body again when its mode changed: the authority holds it still or sends it moving.</summary>
+    private bool Remode(EntityId entity, in PhysicsBody link)
+    {
+        if (ModeFor(entity, link.Definition) == link.Mode) return false;
         if (Physics.IsValid(link.Body)) Physics.DestroyBody(link.Body);
         _link.Remove(entity);
         Rebuild(entity);
@@ -243,12 +283,12 @@ public sealed class EcsPhysics
     private void ApplyPose(EntityId entity)
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
-        if (Rehold(entity, link)) return;
+        if (Remode(entity, link)) return;
         ref readonly var body = ref Physics.Get(link.Body);
         var origin = _position.Get(entity).Value;
         var rotation = _rotation.TryGet(entity, out var r) ? r.Value : body.Rotation;
         if (origin == body.Origin && rotation == body.Rotation) return;
-        if (Lead > 0 && !link.Held && _velocity.TryGet(entity, out var velocity))
+        if (Lead > 0 && link.Mode != BodyMode.Held && _velocity.TryGet(entity, out var velocity))
         {
             origin += velocity.Linear * Lead;
             var turn = velocity.Angular.Length() * Lead;
@@ -263,7 +303,7 @@ public sealed class EcsPhysics
     private void ApplyVelocity(EntityId entity)
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
-        if (Rehold(entity, link)) return;
+        if (Remode(entity, link)) return;
         ref readonly var body = ref Physics.Get(link.Body);
         if (body.Type == BodyType.Static || !_velocity.TryGet(entity, out var velocity)) return;
         if (velocity.Linear == body.LinearVelocity && velocity.Angular == body.AngularVelocity) return;
