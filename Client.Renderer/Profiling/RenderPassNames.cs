@@ -4,6 +4,7 @@ namespace Client.Renderer.Profiling;
 public static class RenderPassNames
 {
     public const string Sky = "Sky";
+    public const string Skinning = "Skinning";
     public const string Probes = "Reflection probes";
     public const string GeometryCulling = "Geometry culling";
     public const string DepthPyramid = "Depth pyramid";
