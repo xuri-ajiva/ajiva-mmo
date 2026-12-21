@@ -244,7 +244,9 @@ internal sealed class Narrowphase
         if (_triangles.Count == 0) return;
 
         var first = output.Count;
-        var center = local.Position;
+        // Which side of a triangle the shape is on is decided by a point inside it: a hull's own centre, not its body's
+        // origin, which for pieces placed in a structure's frame can lie metres away, past the floor.
+        var center = local.Apply(convex is ConvexHull hull ? hull.Centroid : Vector3.Zero);
         foreach (var t in _triangles)
         {
             mesh.GetTriangle(t, out var a, out var b, out var c, out var normal);

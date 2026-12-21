@@ -286,6 +286,12 @@ public sealed class PhysicsWorldTests
             Rotation = Quaternion.CreateFromYawPitchRoll(0.3f, 0.2f, 0.4f),
         });
         var onMesh = world.CreateBody(new BodyDesc(shape) { Position = new Vector3(20, 4, 0) });
+        // A piece far from its body's origin, as a roof block keeps the house's base: the origin starts under the mesh
+        // floor while the piece is above it. Which side it is on goes by the piece, so it rests on the floor.
+        var far = world.CreateBody(new BodyDesc(new CompoundShape([
+            new CompoundChild(ConvexHull.Box(new Vector3(0.5f, 0.25f, 0.5f))
+                .Transformed(new RigidTransform(new Vector3(0, 3, 0), Quaternion.Identity)), RigidTransform.Identity),
+        ])) { Position = new Vector3(22.5f, -0.7f, 2.5f) });
         var below = world.CreateBody(new BodyDesc(shape) { Position = new Vector3(-6, 0.25f, 0) });
         var stacked = world.CreateBody(new BodyDesc(shape) { Position = new Vector3(-6, 1.5f, 0) });
 
@@ -294,6 +300,7 @@ public sealed class PhysicsWorldTests
         Assert.Equal(0, world.AwakeCount);
         Assert.Equal(0, Lowest(tumbling), 0.03f); // came down on some side of the L, not into the ground
         Assert.Equal(2, Lowest(onMesh), 0.03f);
+        Assert.Equal(2, Lowest(far), 0.03f);
         Assert.Equal(0, Lowest(below), 0.03f);
         Assert.True(Lowest(stacked) > 0.45f, $"the upper L sank to {Lowest(stacked)}");
 
