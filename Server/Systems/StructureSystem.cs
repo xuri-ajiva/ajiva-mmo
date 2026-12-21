@@ -70,6 +70,7 @@ public sealed class StructureSystem(NServerEcs world, GameServerInstanceConfig c
         var cut = 0;
         foreach (var entity in _destructibles.States.Keys.ToArray())
         {
+            if (world.Mirrors.Contains(entity)) continue; // its owner cuts it, and sends what is left
             var local = _destructibles.ToLocal(entity, tool);
             var before = _destructibles.States[entity].Cuts;
             var result = _destructibles.Cut(entity, local);

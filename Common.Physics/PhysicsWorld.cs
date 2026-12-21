@@ -255,6 +255,97 @@ public sealed class PhysicsWorld
         Place(ref body, origin, rotation);
     }
 
+    /// <summary>
+    /// Puts a body where its original in another world is, with its velocity there. Between two calls it moves like any
+    /// other and is pushed with its own mass; while the original rests it stands still.
+    /// </summary>
+    /// <remarks>
+    /// The original trembles as it settles, and wakes and sleeps on its own terms. If the copy passed all that on, bodies
+    /// on both sides would keep each other awake: so while the original stays where the copy came to rest, the copy
+    /// goes on resting, and it stops or goes to sleep without waking what lies against it.
+    /// </remarks>
+    /// <param name="id">Created dynamic.</param>
+    /// <param name="resting">The original sleeps.</param>
+    public void Follow(BodyId id, Vector3 origin, Quaternion rotation, Vector3 linear, Vector3 angular, bool resting)
+    {
+        var index = Validate(id);
+        ref var body = ref _bodies[index];
+        rotation = Quaternion.Normalize(rotation);
+        var stays = StaysAt(body, origin + Vector3.Transform(body.LocalCenter, rotation), rotation);
+        if (stays && !resting && (body.SleepGroup >= 0 || body.Type == BodyType.Static)) return;
+
+        if (body.SleepGroup >= 0 && !stays) WakeGroup(body.SleepGroup);
+        if (body.Type == BodyType.Static)
+        {
+            if (body.Origin == origin && body.Rotation == rotation) return;
+            if (!stays) WakeAround(body.Bounds, index);
+        }
+
+        if (resting)
+        {
+            Freeze(index, origin, rotation);
+            if (!stays) WakeAround(body.Bounds, index);
+            return;
+        }
+
+        if (body.Type == BodyType.Static) Release(index);
+        Place(ref body, origin, rotation);
+        body.LinearVelocity = linear;
+        body.AngularVelocity = angular;
+    }
+
+    /// <summary>Makes a body immovable where it is told to be, whatever state it is in, and wakes nothing.</summary>
+    private void Freeze(i32 index, Vector3 origin, Quaternion rotation)
+    {
+        ref var body = ref _bodies[index];
+        if (body.AwakeIndex >= 0) RemoveAwake(index);
+        if (body.SleepGroup >= 0)
+        {
+            var members = _sleepGroups[body.SleepGroup];
+            members.Remove(index);
+            if (members.Count == 0)
+            {
+                _sleepGroups.Remove(body.SleepGroup);
+                _spareGroups.Push(members);
+            }
+
+            body.SleepGroup = -1;
+        }
+
+        _grid.Remove(index, body.GridCells);
+        body.Type = BodyType.Static;
+        body.InverseMass = 0;
+        body.InverseInertiaWorld = default;
+        body.LinearVelocity = Vector3.Zero;
+        body.AngularVelocity = Vector3.Zero;
+        Place(ref body, origin, rotation);
+        body.RestCenter = body.Center;
+        body.RestRotation = body.Rotation;
+        AddToGrid(index);
+    }
+
+    /// <summary>Undoes <see cref="Freeze"/>.</summary>
+    private void Release(i32 index)
+    {
+        ref var body = ref _bodies[index];
+        _grid.Remove(index, body.GridCells);
+        body.GridCells = default;
+        body.Type = BodyType.Dynamic;
+        body.InverseMass = 1 / body.Mass;
+        body.SleepTime = 0;
+        AddAwake(index);
+        UpdateAwakeBounds(index, 0);
+    }
+
+    /// <summary>Whether a pose is so close to where the body last came to rest that it counts as the same place.</summary>
+    private bool StaysAt(in Body body, Vector3 center, Quaternion rotation)
+    {
+        var restDistance = _settings.SleepSpeed * _settings.TimeToSleep;
+        var turned = 2 * MathF.Acos(MathF.Min(MathF.Abs(Quaternion.Dot(rotation, body.RestRotation)), 1));
+        return Vector3.DistanceSquared(center, body.RestCenter) <= restDistance * restDistance &&
+               turned * body.Extent <= restDistance;
+    }
+
     public void Wake(BodyId id) => Wake(Validate(id));
 
     public void Step(f32 deltaTime)
@@ -578,7 +669,6 @@ public sealed class PhysicsWorld
             _islandGroup = new i32[size];
         }
 
-        var restDistance = _settings.SleepSpeed * _settings.TimeToSleep;
         foreach (var index in _awake)
         {
             ref var body = ref _bodies[index];
@@ -586,9 +676,7 @@ public sealed class PhysicsWorld
             _islandRest[index] = f32.MaxValue;
             _islandGroup[index] = -1;
             if (!body.IsDynamic) continue;
-            var turned = 2 * MathF.Acos(MathF.Min(MathF.Abs(Quaternion.Dot(body.Rotation, body.RestRotation)), 1));
-            var stays = Vector3.DistanceSquared(body.Center, body.RestCenter) <= restDistance * restDistance &&
-                        turned * body.Extent <= restDistance;
+            var stays = StaysAt(body, body.Center, body.Rotation);
             var slow = MathF.Max(body.LinearVelocity.Length(), body.AngularVelocity.Length() * body.Extent) <= _settings.SleepSpeed;
             body.SleepTime = stays || slow ? body.SleepTime + deltaTime : 0;
             if (stays) continue;

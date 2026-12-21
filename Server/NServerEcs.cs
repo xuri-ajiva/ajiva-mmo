@@ -71,12 +71,19 @@ public class NServerEcs : EcsWorld
     /// </summary>
     public HashSet<EntityId> Strays { get; } = [];
 
+    /// <summary>
+    /// Copies of entities that other servers have near the border (<see cref="Border.BorderMirrors"/>), so that this
+    /// server's bodies collide with them. They are in no chunk, so nobody is sent them.
+    /// </summary>
+    public HashSet<EntityId> Mirrors { get; } = [];
+
     /// <summary>Empties the world for a new game server instance.</summary>
     /// <param name="region">The chunks it owns; null if there are no others.</param>
     public void Reset(SpacialGridInfo gridInfo, HyperAreaCoord? region = null)
     {
         _region = region;
         Strays.Clear();
+        Mirrors.Clear();
         ClearAllEntities();
         DeletedBodies.Clear();
         _gridVersion = 0;

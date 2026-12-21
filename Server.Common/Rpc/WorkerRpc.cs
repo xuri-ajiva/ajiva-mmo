@@ -79,12 +79,17 @@ public enum HandoverRefusal : u8
 /// <summary>Where a body is, for comparing it (<see cref="IBorder.Check"/>).</summary>
 public readonly record struct HandoverPose(Vector3 Position, Quaternion Rotation);
 
+/// <summary>How a mirrored entity moves (<see cref="IBorder.Move"/>).</summary>
+public readonly record struct MirrorMotion(HandoverPose Pose, Vector3 Linear, Vector3 Angular, bool Resting);
+
 /// <summary>
-/// Served by workers to <c>Cluster</c> peers: entities that crossed into the receiver's region are handed over (P11).
+/// Served by workers to <c>Cluster</c> peers. Mirrors: the sender's entities near the receiver's region, for the
+/// receiver's to collide with (P10). Handover: entities that crossed into the receiver's region change hands (P11).
 /// Each worker dials its neighbours and calls only on the connections it dialled, so a pair has two and answers go
 /// back on the answering worker's own.
 /// </summary>
 /// <remarks>
+/// <para>A new connection starts without mirrors, and the receiver deletes them when it ends.</para>
 /// <para>The old owner offers an entity and goes on simulating and sending it. The new owner simulates a trial body
 /// from the offered state; at the tick of the check it compares the two. If they agree the trial becomes its
 /// entity (<see cref="Took"/>) and the old owner deletes its own; if not, nothing changes hands (<see cref="Refused"/>).
@@ -92,11 +97,32 @@ public readonly record struct HandoverPose(Vector3 Position, Quaternion Rotation
 /// <para>Entities are named by the old owner's ids throughout. An offer without an answer is sent again; a receiver
 /// that already took the entity answers <see cref="Took"/> again, so a lost connection doesn't leave two.</para>
 /// </remarks>
-[RpcSystem("cluster.border", 1)]
+[RpcSystem("cluster.border", 2)]
 public interface IBorder : IRpcSystem
 {
     /// <summary>First on every connection: who is calling.</summary>
     void Open(ServerId sender);
+
+    /// <summary>
+    /// The sender's entities that came near the receiver's region, or that changed in other ways than
+    /// <see cref="Move"/> tells. Parameters as for <see cref="Offer"/>.
+    /// </summary>
+    void Mirror(u64 tick, ReadOnlySpan<EntityId> entities, ReadOnlySpan<u8> components, ReadOnlySpan<u8> pieces);
+
+    /// <summary>
+    /// The pieces of a mirrored <see cref="Destructible"/> that was cut, as <c>StructureCodec</c> writes them; after
+    /// <see cref="Mirror"/>, and again after every cut.
+    /// </summary>
+    void MirrorStructure(EntityId entity, u32 cuts, ReadOnlySpan<u8> state);
+
+    /// <summary>Where mirrored entities are at the start of <paramref name="tick"/>; only the ones whose motion changed.</summary>
+    void Move(u64 tick, ReadOnlySpan<EntityId> entities, ReadOnlySpan<MirrorMotion> motions);
+
+    /// <summary>
+    /// They went away from the border or no longer exist. Not sent for an entity that is offered to the receiver, which
+    /// drops the mirror then.
+    /// </summary>
+    void Unmirror(ReadOnlySpan<EntityId> entities);
 
     /// <param name="tick">The tick at whose start the components are the entities'.</param>
     /// <param name="insist">

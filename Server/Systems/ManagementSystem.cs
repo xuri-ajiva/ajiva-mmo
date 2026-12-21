@@ -28,7 +28,8 @@ public sealed class ManagementSystem(
     private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
         .Serve<IWorkerSpawn>(LinkRole.Management)
         .Serve<IWorkerDiagnostics>(LinkRole.Management)
-        .Serve<IBorder>(LinkRole.Cluster, _ => new BorderInbox(services.GetRequiredService<BorderSystem>().Handover))
+        .Serve<IBorder>(LinkRole.Cluster, connection =>
+            connection.Session(() => new BorderInbox(services.GetRequiredService<BorderSystem>().Handover)))
         .Calls<ISpawnCoordinator>(LinkRole.Management);
 
     public IPEndPoint? LocalEndPoint => _server.LocalEndPoint;

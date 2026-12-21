@@ -77,6 +77,12 @@ public sealed class EcsPhysics
     public bool HoldBodiesAtRest { get; init; }
 
     /// <summary>
+    /// For a world that has some entities of other authorities, such as a worker the ones its neighbours have near the
+    /// border: whether the entity is such a copy. What its authority sends goes to <see cref="PhysicsWorld.Follow"/>.
+    /// </summary>
+    public Func<EntityId, bool>? IsMirror { get; init; }
+
+    /// <summary>
     /// For a world that only knows the surroundings of <see cref="Focus"/>, such as a game client its loaded chunks:
     /// dynamic bodies farther than this from it are extrapolated (<see cref="BodyMode.Extrapolated"/>), so nothing
     /// simulated touches what this world doesn't have. Without a focus, or at 0, everything is simulated. Bodies
@@ -209,7 +215,7 @@ public sealed class EcsPhysics
             ref var velocity = ref quiet ? ref _velocity.EditQuietly(entity) : ref _velocity.Edit(entity);
             velocity.Linear = body.LinearVelocity;
             velocity.Angular = body.AngularVelocity;
-            if (!HoldBodiesAtRest) velocity.Resting = !body.IsAwake;
+            if (!HoldBodiesAtRest && IsMirror?.Invoke(entity) != true) velocity.Resting = !body.IsAwake;
         }
         else
         {
@@ -293,7 +299,9 @@ public sealed class EcsPhysics
             StartAsleep = isNew && mode == BodyMode.Simulated && velocity.Resting && !HoldBodiesAtRest,
             UserData = Pack(entity),
         });
-        _link.Set(entity, new PhysicsBody { Body = body, Definition = definition, Scale = scale, Mode = mode });
+        var link = new PhysicsBody { Body = body, Definition = definition, Scale = scale, Mode = mode };
+        _link.Set(entity, link);
+        Followed(entity, link); // a mirror of a sleeping body stands still from the start
     }
 
     /// <summary>
@@ -341,9 +349,21 @@ public sealed class EcsPhysics
         return true;
     }
 
+    /// <summary>Whether the entity is a mirror; its body then has what its authority sent.</summary>
+    private bool Followed(EntityId entity, in PhysicsBody link)
+    {
+        if (IsMirror?.Invoke(entity) != true || link.Definition.Type != BodyType.Dynamic) return false;
+        _velocity.TryGet(entity, out var velocity);
+        Physics.Follow(link.Body, _position.Get(entity).Value,
+            _rotation.TryGet(entity, out var rotation) ? rotation.Value : Quaternion.Identity, velocity.Linear,
+            velocity.Angular, velocity.Resting);
+        return true;
+    }
+
     private void ApplyPose(EntityId entity)
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
+        if (Followed(entity, link)) return;
         if (Remode(entity, link)) return;
         ref readonly var body = ref Physics.Get(link.Body);
         var origin = _position.Get(entity).Value;
@@ -373,7 +393,7 @@ public sealed class EcsPhysics
     private void ApplyVelocity(EntityId entity)
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
-        if (Remode(entity, link)) return;
+        if (Followed(entity, link) || Remode(entity, link)) return;
         ref readonly var body = ref Physics.Get(link.Body);
         if (body.Type == BodyType.Static || !_velocity.TryGet(entity, out var velocity)) return;
         if (velocity.Linear == body.LinearVelocity && velocity.Angular == body.AngularVelocity) return;

@@ -47,8 +47,8 @@ public sealed class BorderHandoverTests(ITestOutputHelper output)
     [Fact]
     public void What_the_two_sides_see_differently_is_settled_by_the_side_it_is_on()
     {
-        // Only the west has the wall that stands just behind the border.
-        var pair = new Pair(1);
+        // Only the west knows of the wall that stands just behind the border.
+        var pair = new Pair(1) { Borders = { WithoutMirrors = true } };
         pair.West.SpawnBox(new Vector3(-1.2f, 1, 4), new Vector3(0.5f, 1, 2), BodyType.Static);
         pair.Run(20);
         pair.Slide(pair.East, new Vector3(1.5f, 0.5f, 4), new Vector3(-5, 0, 0));

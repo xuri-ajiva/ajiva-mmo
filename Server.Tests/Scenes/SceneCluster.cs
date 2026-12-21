@@ -92,7 +92,16 @@ internal sealed class SceneBorders
     private readonly SceneClient? _client;
     private readonly u64 _delay;
     private readonly List<(u64 Due, Action Deliver)>[] _underway;
-    private u64 _tick;
+    private u64 _now;
+
+    /// <summary>Sent between workers for mirrors.</summary>
+    public i64 MirrorBytes;
+
+    /// <summary>As if there were no connections for mirrors, only for handovers.</summary>
+    public bool WithoutMirrors;
+
+    /// <summary>Raise it for new connections between all.</summary>
+    public i32 Connection = 1;
 
     /// <summary>Calls from one worker to another that are lost, as when their connection drops.</summary>
     public Func<ServerId, ServerId, bool> Lost = (_, _) => false;
@@ -107,13 +116,26 @@ internal sealed class SceneBorders
                 NullLogger.Instance);
     }
 
-    /// <summary>One worker's tick up to its physics: handovers, then its grid and what it sends the client.</summary>
-    public void Tick(SceneWorker worker, u64 tick, f32 deltaTime)
+    /// <summary>Opens a new connection between all.</summary>
+    public void Reopen()
     {
-        _tick = tick;
+        foreach (var link in _links.Values) link.Reopen();
+    }
+
+    public void Close(ServerId from, ServerId to) => _links[(from, to)].Close();
+
+    private readonly Dictionary<(ServerId From, ServerId To), Link> _links = [];
+
+    /// <summary>One worker's tick up to its physics: handovers, then its grid and what it sends the client.</summary>
+    /// <param name="now">
+    /// What delays are counted in, if not <paramref name="tick"/>: a worker that is too slow falls behind in its ticks.
+    /// </param>
+    public void Tick(SceneWorker worker, u64 tick, f32 deltaTime, u64? now = null)
+    {
+        _now = now ?? tick;
         var underway = _underway[worker.Index];
-        foreach (var (_, deliver) in underway.Where(call => call.Due <= tick)) deliver();
-        underway.RemoveAll(call => call.Due <= tick);
+        foreach (var (_, deliver) in underway.Where(call => call.Due <= _now)) deliver();
+        underway.RemoveAll(call => call.Due <= _now);
         worker.Handover!.Tick(tick, deltaTime);
         var version = worker.World.UpdateGrid();
         _client?.Receive(worker, version);
@@ -126,7 +148,17 @@ internal sealed class SceneBorders
 
         public bool Exists(ServerId server) => true;
 
-        public IBorder LinkTo(ServerId server) => new Link(borders, me.Id, borders._workers[server.Value - 1]);
+        public IBorder LinkTo(ServerId server)
+        {
+            if (!borders._links.TryGetValue((me.Id, server), out var link))
+                borders._links[(me.Id, server)] = link = new Link(borders, me.Id, borders._workers[server.Value - 1]);
+            return link;
+        }
+
+        public IReadOnlyList<BorderNeighbour> Linked => borders.WithoutMirrors
+            ? []
+            : [.. borders._workers.Where(worker => worker != me).Select(worker => new BorderNeighbour(worker.Id, worker.Area,
+                LinkTo(worker.Id), borders.Connection))];
 
         public void Transferred(u64 tick, IReadOnlyList<Transfer> transfers) => borders._client?.Transferred(transfers);
     }
@@ -136,15 +168,52 @@ internal sealed class SceneBorders
         private readonly SceneBorders _borders;
         private readonly ServerId _from;
         private readonly SceneWorker _to;
-        private readonly BorderInbox _inbox;
+        private BorderInbox _inbox = null!;
 
         public Link(SceneBorders borders, ServerId from, SceneWorker to)
         {
-            (_borders, _from, _to, _inbox) = (borders, from, to, new BorderInbox(to.Handover!));
-            _inbox.Open(from);
+            (_borders, _from, _to) = (borders, from, to);
+            Reopen();
         }
 
+        public void Reopen()
+        {
+            var old = _inbox;
+            _inbox = new BorderInbox(_to.Handover!);
+            _inbox.Open(_from);
+            old?.Dispose();
+        }
+
+        public void Close() => _inbox.Dispose();
+
         public void Open(ServerId sender) => throw new NotSupportedException();
+
+        public void Mirror(u64 tick, ReadOnlySpan<EntityId> entities, ReadOnlySpan<u8> components, ReadOnlySpan<u8> pieces)
+        {
+            var (e, c, p) = (entities.ToArray(), components.ToArray(), pieces.ToArray());
+            _borders.MirrorBytes += e.Length * 8 + c.Length + p.Length;
+            Later(() => _inbox.Mirror(tick, e, c, p));
+        }
+
+        public void MirrorStructure(EntityId entity, u32 cuts, ReadOnlySpan<u8> state)
+        {
+            var s = state.ToArray();
+            _borders.MirrorBytes += s.Length;
+            Later(() => _inbox.MirrorStructure(entity, cuts, s));
+        }
+
+        public void Move(u64 tick, ReadOnlySpan<EntityId> entities, ReadOnlySpan<MirrorMotion> motions)
+        {
+            var (e, m) = (entities.ToArray(), motions.ToArray());
+            _borders.MirrorBytes += e.Length * 64;
+            Later(() => _inbox.Move(tick, e, m));
+        }
+
+        public void Unmirror(ReadOnlySpan<EntityId> entities)
+        {
+            var e = entities.ToArray();
+            Later(() => _inbox.Unmirror(e));
+        }
 
         public void Offer(u64 tick, bool insist, ReadOnlySpan<EntityId> entities, ReadOnlySpan<u8> components,
             ReadOnlySpan<u8> pieces)
@@ -173,7 +242,8 @@ internal sealed class SceneBorders
 
         private void Later(Action deliver)
         {
-            if (!_borders.Lost(_from, _to.Id)) _borders._underway[_to.Index].Add((_borders._tick + _borders._delay, deliver));
+            if (_borders.Lost(_from, _to.Id)) return;
+            _borders._underway[_to.Index].Add((_borders._now + _borders._delay, deliver));
         }
     }
 }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using Common.Ecs;
 using Common.Networking.Rpc;
@@ -21,9 +22,15 @@ public interface IBorderPeers
     /// <summary>To call it, or null while there is no connection.</summary>
     IBorder? LinkTo(ServerId server);
 
+    /// <summary>The neighbours there is a connection to.</summary>
+    IReadOnlyList<BorderNeighbour> Linked { get; }
+
     /// <summary>Tells the players that may see them, before this tick's chunks go out.</summary>
     void Transferred(u64 tick, IReadOnlyList<Transfer> transfers);
 }
+
+/// <param name="Connection">Another number for every connection to it; it knows nothing from the one before.</param>
+public readonly record struct BorderNeighbour(ServerId Id, HyperAreaCoord Area, IBorder Border, i32 Connection);
 
 /// <summary>An entity that changed servers.</summary>
 /// <param name="Chunk">Where this server has or had it.</param>
@@ -31,16 +38,16 @@ public readonly record struct Transfer(ChunkCoord Chunk, NetEntId From, NetEntId
 
 /// <summary>
 /// Hands entities that left this worker's region (<see cref="NServerEcs.Strays"/>) to the worker they are in now, and
-/// takes the ones others offer; see <see cref="IBorder"/> for the protocol. Without the network, so tests can run
-/// several in one process.
+/// takes the ones others offer; see <see cref="IBorder"/> for the protocol. Also exchanges mirrors
+/// (<see cref="BorderMirrors"/>). Without the network, so tests can run several in one process.
 /// </summary>
 /// <remarks>
 /// <para>Everything runs in the tick under the world lock.</para>
 /// <para>A stray stays visible and simulated here for as long as nobody takes it: while it is refused, while the
 /// neighbour is down, or beyond the edge of the world.</para>
-/// <para>Bodies don't collide across a border yet (P10), so where a trial body meets something the old owner doesn't
-/// have, the two disagree. After <see cref="MaxDisagreements"/> of those the old owner insists: the receiver's side of
-/// the border is where the obstacles are. The body may then be pushed out of something.</para>
+/// <para>Where a trial body meets something the old owner doesn't have, or that moves differently there, the two
+/// disagree. After <see cref="MaxDisagreements"/> of those the old owner insists: the receiver's side of the border is
+/// where the obstacles are. The body may then be pushed out of something.</para>
 /// <para>Not covered: an entity deleted here between a resting offer and its answer lives on over there.</para>
 /// </remarks>
 [ExcludeFromInterception]
@@ -59,6 +66,9 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
 
     /// <summary>Ticks until an offer without an answer is sent again, and until a trial without a check ends.</summary>
     public const u64 AnswerTimeout = 50;
+
+    /// <summary>Ticks a message is at most taken to have been underway.</summary>
+    private const i32 MaxUnderway = 4;
 
     /// <summary>Ticks before an entity just taken is offered to anyone, so one on the line doesn't go to and fro.</summary>
     private const u64 Settle = 50;
@@ -91,8 +101,18 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
     {
         public required EntityId Entity;
         public required u64 Since;
+
+        /// <summary>Added to a tick of the old owner's, the tick here in which the trial body was at the same point.</summary>
+        public required i64 Shift;
+
         public readonly HandoverPose[] Poses = new HandoverPose[History];
     }
+
+    private readonly BorderMirrors _mirrors = new(world, peers, destructibles, logger);
+    private readonly ConcurrentQueue<BorderInbox> _closed = new();
+
+    /// <summary>Each neighbour's newest connection to this worker.</summary>
+    private readonly Dictionary<ServerId, BorderInbox> _connections = [];
 
     private readonly List<BorderMessage> _inbox = [];
     private readonly Dictionary<EntityId, Offered> _offers = [];
@@ -116,7 +136,13 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
     /// <summary>Entities offered whose answer is due, and trial bodies.</summary>
     public (i32 Offers, i32 Trials) Pending => (_offers.Values.Count(offer => offer.At is not null), _trials.Count);
 
+    /// <summary>Copies of neighbours' entities here.</summary>
+    public i32 MirrorCount => _mirrors.Count;
+
     internal void Receive(BorderMessage message) => _inbox.Add(message);
+
+    /// <summary>Thread-safe, as connections end on network threads.</summary>
+    internal void Closed(BorderInbox inbox) => _closed.Enqueue(inbox);
 
     /// <param name="tick">The tick that starts; nothing has moved in it yet.</param>
     public void Tick(u64 tick, f32 deltaTime)
@@ -129,28 +155,59 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
         {
             switch (_inbox[i])
             {
-                // Its sender's ticks are slightly ahead of ours.
-                case CheckMessage check when check.Tick > tick && check.Tick - tick <= AnswerTimeout:
-                    _inbox[early++] = check;
+                case OpenMessage open:
+                    _connections[open.From] = open.Inbox;
+                    _mirrors.DropAll(open.From);
+                    break;
+                case MirrorMessage mirror: _mirrors.OnMirror(mirror, Underway(mirror.Tick) * _deltaTime, IsOurs); break;
+                case MoveMessage move: _mirrors.OnMove(move, Underway(move.Tick) * _deltaTime); break;
+                case StructureMessage structure: _mirrors.OnStructure(structure); break;
+                case UnmirrorMessage gone:
+                    foreach (var entity in gone.Entities) _mirrors.Drop(new NetEntId(gone.From, entity));
                     break;
                 case OfferMessage offer: OnOffer(offer); break;
-                case CheckMessage check: OnCheck(check); break;
+                case CheckMessage check:
+                    if (OnCheck(check) is { } rest) _inbox[early++] = rest;
+                    break;
                 case TookMessage took: OnTook(took); break;
                 case RefusedMessage refused: OnRefused(refused); break;
             }
         }
 
         _inbox.RemoveRange(early, _inbox.Count - early);
+        // After its last messages. A connection that a newer one replaced takes nothing with it.
+        while (_closed.TryDequeue(out var closed))
+            foreach (var (server, inbox) in _connections)
+                if (inbox == closed)
+                {
+                    _connections.Remove(server); // allowed while enumerating
+                    _mirrors.DropAll(server);
+                }
+
         ExpireTrials();
         Answer();
         SendChecks();
         OfferStrays();
+        // After the answers: a neighbour deletes what was taken from it before it gets the mirror of it.
+        _mirrors.Send(tick, OfferedTo);
         Forget();
 
         if (_transfers.Count == 0) return;
         peers.Transferred(tick, _transfers);
         _transfers.Clear();
     }
+
+    /// <summary>
+    /// How many ticks something sent at the start of the sender's <paramref name="tick"/> took to get here. A worker
+    /// that is too slow counts on from where it is, so the numbers can also differ by hundreds without anything being
+    /// old: more than <see cref="MaxUnderway"/> is never the way's doing.
+    /// </summary>
+    private i32 Underway(u64 tick) => (i32)Math.Clamp((i64)(_tick - tick), 0, MaxUnderway);
+
+    private bool IsOurs(NetEntId name) => _trials.ContainsKey(name) || _taken.ContainsKey(name);
+
+    private ServerId OfferedTo(EntityId entity) =>
+        _offers.TryGetValue(entity, out var offer) && offer.At is not null ? offer.To : ServerId.Invalid;
 
     // The old owner's side.
 
@@ -197,13 +254,12 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
     {
         var components = new List<u8>();
         EntityColumns.Write(components, world, entities, ComponentSync.Workers);
-        var pieces = destructibles() is { } known && entities.Any(world.Store<LoosePart>().Has)
-            ? StructureCodec.WriteGroups([.. entities.Select(entity => known.PiecesOf(entity) ?? [])])
-            : [];
+        var pieces = BorderMirrors.PiecesOf(entities, world, destructibles());
         if (!Send(to, border => border.Offer(_tick, insist, entities, components.ToArray(), pieces))) return;
         foreach (var entity in entities)
         {
             if (!_offers.TryGetValue(entity, out var offer)) _offers[entity] = offer = new Offered();
+            _mirrors.Offered(to, entity);
             (offer.To, offer.At, offer.Checked) = (to, _tick, false);
             offer.CheckAt = _tick + _checkAfter.GetValueOrDefault(to, MinCheckAfter);
         }
@@ -311,6 +367,7 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
         for (var i = 0; i < members.Length; i++)
         {
             var name = new NetEntId(offer.From, offer.Entities[i]);
+            _mirrors.Drop(name);
             if (_taken.TryGetValue(name, out var taken))
             {
                 Took(name, taken.Entity);
@@ -351,7 +408,8 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
             // Nothing to compare for what doesn't move by itself, and a resting body isn't woken.
             var moves = world.RigidBody.TryGet(entity, out var body) && body.Type == BodyType.Dynamic &&
                         !(world.Velocity.TryGet(entity, out var velocity) && velocity.Resting);
-            if (moves) MoveOn(entity, ((f32)_tick - offer.Tick) * _deltaTime);
+            var underway = Underway(offer.Tick);
+            if (moves) MoveOn(world, entity, underway * _deltaTime);
             if (offer.Insist || !moves)
             {
                 if (offer.Insist) Counts = Counts with { Insisted = Counts.Insisted + 1 };
@@ -359,24 +417,37 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
                 continue;
             }
 
-            var trial = _trials[name] = new Trial { Entity = entity, Since = _tick };
+            var trial = _trials[name] = new Trial
+            {
+                Entity = entity, Since = _tick, Shift = (i64)(_tick - offer.Tick) - underway,
+            };
             trial.Poses[_tick % History] = PoseOf(entity);
         }
     }
 
-    private void OnCheck(CheckMessage check)
+    /// <returns>What is about a tick that is yet to come here, to be looked at again.</returns>
+    private CheckMessage? OnCheck(CheckMessage check)
     {
+        List<i32>? early = null;
         for (var i = 0; i < Math.Min(check.Entities.Length, check.Poses.Length); i++)
         {
             var name = new NetEntId(check.From, check.Entities[i]);
             if (!_trials.TryGetValue(name, out var trial)) continue; // taken already, or offered again soon
-            if (check.Tick <= trial.Since || _tick - check.Tick >= History)
+            var at = (u64)((i64)check.Tick + trial.Shift);
+            if (at > _tick && at - _tick <= AnswerTimeout)
+                (early ??= []).Add(i);
+            else if (at <= trial.Since || at > _tick || _tick - at >= History)
                 Refuse(name, trial.Entity, HandoverRefusal.Late);
-            else if (Agree(trial.Poses[check.Tick % History], check.Poses[i], trial.Entity))
+            else if (Agree(trial.Poses[at % History], check.Poses[i], trial.Entity))
                 Take(name, trial.Entity);
             else
                 Refuse(name, trial.Entity, HandoverRefusal.Disagreed);
         }
+
+        return early is null ? null : check with
+        {
+            Entities = [.. early.Select(i => check.Entities[i])], Poses = [.. early.Select(i => check.Poses[i])],
+        };
     }
 
     /// <summary>Close enough that nobody sees the difference; a faster body may be off by a tick's way more.</summary>
@@ -389,10 +460,10 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
                angle <= AngleTolerance + velocity.Angular.Length() * _deltaTime;
     }
 
-    /// <summary>The offer was some ticks on the way.</summary>
-    private void MoveOn(EntityId entity, f32 seconds)
+    /// <summary>Moves what was some ticks on the way to where it is by now.</summary>
+    internal static void MoveOn(NServerEcs world, EntityId entity, f32 seconds)
     {
-        if (seconds == 0 || !world.Velocity.TryGet(entity, out var velocity)) return;
+        if (seconds == 0 || !world.Velocity.TryGet(entity, out var velocity) || velocity.Resting) return;
         world.Position.Edit(entity).Value += velocity.Linear * seconds;
         var turn = velocity.Angular.Length() * seconds;
         if (MathF.Abs(turn) < 1e-6f || !world.Rotation.Has(entity)) return;
@@ -484,7 +555,9 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
         return outside;
     }
 
-    private HandoverPose PoseOf(EntityId entity) => new(world.Position.Get(entity).Value,
+    private HandoverPose PoseOf(EntityId entity) => PoseOf(world, entity);
+
+    internal static HandoverPose PoseOf(NServerEcs world, EntityId entity) => new(world.Position.Get(entity).Value,
         world.Rotation.TryGet(entity, out var rotation) ? rotation.Value : Quaternion.Identity);
 
     private bool Send(ServerId to, Action<IBorder> call)

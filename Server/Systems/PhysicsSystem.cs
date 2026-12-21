@@ -60,7 +60,7 @@ public sealed class PhysicsSystem : IServerSystem
         _config = config;
         _levelName = server?.Level;
         _assets = assets;
-        _ecs = new EcsPhysics(world, world.DeletedBodies, logger);
+        _ecs = new EcsPhysics(world, world.DeletedBodies, logger) { IsMirror = world.Mirrors.Contains };
         _tickLocked = TickLocked;
         _ecs.SetStaticWorld(Ground(config));
     }
@@ -161,10 +161,11 @@ public sealed class PhysicsSystem : IServerSystem
         for (var i = 0; i < physics.AwakeCount; i++)
         {
             var body = physics.AwakeBody(i);
+            if (!_ecs.WriteBack(body, quiet: true, out var entity)) continue;
+            if (_world.Mirrors.Contains(entity)) continue; // its owner tells players about it
             var touches = physics.Get(body).IsTouching;
             if (touches) _touching++;
             var interval = touches ? intervals.Touching : intervals.Free;
-            if (!_ecs.WriteBack(body, quiet: true, out var entity)) continue;
             var due = ((u64)(u32)entity.Index + _steps) % interval == 0;
             if (due) _stats.Corrections++;
             if (ChangedChunk(entity) || due) _ecs.MarkChanged(entity);

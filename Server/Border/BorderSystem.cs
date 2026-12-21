@@ -41,6 +41,9 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
 
         /// <summary>Null until the neighbour was told who calls.</summary>
         public volatile IBorder? Border;
+
+        /// <summary>Counts connections; set before <see cref="Border"/>.</summary>
+        public i32 Connection;
     }
 
     private readonly ILogger<BorderSystem> _logger;
@@ -52,6 +55,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
     private readonly ILinkTokenIssuer? _tokens;
     private readonly ConcurrentDictionary<ServerId, Neighbour> _neighbours = new();
     private readonly CancellationTokenSource _stopping = new();
+    private readonly List<BorderNeighbour> _linked = [];
     private readonly List<NetEntId> _from = [], _to = [];
     private NetworkSystem _network = null!;
     private StructureSystem _structures = null!;
@@ -100,6 +104,22 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
 
     public IBorder? LinkTo(ServerId server) =>
         _neighbours.TryGetValue(server, out var neighbour) && neighbour.Client.IsConnected ? neighbour.Border : null;
+
+    public IReadOnlyList<BorderNeighbour> Linked
+    {
+        get
+        {
+            _linked.Clear();
+            foreach (var (server, neighbour) in _neighbours)
+            {
+                if (neighbour.Border is { } border && neighbour.Client.IsConnected &&
+                    _cluster.ClusterMap.GetServerRegion(server, out var region))
+                    _linked.Add(new BorderNeighbour(server, region.Area, border, neighbour.Connection));
+            }
+
+            return _linked;
+        }
+    }
 
     public void Transferred(u64 tick, IReadOnlyList<Transfer> transfers)
     {
@@ -196,6 +216,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
             await neighbour.Client.ConnectAsync(_instrumentation, address, timeout.Token);
             var border = neighbour.Client.GetProxy<IBorder>();
             border.Open(_config.Id);
+            neighbour.Connection++;
             neighbour.Border = border;
             _logger.LogInformation("Connected to neighbour {Server} at {Address}", server, address);
         }
