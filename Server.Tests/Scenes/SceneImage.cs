@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Numerics;
+using Common.Physics;
 
 namespace Server.Tests.Scenes;
 
@@ -72,6 +73,28 @@ internal sealed class SceneImage
         Face(corners, 4, 6, 7, 5, Vector3.UnitZ, rotation, color);
     }
 
+    /// <summary>A convex hull placed by <paramref name="transform"/>, flat-shaded per face.</summary>
+    public void Hull(ConvexHull hull, in RigidTransform transform, u32 color)
+    {
+        var vertices = hull.VertexList;
+        for (var f = 0; f < hull.FaceCount; f++)
+        {
+            var normal = transform.Rotate(hull.FaceNormal(f));
+            if (Vector3.Dot(normal, _forward) >= 0) continue; // facing away
+            var shaded = Shade(color, normal);
+            var loop = hull.FaceIndices(f);
+            var first = transform.Apply(vertices[loop[0]]);
+            for (var i = 1; i + 1 < loop.Length; i++)
+                Triangle(first, transform.Apply(vertices[loop[i]]), transform.Apply(vertices[loop[i + 1]]), shaded);
+        }
+    }
+
+    private static u32 Shade(u32 color, Vector3 worldNormal)
+    {
+        var light = 0.35f + 0.65f * MathF.Max(0, Vector3.Dot(worldNormal, Light));
+        return Rgb((i32)(((color >> 16) & 255) * light), (i32)(((color >> 8) & 255) * light), (i32)((color & 255) * light));
+    }
+
     /// <summary>A flat quad, such as the ground, in one colour.</summary>
     public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, u32 color)
     {
@@ -137,9 +160,7 @@ internal sealed class SceneImage
     {
         var world = Vector3.Transform(normal, rotation);
         if (Vector3.Dot(world, _forward) >= 0) return; // facing away
-        var light = 0.35f + 0.65f * MathF.Max(0, Vector3.Dot(world, Light));
-        var shaded = Rgb((i32)(((color >> 16) & 255) * light), (i32)(((color >> 8) & 255) * light),
-            (i32)((color & 255) * light));
+        var shaded = Shade(color, world);
         Triangle(corners[a], corners[b], corners[c], shaded);
         Triangle(corners[a], corners[c], corners[d], shaded);
     }

@@ -134,7 +134,11 @@ public sealed class ConvexHull : Shape
     public i32 VertexCount => Vertices.Length;
     public i32 FaceCount => Faces.Length;
 
-    internal ReadOnlySpan<i32> FaceIndices(i32 face) => FaceVertices.AsSpan(Faces[face].First, Faces[face].Count);
+    /// <summary>The vertex indices of a face, counter-clockwise seen from outside.</summary>
+    public ReadOnlySpan<i32> FaceIndices(i32 face) => FaceVertices.AsSpan(Faces[face].First, Faces[face].Count);
+
+    /// <summary>A face's outward unit normal.</summary>
+    public Vector3 FaceNormal(i32 face) => Faces[face].Normal;
 
     /// <summary>
     /// A triangle and the prism <c>depth</c> behind it, for colliding with one mesh triangle. Faces: 0 the triangle,
