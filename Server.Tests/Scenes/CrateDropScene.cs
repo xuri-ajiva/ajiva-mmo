@@ -1,6 +1,7 @@
 using System.Diagnostics.Metrics;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Common.Assets;
 using Common.Ecs;
 using Common.Physics;
 using Common.SpacialPartitioning;
@@ -16,7 +17,8 @@ using Xunit;
 namespace Server.Tests.Scenes;
 
 /// <summary>
-/// The editor's "spawn test grid" of rotating boxes, dropped over two workers that meet at x = 0, with one client that
+/// The editor's "spawn test grid" of rotating boxes, dropped onto a small level of triangle meshes (floor, pillars, a
+/// ramp) over two workers that meet at x = 0, with one client that
 /// takes both workers' chunk streams into one grid like the game client. Renders what the servers have next to what the
 /// client has, and counts what differs. For looking, not for every test run.
 /// </summary>
@@ -25,6 +27,21 @@ public sealed class CrateDropScene(ITestOutputHelper output)
     private const i32 ChunkSize = 16;
     private const f32 Dt = 0.02f; // the cluster ticks at 50 Hz
     private static readonly SpacialGridInfo Grid = new(new ChunkCoord(ChunkSize, ChunkSize, ChunkSize, 1));
+
+    /// <summary>
+    /// The level, as triangle meshes like a cooked level's: a floor of 4 m cells (seams to slide over), four pillars,
+    /// and a ramp across the border between the workers. Boxes are (centre, half extents, turn about Z).
+    /// </summary>
+    private static readonly (Vector3 Center, Vector3 Half, f32 Turn)[] LevelBoxes =
+    [
+        (new Vector3(-16, 5, -16), new Vector3(1, 5, 1), 0),
+        (new Vector3(16, 5, -16), new Vector3(1, 5, 1), 0),
+        (new Vector3(-16, 5, 16), new Vector3(1, 5, 1), 0),
+        (new Vector3(16, 5, 16), new Vector3(1, 5, 1), 0),
+        (new Vector3(0, 4, -4), new Vector3(10, 0.5f, 6), 0.35f),
+    ];
+
+    private static readonly LevelColliderSet Level = BuildLevel();
 
     [Fact(Explicit = true)]
     public void Crates_dropped_over_two_workers()
@@ -63,6 +80,43 @@ public sealed class CrateDropScene(ITestOutputHelper output)
         Assert.Equal((0, 0, 0, 0), last);
     }
 
+    private static LevelColliderSet BuildLevel()
+    {
+        var stone = SurfaceMaterials.Get(SurfaceMaterial.Stone);
+        List<StaticCollider> colliders = [new(Floor(128, 32), RigidTransform.Identity, stone, "floor")];
+        foreach (var (center, half, turn) in LevelBoxes)
+            colliders.Add(new StaticCollider(MeshBox(half), new RigidTransform(center,
+                Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn)), stone, "box"));
+        return new LevelColliderSet(colliders, 0, 0);
+
+        static TriangleMeshShape Floor(f32 size, i32 cells)
+        {
+            var vertices = new List<Vector3>();
+            var indices = new List<u32>();
+            for (var z = 0; z <= cells; z++)
+            for (var x = 0; x <= cells; x++)
+                vertices.Add(new Vector3((x / (f32)cells - 0.5f) * size, 0, (z / (f32)cells - 0.5f) * size));
+            for (var z = 0; z < cells; z++)
+            for (var x = 0; x < cells; x++)
+            {
+                var a = (u32)(z * (cells + 1) + x);
+                var c = a + (u32)cells + 1;
+                indices.AddRange([a, c, a + 1, a + 1, c, c + 1]);
+            }
+
+            return new TriangleMeshShape(vertices.ToArray(), indices.ToArray());
+        }
+
+        static TriangleMeshShape MeshBox(Vector3 half)
+        {
+            var vertices = new Vector3[8];
+            for (var i = 0; i < 8; i++)
+                vertices[i] = new Vector3((i & 1) != 0 ? half.X : -half.X, (i & 2) != 0 ? half.Y : -half.Y, (i & 4) != 0 ? half.Z : -half.Z);
+            return new TriangleMeshShape(vertices,
+                [1, 3, 7, 1, 7, 5, 0, 4, 6, 0, 6, 2, 2, 6, 7, 2, 7, 3, 0, 1, 5, 0, 5, 4, 4, 5, 7, 4, 7, 6, 0, 2, 3, 0, 3, 1]);
+        }
+    }
+
     private static ChunkCoord ChunkOf(Vector3 position) => new((i32)MathF.Floor(position.X / ChunkSize),
         (i32)MathF.Floor(position.Y / ChunkSize), (i32)MathF.Floor(position.Z / ChunkSize), 0);
 
@@ -84,7 +138,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                     continue;
                 }
 
-                if (position.Y < 0.45f) sunk++;
+                if (position.Y < 0.45f || InsideLevelBox(position)) sunk++;
                 fastest = MathF.Max(fastest, worker.World.Velocity.Get(id).Linear.Length());
                 if (!client.Ids.TryGetValue((worker.Index, id), out var local) || !client.Visible(local))
                 {
@@ -102,6 +156,17 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                          $"{outside} outside their worker (not sent), {sunk} below 0.45 m | client: {missing} missing, " +
                          $"{wrong} more than 0.1 m off (worst {worstError:F1} m), {client.Unreadable} unreadable updates");
         return (missing + wrong, client.Unreadable, sunk, awake);
+    }
+
+    private static bool InsideLevelBox(Vector3 position)
+    {
+        foreach (var (center, half, turn) in LevelBoxes)
+        {
+            var local = Vector3.Transform(position - center, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -turn));
+            if (MathF.Abs(local.X) < half.X && MathF.Abs(local.Y) < half.Y && MathF.Abs(local.Z) < half.Z) return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -159,9 +224,11 @@ public sealed class CrateDropScene(ITestOutputHelper output)
         image.Save(path);
     }
 
-    /// <summary>The ground at y = 0 with chunk lines, and the border between the workers in red.</summary>
+    /// <summary>The floor at y = 0 with chunk lines, the border between the workers in red, and the level's boxes.</summary>
     private static void Ground(SceneImage image)
     {
+        foreach (var (center, half, turn) in LevelBoxes)
+            image.Box(center, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, turn), half, SceneImage.Rgb(96, 104, 90));
         const f32 extent = 64;
         image.Quad(new Vector3(-extent, 0, -extent), new Vector3(-extent, 0, extent), new Vector3(extent, 0, extent),
             new Vector3(extent, 0, -extent), SceneImage.Rgb(70, 72, 70));
@@ -194,6 +261,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                 GridInfo = Grid,
                 InitialRegion = new RegionAssignment(new ServerId((u16)(index + 1)), area, 0),
             }, NullLogger<PhysicsSystem>.Instance);
+            Physics.UseLevel(Level);
         }
 
         public bool Owns(ChunkCoord chunk) =>
