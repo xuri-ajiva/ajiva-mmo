@@ -162,7 +162,6 @@ public sealed class Structure
         return Cut(planes, span);
     }
 
-    /// <summary>Takes pieces out of the structure, such as a group that came loose; their bonds go with them.</summary>
     /// <summary>
     /// Pieces moved so their mass centre is the origin, for a body of their own: a body whose origin is far from its
     /// mass (the structure's base under a roof block) leads, smooths and side-tests about the wrong point.
@@ -186,6 +185,7 @@ public sealed class Structure
         return result;
     }
 
+    /// <summary>Takes pieces out of the structure, such as a group that came loose; their bonds go with them.</summary>
     public void Detach(IEnumerable<i32> pieces)
     {
         foreach (var index in pieces) Remove(index);

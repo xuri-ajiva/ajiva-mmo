@@ -67,6 +67,9 @@ public struct Body
     public u64 UserData { get; internal set; }
     public bool IsAwake { get; internal set; }
 
+    /// <summary>Whether a contact pushed the body in the last step. One in free flight does what anyone can work out.</summary>
+    public bool IsTouching { get; internal set; }
+
     public readonly Vector3 Origin => Center - Vector3.Transform(LocalCenter, Rotation);
     public readonly RigidTransform Transform => new(Origin, Rotation);
 
@@ -80,6 +83,13 @@ public struct Body
 
     /// <summary>Distance of the farthest surface point from the centre of mass.</summary>
     internal f32 Extent;
+
+    /// <summary>Where the body was when it last counted as moving; it rests while it stays close to this.</summary>
+    internal Vector3 RestCenter;
+    internal Quaternion RestRotation;
+
+    /// <summary>The fastest contacts may leave the body in this step; see <see cref="PhysicsWorld"/>'s LimitSpeeds.</summary>
+    internal f32 SpeedLimit;
 
     internal u32 Generation;
     internal bool InUse;

@@ -282,17 +282,20 @@ public sealed class PhysicsWorld
         ContactSolver.Prepare(contacts, _bodies, Softness.Create(contactHertz, _settings.ContactDampingRatio, h),
             Softness.Create(2 * contactHertz, _settings.ContactDampingRatio, h));
 
+        SetSpeedLimits(contacts, deltaTime);
         var inverseH = 1 / h;
         for (var substep = 0; substep < substeps; substep++)
         {
             IntegrateVelocities(h);
             ContactSolver.WarmStart(contacts, _bodies);
             ContactSolver.Solve(contacts, _bodies, inverseH, _settings.MaxPushOutSpeed, useBias: true);
+            LimitSpeeds();
             IntegratePositions(h);
             ContactSolver.Solve(contacts, _bodies, inverseH, _settings.MaxPushOutSpeed, useBias: false);
         }
 
         ContactSolver.ApplyRestitution(contacts, _bodies, _settings.RestitutionThreshold);
+        LimitSpeeds();
         FindImpacts(contacts);
         StoreImpulses();
         UpdateSleep(deltaTime);
@@ -479,6 +482,7 @@ public sealed class PhysicsWorld
             for (var i = 0; i < c.Count; i++)
             {
                 ref readonly var p = ref c.Points[i];
+                if (p.MaxNormalImpulse > 0) _bodies[c.BodyA].IsTouching = _bodies[c.BodyB].IsTouching = true;
                 cached.Points[i] = new CachedPoint(p.LocalAnchorA, p.NormalImpulse,
                     c.Tangent1 * p.TangentImpulse1 + c.Tangent2 * p.TangentImpulse2);
             }
@@ -502,6 +506,46 @@ public sealed class PhysicsWorld
             if (speedSquared > maxSpeed * maxSpeed) v *= maxSpeed / MathF.Sqrt(speedSquared);
             body.LinearVelocity = v;
             body.AngularVelocity /= 1 + h * body.AngularDamping;
+        }
+    }
+
+    /// <summary>
+    /// How fast contacts may make each body: as fast as it was, or twice as fast as what it touches (a light body struck
+    /// by a heavy one at most doubles its speed), and the push-out speed on top. Real contacts stay below that; the
+    /// solver doesn't when a splinter is pinched between contacts that can't all hold, and would shoot it away.
+    /// </summary>
+    private void SetSpeedLimits(ReadOnlySpan<ContactConstraint> contacts, f32 deltaTime)
+    {
+        var free = _settings.MaxPushOutSpeed + _settings.Gravity.Length() * deltaTime;
+        foreach (var index in _awake)
+        {
+            ref var body = ref _bodies[index];
+            body.IsTouching = false;
+            body.SpeedLimit = SurfaceSpeed(body) + MathF.Max(MathF.Abs(body.GravityScale), 1) * free;
+        }
+
+        foreach (ref readonly var c in contacts)
+        {
+            ref var a = ref _bodies[c.BodyA];
+            ref var b = ref _bodies[c.BodyB];
+            var (speedA, speedB) = (SurfaceSpeed(a), SurfaceSpeed(b));
+            a.SpeedLimit = MathF.Max(a.SpeedLimit, 2 * speedB + free);
+            b.SpeedLimit = MathF.Max(b.SpeedLimit, 2 * speedA + free);
+        }
+
+        static f32 SurfaceSpeed(in Body body) => body.LinearVelocity.Length() + body.AngularVelocity.Length() * body.Extent;
+    }
+
+    private void LimitSpeeds()
+    {
+        foreach (var index in _awake)
+        {
+            ref var body = ref _bodies[index];
+            if (!body.IsDynamic) continue;
+            var speed = body.LinearVelocity.Length();
+            if (speed > body.SpeedLimit) body.LinearVelocity *= body.SpeedLimit / speed;
+            var spin = body.AngularVelocity.Length() * body.Extent;
+            if (spin > body.SpeedLimit) body.AngularVelocity *= body.SpeedLimit / spin;
         }
     }
 
@@ -534,7 +578,7 @@ public sealed class PhysicsWorld
             _islandGroup = new i32[size];
         }
 
-        var sleepSpeed = _settings.SleepSpeed;
+        var restDistance = _settings.SleepSpeed * _settings.TimeToSleep;
         foreach (var index in _awake)
         {
             ref var body = ref _bodies[index];
@@ -542,8 +586,14 @@ public sealed class PhysicsWorld
             _islandRest[index] = f32.MaxValue;
             _islandGroup[index] = -1;
             if (!body.IsDynamic) continue;
-            var speed = MathF.Max(body.LinearVelocity.Length(), body.AngularVelocity.Length() * body.Extent);
-            body.SleepTime = speed > sleepSpeed ? 0 : body.SleepTime + deltaTime;
+            var turned = 2 * MathF.Acos(MathF.Min(MathF.Abs(Quaternion.Dot(body.Rotation, body.RestRotation)), 1));
+            var stays = Vector3.DistanceSquared(body.Center, body.RestCenter) <= restDistance * restDistance &&
+                        turned * body.Extent <= restDistance;
+            var slow = MathF.Max(body.LinearVelocity.Length(), body.AngularVelocity.Length() * body.Extent) <= _settings.SleepSpeed;
+            body.SleepTime = stays || slow ? body.SleepTime + deltaTime : 0;
+            if (stays) continue;
+            body.RestCenter = body.Center;
+            body.RestRotation = body.Rotation;
         }
 
         foreach (ref readonly var c in _contacts.AsSpan(0, _contactCount))

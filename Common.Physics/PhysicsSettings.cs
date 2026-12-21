@@ -14,7 +14,7 @@ public sealed record PhysicsSettings
 
     /// <summary>
     /// The longest substep, in seconds: a longer <see cref="PhysicsWorld.Step"/> takes more than <see cref="Substeps"/>,
-    /// so a worker's 50 ms tick solves as stiffly as 60 Hz does (Box2D's 4 substeps at 60 Hz). Both sides of a synced
+    /// so a slow tick solves as stiffly as 60 Hz does with Box2D's 4 substeps; the cluster's 20 ms tick takes 5. Both sides of a synced
     /// world step the same lengths, so they take the same substeps.
     /// </summary>
     public f32 MaxSubstep { get; init; } = 1 / 240f;
@@ -44,7 +44,11 @@ public sealed record PhysicsSettings
 
     public f32 MaxLinearSpeed { get; init; } = 400;
 
-    /// <summary>A body slower than this (m/s, turning counted at its farthest point) counts as resting.</summary>
+    /// <summary>
+    /// A body slower than this (m/s, turning counted at its farthest point) counts as resting. So does one that gets
+    /// nowhere: within this speed times <see cref="TimeToSleep"/> of one place. A piece that trembles in a pile then
+    /// doesn't keep the pile awake.
+    /// </summary>
     public f32 SleepSpeed { get; init; } = 0.05f;
 
     /// <summary>How long a whole island must rest before it falls asleep, in seconds.</summary>

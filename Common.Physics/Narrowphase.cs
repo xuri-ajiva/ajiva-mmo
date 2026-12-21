@@ -101,6 +101,17 @@ internal sealed class Narrowphase
     /// <summary>Contacts that share a normal this closely, against different triangles, become one manifold.</summary>
     private const f32 SameNormal = 0.995f;
 
+    /// <summary>
+    /// A convex shape keeps at most this many contacts with one mesh, the deepest first, in directions that differ by
+    /// more than <see cref="AlikeNormal"/>. A block against a dense mesh (cloth, an ornament) otherwise gets dozens that
+    /// contradict each other, and the solver's impulses between them grow until it is thrown away. What is left out and
+    /// still overlaps is among the deepest a step later.
+    /// </summary>
+    private const i32 MaxMeshContacts = 4;
+
+    /// <summary>About 25°.</summary>
+    private const f32 AlikeNormal = 0.9f;
+
     private readonly ConvexHull _prism = ConvexHull.Prism();
     private readonly List<i32> _triangles = [];
 
@@ -265,6 +276,7 @@ internal sealed class Narrowphase
             Merge(output, first, mesh.SourceIndex(t), manifold);
         }
 
+        KeepDeepest(output, first);
         for (var i = first; i < output.Count; i++)
         {
             var contact = output[i];
@@ -279,6 +291,25 @@ internal sealed class Narrowphase
 
             output[i] = contact;
         }
+    }
+
+    /// <summary>Leaves the deepest contacts from <paramref name="first"/> on; see <see cref="MaxMeshContacts"/>.</summary>
+    private static void KeepDeepest(List<ShapeContact> output, i32 first)
+    {
+        var kept = first;
+        while (kept < output.Count && kept - first < MaxMeshContacts)
+        {
+            var deepest = kept;
+            for (var i = kept + 1; i < output.Count; i++)
+                if (output[i].Manifold.MinSeparation < output[deepest].Manifold.MinSeparation) deepest = i;
+            var contact = output[deepest];
+            output[deepest] = output[kept];
+            output[kept++] = contact;
+            for (var i = output.Count - 1; i >= kept; i--)
+                if (Vector3.Dot(output[i].Manifold.Normal, contact.Manifold.Normal) > AlikeNormal) output.RemoveAt(i);
+        }
+
+        output.RemoveRange(kept, output.Count - kept);
     }
 
     /// <summary>Whether a contact point lies, seen along the normal, on one of the triangle's active edges.</summary>
