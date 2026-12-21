@@ -87,6 +87,7 @@ public class GameServerInstance(
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<GameLogicSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<FreeMotionSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<PhysicsSystem>());
+        systemManager.RegisterSystem(serviceProvider.GetRequiredService<StructureSystem>());
         systemManager.RegisterSystem(TransactionSystem = serviceProvider.GetRequiredService<TransactionSystem>());
 
         await systemManager.InitializeAsync();

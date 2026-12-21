@@ -1,6 +1,8 @@
+using System.Numerics;
 using Common.Ecs;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
+using MemoryPack;
 
 namespace Common.Rpc;
 
@@ -62,7 +64,7 @@ public interface INetworkLatencyClient : IRpcSystem
 /// <see cref="WireFrame"/>. Their members are the chunk's, in the order they joined, so both ends keep that order. The
 /// contract therefore doesn't name any component, and a server can send ones it loaded after the client connected.
 /// </remarks>
-[RpcSystem("game.world", 5)]
+[RpcSystem("game.world", 6)]
 public interface IWorldStream : IRpcSystem
 {
     /// <summary>
@@ -95,4 +97,57 @@ public interface IWorldStream : IRpcSystem
 
     /// <summary>The client stops seeing <paramref name="coord"/>.</summary>
     void ChunkUnload(ChunkCoord coord);
+
+    /// <summary>
+    /// A <see cref="Destructible"/> the client sees was cut: it cuts its copy with <paramref name="tool"/> and checks
+    /// it got what the server got. If not, or if it missed a cut, it asks for the pieces
+    /// (<see cref="IDestruction.RequestStructure"/>). Comes before the chunk update that adds the loose parts.
+    /// </summary>
+    /// <param name="cut">The structure's cut count before this one (<see cref="Destructible.Cuts"/>).</param>
+    /// <param name="tool">In the structure's own frame, so both ends cut with the same numbers.</param>
+    /// <param name="removed">The pieces the cut took, by index.</param>
+    /// <param name="added">How many pieces it made; they go after the existing ones.</param>
+    /// <param name="loose">How many groups came loose; they get the next group numbers (<see cref="LoosePart.Group"/>).</param>
+    void StructureCut(u64 tick, NetEntId structure, u32 cut, CutTool tool, ReadOnlySpan<i32> removed, i32 added, i32 loose);
+
+    /// <summary>
+    /// The pieces of a <see cref="Destructible"/>, as asked for with <see cref="IDestruction.RequestStructure"/>:
+    /// standing pieces by index (gaps included) and every loose group, as <c>StructureCodec</c> writes them.
+    /// </summary>
+    /// <param name="cuts">The cut count they are after.</param>
+    void StructureState(u64 tick, NetEntId structure, u32 cuts, ReadOnlySpan<u8> state);
+}
+
+/// <summary>What a cut takes out: everything on one side of a plane, or a round beam.</summary>
+public enum CutToolKind : u8
+{
+    /// <summary>A plane through <see cref="CutTool.Origin"/> with normal <see cref="CutTool.Direction"/>; a thin slab is removed.</summary>
+    Plane,
+
+    /// <summary>
+    /// A cylinder of <see cref="CutTool.Radius"/> centred on <see cref="CutTool.Origin"/>, reaching the length of
+    /// <see cref="CutTool.Direction"/> each way along it.
+    /// </summary>
+    Beam,
+}
+
+/// <summary>A cutting tool in some frame (world space or a structure's).</summary>
+[MemoryPackable]
+public readonly partial record struct CutTool(CutToolKind Kind, Vector3 Origin, Vector3 Direction, f32 Radius);
+
+/// <summary>
+/// Served by game servers to <c>Public</c> and <c>Management</c> peers: destruction. Building and cutting are for the
+/// demo and the editor (P13.1); a game will fire its tools through its own rules.
+/// </summary>
+[RpcSystem("game.destruction", 1)]
+public interface IDestruction : IRpcSystem
+{
+    /// <summary>Asks for <see cref="IWorldStream.StructureState"/> of one of this server's structures.</summary>
+    void RequestStructure(NetEntId structure);
+
+    /// <summary>Builds a block house standing at <paramref name="at"/>, turned <paramref name="yaw"/> radians about Y.</summary>
+    void Build(Vector3 at, f32 yaw, u8 width, u8 depth, u8 rows);
+
+    /// <summary>Cuts every structure of this server that <paramref name="tool"/> (in world space) reaches.</summary>
+    void Cut(CutTool tool);
 }

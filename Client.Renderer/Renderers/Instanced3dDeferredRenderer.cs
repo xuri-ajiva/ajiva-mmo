@@ -26,8 +26,11 @@ public class Instanced3dDeferredRenderer(
     ICamera camera,
     Scene scene,
     IRenderableInstanceCollectionBuilder renderBuilder,
-    NClientEcsWorld world)
+    NClientEcsWorld world,
+    IEnumerable<IExtraDrawSource>? extraDrawSources = null)
 {
+    private readonly IExtraDrawSource[] _extraDrawSources = extraDrawSources?.ToArray() ?? [];
+
     private readonly ILogger<Instanced3dDeferredRenderer> _logger = logger;
     private readonly IShaderManager _shaderManager = shaderManager;
     private readonly ResourceManager _loader = loader;
@@ -39,13 +42,10 @@ public class Instanced3dDeferredRenderer(
 
     internal readonly RenderableInstanceCollection DynamicInstances = new();
 
-    /// <summary>
-    /// Draws of moving things that aren't entities, such as the editor's destruction demo: drawn each frame with the
-    /// entities. The owner keeps their instances current and disposes them; render thread only.
-    /// </summary>
-    public List<PbrInstancedMeshBuffer> ExtraDynamicMeshes { get; } = [];
+    /// <summary>This frame's draws from <see cref="IExtraDrawSource"/>s.</summary>
+    private readonly List<PbrInstancedMeshBuffer> _extraDraws = [];
 
-    /// <summary>How many of <see cref="ExtraDynamicMeshes"/> were put at the end of the dynamic draws last frame.</summary>
+    /// <summary>How many of those were put at the end of the dynamic draws last frame.</summary>
     private i32 _extrasDrawn;
     private RenderableInstanceCollection? _sceneRenderCollection;
     private LevelRenderData? _appliedLevelData;
@@ -351,8 +351,10 @@ public class Instanced3dDeferredRenderer(
         _renderBuilder.PrepareDrawEntities(DynamicInstances);
 
         _renderBuilder.UpdateDrawEntities(info, DynamicInstances);
-        DynamicInstances.Meshes.AddRange(ExtraDynamicMeshes);
-        _extrasDrawn = ExtraDynamicMeshes.Count;
+        _extraDraws.Clear();
+        foreach (var source in _extraDrawSources) source.CollectDraws(_extraDraws);
+        DynamicInstances.Meshes.AddRange(_extraDraws);
+        _extrasDrawn = _extraDraws.Count;
 
         UpdateScene(target.Queue, DynamicInstances);
         UpdateLights(info, target.Queue, sceneViewport);

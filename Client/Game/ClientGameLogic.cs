@@ -80,6 +80,9 @@ public partial class ClientGameLogic : IDisposable
         }*/
     }
 
+    /// <summary>This client's entity for a server's, or <see cref="EntityId.Invalid"/>.</summary>
+    public EntityId EntityFor(NetEntId netEntId) => _networkToEcs.TryGetValue(netEntId, out var id) ? id : EntityId.Invalid;
+
     public NetEntId? GetNetworkId(EntityId ecsEntity)
     {
         using var sync = World.Sync.EnterScope();

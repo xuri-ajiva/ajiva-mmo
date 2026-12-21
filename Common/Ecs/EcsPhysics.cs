@@ -21,6 +21,13 @@ namespace Common.Ecs;
 /// <para>PROTOTYPE: one physics world for all of <see cref="Position.Level"/>, so bodies on different levels collide;
 /// a world per level comes when levels are used for that.</para>
 /// </remarks>
+/// <summary>Gives the shape of bodies whose <see cref="RigidBody"/> doesn't describe it (<see cref="ColliderShape.Pieces"/>).</summary>
+public interface IBodyShapes
+{
+    /// <returns>Null while it isn't known yet; ask <see cref="EcsPhysics.RebuildBody"/> once it is.</returns>
+    Shape? ShapeOf(EntityId entity);
+}
+
 [ExcludeFromInterception]
 public sealed class EcsPhysics
 {
@@ -77,6 +84,21 @@ public sealed class EcsPhysics
 
     /// <summary>The centre of <see cref="SimulationRadius"/>, such as the player.</summary>
     public Vector3? Focus { get; set; }
+
+    /// <summary>Shapes of <see cref="ColliderShape.Pieces"/> bodies, such as parts of a destructible.</summary>
+    public IBodyShapes? Shapes { get; set; }
+
+    /// <summary>Builds the entity's body again, such as when its shape became known.</summary>
+    public void RebuildBody(EntityId entity)
+    {
+        if (_link.TryGet(entity, out var existing))
+        {
+            if (Physics.IsValid(existing.Body)) Physics.DestroyBody(existing.Body);
+            _link.Remove(entity);
+        }
+
+        Rebuild(entity);
+    }
 
     /// <summary>
     /// How far, in seconds, the states that others write lag behind this world, such as a server's states arriving at
@@ -214,6 +236,13 @@ public sealed class EcsPhysics
             return;
         }
 
+        if (definition.Shape == ColliderShape.Pieces)
+        {
+            if (Shapes?.ShapeOf(entity) is not { } pieces) return; // not known yet; RebuildBody when it is
+            CreateBody(entity, definition, scale, position, pieces);
+            return;
+        }
+
         if (ShapeFor(definition, scale) is not { } shape)
         {
             _logger.LogWarning("{Entity} has a {Shape} RigidBody of size {Size} at scale {Scale}; it gets no body",
@@ -221,6 +250,11 @@ public sealed class EcsPhysics
             return;
         }
 
+        CreateBody(entity, definition, scale, position, shape);
+    }
+
+    private void CreateBody(EntityId entity, in RigidBody definition, Vector3 scale, in Position position, Shape shape)
+    {
         var velocity = _velocity.TryGet(entity, out var v) ? v : default;
         var mode = ModeFor(entity, definition);
         var body = Physics.CreateBody(new BodyDesc(shape)

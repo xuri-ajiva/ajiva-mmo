@@ -47,6 +47,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<NClientEcsWorld>();
         services.AddService<PlayerInputSystem>();
         services.AddService<ClientPhysicsSystem>();
+        services.AddSingleton<ClientDestruction>();
+        services.AddSingleton<IExtraDrawSource, DestructionDrawSource>();
 
         // UI/Rendering
         services.AddService<LayerStack>();
@@ -83,6 +85,7 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddPlayerInputProxy();
         services.AddLatencyProxy();
         services.AddNetworkLatencyProxy();
+        services.AddDestructionProxy();
     }
 
     public async Task RunAsync(IHost app)

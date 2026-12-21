@@ -33,6 +33,8 @@ public partial class NetworkSystem(
         .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, logger))
         .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, logger))
         .Serve<INetworkLatency>(PlayerRoles, connection => new NetworkLatencyResponder(connection, logger))
+        .Serve<IDestruction>(PlayerRoles, connection => new DestructionHandler(connection.GetProxy<IWorldStream>(),
+            services.GetRequiredService<StructureSystem>()))
         .Calls<IWorldStream>(PlayerRoles)
         .Calls<ILatencyClient>(PlayerRoles)
         .Calls<INetworkLatencyClient>(PlayerRoles);

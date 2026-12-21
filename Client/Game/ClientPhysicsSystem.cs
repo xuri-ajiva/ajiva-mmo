@@ -48,6 +48,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private readonly PeriodicUpdater? _updater;
     private readonly IAssetSource? _assets;
     private readonly EcsPhysics _physics;
+    private readonly ClientDestruction? _destruction;
     private PeriodicUpdater.UpdateHandle? _updateHandle;
     private CancellationTokenSource? _levelLoad;
     private string? _levelName;
@@ -55,7 +56,8 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private u64 _tick;
 
     public ClientPhysicsSystem(NClientEcsWorld world, ClientNetworkManager network, Scene scene, ICamera camera,
-        ILogger<ClientPhysicsSystem> logger, PeriodicUpdater? updater = null, IAssetSource? assets = null)
+        ILogger<ClientPhysicsSystem> logger, PeriodicUpdater? updater = null, IAssetSource? assets = null,
+        ClientDestruction? destruction = null)
     {
         _world = world;
         _network = network;
@@ -65,6 +67,8 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         _updater = updater;
         _assets = assets;
         _physics = new EcsPhysics(world, world.DeletedBodies, logger) { HoldBodiesAtRest = true };
+        _destruction = destruction;
+        destruction?.Attach(_physics);
         _physics.SetStaticWorld(
         [
             new StaticCollider(ConvexHull.Box(new Vector3(GroundHalfExtent, 1, GroundHalfExtent)),
@@ -74,9 +78,6 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     }
 
     public PhysicsWorld Physics => _physics.Physics;
-
-    /// <summary>Houses to cut, on this client only; stepped with everything else.</summary>
-    public DestructionDemo Destruction { get; } = new();
 
     /// <summary>The level collision in use, or null while the stand-in ground is.</summary>
     public LevelColliderSet? Level { get; private set; }
@@ -134,7 +135,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         var stateTick = _network.GameLogic.LatestStateTick;
         var lag = stateTick == 0 || stateTick >= _tick ? 0 : Math.Min(_tick - stateTick, MaxLeadTicks);
         _physics.Lead = lag * deltaTime;
-        Destruction.ApplyCommands(_physics.Physics);
+        _destruction?.BeforeStep();
         for (; _tick < now; _tick++)
         {
             if (_tick % RefreshModesEvery == 0) _physics.RefreshModes();
@@ -142,7 +143,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
             _physics.Lead = 0; // taken in by the first step
         }
 
-        Destruction.Publish(_physics.Physics);
+        _destruction?.AfterStep();
     }
 
     /// <summary>Loads the collision of the level the scene shows, when that changes.</summary>

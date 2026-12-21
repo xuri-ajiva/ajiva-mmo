@@ -24,6 +24,7 @@ public sealed class ClientConnectionContext(LinkClient client, string endpoint)
     public IPlayerInput Input { get; } = client.GetProxy<IPlayerInput>();
     public ILatency Latency { get; } = client.GetProxy<ILatency>();
     public INetworkLatency NetworkLatency { get; } = client.GetProxy<INetworkLatency>();
+    public IDestruction Destruction { get; } = client.GetProxy<IDestruction>();
 }
 
 /// <summary>
@@ -46,7 +47,8 @@ public partial class ClientNetworkManager(
     Instrumentation instrumentation,
     ClientConfiguration clientConfiguration,
     PeriodicUpdater? updater = null,
-    IGameServerEndpointResolver? endpointResolver = null)
+    IGameServerEndpointResolver? endpointResolver = null,
+    ClientDestruction? destruction = null)
     : IHostedLifecycleService
 {
     private static readonly TimeSpan PingInterval = TimeSpan.FromSeconds(1);

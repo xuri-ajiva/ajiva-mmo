@@ -1,161 +1,103 @@
 using System.Numerics;
 using Client.Game;
+using Client.Networking;
 using Client.Renderer.PbrRenderer;
-using Client.Renderer.Renderers;
-using Client.Renderer.Resources;
-using Client.Wgsl;
+using Common.Ecs;
 using Common.Physics;
-using GlmSharp;
+using Common.Rpc;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
-/// The destruction demo (<see cref="DestructionDemo"/>): build a house where the middle of the view meets the world,
-/// bore a beam or slice a plane along the view, and draw the pieces. On this client only, until cuts are synced (P9).
+/// Destruction through the servers (P9, P13.1): build a house where the middle of the view meets the world, bore a beam
+/// or slice a plane along the view. The servers cut and every client that sees it cuts its copy the same way.
 /// </summary>
 internal sealed class DestructionWidgets(
+    ClientNetworkManager network,
     ClientPhysicsSystem physics,
-    Instanced3dDeferredRenderer renderer,
-    ICamera camera,
-    ResourceManager loader) : IEditorWidget, IDisposable
+    ClientDestruction destruction,
+    NClientEcsWorld world,
+    ICamera camera) : IEditorWidget
 {
-    private static readonly vec4 StandingColor = new(0.82f, 0.8f, 0.74f, 1);
-    private static readonly vec4 LooseColor = new(0.9f, 0.58f, 0.32f, 1);
+    /// <summary>How far aiming and beams reach.</summary>
+    private const f32 Reach = 200;
 
-    private readonly Dictionary<ConvexHull[], PbrInstancedMeshBuffer> _draws = new(ReferenceEqualityComparer.Instance);
     private bool _windowOpen = true;
     private i32 _width = 6, _depth = 6, _rows = 3;
     private f32 _beamRadius = 0.6f, _tiltDegrees = 20;
-
-    private DestructionDemo Demo => physics.Destruction;
+    private string _status = "";
 
     public void RenderMenu()
     {
         if (!ImGui.BeginMenu("Physics"))
             return;
-        ImGui.MenuItem("Destruction Demo", string.Empty, ref _windowOpen);
+        ImGui.MenuItem("Destruction", string.Empty, ref _windowOpen);
         ImGui.EndMenu();
     }
 
     public void Render()
     {
-        UpdateDraws();
         if (!_windowOpen)
             return;
 
         // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
-        if (ImGui.Begin("Destruction Demo", ref _windowOpen))
+        if (ImGui.Begin("Destruction", ref _windowOpen))
         {
-            ImGui.TextWrapped("Aims at the middle of the view. Only this client sees it: cuts aren't sent to the servers yet.");
+            ImGui.TextWrapped("Aims at the middle of the view. The servers build and cut; every client sees it.");
             var view = camera.View;
             var (forward, right, _) = view.Rays;
+            forward = Vector3.Normalize(forward);
 
             ImGui.SeparatorText("House");
             ImGui.SliderInt("Width", ref _width, 2, 16);
             ImGui.SliderInt("Depth", ref _depth, 2, 16);
             ImGui.SliderInt("Rows", ref _rows, 1, 8);
-            if (ImGui.Button("Build where I look")) Demo.Build(view.Position, forward, _width, _depth, _rows);
+            if (ImGui.Button("Build where I look")) Build(view.Position, forward);
 
             ImGui.SeparatorText("Cut");
             ImGui.SliderFloat("Beam radius", ref _beamRadius, 0.1f, 3, "%.2f m");
-            if (ImGui.Button("Bore along the view")) Demo.Bore(view.Position, forward, _beamRadius);
+            if (ImGui.Button("Bore along the view"))
+                Cut(new CutTool(CutToolKind.Beam, view.Position + forward * (Reach / 2), forward * (Reach / 2), _beamRadius));
             ImGui.SliderFloat("Slice tilt", ref _tiltDegrees, -80, 80, "%.0f°");
             ImGui.SetItemTooltip("0° slices level with the view's horizon; tilted, the top slides off.");
             if (ImGui.Button("Slice through the view"))
-                Demo.Slice(view.Position, forward, right, _tiltDegrees * MathF.PI / 180);
+            {
+                var up = Vector3.Normalize(Vector3.Cross(Vector3.Normalize(right), forward));
+                var tilt = _tiltDegrees * MathF.PI / 180;
+                var normal = Vector3.Normalize(up * MathF.Cos(tilt) + Vector3.Normalize(right) * MathF.Sin(tilt));
+                Cut(new CutTool(CutToolKind.Plane, view.Position, normal, 0));
+            }
 
             ImGui.Separator();
-            if (ImGui.Button("Clear")) Demo.Clear();
-            ImGui.SameLine();
-            ImGui.Text($"{_draws.Count} bodies drawn");
-            if (Demo.Status.Length > 0) ImGui.TextWrapped(Demo.Status);
+            if (_status.Length > 0) ImGui.TextWrapped(_status);
+            var (cut, restored, requested, mismatched) = destruction.Counts;
+            ImGui.TextDisabled($"Here: {cut} cuts replayed, {mismatched} came out different, {requested} asked for, {restored} restored");
         }
 
         ImGui.End();
     }
 
-    /// <summary>One mesh per group of pieces, made when the group changes; the instance follows its body.</summary>
-    private void UpdateDraws()
+    private void Build(Vector3 eye, Vector3 forward)
     {
-        var draws = Demo.Draws;
-        if (draws.Length == 0 && _draws.Count == 0) return;
-
-        var seen = new HashSet<ConvexHull[]>(ReferenceEqualityComparer.Instance);
-        renderer.ExtraDynamicMeshes.Clear();
-        foreach (var draw in draws)
+        RayHit? hit;
+        using (world.Sync.EnterScope()) hit = physics.Physics.RayCast(eye, forward, Reach);
+        if (hit is not { } found)
         {
-            seen.Add(draw.Pieces);
-            if (!_draws.TryGetValue(draw.Pieces, out var buffer))
-                _draws[draw.Pieces] = buffer = CreateDraw(draw.Pieces, draw.Loose);
-            buffer.InstanceInfos[0].SetTransform(Matrix4x4.CreateFromQuaternion(draw.Transform.Rotation) *
-                                                 Matrix4x4.CreateTranslation(draw.Transform.Position));
-            renderer.ExtraDynamicMeshes.Add(buffer);
+            _status = "Nothing to build on there.";
+            return;
         }
 
-        foreach (var (pieces, buffer) in _draws.ToArray())
-        {
-            if (seen.Contains(pieces)) continue;
-            buffer.Dispose();
-            _draws.Remove(pieces);
-        }
+        var facing = -forward with { Y = 0 };
+        var yaw = facing.LengthSquared() < 1e-6f ? 0 : MathF.Atan2(facing.X, facing.Z);
+        _status = network.BuildStructure(found.Point, yaw, (u8)_width, (u8)_depth, (u8)_rows)
+            ? $"Asked to build at {found.Point:F1}."
+            : "Not connected to a game server.";
     }
 
-    /// <summary>Flat-shaded faces, textured by position so any cut face gets coordinates.</summary>
-    private PbrInstancedMeshBuffer CreateDraw(ConvexHull[] pieces, bool loose)
+    private void Cut(in CutTool tool)
     {
-        var vertices = new List<SceneVertex>();
-        var indices = new List<u32>();
-        foreach (var hull in pieces)
-        {
-            var points = hull.VertexList;
-            for (var f = 0; f < hull.FaceCount; f++)
-            {
-                var normal = hull.FaceNormal(f);
-                var tangent = Perpendicular(normal);
-                var bitangent = Vector3.Cross(normal, tangent);
-                var loop = hull.FaceIndices(f);
-                var first = (u32)vertices.Count;
-                foreach (var index in loop)
-                {
-                    var p = points[index];
-                    var uv = new vec2(Vector3.Dot(p, tangent), Vector3.Dot(p, bitangent));
-                    vertices.Add(new SceneVertex
-                    {
-                        Position = new vec3(p.X, p.Y, p.Z),
-                        Tex0Coord = uv,
-                        Tex1Coord = uv,
-                        Normal = new vec3(normal.X, normal.Y, normal.Z),
-                        Tangent = new vec4(tangent.X, tangent.Y, tangent.Z, 1),
-                    });
-                }
-
-                for (var i = 1; i + 1 < loop.Length; i++)
-                {
-                    indices.Add(first);
-                    indices.Add(first + (u32)i);
-                    indices.Add(first + (u32)i + 1);
-                }
-            }
-        }
-
-        var mesh = loader.CreatePbrMesh("DestructionDemo", vertices.ToArray(), indices.ToArray());
-        var material = new PbrMaterial(
-            baseColorFactor: loose ? LooseColor : StandingColor, metallicFactor: 0, roughnessFactor: 0.85f,
-            occlusionStrength: 1, objectId: 0, materialId: 0, emissiveFactor: new vec3(0), normalScale: 1,
-            textureFlags: 0, alphaCutoff: 0.5f, alphaMode: 0);
-        var instance = new SceneInstance();
-        instance.SetTransform(Matrix4x4.Identity);
-        return new PbrInstancedMeshBuffer(mesh, material, instance);
-    }
-
-    private static Vector3 Perpendicular(Vector3 n) =>
-        Vector3.Normalize(MathF.Abs(n.X) < 0.57f ? new Vector3(0, n.Z, -n.Y) : new Vector3(n.Y, -n.X, 0));
-
-    public void Dispose()
-    {
-        renderer.ExtraDynamicMeshes.Clear();
-        foreach (var buffer in _draws.Values) buffer.Dispose();
-        _draws.Clear();
+        var asked = network.CutStructures(tool);
+        _status = asked == 0 ? "Not connected to a game server." : $"Asked {asked} server(s) to cut.";
     }
 }

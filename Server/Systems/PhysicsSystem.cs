@@ -60,6 +60,13 @@ public sealed class PhysicsSystem : IServerSystem
 
     public PhysicsWorld Physics => _ecs.Physics;
 
+    /// <summary>Shapes of bodies made of pieces, such as parts of destructibles; see <see cref="EcsPhysics.Shapes"/>.</summary>
+    public IBodyShapes? Shapes
+    {
+        get => _ecs.Shapes;
+        set => _ecs.Shapes = value;
+    }
+
     /// <summary>What the last step marked for sending, by reason.</summary>
     public PhysicsSyncStats LastStep => _stats;
 

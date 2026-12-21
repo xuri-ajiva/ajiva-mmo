@@ -70,6 +70,7 @@ public class ServerRunner
         services.AddScoped<GameLogicSystem>();
         services.AddScoped<FreeMotionSystem>();
         services.AddScoped<PhysicsSystem>();
+        services.AddScoped<StructureSystem>();
         services.AddScoped<TransactionSystem>();
         services.AddScoped<IWorkerSpawn>(provider => provider.GetRequiredService<TransactionSystem>());
 
