@@ -45,7 +45,8 @@ public partial class SceneMergeShader
         f32 depthOffset,
         // How many of uSampleDepths count for a pixel; with 1 uDepth does instead.
         u32 depthSamples,
-        u32 padding0
+        // 1 adds uParticleLight on top of the merged scene, 0 skips it.
+        u32 particleLightEnabled
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -73,6 +74,8 @@ public partial class SceneMergeShader
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private SkyAverage ubSky;
+
+    [Group(0)] private readonly texture_2d<f32> uParticleLight = null!;
 
     [VertexShader]
     public FullscreenVaryings vs_main([Builtin("vertex_index")] u32 vertexIndex)
@@ -107,12 +110,14 @@ public partial class SceneMergeShader
         var sum = vec4(0.0f);
         var covered = 0.0f;
         var lastDepth = 0.0f;
+        var maxSampleDepth = 0.0f;
         var last = vec4(0.0f, 0.0f, 0.0f, 1.0f);
         for (var i = 0u; i < ub.DepthSamples; i++)
         {
             var depth = textureLoad(uSampleDepths, pixel, i32(i));
             if (depth > 0.0f)
             {
+                maxSampleDepth = max(maxSampleDepth, depth);
                 // Most pixels show a single surface.
                 if (abs(depth - lastDepth) > 0.02f * depth)
                 {
@@ -124,6 +129,15 @@ public partial class SceneMergeShader
                 sum += last;
                 covered += 1.0f;
             }
+        }
+
+        // Single-sampled solid particles write only to uDepth (reverse-Z: nearer = larger). When a solid particle sits
+        // over sky (covered == 0) or closer than every MSAA geometry sample, evaluate fog at its depth instead.
+        var singleDepth = textureLoad(uDepth, pixel, 0);
+        if (singleDepth > 0.0f && (covered == 0.0f || singleDepth > maxSampleDepth + 1e-5f))
+        {
+            return FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.Light.rgb, ndc,
+                ub.DepthScale / (singleDepth + ub.DepthOffset));
         }
 
         return sum / max(covered, 1.0f);
@@ -167,6 +181,11 @@ public partial class SceneMergeShader
         }
 
         lit = avgTransparentColor * totalOpacity + lit * (1.0f - totalOpacity);
+        if (ub.ParticleLightEnabled != 0u)
+        {
+            lit += textureLoad(uParticleLight, pixel, 0).rgb;
+        }
+
         coverage = totalOpacity + coverage * (1.0f - totalOpacity);
 
         // The sun is brighter than half floats hold, and one infinite pixel would blur over the whole picture.

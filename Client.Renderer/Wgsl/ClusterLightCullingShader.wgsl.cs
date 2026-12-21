@@ -92,10 +92,17 @@ public partial class ClusterLightCullingShader
                 var reaches = true;
                 if (light.Type != 0u)
                 {
-                    var center = (ubCull.View * vec4(light.Position, 1.0f)).xyz;
-                    var closest = clamp(center, boxMin, boxMax);
-                    var offset = center - closest;
-                    reaches = dot(offset, offset) <= light.Radius * light.Radius;
+                    if (light.Radius <= 0.0f)
+                    {
+                        reaches = false;
+                    }
+                    else
+                    {
+                        var center = (ubCull.View * vec4(light.Position, 1.0f)).xyz;
+                        var closest = clamp(center, boxMin, boxMax);
+                        var offset = center - closest;
+                        reaches = dot(offset, offset) <= light.Radius * light.Radius;
+                    }
                 }
 
                 if (reaches)

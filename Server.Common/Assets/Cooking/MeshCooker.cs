@@ -20,6 +20,9 @@ public sealed class MeshSource
 
     /// <summary>Triangle list.</summary>
     public required u32[] Indices { get; init; }
+
+    /// <summary>Skeleton and per-vertex skin weights when this mesh is rigged; null for static meshes.</summary>
+    public MeshSkinData? Skin { get; init; }
 }
 
 /// <summary>

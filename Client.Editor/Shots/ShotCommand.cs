@@ -8,6 +8,7 @@ using Client.Common;
 using Client.Renderer;
 using Client.Renderer.Capture;
 using Client.Renderer.Instancing;
+using Client.Renderer.Particles;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Culling;
 using Client.Renderer.Profiling;
@@ -326,6 +327,13 @@ internal static class ShotCommand
             renderer.SkyLight = _skyLight;
             renderer.SunShadows = _sunShadows;
             renderer.AmbientColor = Vector3.Zero;
+            renderer.Particles.Clear();
+            renderer.Particles.Enabled = false;
+            renderer.Particles.Paused = false;
+            renderer.Particles.TimeScale = 1f;
+            renderer.Particles.Collision = true;
+            renderer.Particles.FlashLights = true;
+            renderer.Particles.Wind = new Vector3(0.8f, 0f, 0.3f);
         }
 
         private void ApplyOverrides(ShotFile shot, bool hasLevelEnvironment)
@@ -384,11 +392,39 @@ internal static class ShotCommand
                     camera.SetLookDirection(view.Yaw, view.Pitch);
                     camera.SetFieldOfView(view.Fov ?? FreeCamera.DefaultFieldOfView);
                     camera.AspectRatio = shot.Width / (f32)shot.Height;
+                    // Re-evaluate mood zones for this camera before applying any per-shot overrides.
+                    renderer.ApplyLevelEnvironment = true;
+                    renderer.ApplyActiveZones(view.PositionVector);
+                    renderer.ApplyLevelEnvironment = false;
+                    ApplyOverrides(shot, scene.CurrentLevelData?.Environment is not null);
                     // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
                     // bounces once more each frame and needs a few to replace the previous camera's light.
-                    for (var i = 1; i < SettleFrames || (renderer.LightShadowMaps.Waiting > 0 && i < MostFrames); i++)
+                    var settle = 0;
+                    for (var i = 1; i < MostFrames; i++)
+                    {
                         Frame(shot);
-                    var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
+                        var busy = renderer.LightShadowMaps.Waiting > 0 || renderer.PendingProbes > 0 ||
+                                   renderer.PendingEntityAssets || scene.PendingUploads > 0;
+                        if (busy)
+                        {
+                            if (renderer.PendingEntityAssets) await Task.Delay(1);
+                            settle = 0;
+                            continue;
+                        }
+
+                        if (++settle >= SettleFrames) break;
+                    }
+
+                    if (shot.Particles is { } shotParticles)
+                    {
+                        SetupParticles(shotParticles);
+                        var warmupFrames = Math.Max(1, (i32)MathF.Ceiling(shotParticles.WarmupSeconds * 60f));
+                        for (var i = 0; i < warmupFrames; i++)
+                            Frame(shot, deltaOverride: 1f / 60f);
+                    }
+
+                    var color = Frame(shot, deltaOverride: shot.Particles is not null ? 1f / 60f : null)
+                                ?? throw new InvalidOperationException("The renderer drew nothing.");
                     var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
                     var path = Path.Combine(output, $"{view.Name}.png");
                     image.SavePng(path);
@@ -401,6 +437,7 @@ internal static class ShotCommand
             finally
             {
                 foreach (var entity in entities) world.DeleteEntity(entity);
+                renderer.ApplyLevelEnvironment = true;
                 scene.UnloadLevel();
             }
         }
@@ -442,6 +479,19 @@ internal static class ShotCommand
                 Mesh = spawn.Mesh is { } mesh ? AssetId.FromKey(mesh) : default,
                 Material = spawn.Material is { } material ? AssetId.FromKey(material) : default,
             });
+            if (spawn.Animation is { } animation)
+            {
+                world.Animator.Set(entity, new Animator
+                {
+                    Clip = AssetId.FromKey(animation),
+                    Time = spawn.AnimationTime,
+                    Speed = spawn.AnimationSpeed,
+                    Loop = spawn.AnimationLoop,
+                    BlendFromClip = spawn.BlendFrom is { } from ? AssetId.FromKey(from) : default,
+                    BlendFromTime = spawn.BlendFromTime,
+                    BlendWeight = spawn.BlendWeight,
+                });
+            }
             return entity;
         }
 
@@ -508,12 +558,33 @@ internal static class ShotCommand
                     time(t.Times).ToString("F2", CultureInfo.InvariantCulture)))} |");
         }
 
+        private void SetupParticles(ShotParticles config)
+        {
+            var p = renderer.Particles;
+            p.Clear();
+            p.Enabled = true;
+            p.Collision = config.Collision;
+            p.FlashLights = config.FlashLights;
+            if (config.Wind is { } wind) p.Wind = ShotFile.ToVector(wind, p.Wind, "Particle wind");
+
+            foreach (var item in config.Effects ?? [])
+            {
+                var pos = item.PositionVector;
+                var dir = item.DirectionVector;
+                if (item.Continuous)
+                    p.Add(ParticleEffects.CreateEmitter(item.Kind, pos, dir, item.Scale));
+                else
+                    p.Burst(item.Kind, pos, dir, item.Scale);
+            }
+        }
+
         /// <summary>
         /// One frame. Usually no time passes, so animated lights stay where they start and every run looks the same.
         /// </summary>
-        private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot)
+        private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot, f32? deltaOverride = null)
         {
-            var info = new UpdateInfo(++_frame, shot.FrameSeconds, _frame * shot.FrameSeconds);
+            var dt = deltaOverride ?? shot.FrameSeconds;
+            var info = new UpdateInfo(++_frame, dt, _frame * dt);
             uploads.RunFrame();
             camera.Update(info);
             var color = renderer.Render(info, new RenderTarget(gpu.Queue), shot.Width, shot.Height, false);
@@ -546,14 +617,20 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
     Sun? Sun = null, SkyLight? SkyLight = null,
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
-    AutoExposure? AutoExposure = null, Fog? Fog = null)
+    AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter<ToneMapper>(), new JsonStringEnumConverter<RenderPath>(), new VectorConverter() },
+        Converters =
+        {
+            new JsonStringEnumConverter<ToneMapper>(),
+            new JsonStringEnumConverter<RenderPath>(),
+            new JsonStringEnumConverter<ParticleEffectKind>(),
+            new VectorConverter(),
+        },
     };
 
     /// <exception cref="InvalidDataException">The file is valid JSON but not a usable shot.</exception>
@@ -597,7 +674,16 @@ internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f3
 /// <param name="Rotation">Yaw, pitch and roll in degrees.</param>
 /// <param name="Mesh">An asset key; the built-in cube if missing.</param>
 /// <param name="Material">An asset key; the default material if missing.</param>
-internal sealed record ShotEntity(f32[] Position, f32[]? Rotation, f32[]? Scale, string? Mesh, string? Material)
+/// <param name="Animation">Optional skeletal animation clip asset key.</param>
+/// <param name="AnimationTime">Initial clip time in seconds.</param>
+/// <param name="AnimationSpeed">Playback speed multiplier (default 1).</param>
+/// <param name="AnimationLoop">Whether the clip loops (default true).</param>
+/// <param name="BlendFrom">Optional second clip asset key blended with <paramref name="Animation"/>.</param>
+/// <param name="BlendFromTime">Clip time in seconds for <paramref name="BlendFrom"/>.</param>
+/// <param name="BlendWeight">0 = full <paramref name="BlendFrom"/>, 1 = full <paramref name="Animation"/>.</param>
+internal sealed record ShotEntity(f32[] Position, f32[]? Rotation, f32[]? Scale, string? Mesh, string? Material,
+    string? Animation = null, f32 AnimationTime = 0, f32 AnimationSpeed = 1, bool AnimationLoop = true,
+    string? BlendFrom = null, f32 BlendFromTime = 0, f32 BlendWeight = 1)
 {
     public Vector3 PositionVector => ShotFile.ToVector(Position, default, "An entity's position");
     public Vector3 ScaleVector => ShotFile.ToVector(Scale, Vector3.One, "An entity's scale");
@@ -610,4 +696,23 @@ internal sealed record ShotEntity(f32[] Position, f32[]? Rotation, f32[]? Scale,
             return Quaternion.CreateFromYawPitchRoll(degrees.X, degrees.Y, degrees.Z);
         }
     }
+}
+
+/// <summary>Particle effects spawned and warmed up at 60 Hz for a shot.</summary>
+internal sealed record ShotParticles(
+    ShotParticleItem[]? Effects,
+    f32 WarmupSeconds = 1.5f,
+    bool Collision = true,
+    f32[]? Wind = null,
+    bool FlashLights = true);
+
+internal sealed record ShotParticleItem(
+    ParticleEffectKind Kind,
+    f32[] Position,
+    f32[]? Direction = null,
+    f32 Scale = 1f,
+    bool Continuous = true)
+{
+    public Vector3 PositionVector => ShotFile.ToVector(Position, default, $"Particle {Kind}'s position");
+    public Vector3 DirectionVector => ShotFile.ToVector(Direction, Vector3.UnitY, $"Particle {Kind}'s direction");
 }

@@ -390,6 +390,9 @@ public sealed class SparseStore<T> : ComponentStore<T> where T : struct, IEcsCom
     /// <summary>All values, in no particular order.</summary>
     public ReadOnlySpan<T> Values => _values.AsSpan(0, _used);
 
+    /// <summary>Entity slot index for each packed entry in <see cref="Values"/>.</summary>
+    public ReadOnlySpan<i32> Owners => _owners.AsSpan(0, _used);
+
     public override ref readonly T Get(EntityId id)
     {
         Require(id);

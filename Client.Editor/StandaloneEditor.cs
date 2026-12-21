@@ -71,6 +71,7 @@ builder.Services.AddScoped<EditorLayer>();
 builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();
 builder.Services.AddScoped<IEditorWidget, EntityWidgets>();
 builder.Services.AddScoped<IEditorWidget, RenderSettingsWidgets>();
+builder.Services.AddScoped<IEditorWidget, ParticleWidgets>();
 if (clientConfiguration.ShadersFromSource)
     builder.Services.AddScoped<IEditorWidget, ShaderWidgets>();
 builder.Services.AddScoped<IEditorWidget, AssetWidgets>();

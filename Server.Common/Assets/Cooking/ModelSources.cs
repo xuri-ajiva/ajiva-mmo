@@ -70,12 +70,20 @@ public sealed class ModelSources(
                 : model.Meshes.FirstOrDefault(mesh => mesh.Name == name).Id,
             ["mesh", var index, var name] when i32.TryParse(index, out var i) && i >= 0 && i < model.Meshes.Count &&
                                                model.Meshes[i].Name == name => model.Meshes[i].Id,
+            ["animation", var name] => model.AnimationClips.Count(clip => clip.Name == name) > 1
+                ? throw new InvalidDataException(
+                    $"{relative} has several animations called {name}; use animation/<index>/{name} with one of " +
+                    string.Join(", ", model.AnimationClips.Index().Where(clip => clip.Item.Name == name).Select(clip => clip.Index)) + ".")
+                : model.AnimationClips.FirstOrDefault(clip => clip.Name == name).Id,
+            ["animation", var index, var name] when i32.TryParse(index, out var i) && i >= 0 && i < model.AnimationClips.Count &&
+                                                    model.AnimationClips[i].Name == name => model.AnimationClips[i].Id,
             _ => default,
         };
         if (found.IsEmpty)
             throw new InvalidDataException(
                 $"{relative} has no {part}. Meshes: {string.Join(", ", model.Meshes.Select(mesh => mesh.Name).Distinct())}; " +
-                $"materials: {string.Join(", ", model.Materials.Keys)}.");
+                $"materials: {string.Join(", ", model.Materials.Keys)}; " +
+                $"animations: {string.Join(", ", model.AnimationClips.Select(clip => clip.Name).Distinct())}.");
         return found;
     }
 }

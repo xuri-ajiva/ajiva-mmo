@@ -83,6 +83,7 @@ public partial class BuiltIn
     public static void textureStore<F>(texture_storage_3d<F, write> t, uvec3 coords, vec4 value) {}
     public static vec4 textureSampleLevel(texture_3d<f32> t, sampler s, vec3 coords, f32 level) => default!;
     public static vec4 textureSampleLevel(texture_cube<f32> t, sampler s, vec3 coords, f32 level) => default!;
+    public static vec4 textureSampleLevel(texture_cube_array<f32> t, sampler s, vec3 coords, u32 arrayIndex, f32 level) => default!;
 
     public static uvec2 textureDimensions<F>(texture_storage_2d<F, write> t) => default!;
     public static uvec2 textureDimensions<F>(texture_storage_2d_array<F, write> t) => default!;

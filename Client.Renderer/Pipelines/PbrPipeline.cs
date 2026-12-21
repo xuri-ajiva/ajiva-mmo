@@ -90,7 +90,8 @@ public class PbrPipeline : IDisposable
         using var gBufferPipelineLayout =
             gBufferShader.CreatePipelineLayout(device, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout);
 
-        var deferredSceneLayout = deferredShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0);
+        var deferredSceneLayout = deferredShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0,
+            probesBufferMinSize: 0);
         var deferredTextureLayout = deferredShader.CreateBindGroupLayout1(device);
         using var deferredPipelineLayout =
             deferredShader.CreatePipelineLayout(device, deferredSceneLayout, deferredTextureLayout);
@@ -343,7 +344,7 @@ public class PbrPipeline : IDisposable
     }
 
     internal void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount, SkyPipeline sky,
-        PassTimestampWrites? timestamps)
+        ProbePipeline probes, PassTimestampWrites? timestamps)
     {
         // Get G-Buffer views needed as input for the lighting pass
         if (!_gBuffer.TryGetPbrDeferredInputViews(out var baseColor, out var normal, out var mrao,
@@ -356,11 +357,13 @@ public class PbrPipeline : IDisposable
         if (_deferredSceneBindGroup is not null) _loader.Retire(_deferredSceneBindGroup);
         if (_deferredTextureBindGroup is not null) _loader.Retire(_deferredTextureBindGroup);
 
-        // Create BindGroup 0 (Scene Uniforms, Lights)
+        // Create BindGroup 0 (Scene Uniforms, Lights, Sky, Probes)
         _deferredSceneBindGroup = _deferredShader.CreateBindGroup0(_loader.Gpu.Device, _deferredSceneLayout,
             _deferredSceneUniformBuffer.Buffer, lightsBuffer, sky.Diffuse, sky.ReflectionView, sky.Sampler,
+            probes.ProbesBuffer, probes.ReflectionArrayView,
             ubSceneOffset: _deferredSceneUniformBuffer.OffsetBytes, ubSceneSize: _deferredSceneUniformBuffer.Size,
-            lightsBufferSize: (u64)Marshal.SizeOf<LightData>() * lightCount);
+            lightsBufferSize: (u64)Marshal.SizeOf<LightData>() * lightCount,
+            probesBufferSize: probes.ProbesBufferSize);
 
         // Create BindGroup 1 (G-Buffer Textures + Sampler)
         _deferredTextureBindGroup = _deferredShader.CreateBindGroup1(_loader.Gpu.Device, _deferredTextureLayout,

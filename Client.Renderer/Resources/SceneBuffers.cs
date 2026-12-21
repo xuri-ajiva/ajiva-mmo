@@ -29,6 +29,10 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
     public GpuArena<PbrMaterial> Materials { get; } =
         new(loader, "Scene Materials", BufferUsage.Storage, 1 << 10);
 
+    /// <summary>Per-vertex bone indices and weights for rigged meshes.</summary>
+    public GpuArena<SkinVertex> SkinVertices { get; } =
+        new(loader, "Scene Skin Vertices", BufferUsage.Storage, 1 << 12);
+
     /// <summary>Uploads a mesh. Any thread; <paramref name="mesh"/> is rewritten with places in these buffers.</summary>
     public MeshGeometry Upload(ReadOnlySpan<SceneVertex> vertices, MeshletMesh mesh)
     {
@@ -59,6 +63,55 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
         }
     }
 
+    /// <summary>
+    /// Allocates a private vertex, meshlet-data, and meshlet slice for one animated instance of a rigged mesh, without
+    /// mutating <paramref name="template"/>. Vertices are copied from <paramref name="restVerticesRange"/> on the GPU
+    /// or written on the first skinning dispatch.
+    /// </summary>
+    public MeshGeometry AllocateSkinnedInstance(u32 vertexCount, MeshletMesh template)
+    {
+        GeometryRange vertexRange = default, dataRange = default;
+        try
+        {
+            vertexRange = new GeometryRange(Vertices.Allocate(vertexCount), vertexCount);
+            var vertices = new u32[template.Vertices.Length];
+            for (var i = 0; i < vertices.Length; i++) vertices[i] = template.Vertices[i] + vertexRange.First;
+
+            var firstTriangle = (u32)vertices.Length;
+            dataRange = new GeometryRange(MeshletData.Allocate(firstTriangle + (u32)template.Triangles.Length),
+                firstTriangle + (u32)template.Triangles.Length);
+            MeshletData.Write(dataRange.First, vertices);
+            MeshletData.Write(dataRange.First + firstTriangle, template.Triangles);
+
+            var meshlets = new Meshlet[template.Meshlets.Length];
+            for (var i = 0; i < meshlets.Length; i++)
+            {
+                var m = template.Meshlets[i];
+                m.FirstVertex += dataRange.First;
+                m.FirstTriangle += dataRange.First + firstTriangle;
+                m.ConeCutoff = 2f;
+                meshlets[i] = m;
+            }
+
+            var meshletRange = new GeometryRange(Meshlets.Allocate(meshlets), (u32)meshlets.Length);
+            return new MeshGeometry(vertexRange, dataRange, meshletRange, (u32)template.Triangles.Length,
+                template.Center, template.Radius);
+        }
+        catch
+        {
+            Free(new MeshGeometry(vertexRange, dataRange, default, 0, default, 0));
+            throw;
+        }
+    }
+
+    public GeometryRange UploadSkinVertices(ReadOnlySpan<SkinVertex> skinVertices) =>
+        new(SkinVertices.Allocate(skinVertices), (u32)skinVertices.Length);
+
+    public void FreeSkinVertices(GeometryRange range)
+    {
+        if (range.Count > 0) SkinVertices.Free(range.First, range.Count);
+    }
+
     /// <summary>Returns a mesh's ranges, see <see cref="GpuArena{T}.Free"/>.</summary>
     public void Free(in MeshGeometry geometry)
     {
@@ -79,5 +132,6 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
         Meshlets.Dispose();
         Instances.Dispose();
         Materials.Dispose();
+        SkinVertices.Dispose();
     }
 }

@@ -173,3 +173,35 @@ public partial struct Health
     public i32 Current;
     public i32 Max;
 }
+
+/// <summary>Dynamic gameplay point light attached to an entity (torches, spells, glowing pickups).</summary>
+[EcsComponent(Storage = ComponentStorage.Sparse, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+public partial struct PointLight
+{
+    public Vector3 Color;
+    public f32 Intensity;
+    public f32 Radius;
+    public Vector3 Offset;
+    public bool CastShadows;
+}
+
+/// <summary>Drives skeletal animation playback and optional cross-fade blending on an entity.</summary>
+[EcsComponent(Storage = ComponentStorage.Sparse, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+public partial struct Animator
+{
+    public AssetId Clip;
+    public f32 Time;
+    public f32 Speed;
+    public bool Loop;
+
+    /// <summary>Clip being blended out during a cross-fade; empty when not blending.</summary>
+    public AssetId BlendFromClip;
+
+    public f32 BlendFromTime;
+
+    /// <summary>0 = full <see cref="BlendFromClip"/>, 1 = full <see cref="Clip"/>.</summary>
+    public f32 BlendWeight;
+
+    /// <summary>Seconds for <see cref="BlendWeight"/> to advance from 0 to 1; 0 holds <see cref="BlendWeight"/> fixed.</summary>
+    public f32 BlendDuration;
+}

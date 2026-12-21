@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Client.Renderer.Pipelines;
 using Common.Ecs;
 using Common.Systems;
 using Interception;
@@ -46,6 +47,12 @@ public interface IRenderableInstanceCollectionBuilder
 
     [TraceInterception]
     void UpdateDrawEntities(UpdateInfo info, RenderableInstanceCollection target);
+
+    /// <summary>Evaluates skeletal animations and queues GPU skinning jobs for active animated entities.</summary>
+    void EvaluateAnimations(UpdateInfo info, SkinningPipeline skinning) { }
+
+    /// <summary>Whether any entity meshes, materials, or animation clips are still loading asynchronously.</summary>
+    bool HasPendingAssets => false;
 
     ref f32 SmoothingFrames { get; }
 

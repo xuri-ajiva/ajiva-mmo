@@ -36,8 +36,11 @@ using static BuiltIn;
 [WgslImport(typeof(ShadowUniforms))]
 [WgslImport(typeof(SurfaceWork))]
 [WgslImport(typeof(SurfaceWorkBuffer))]
+[WgslImport(typeof(ProbeData))]
+[WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
 [WgslImport(typeof(ShadowCommon))]
+[WgslImport(typeof(ProbeCommon))]
 public partial class PbrMaterialShader
 {
     public partial struct Varyings(
@@ -110,6 +113,12 @@ public partial class PbrMaterialShader
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private SurfaceWorkBuffer work;
+
+    // Local room reflection probes from ProbePipeline.
+    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
+    private ProbesBuffer probesBuffer;
+
+    [Group(0)] private readonly texture_cube_array<f32> uProbeReflections = null!;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private MaterialsBuffer materials;
@@ -361,8 +370,25 @@ public partial class PbrMaterialShader
         var mirrored = mix(vec3(0.04f), baseColor.rgb, metallic) * reflectedShare.x + reflectedShare.y;
         // What a surface mirrors can't light the matt part below; metals have none.
         var albedo = baseColor.rgb * (ao * mix(1.0f - 0.04f * reflectedShare.x - reflectedShare.y, 1.0f, metallic));
-        var skyReflection = (textureSampleLevel(uSkyReflection, uSkySampler, reflect(-V, N), roughness * lastSkyLevel).rgb +
-                             ubScene.AmbientColor) * mirrored * ao;
+        var reflectDir = reflect(-V, N);
+        var skyReflectionRaw = textureSampleLevel(uSkyReflection, uSkySampler, reflectDir, roughness * lastSkyLevel).rgb;
+        var envReflection = vec3(0.0f);
+        var probeRemaining = 1.0f;
+        for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
+        {
+            var probe = probesBuffer.Items[pi];
+            var pw = ProbeCommon.ProbeWeight(probe, P);
+            if (pw > 0.0f)
+            {
+                var take = min(pw, probeRemaining);
+                var boxDir = ProbeCommon.BoxProjectedDirection(probe, P, reflectDir);
+                envReflection += textureSampleLevel(uProbeReflections, uSkySampler, boxDir, pi, roughness * lastSkyLevel).rgb * take;
+                probeRemaining = probeRemaining - take;
+            }
+        }
+
+        envReflection += skyReflectionRaw * probeRemaining;
+        var skyReflection = (envReflection + ubScene.AmbientColor) * mirrored * ao;
         return new MaterialTargets(vec4(color, 1.0f), vec4(albedo, metallic), vec4(N * 0.5f + 0.5f, 1.0f),
             vec4(skyReflection, roughness));
     }

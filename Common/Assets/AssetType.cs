@@ -17,7 +17,7 @@ public enum AssetType : u16
     Level = 5,
     Shader = 6,
 
-    /// <summary>Not rendered yet.</summary>
+    /// <summary>Keyframed bone animation clip (<see cref="AnimationClipData"/>).</summary>
     SkeletalAnimation = 7,
 
     /// <summary>No blobs; depends on every published shader, so a client loads them all with one closure.</summary>

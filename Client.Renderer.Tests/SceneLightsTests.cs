@@ -1,6 +1,7 @@
 using System.Numerics;
 using Client.Renderer.PbrRenderer;
 using Common.Assets;
+using Common.Ecs;
 using Xunit;
 
 namespace Client.Renderer.Tests;
@@ -56,5 +57,42 @@ public sealed class SceneLightsTests
         lights.Animate(MathF.PI * 0.5f);
         var moved = lights.Points[0];
         Assert.True(Vector3.Distance(new Vector3(3, 2.5f, 0), moved.Position) < 1e-4f, $"Got {moved.Position}");
+    }
+
+    [Fact]
+    public void Sparse_ecs_point_light_components_are_collected_with_rotated_offset_and_shadow_flag()
+    {
+        var world = new NClientEcsWorld();
+        var torch = world.CreateEntity();
+        world.Position.Set(torch, new Position(new Vector3(10, 0, 5)));
+        world.Rotation.Set(torch, new Rotation(Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI * 0.5f)));
+        world.PointLight.Set(torch, new PointLight
+        {
+            Color = new Vector3(1, 0.5f, 0.2f),
+            Intensity = 6f,
+            Radius = 9f,
+            Offset = new Vector3(0, 1.5f, 1f), // +Z rotated +90 deg around Y -> +X
+            CastShadows = true,
+        });
+
+        var fill = world.CreateEntity();
+        world.Position.Set(fill, new Position(new Vector3(-2, 1, 0)));
+        world.PointLight.Set(fill, new PointLight
+        {
+            Color = Vector3.One,
+            Intensity = 2f,
+            Radius = 5f,
+            CastShadows = false,
+        });
+
+        var lights = new SceneLights();
+        lights.SetLevelLights([], useDemoLights: false);
+        lights.Animate(0f, world);
+
+        Assert.Equal(2, lights.PointCount);
+        Assert.Equal(1, lights.Points.Length);
+        var shadowLight = lights.Points[0];
+        Assert.True(Vector3.Distance(new Vector3(11, 1.5f, 5), shadowLight.Position) < 1e-4f, $"Got {shadowLight.Position}");
+        Assert.True(shadowLight.Moves);
     }
 }

@@ -1,4 +1,5 @@
 using System.Numerics;
+using Common.Assets;
 
 namespace Client.Renderer.Resources;
 
@@ -9,17 +10,38 @@ public readonly record struct MeshGeometry(GeometryRange Vertices, GeometryRange
 /// <summary>A run of elements in one of the <see cref="SceneBuffers"/>.</summary>
 public readonly record struct GeometryRange(u32 First, u32 Count);
 
+/// <summary>Skeleton, GPU skin-weight range, and unmutated meshlet template for a rigged rest-pose mesh.</summary>
+public sealed class SkinnedMeshInfo(
+    SkeletonData skeleton,
+    GeometryRange skinVertices,
+    MeshletMesh meshletTemplate)
+{
+    public SkeletonData Skeleton { get; } = skeleton;
+    public GeometryRange SkinVertices { get; } = skinVertices;
+    public MeshletMesh MeshletTemplate { get; } = meshletTemplate;
+}
+
 /// <summary>A mesh's ranges in <see cref="SceneBuffers"/>, freed with its last handle.</summary>
-public sealed class PbrMeshData(ResourceManager loader, string label, MeshGeometry geometry)
+public sealed class PbrMeshData(ResourceManager loader, string label, MeshGeometry geometry, SkinnedMeshInfo? skin = null)
     : GpuResource<PbrMeshData>(loader, label)
 {
-    public MeshGeometry Geometry { get; } = geometry;
+    public MeshGeometry Geometry { get; private set; } = geometry;
+    public SkinnedMeshInfo? Skin { get; } = skin;
 
-    protected override void Destroy() => Loader.SceneBuffers.Free(Geometry);
+    /// <summary>Updates the coarse object-space bounding sphere (used for animated meshes whose pose changes each frame).</summary>
+    public void UpdateBounds(Vector3 center, f32 radius) =>
+        Geometry = Geometry with { Center = center, Radius = radius };
+
+    protected override void Destroy()
+    {
+        Loader.SceneBuffers.Free(Geometry);
+        if (Skin is { SkinVertices.Count: > 0 } skin)
+            Loader.SceneBuffers.FreeSkinVertices(skin.SkinVertices);
+    }
 
     /// <summary>Another mesh on the same ranges, which doesn't keep them alive.</summary>
     public PbrMeshData Clone(string? label) =>
-        new(Loader, $"CopyOf::{Label}::as::{label}", Geometry) { _clone = true };
+        new(Loader, $"CopyOf::{Label}::as::{label}", Geometry, Skin) { _clone = true };
 }
 
 /// <summary>A handle to an opaque mesh, drawn from <see cref="SceneBuffers"/>.</summary>
@@ -27,6 +49,9 @@ public sealed class PbrMesh(PbrMeshData data) : GpuResourceHandle<PbrMeshData>(d
 {
     public bool IsDisposed => Data.IsDisposed;
     public MeshGeometry Geometry => Data.Geometry;
+    public SkinnedMeshInfo? Skin => Data.Skin;
+
+    public void UpdateBounds(Vector3 center, f32 radius) => Data.UpdateBounds(center, radius);
 
     /// <summary>Another handle to the same mesh; the caller disposes it.</summary>
     public PbrMesh Reference() => new(Data);
