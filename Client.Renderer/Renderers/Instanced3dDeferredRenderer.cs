@@ -47,6 +47,7 @@ public class Instanced3dDeferredRenderer(
     private RenderTexture? _finalSceneTexture;
     private SceneLights _sceneLights = null!;
     private GpuScratchBuffer _lightsBuffer = null!;
+    private u32 _totalLightCount;
 
     public ref bool Enabled => ref _enabled;
     public uvec2 PixelReadRequest { get; set; }
@@ -430,11 +431,20 @@ public class Instanced3dDeferredRenderer(
             commands.FinishAndSubmit(target.Queue);
         }
 
+        // Solid particles write lit color and depth before glass on Forward+/VisibilityBuffer; Deferred draws them
+        // after ApplyDeferredLighting so the G-buffer pass doesn't overwrite or shade over them.
+        if (RenderPath != RenderPath.Deferred)
+        {
+            using var solidCommands = CreateEncoder("Particles_Solid_Encoder");
+            _particlePipeline!.DrawSolid(solidCommands, Particles);
+            solidCommands.FinishAndSubmit(target.Queue);
+        }
+
         DrawTransparentMeshes(target.Queue, sceneViewport);
 
         using (var commands = CreateEncoder("Particles_Draw_Encoder"))
         {
-            _particlePipeline!.Draw(commands, Particles, sceneViewport.Width, sceneViewport.Height,
+            _particlePipeline!.DrawTransparent(commands, Particles, sceneViewport.Width, sceneViewport.Height,
                 GpuTimer?.Pass(RenderPassNames.ParticlesDraw));
             commands.FinishAndSubmit(target.Queue);
         }
@@ -549,14 +559,26 @@ public class Instanced3dDeferredRenderer(
             DynamicInstances.Meshes, view, _view.Position, pixelsPerRadian,
             info.DeltaTime);
         var lights = _sceneLights.Build(Sun, shadows, view);
-        var buffer = _lightsBuffer.Ensure((u64)lights.Length * (u64)Unsafe.SizeOf<LightData>());
+        var hasGpuParticleLights = Particles.Enabled && Particles.ParticleLights &&
+                                   _particlePipeline is { HasResolvedLights: true };
+        var gpuLightCount = hasGpuParticleLights ? ParticlePipeline.MaxParticleLights : 0u;
+        _totalLightCount = (u32)lights.Length + gpuLightCount;
+        var lightStride = (u64)Unsafe.SizeOf<LightData>();
+        var buffer = _lightsBuffer.Ensure(_totalLightCount * lightStride);
         queue.WriteBuffer(buffer, 0, lights);
+        if (hasGpuParticleLights)
+        {
+            using var copy = CreateEncoder("ParticleLights_Copy_Encoder");
+            copy.CopyBufferToBuffer(_particlePipeline!.ResolvedLightsBuffer, 0, buffer,
+                (u64)lights.Length * lightStride, gpuLightCount * lightStride);
+            copy.FinishAndSubmit(queue);
+        }
     }
 
     private void PrepareLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
         _forwardPipeline!.CullLights(queue, _view.ViewMatrix, _view.ProjectionMatrix, _view.Position,
-            info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Ensure(0), _sceneLights.LightCount,
+            info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Ensure(0), _totalLightCount,
             GpuTimer?.Pass(RenderPassNames.LightCulling));
         DrawSunShadows(queue);
         using var commands = CreateEncoder("LightShadow_Encoder");
@@ -806,6 +828,9 @@ public class Instanced3dDeferredRenderer(
         if (RenderPath == RenderPath.Deferred)
         {
             ApplyDeferredLighting(queue, invViewProjection, invView);
+            using var solidCommands = CreateEncoder("Particles_Solid_Encoder");
+            _particlePipeline!.DrawSolid(solidCommands, Particles);
+            solidCommands.FinishAndSubmit(queue);
         }
 
         _exposurePipeline.Prepare(queue, AutoExposure, ColorGrading.Exposure);
@@ -868,11 +893,11 @@ public class Instanced3dDeferredRenderer(
             InverseProjectionRef = invViewProjection,
             InverseViewRef = invView,
             CameraPositionWorldRef = _view.Position,
-            LightCount = _sceneLights.LightCount,
+            LightCount = _totalLightCount,
             AmbientColorRef = AmbientColor,
         });
 
-        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Ensure(0), _sceneLights.LightCount, _skyPipeline!,
+        _pbrPipeline.ApplyDeferredLighting(queue, _lightsBuffer.Ensure(0), _totalLightCount, _skyPipeline!,
             _probePipeline!, GpuTimer?.Pass(RenderPassNames.DeferredLighting));
     }
 

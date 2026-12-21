@@ -515,13 +515,24 @@ public partial class ParticleSimulateShader
                         pos, age, vel, lifetime, origin, seed, tint, rotation, spin, size,
                         packed, ambientLight, trailTimer, sunLight, 0.0f, fog);
 
-                    // Frustum cull before appending to the draw list.
+                    // Frustum cull before appending to the split draw lists (soft in [0..Max), solid in [Max..2*Max)).
                     if (inFront && abs(ndcPos.x) < 1.35f && abs(ndcPos.y) < 1.35f)
                     {
-                        var aliveIdx = atomicAdd(ref counters.Items[1], 1u);
-                        if (aliveIdx < ub.MaxParticles)
+                        if (pType.Shape >= 2u)
                         {
-                            aliveList.Items[aliveIdx] = slot;
+                            var solidIdx = atomicAdd(ref counters.Items[9], 1u);
+                            if (solidIdx < ub.MaxParticles)
+                            {
+                                aliveList.Items[ub.MaxParticles + solidIdx] = slot;
+                            }
+                        }
+                        else
+                        {
+                            var aliveIdx = atomicAdd(ref counters.Items[1], 1u);
+                            if (aliveIdx < ub.MaxParticles)
+                            {
+                                aliveList.Items[aliveIdx] = slot;
+                            }
                         }
                     }
                 }

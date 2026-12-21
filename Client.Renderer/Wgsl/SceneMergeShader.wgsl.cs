@@ -110,12 +110,14 @@ public partial class SceneMergeShader
         var sum = vec4(0.0f);
         var covered = 0.0f;
         var lastDepth = 0.0f;
+        var maxSampleDepth = 0.0f;
         var last = vec4(0.0f, 0.0f, 0.0f, 1.0f);
         for (var i = 0u; i < ub.DepthSamples; i++)
         {
             var depth = textureLoad(uSampleDepths, pixel, i32(i));
             if (depth > 0.0f)
             {
+                maxSampleDepth = max(maxSampleDepth, depth);
                 // Most pixels show a single surface.
                 if (abs(depth - lastDepth) > 0.02f * depth)
                 {
@@ -127,6 +129,15 @@ public partial class SceneMergeShader
                 sum += last;
                 covered += 1.0f;
             }
+        }
+
+        // Single-sampled solid particles write only to uDepth (reverse-Z: nearer = larger). When a solid particle sits
+        // over sky (covered == 0) or closer than every MSAA geometry sample, evaluate fog at its depth instead.
+        var singleDepth = textureLoad(uDepth, pixel, 0);
+        if (singleDepth > 0.0f && (covered == 0.0f || singleDepth > maxSampleDepth + 1e-5f))
+        {
+            return FogCommon.FogUpTo(ubFog, uFog, uSkySampler, ubSky.Light.rgb, ndc,
+                ub.DepthScale / (singleDepth + ub.DepthOffset));
         }
 
         return sum / max(covered, 1.0f);

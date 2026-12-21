@@ -79,7 +79,9 @@ public partial struct ParticleTypeGpu(
     f32 collideSubRandomHue,
     f32 deathSubRandomHue,
     f32 restSpeed,
-    f32 pad0
+    f32 pad0,
+    // x = lightRadius (<= 0 disables), y = lightIntensity, z = lightMaxEnergy per cluster, w = unused.
+    vec4 lightParams
 );
 
 [GenerateWgsl]

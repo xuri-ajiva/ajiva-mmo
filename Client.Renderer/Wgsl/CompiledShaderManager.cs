@@ -60,6 +60,9 @@ public sealed class CompiledShaderManager : IShaderManager
         new SkinningBoundsShader(),
         new ParticleEmitShader(),
         new ParticleSimulateShader(),
+        new ParticleLightAccumShader(),
+        new ParticleLightBuildShader(),
+        new ParticleLightResolveShader(),
         new ParticleSolidShader(),
         new ParticleRenderShader(),
     ];

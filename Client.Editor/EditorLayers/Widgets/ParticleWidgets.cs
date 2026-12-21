@@ -40,6 +40,9 @@ public sealed class ParticleWidgets(
             ImGui.SameLine();
             var flashes = particles.FlashLights;
             if (ImGui.Checkbox("Flash lights", ref flashes)) particles.FlashLights = flashes;
+            ImGui.SameLine();
+            var gpuLights = particles.ParticleLights;
+            if (ImGui.Checkbox("GPU lights", ref gpuLights)) particles.ParticleLights = gpuLights;
 
             var timeScale = particles.TimeScale;
             if (ImGui.SliderFloat("Time scale", ref timeScale, 0f, 3f, "%.2f")) particles.TimeScale = timeScale;
@@ -52,7 +55,7 @@ public sealed class ParticleWidgets(
 
             if (particles.LatestStats is { } stats)
             {
-                ImGui.Text($"Pool: {stats.Alive:N0} alive / {stats.Capacity:N0} capacity ({stats.Dead:N0} free) | Emitters: {particles.EmitterCount}");
+                ImGui.Text($"Pool: {stats.Alive:N0} alive / {stats.Capacity:N0} capacity ({stats.Dead:N0} free) | Lights: {stats.ActiveLights} | Emitters: {particles.EmitterCount}");
             }
             else
             {

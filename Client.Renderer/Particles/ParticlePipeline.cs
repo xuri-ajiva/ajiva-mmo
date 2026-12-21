@@ -17,59 +17,86 @@ namespace Client.Renderer.Particles;
 internal readonly record struct ParticleShaders(
     IParticleEmitShader Emit,
     IParticleSimulateShader Simulate,
+    IParticleLightAccumShader LightAccum,
+    IParticleLightBuildShader LightBuild,
+    IParticleLightResolveShader LightResolve,
     IParticleSolidShader Solid,
     IParticleRenderShader Render)
 {
     public static ParticleShaders From(IShaderManager shaders) => new(
         shaders.GetCurrentShader<IParticleEmitShader>(),
         shaders.GetCurrentShader<IParticleSimulateShader>(),
+        shaders.GetCurrentShader<IParticleLightAccumShader>(),
+        shaders.GetCurrentShader<IParticleLightBuildShader>(),
+        shaders.GetCurrentShader<IParticleLightResolveShader>(),
         shaders.GetCurrentShader<IParticleSolidShader>(),
         shaders.GetCurrentShader<IParticleRenderShader>());
 }
 
 /// <summary>
-/// GPU compute emission, simulation (with depth-buffer collision, per-particle lighting and volumetric fog), and
-/// instanced MRT rendering (WBOIT accum/reveal + additive HDR particle light) for <see cref="ParticleSystem"/>.
+/// GPU compute emission, simulation (with depth-buffer collision, per-particle lighting and volumetric fog),
+/// 3-tier world-snapped particle light clustering, and split solid/transparent rendering for <see cref="ParticleSystem"/>.
 /// </summary>
 [ExcludeFromInterception]
 internal sealed class ParticlePipeline : IDisposable
 {
+    public const u32 MaxParticleLights = 64;
+
     private const u32 WorkgroupSize = 64;
     private const u32 MaxRequests = 1024;
     private const u32 MaxSubCount = 64;
-    private const u32 CounterCount = 8;
+    // [0..3]: soft DrawIndirect, [4]: deadCount, [5..6]: subRequestCounts, [7]: pad, [8..11]: solid DrawIndirect.
+    private const u32 CounterCount = 12;
     private static readonly u64 CountersSize = CounterCount * sizeof(u32);
+    private const u32 LightCellCount = 896; // 384 (8x6x8) + 256 (8x4x8) + 256 (8x4x8)
+    private const u32 LightCellWords = 9;
+    private static readonly u64 LightCellsSize = (u64)LightCellCount * LightCellWords * sizeof(u32);
+    private static readonly u64 LightCandidatesSize = (u64)LightCellCount * (u64)Unsafe.SizeOf<ParticleLightCandidate>();
+    private static readonly u64 ResolvedLightsSize = (u64)MaxParticleLights * (u64)Unsafe.SizeOf<LightData>();
+    private const u32 LightCounterCount = 4;
+    private static readonly u64 LightCountersSize = LightCounterCount * sizeof(u32);
 
     private readonly ResourceManager _loader;
     private readonly ParticleShaders _shaders;
     private readonly GBuffer _gBuffer;
 
-    private readonly BindGroupLayout _emitLayout, _simPoolLayout, _simSceneLayout, _solidLayout, _renderLayout;
+    private readonly BindGroupLayout _emitLayout, _simPoolLayout, _simSceneLayout;
+    private readonly BindGroupLayout _lightAccumLayout, _lightBuildLayout, _lightResolveLayout;
+    private readonly BindGroupLayout _solidLayout, _renderLayout;
     private readonly ComputePipeline _emitPipeline, _simPipeline;
+    private readonly ComputePipeline _lightAccumPipeline, _lightBuildPipeline, _lightResolvePipeline;
     private readonly RenderPipeline _solidPipeline, _renderPipeline;
 
     private readonly AjivaBuffer<ParticleEmitUniforms> _emitBatchUniforms, _emitSubUniforms;
     private readonly AjivaBuffer<ParticleSimUniforms> _simUniforms;
+    private readonly AjivaBuffer<ParticleLightUniforms> _lightUniforms;
     private readonly AjivaBuffer<ParticleTypeGpu> _typesBuffer;
     private readonly GpuScratchBuffer _batchesBuffer, _stirsBuffer;
     private readonly Buffer _counters, _readback, _requests;
+    private readonly Buffer _lightCells, _lightCandidates, _lightCounters, _lightCountersReadback;
+    private readonly Buffer[] _resolvedLights;
+    private readonly BindGroup[] _lightBuildGroups, _lightResolveGroups;
     private readonly RenderTexture _particleLight;
     private readonly Texture _fallbackLight;
     private readonly TextureView _fallbackLightView;
 
     private u32 _capacity;
     private Buffer? _particles, _deadList, _aliveList;
-    private BindGroup? _emitBatchGroup, _emitSubGroup, _simPoolGroup, _simSceneGroup, _solidGroup, _renderGroup;
+    private BindGroup? _emitBatchGroup, _emitSubGroup, _simPoolGroup, _simSceneGroup;
+    private BindGroup? _lightAccumGroup, _solidGroup, _renderGroup;
     private (Buffer Particles, Buffer Dead, Buffer Batches, u64 BatchesSize)? _emitBatchKey, _emitSubKey;
     private (Buffer Particles, Buffer Dead, Buffer Alive, Buffer Stirs, u64 StirsSize)? _simPoolKey;
     private SimSceneKey? _simSceneKey;
-    private (Buffer Particles, Buffer Alive)? _solidKey;
+    private (Buffer Particles, Buffer Alive)? _lightAccumKey, _solidKey;
     private (Buffer Particles, Buffer Alive, TextureView Depth)? _renderKey;
 
     private u32 _subRequestParity;
+    private i32 _lightParity;
     private bool _hadSimulated;
     private u32 _frameCounter;
     private Task<MapAsyncStatus>? _readingStats;
+    private Task<MapAsyncStatus>? _readingLightStats;
+    private u32 _latestActiveLights;
 
     private readonly record struct SimSceneKey(
         Buffer Scene, u64 SceneOffset, u64 SceneSize,
@@ -96,28 +123,31 @@ internal sealed class ParticlePipeline : IDisposable
             typesMinSize: 0, requestsMinSize: 0, stirsMinSize: 0);
         _simSceneLayout = shaders.Simulate.CreateBindGroupLayout1(device,
             lightsBufferMinSize: 0, clusterLightsMinSize: 0);
+        _lightAccumLayout = shaders.LightAccum.CreateBindGroupLayout0(device,
+            particlesMinSize: 0, aliveListMinSize: 0, countersMinSize: 0, typesMinSize: 0, lightCellsMinSize: 0);
+        _lightBuildLayout = shaders.LightBuild.CreateBindGroupLayout0(device,
+            lightCellsMinSize: 0, candidatesMinSize: 0, lightCountersMinSize: 0, outLightsMinSize: 0);
+        _lightResolveLayout = shaders.LightResolve.CreateBindGroupLayout0(device,
+            candidatesMinSize: 0, lightCountersMinSize: 0, prevLightsMinSize: 0, outLightsMinSize: 0);
         _solidLayout = shaders.Solid.CreateBindGroupLayout0(device,
             particlesMinSize: 0, aliveListMinSize: 0, typesMinSize: 0);
         _renderLayout = shaders.Render.CreateBindGroupLayout0(device,
             particlesMinSize: 0, aliveListMinSize: 0, typesMinSize: 0);
 
-        using (var layout = shaders.Emit.CreatePipelineLayout(device, _emitLayout))
-        using (var module = shaders.Emit.CreateShaderModule(device))
-            _emitPipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
-            {
-                Label = "Particles: Emit",
-                Layout = layout,
-                Compute = new ComputeState { Module = module, EntryPoint = shaders.Emit.ComputeEntryPoint },
-            });
-
-        using (var layout = shaders.Simulate.CreatePipelineLayout(device, _simPoolLayout, _simSceneLayout))
-        using (var module = shaders.Simulate.CreateShaderModule(device))
-            _simPipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
-            {
-                Label = "Particles: Simulate",
-                Layout = layout,
-                Compute = new ComputeState { Module = module, EntryPoint = shaders.Simulate.ComputeEntryPoint },
-            });
+        _emitPipeline = CreateCompute(device, "Particles: Emit", shaders.Emit.CreatePipelineLayout(device, _emitLayout),
+            shaders.Emit.CreateShaderModule(device), shaders.Emit.ComputeEntryPoint);
+        _simPipeline = CreateCompute(device, "Particles: Simulate",
+            shaders.Simulate.CreatePipelineLayout(device, _simPoolLayout, _simSceneLayout),
+            shaders.Simulate.CreateShaderModule(device), shaders.Simulate.ComputeEntryPoint);
+        _lightAccumPipeline = CreateCompute(device, "Particles: Light Accum",
+            shaders.LightAccum.CreatePipelineLayout(device, _lightAccumLayout),
+            shaders.LightAccum.CreateShaderModule(device), shaders.LightAccum.ComputeEntryPoint);
+        _lightBuildPipeline = CreateCompute(device, "Particles: Light Build",
+            shaders.LightBuild.CreatePipelineLayout(device, _lightBuildLayout),
+            shaders.LightBuild.CreateShaderModule(device), shaders.LightBuild.ComputeEntryPoint);
+        _lightResolvePipeline = CreateCompute(device, "Particles: Light Resolve",
+            shaders.LightResolve.CreatePipelineLayout(device, _lightResolveLayout),
+            shaders.LightResolve.CreateShaderModule(device), shaders.LightResolve.ComputeEntryPoint);
 
         using (var layout = shaders.Solid.CreatePipelineLayout(device, _solidLayout))
         using (var module = shaders.Solid.CreateShaderModule(device))
@@ -206,6 +236,8 @@ internal sealed class ParticlePipeline : IDisposable
             "Particle Emit Sub Uniforms");
         _simUniforms = loader.CreateBuffer<ParticleSimUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Particle Sim Uniforms");
+        _lightUniforms = loader.CreateBuffer<ParticleLightUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+            "Particle Light Uniforms");
         _typesBuffer = loader.CreateBuffer<ParticleTypeGpu>(BufferUsage.Storage | BufferUsage.CopyDst,
             ParticleSystem.MaxTypes, "Particle Types");
         _batchesBuffer = new GpuScratchBuffer(loader, "Particle Emit Batches", BufferUsage.Storage | BufferUsage.CopyDst);
@@ -228,6 +260,66 @@ internal sealed class ParticlePipeline : IDisposable
             Usage = BufferUsage.Storage | BufferUsage.CopyDst,
             Size = (u64)(2 * MaxRequests) * (u64)Unsafe.SizeOf<ParticleSubRequest>(),
         });
+        _lightCells = device.CreateBuffer(new BufferDescriptor
+        {
+            Label = "Particle Light Cells",
+            Usage = BufferUsage.Storage | BufferUsage.CopyDst,
+            Size = LightCellsSize,
+        });
+        _lightCandidates = device.CreateBuffer(new BufferDescriptor
+        {
+            Label = "Particle Light Candidates",
+            Usage = BufferUsage.Storage,
+            Size = LightCandidatesSize,
+        });
+        _lightCounters = device.CreateBuffer(new BufferDescriptor
+        {
+            Label = "Particle Light Counters",
+            Usage = BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc,
+            Size = LightCountersSize,
+        });
+        _lightCountersReadback = device.CreateBuffer(new BufferDescriptor
+        {
+            Label = "Particle Light Counters Readback",
+            Usage = BufferUsage.MapRead | BufferUsage.CopyDst,
+            Size = LightCountersSize,
+        });
+        _resolvedLights =
+        [
+            device.CreateBuffer(new BufferDescriptor
+            {
+                Label = "Particle Resolved Lights A",
+                Usage = BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc,
+                Size = ResolvedLightsSize,
+            }),
+            device.CreateBuffer(new BufferDescriptor
+            {
+                Label = "Particle Resolved Lights B",
+                Usage = BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc,
+                Size = ResolvedLightsSize,
+            }),
+        ];
+        ClearResolvedLights(loader.Gpu.Queue);
+
+        _lightBuildGroups =
+        [
+            shaders.LightBuild.CreateBindGroup0(device, _lightBuildLayout, _lightUniforms.Buffer, _lightCells,
+                _lightCandidates, _lightCounters, _resolvedLights[0],
+                ubOffset: _lightUniforms.OffsetBytes, ubSize: _lightUniforms.Size),
+            shaders.LightBuild.CreateBindGroup0(device, _lightBuildLayout, _lightUniforms.Buffer, _lightCells,
+                _lightCandidates, _lightCounters, _resolvedLights[1],
+                ubOffset: _lightUniforms.OffsetBytes, ubSize: _lightUniforms.Size),
+        ];
+        _lightResolveGroups =
+        [
+            shaders.LightResolve.CreateBindGroup0(device, _lightResolveLayout, _lightUniforms.Buffer, _lightCandidates,
+                _lightCounters, _resolvedLights[1], _resolvedLights[0],
+                ubOffset: _lightUniforms.OffsetBytes, ubSize: _lightUniforms.Size),
+            shaders.LightResolve.CreateBindGroup0(device, _lightResolveLayout, _lightUniforms.Buffer, _lightCandidates,
+                _lightCounters, _resolvedLights[0], _resolvedLights[1],
+                ubOffset: _lightUniforms.OffsetBytes, ubSize: _lightUniforms.Size),
+        ];
+
         _particleLight = RenderTexture.Create(loader, TextureFormat.RGBA16Float, label: "ParticleLight");
         _fallbackLight = device.CreateTexture(new TextureDescriptor
         {
@@ -242,12 +334,41 @@ internal sealed class ParticlePipeline : IDisposable
         _fallbackLightView = _fallbackLight.CreateView();
     }
 
-    /// <summary>Additive HDR light written by <see cref="Draw"/> this frame, or a 1x1 black fallback.</summary>
+    private static ComputePipeline CreateCompute(Device device, string label, PipelineLayout layout, ShaderModule module,
+        string entryPoint)
+    {
+        using (layout)
+        using (module)
+            return device.CreateComputePipelineSync(new ComputePipelineDescriptor
+            {
+                Label = label,
+                Layout = layout,
+                Compute = new ComputeState { Module = module, EntryPoint = entryPoint },
+            });
+    }
+
+    /// <summary>Additive HDR light written by <see cref="DrawTransparent"/> this frame, or a 1x1 black fallback.</summary>
     public TextureView ParticleLightView =>
         HasActiveLight && _particleLight.TryGetTargets(out var target) ? target.View : _fallbackLightView;
 
-    /// <summary>True when <see cref="Draw"/> wrote to the particle light target this frame.</summary>
+    /// <summary>True when <see cref="DrawTransparent"/> wrote to the particle light target this frame.</summary>
     public bool HasActiveLight { get; private set; }
+
+    /// <summary>True when <see cref="ResolvedLightsBuffer"/> holds a valid resolved frame of GPU particle lights.</summary>
+    public bool HasResolvedLights { get; private set; }
+
+    /// <summary>Most recently resolved <see cref="MaxParticleLights"/> entries in <see cref="LightData"/> format.</summary>
+    public Buffer ResolvedLightsBuffer => _resolvedLights[_lightParity];
+
+    private void ClearResolvedLights(Queue queue)
+    {
+        var empty = new LightData[MaxParticleLights];
+        for (var i = 0; i < empty.Length; i++) empty[i] = new LightData { Type = 1, Radius = 0f };
+        queue.WriteBuffer(_resolvedLights[0], 0, (ReadOnlySpan<LightData>)empty);
+        queue.WriteBuffer(_resolvedLights[1], 0, (ReadOnlySpan<LightData>)empty);
+        HasResolvedLights = false;
+        _latestActiveLights = 0;
+    }
 
     private void EnsurePool(Queue queue, u32 requestedCapacity, bool forceReset)
     {
@@ -272,11 +393,12 @@ internal sealed class ParticlePipeline : IDisposable
                 Usage = BufferUsage.Storage | BufferUsage.CopyDst,
                 Size = (u64)capacity * sizeof(u32),
             });
+            // First half: soft/streak alive indices; second half: solid (leaf/chunk) alive indices.
             _aliveList = device.CreateBuffer(new BufferDescriptor
             {
                 Label = "Particle Alive List",
                 Usage = BufferUsage.Storage | BufferUsage.CopyDst,
-                Size = (u64)capacity * sizeof(u32),
+                Size = (u64)(2 * capacity) * sizeof(u32),
             });
         }
         else if (forceReset && _particles is not null)
@@ -290,13 +412,14 @@ internal sealed class ParticlePipeline : IDisposable
         for (u32 i = 0; i < _capacity; i++) deadIndices[i] = i;
         queue.WriteBuffer(_deadList!, 0, (ReadOnlySpan<u32>)deadIndices);
 
-        ReadOnlySpan<u32> initCounters = [6u, 0u, 0u, 0u, _capacity, 0u, 0u, 0u];
+        ReadOnlySpan<u32> initCounters = [6u, 0u, 0u, 0u, _capacity, 0u, 0u, 0u, 6u, 0u, 0u, 0u];
         queue.WriteBuffer(_counters, 0, initCounters);
+        ClearResolvedLights(queue);
         _subRequestParity = 0;
         _hadSimulated = false;
     }
 
-    /// <summary>Runs emission and compute simulation for this frame.</summary>
+    /// <summary>Runs emission, compute simulation, and 3-tier GPU particle light clustering for this frame.</summary>
     public void Simulate(CommandEncoder commands, Queue queue, ParticleSystem system, f32 deltaTime, f32 totalTime,
         in CameraView view, Sun sun, ForwardPlusPipeline lighting, SunShadowPipeline shadows, SkyPipeline sky,
         FogPipeline fog, PassTimestampWrites? timestamps)
@@ -304,6 +427,7 @@ internal sealed class ParticlePipeline : IDisposable
         HasActiveLight = false;
         if (!system.Enabled)
         {
+            HasResolvedLights = false;
             system.ClearFrameQueues();
             return;
         }
@@ -468,8 +592,9 @@ internal sealed class ParticlePipeline : IDisposable
         queue.WriteBuffer(_simUniforms.Buffer, _simUniforms.OffsetBytes,
             new ReadOnlySpan<ParticleSimUniforms>(ref simU));
 
-        // Reset indirect instanceCount (slot 1) and the next sub-spawn request counter before simulating.
+        // Reset soft alive count (slot 1), solid alive count (slot 9), and next sub-spawn request count.
         commands.ClearBuffer(_counters, sizeof(u32), sizeof(u32));
+        commands.ClearBuffer(_counters, 9 * sizeof(u32), sizeof(u32));
         commands.ClearBuffer(_counters, (u64)writeCountIdx * sizeof(u32), sizeof(u32));
 
         using (var pass = commands.BeginComputePass(new ComputePassDescriptor
@@ -498,51 +623,133 @@ internal sealed class ParticlePipeline : IDisposable
             pass.DispatchWorkgroups((_capacity + WorkgroupSize - 1) / WorkgroupSize, 1, 1);
         }
 
+        if (system.ParticleLights)
+        {
+            UpdateParticleLights(commands, queue, view.Position, dt);
+        }
+        else if (HasResolvedLights)
+        {
+            ClearResolvedLights(queue);
+        }
+
         _subRequestParity = writeParity;
         _hadSimulated = true;
         system.ClearFrameQueues();
     }
 
+    private void UpdateParticleLights(CommandEncoder commands, Queue queue, Vector3 cameraPos, f32 dt)
+    {
+        var accumKey = (_particles!, _aliveList!);
+        if (_lightAccumGroup is null || _lightAccumKey != accumKey)
+        {
+            if (_lightAccumGroup is not null) _loader.Retire(_lightAccumGroup);
+            _lightAccumGroup = _shaders.LightAccum.CreateBindGroup0(_loader.Gpu.Device, _lightAccumLayout,
+                _lightUniforms.Buffer, _particles!, _aliveList!, _counters, _typesBuffer.Buffer, _lightCells,
+                ubOffset: _lightUniforms.OffsetBytes, ubSize: _lightUniforms.Size,
+                typesOffset: _typesBuffer.OffsetBytes, typesSize: _typesBuffer.Size);
+            _lightAccumKey = accumKey;
+        }
+
+        var t0Origin = SnapOrigin(cameraPos, 1.5f, 4f, 3f, 4f);
+        var t1Origin = SnapOrigin(cameraPos, 4.5f, 4f, 2f, 4f);
+        var t2Origin = SnapOrigin(cameraPos, 13.5f, 4f, 2f, 4f);
+        var smoothAlpha = !HasResolvedLights || dt <= 0f ? 1f : 1f - MathF.Exp(-dt * 12f);
+        var fadeFactor = dt <= 0f ? 1f : MathF.Exp(-dt * 10f);
+        var lightU = new ParticleLightUniforms(
+            new vec4(t0Origin.X, t0Origin.Y, t0Origin.Z, 1.5f),
+            new vec4(t1Origin.X, t1Origin.Y, t1Origin.Z, 4.5f),
+            new vec4(t2Origin.X, t2Origin.Y, t2Origin.Z, 13.5f),
+            new vec3(cameraPos.X, cameraPos.Y, cameraPos.Z),
+            smoothAlpha,
+            _capacity,
+            MaxParticleLights,
+            fadeFactor,
+            0u);
+        queue.WriteBuffer(_lightUniforms.Buffer, _lightUniforms.OffsetBytes,
+            new ReadOnlySpan<ParticleLightUniforms>(ref lightU));
+
+        var nextParity = 1 - _lightParity;
+        commands.ClearBuffer(_lightCells, 0, LightCellsSize);
+        commands.ClearBuffer(_lightCounters, 0, LightCountersSize);
+
+        // Separate compute passes guarantee WebGPU storage barrier between Accum -> Build -> Resolve.
+        using (var pass = commands.BeginComputePass(new ComputePassDescriptor { Label = "Particles: Light Accum" }))
+        {
+            pass.SetPipeline(_lightAccumPipeline);
+            pass.SetBindGroup(0, _lightAccumGroup);
+            pass.DispatchWorkgroups((_capacity + WorkgroupSize - 1) / WorkgroupSize, 1, 1);
+        }
+
+        const u32 cellGroups = (LightCellCount + WorkgroupSize - 1) / WorkgroupSize;
+        using (var pass = commands.BeginComputePass(new ComputePassDescriptor { Label = "Particles: Light Build" }))
+        {
+            pass.SetPipeline(_lightBuildPipeline);
+            pass.SetBindGroup(0, _lightBuildGroups[nextParity]);
+            pass.DispatchWorkgroups(cellGroups, 1, 1);
+        }
+
+        using (var pass = commands.BeginComputePass(new ComputePassDescriptor { Label = "Particles: Light Resolve" }))
+        {
+            pass.SetPipeline(_lightResolvePipeline);
+            pass.SetBindGroup(0, _lightResolveGroups[nextParity]);
+            pass.DispatchWorkgroups(cellGroups, 1, 1);
+        }
+
+        _lightParity = nextParity;
+        HasResolvedLights = true;
+
+        static Vector3 SnapOrigin(Vector3 pos, f32 cellSize, f32 halfX, f32 halfY, f32 halfZ) => new(
+            (MathF.Floor(pos.X / cellSize) - halfX) * cellSize,
+            (MathF.Floor(pos.Y / cellSize) - halfY) * cellSize,
+            (MathF.Floor(pos.Z / cellSize) - halfZ) * cellSize);
+    }
+
     /// <summary>
-    /// Draws solid particles (leaves, debris chunks) with depth writes into the lit scene target, then draws
-    /// transparent/emissive particles into WBOIT accum/reveal (Load) and the additive HDR particle light target (Clear).
+    /// Draws solid cutout particles (leaves, debris chunks) with depth writes into the lit scene target. Run before
+    /// transparent meshes on Forward+/VisibilityBuffer, and after <c>ApplyDeferredLighting</c> on Deferred.
     /// </summary>
-    public void Draw(CommandEncoder commands, ParticleSystem system, u32 width, u32 height,
+    public void DrawSolid(CommandEncoder commands, ParticleSystem system, PassTimestampWrites? timestamps = null)
+    {
+        if (!system.Enabled || !_hadSimulated || _particles is null || _aliveList is null) return;
+        if (!_gBuffer.TryGetForwardPassViews(out var emissive, out _, out _, out var depth)) return;
+
+        var solidKey = (_particles, _aliveList);
+        if (_solidGroup is null || _solidKey != solidKey)
+        {
+            if (_solidGroup is not null) _loader.Retire(_solidGroup);
+            _solidGroup = _shaders.Solid.CreateBindGroup0(_loader.Gpu.Device, _solidLayout,
+                _simUniforms.Buffer, _particles, _aliveList, _typesBuffer.Buffer,
+                ubOffset: _simUniforms.OffsetBytes, ubSize: _simUniforms.Size,
+                typesOffset: _typesBuffer.OffsetBytes, typesSize: _typesBuffer.Size);
+            _solidKey = solidKey;
+        }
+
+        using var solidPass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = "Particles: Solid",
+            TimestampWrites = timestamps,
+            ColorAttachments =
+            [
+                new RenderPassColorAttachment { View = emissive.View, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store },
+            ],
+            DepthStencilAttachment = new RenderPassDepthStencilAttachment
+            {
+                View = depth.View, DepthLoadOp = LoadOp.Load, DepthStoreOp = StoreOp.Store, StencilReadOnly = true,
+            },
+        });
+        solidPass.SetPipeline(_solidPipeline);
+        solidPass.SetBindGroup(0, _solidGroup);
+        solidPass.DrawIndirect(_counters, 8 * sizeof(u32));
+    }
+
+    /// <summary>
+    /// Draws soft/emissive particles into WBOIT accum/reveal (Load) and the additive HDR particle light target (Clear).
+    /// </summary>
+    public void DrawTransparent(CommandEncoder commands, ParticleSystem system, u32 width, u32 height,
         PassTimestampWrites? timestamps)
     {
         if (!system.Enabled || !_hadSimulated || _particles is null || _aliveList is null) return;
         if (!_gBuffer.TryGetAlphaBlendViews(out _, out var accum, out var reveal, out var depth)) return;
-
-        // Solid depth-writing pass for leaves and debris chunks so they occlude each other and particles behind them.
-        if (_gBuffer.TryGetForwardPassViews(out var emissive, out _, out _, out _))
-        {
-            var solidKey = (_particles, _aliveList);
-            if (_solidGroup is null || _solidKey != solidKey)
-            {
-                if (_solidGroup is not null) _loader.Retire(_solidGroup);
-                _solidGroup = _shaders.Solid.CreateBindGroup0(_loader.Gpu.Device, _solidLayout,
-                    _simUniforms.Buffer, _particles, _aliveList, _typesBuffer.Buffer,
-                    ubOffset: _simUniforms.OffsetBytes, ubSize: _simUniforms.Size,
-                    typesOffset: _typesBuffer.OffsetBytes, typesSize: _typesBuffer.Size);
-                _solidKey = solidKey;
-            }
-
-            using var solidPass = commands.BeginRenderPass(new RenderPassDescriptor
-            {
-                Label = "Particles: Solid",
-                ColorAttachments =
-                [
-                    new RenderPassColorAttachment { View = emissive.View, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store },
-                ],
-                DepthStencilAttachment = new RenderPassDepthStencilAttachment
-                {
-                    View = depth.View, DepthLoadOp = LoadOp.Load, DepthStoreOp = StoreOp.Store, StencilReadOnly = true,
-                },
-            });
-            solidPass.SetPipeline(_solidPipeline);
-            solidPass.SetBindGroup(0, _solidGroup);
-            solidPass.DrawIndirect(_counters, 0);
-        }
 
         _particleLight.EnsureSize(width, height);
         if (!_particleLight.TryGetTargets(out var lightTarget)) return;
@@ -583,10 +790,24 @@ internal sealed class ParticlePipeline : IDisposable
         HasActiveLight = true;
     }
 
-    /// <summary>Reads particle pool counts back asynchronously without stalling the frame.</summary>
+    /// <summary>Reads particle pool and active light counts back asynchronously without stalling the frame.</summary>
     public void ReadStats(Queue queue, ParticleSystem system)
     {
         if (!system.ReadStats || !system.Enabled || _particles is null) return;
+        if (_readingLightStats is { } lightReading)
+        {
+            if (lightReading.IsCompleted)
+            {
+                _readingLightStats = null;
+                if (lightReading.Result == MapAsyncStatus.Success)
+                {
+                    _lightCountersReadback.GetConstMappedRange<u32>(0, LightCounterCount, counters =>
+                        _latestActiveLights = Math.Min(counters[1], MaxParticleLights));
+                    _lightCountersReadback.Unmap();
+                }
+            }
+        }
+
         if (_readingStats is { } reading)
         {
             if (!reading.IsCompleted) return;
@@ -594,7 +815,8 @@ internal sealed class ParticlePipeline : IDisposable
             if (reading.Result == MapAsyncStatus.Success)
             {
                 _readback.GetConstMappedRange<u32>(0, CounterCount, counters =>
-                    system.LatestStats = new ParticleStats(counters[1], counters[4], _capacity));
+                    system.LatestStats = new ParticleStats(counters[1] + counters[9], counters[4], _capacity,
+                        HasResolvedLights ? _latestActiveLights : 0u));
                 _readback.Unmap();
             }
         }
@@ -603,10 +825,13 @@ internal sealed class ParticlePipeline : IDisposable
                { Label = "Particle Stats Readback" }))
         {
             commands.CopyBufferToBuffer(_counters, 0, _readback, 0, CountersSize);
+            if (_readingLightStats is null)
+                commands.CopyBufferToBuffer(_lightCounters, 0, _lightCountersReadback, 0, LightCountersSize);
             commands.FinishAndSubmit(queue);
         }
 
         _readingStats = _readback.MapAsync(MapMode.Read);
+        _readingLightStats ??= _lightCountersReadback.MapAsync(MapMode.Read);
     }
 
     public bool IsUpToDate(ParticleShaders shaders) => _shaders == shaders;
@@ -616,10 +841,13 @@ internal sealed class ParticlePipeline : IDisposable
         if (_emitBatchGroup is not null) _loader.Retire(_emitBatchGroup);
         if (_emitSubGroup is not null) _loader.Retire(_emitSubGroup);
         if (_simPoolGroup is not null) _loader.Retire(_simPoolGroup);
+        if (_lightAccumGroup is not null) _loader.Retire(_lightAccumGroup);
         if (_solidGroup is not null) _loader.Retire(_solidGroup);
         if (_renderGroup is not null) _loader.Retire(_renderGroup);
-        (_emitBatchGroup, _emitSubGroup, _simPoolGroup, _solidGroup, _renderGroup) = (null, null, null, null, null);
-        (_emitBatchKey, _emitSubKey, _simPoolKey, _solidKey, _renderKey) = (null, null, null, null, null);
+        (_emitBatchGroup, _emitSubGroup, _simPoolGroup, _lightAccumGroup, _solidGroup, _renderGroup) =
+            (null, null, null, null, null, null);
+        (_emitBatchKey, _emitSubKey, _simPoolKey, _lightAccumKey, _solidKey, _renderKey) =
+            (null, null, null, null, null, null);
 
         if (_particles is not null) _loader.Retire(_particles);
         if (_deadList is not null) _loader.Retire(_deadList);
@@ -632,24 +860,38 @@ internal sealed class ParticlePipeline : IDisposable
         ReleasePool();
         if (_simSceneGroup is not null) _loader.Retire(_simSceneGroup);
         _simSceneKey = null;
+        foreach (var group in _lightBuildGroups) _loader.Retire(group);
+        foreach (var group in _lightResolveGroups) _loader.Retire(group);
         _loader.Retire(_emitPipeline);
         _loader.Retire(_simPipeline);
+        _loader.Retire(_lightAccumPipeline);
+        _loader.Retire(_lightBuildPipeline);
+        _loader.Retire(_lightResolvePipeline);
         _loader.Retire(_solidPipeline);
         _loader.Retire(_renderPipeline);
         _loader.Retire(_emitLayout);
         _loader.Retire(_simPoolLayout);
         _loader.Retire(_simSceneLayout);
+        _loader.Retire(_lightAccumLayout);
+        _loader.Retire(_lightBuildLayout);
+        _loader.Retire(_lightResolveLayout);
         _loader.Retire(_solidLayout);
         _loader.Retire(_renderLayout);
         _loader.Retire(_counters);
         _loader.Retire(_readback);
         _loader.Retire(_requests);
+        _loader.Retire(_lightCells);
+        _loader.Retire(_lightCandidates);
+        _loader.Retire(_lightCounters);
+        _loader.Retire(_lightCountersReadback);
+        foreach (var buf in _resolvedLights) _loader.Retire(buf);
         _loader.Retire(_fallbackLightView);
         _loader.Retire(_fallbackLight);
         _particleLight.Release();
         _emitBatchUniforms.Dispose();
         _emitSubUniforms.Dispose();
         _simUniforms.Dispose();
+        _lightUniforms.Dispose();
         _typesBuffer.Dispose();
         _batchesBuffer.Dispose();
         _stirsBuffer.Dispose();

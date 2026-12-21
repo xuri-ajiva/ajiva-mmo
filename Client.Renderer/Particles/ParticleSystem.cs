@@ -49,6 +49,8 @@ public sealed class ParticleSystem
     public f32 TimeScale { get; set; } = 1f;
     public bool Collision { get; set; } = true;
     public bool FlashLights { get; set; } = true;
+    /// <summary>When true, emissive particles with <see cref="ParticleType.LightRadius"/> &gt; 0 light nearby geometry and fog via the GPU light clipmap.</summary>
+    public bool ParticleLights { get; set; } = true;
     public Vector3 Gravity { get; set; } = new(0f, -9.81f, 0f);
     public Vector3 Wind { get; set; } = new(0.8f, 0f, 0.3f);
     public u32 MaxParticles { get; set; } = DefaultMaxParticles;

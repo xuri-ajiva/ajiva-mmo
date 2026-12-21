@@ -66,7 +66,10 @@ public sealed record ParticleType(
     ParticleSubSpawn OnCollide = default,
     ParticleSubSpawn OnDeath = default,
     i32 TrailTypeIndex = -1,
-    f32 TrailInterval = 0f)
+    f32 TrailInterval = 0f,
+    f32 LightRadius = 0f,
+    f32 LightIntensity = 0f,
+    f32 LightMaxEnergy = 18f)
 {
     internal ParticleTypeGpu ToGpu()
     {
@@ -103,6 +106,7 @@ public sealed record ParticleType(
             CollideSubRandomHue = OnCollide.RandomHue,
             DeathSubRandomHue = OnDeath.RandomHue,
             RestSpeed = RestSpeed,
+            LightParams = new vec4(Math.Max(LightRadius, 0f), Math.Max(LightIntensity, 0f), Math.Max(LightMaxEnergy, 0.5f), 0f),
         };
     }
 }

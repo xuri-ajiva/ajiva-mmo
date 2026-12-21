@@ -146,6 +146,73 @@ public sealed class ParticleTests
         Assert.Equal(capacity - 24u, counters[4]);
     }
 
+    [Fact]
+    public async Task Particle_light_clipmap_clusters_nearby_and_expands_distant_lights_on_gpu()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        const u32 capacity = 128;
+        using var harness = new ParticleSimHarness(gpu, capacity);
+
+        var glowOrb = new ParticleType(
+            ColorStart: Vector4.One,
+            ColorEnd: Vector4.One,
+            EmissiveStart: new Vector3(12f, 4f, 24f),
+            EmissiveEnd: new Vector3(12f, 4f, 24f),
+            FadeIn: 0f, FadeOut: 0f,
+            GravityScale: 0f, Drag: 0f,
+            LifeMin: 5f, LifeMax: 5f,
+            CollideWithDepth: false, LitByScene: false, UseFog: false,
+            LightRadius: 3.5f, LightIntensity: 0.25f, LightMaxEnergy: 10f);
+        var leaf = new ParticleType(
+            ColorStart: Vector4.One,
+            ColorEnd: Vector4.One,
+            GravityScale: 0f,
+            LifeMin: 5f, LifeMax: 5f,
+            Shape: ParticleShape.Leaf,
+            CollideWithDepth: false, LitByScene: false, UseFog: false);
+
+        harness.SetType(0, glowOrb);
+        harness.SetType(1, leaf);
+
+        // Near cluster (20 orbs at (0.5, 0.5, -3.5) inside one Tier 0 1.5m cell),
+        // far cluster (10 orbs at (0, 0, -28) inside one Tier 2 13.5m cell),
+        // plus 6 solid leaves (must route to counters[9], not soft counters[1]).
+        harness.Step(
+            [
+                ParticleEffects.Batch(0, new Vector3(0.5f, 0.5f, -3.5f), Vector3.UnitY, 20, 0f, 0f, 0.01f),
+                ParticleEffects.Batch(0, new Vector3(0f, 0f, -28f), Vector3.UnitY, 10, 0f, 0f, 0.01f),
+                ParticleEffects.Batch(1, new Vector3(0f, 1f, -5f), Vector3.UnitY, 6, 0f, 0f, 0.01f),
+            ],
+            deltaTime: 1f / 60f,
+            enableCollision: false);
+
+        var counters = await harness.ReadCountersAsync();
+        Assert.Equal(30u, counters[1]); // soft alive
+        Assert.Equal(6u, counters[9]);  // solid alive
+
+        var lights = await harness.ResolveLightsAsync();
+        var active = lights.Where(l => l.Radius > 0f).ToArray();
+        Assert.Equal(2, active.Length);
+
+        // Highest-importance light is the near cluster at ~(0.5, 0.5, -3.5), energy capped smoothly <= 10.
+        var near = active[0];
+        Assert.True(Vector3.Distance(new Vector3(0.5f, 0.5f, -3.5f), new Vector3(near.Position.x, near.Position.y, near.Position.z)) < 0.25f);
+        Assert.InRange(near.Radius, 3.4f, 3.6f);
+        Assert.True(near.Color.z > 5f && near.Color.z <= 10.05f, $"Unexpected near blue energy: {near.Color.z}");
+
+        // Far cluster in Tier 2 (13.5m cell) expands its radius to >= 13.5 * 0.72 so distant swarms stay calm.
+        var far = active[1];
+        Assert.True(far.Radius >= 9.5f, $"Expected expanded distant light radius, got {far.Radius}");
+        Assert.True(Vector3.Distance(new Vector3(0f, 0f, -28f), new Vector3(far.Position.x, far.Position.y, far.Position.z)) < 0.5f);
+
+        // Unused slots are valid inactive point lights (Type = 1, Radius = 0).
+        for (var i = 2; i < lights.Length; i++)
+        {
+            Assert.Equal(1u, lights[i].Type);
+            Assert.Equal(0f, lights[i].Radius);
+        }
+    }
+
     private sealed class ParticleSimHarness : IDisposable
     {
         private const u32 DepthSize = 16;
@@ -207,8 +274,8 @@ public sealed class ParticleTests
             _particles = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc,
                 (u64)capacity * (u64)Unsafe.SizeOf<Particle>());
             _deadList = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst, (u64)capacity * sizeof(u32));
-            _aliveList = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst, (u64)capacity * sizeof(u32));
-            _counters = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc, 8 * sizeof(u32));
+            _aliveList = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst, (u64)(2 * capacity) * sizeof(u32));
+            _counters = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst | BufferUsage.CopySrc, 12 * sizeof(u32));
             _types = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst,
                 (u64)ParticleSystem.MaxTypes * (u64)Unsafe.SizeOf<ParticleTypeGpu>());
             _batches = MakeBuf(BufferUsage.Storage | BufferUsage.CopyDst,
@@ -230,7 +297,7 @@ public sealed class ParticleTests
             var dead = new u32[capacity];
             for (u32 i = 0; i < capacity; i++) dead[i] = i;
             gpu.Queue.WriteBuffer(_deadList, 0, (ReadOnlySpan<u32>)dead);
-            ReadOnlySpan<u32> initCounters = [6u, 0u, 0u, 0u, capacity, 0u, 0u, 0u];
+            ReadOnlySpan<u32> initCounters = [6u, 0u, 0u, 0u, capacity, 0u, 0u, 0u, 6u, 0u, 0u, 0u];
             gpu.Queue.WriteBuffer(_counters, 0, initCounters);
 
             var scene = new SceneUniform
@@ -421,6 +488,7 @@ public sealed class ParticleTests
 
             using var enc = _gpu.Device.CreateCommandEncoder();
             enc.ClearBuffer(_counters, sizeof(u32), sizeof(u32));
+            enc.ClearBuffer(_counters, 9 * sizeof(u32), sizeof(u32));
             enc.ClearBuffer(_counters, (u64)(5u + writeP) * sizeof(u32), sizeof(u32));
             using (var pass = enc.BeginComputePass(new ComputePassDescriptor()))
             {
@@ -451,6 +519,90 @@ public sealed class ParticleTests
 
         public Task<u32[]> ReadCountersAsync() => _gpu.ReadAsync<u32>(_counters);
         public Task<Particle[]> ReadParticlesAsync() => _gpu.ReadAsync<Particle>(_particles);
+
+        public async Task<LightData[]> ResolveLightsAsync()
+        {
+            const u32 cells = 896;
+            const u32 maxLights = ParticlePipeline.MaxParticleLights;
+            var device = _gpu.Device;
+
+            var accumShader = new ParticleLightAccumShader();
+            var buildShader = new ParticleLightBuildShader();
+            var resolveShader = new ParticleLightResolveShader();
+
+            using var accumLayout = accumShader.CreateBindGroupLayout0(device,
+                particlesMinSize: 0, aliveListMinSize: 0, countersMinSize: 0, typesMinSize: 0, lightCellsMinSize: 0);
+            using var buildLayout = buildShader.CreateBindGroupLayout0(device,
+                lightCellsMinSize: 0, candidatesMinSize: 0, lightCountersMinSize: 0, outLightsMinSize: 0);
+            using var resolveLayout = resolveShader.CreateBindGroupLayout0(device,
+                candidatesMinSize: 0, lightCountersMinSize: 0, prevLightsMinSize: 0, outLightsMinSize: 0);
+
+            using var accumPl = accumShader.CreatePipelineLayout(device, accumLayout);
+            using var buildPl = buildShader.CreatePipelineLayout(device, buildLayout);
+            using var resolvePl = resolveShader.CreatePipelineLayout(device, resolveLayout);
+            using var accumMod = accumShader.CreateShaderModule(device);
+            using var buildMod = buildShader.CreateShaderModule(device);
+            using var resolveMod = resolveShader.CreateShaderModule(device);
+
+            using var accumPipe = device.CreateComputePipelineSync(new ComputePipelineDescriptor
+                { Layout = accumPl, Compute = new ComputeState { Module = accumMod, EntryPoint = accumShader.ComputeEntryPoint } });
+            using var buildPipe = device.CreateComputePipelineSync(new ComputePipelineDescriptor
+                { Layout = buildPl, Compute = new ComputeState { Module = buildMod, EntryPoint = buildShader.ComputeEntryPoint } });
+            using var resolvePipe = device.CreateComputePipelineSync(new ComputePipelineDescriptor
+                { Layout = resolvePl, Compute = new ComputeState { Module = resolveMod, EntryPoint = resolveShader.ComputeEntryPoint } });
+
+            using var lightU = device.CreateBuffer(new BufferDescriptor
+                { Usage = BufferUsage.Uniform | BufferUsage.CopyDst, Size = (u64)Unsafe.SizeOf<ParticleLightUniforms>() });
+            using var lightCells = device.CreateBuffer(new BufferDescriptor
+                { Usage = BufferUsage.Storage | BufferUsage.CopyDst, Size = cells * 9ul * sizeof(u32) });
+            using var cands = device.CreateBuffer(new BufferDescriptor
+                { Usage = BufferUsage.Storage, Size = cells * (u64)Unsafe.SizeOf<ParticleLightCandidate>() });
+            using var lCounters = device.CreateBuffer(new BufferDescriptor
+                { Usage = BufferUsage.Storage | BufferUsage.CopyDst, Size = 16 });
+            using var prevLights = device.CreateBuffer(new BufferDescriptor
+                { Usage = BufferUsage.Storage | BufferUsage.CopyDst, Size = maxLights * (u64)Unsafe.SizeOf<LightData>() });
+            using var outLights = device.CreateBuffer(new BufferDescriptor
+                { Usage = BufferUsage.Storage | BufferUsage.CopySrc, Size = maxLights * (u64)Unsafe.SizeOf<LightData>() });
+
+            var cam = _camera.Position;
+            var u = new ParticleLightUniforms(
+                new vec4((MathF.Floor(cam.X / 1.5f) - 4f) * 1.5f, (MathF.Floor(cam.Y / 1.5f) - 3f) * 1.5f, (MathF.Floor(cam.Z / 1.5f) - 4f) * 1.5f, 1.5f),
+                new vec4((MathF.Floor(cam.X / 4.5f) - 4f) * 4.5f, (MathF.Floor(cam.Y / 4.5f) - 2f) * 4.5f, (MathF.Floor(cam.Z / 4.5f) - 4f) * 4.5f, 4.5f),
+                new vec4((MathF.Floor(cam.X / 13.5f) - 4f) * 13.5f, (MathF.Floor(cam.Y / 13.5f) - 2f) * 13.5f, (MathF.Floor(cam.Z / 13.5f) - 4f) * 13.5f, 13.5f),
+                new vec3(cam.X, cam.Y, cam.Z), 1f, _capacity, maxLights, 0.8f, 0u);
+            _gpu.Queue.WriteBuffer(lightU, 0, new ReadOnlySpan<ParticleLightUniforms>(ref u));
+
+            using var accumBg = accumShader.CreateBindGroup0(device, accumLayout, lightU, _particles, _aliveList, _counters, _types, lightCells);
+            using var buildBg = buildShader.CreateBindGroup0(device, buildLayout, lightU, lightCells, cands, lCounters, outLights);
+            using var resolveBg = resolveShader.CreateBindGroup0(device, resolveLayout, lightU, cands, lCounters, prevLights, outLights);
+
+            device.PushErrorScope(ErrorFilter.Validation);
+            using (var enc = device.CreateCommandEncoder())
+            {
+                enc.ClearBuffer(lightCells, 0, cells * 9ul * sizeof(u32));
+                enc.ClearBuffer(lCounters, 0, 16);
+                using (var p = enc.BeginComputePass(new ComputePassDescriptor()))
+                {
+                    p.SetPipeline(accumPipe); p.SetBindGroup(0, accumBg);
+                    p.DispatchWorkgroups((_capacity + 63) / 64, 1, 1);
+                }
+                using (var p = enc.BeginComputePass(new ComputePassDescriptor()))
+                {
+                    p.SetPipeline(buildPipe); p.SetBindGroup(0, buildBg);
+                    p.DispatchWorkgroups((cells + 63) / 64, 1, 1);
+                }
+                using (var p = enc.BeginComputePass(new ComputePassDescriptor()))
+                {
+                    p.SetPipeline(resolvePipe); p.SetBindGroup(0, resolveBg);
+                    p.DispatchWorkgroups((cells + 63) / 64, 1, 1);
+                }
+                enc.FinishAndSubmit(_gpu.Queue);
+            }
+
+            var (errType, errMsg) = await device.PopErrorScopeAsync().WaitAsync(TestContext.Current.CancellationToken);
+            Assert.True(errType == ErrorType.NoError, $"WebGPU validation error: {errType}: {errMsg}");
+            return await _gpu.ReadAsync<LightData>(outLights);
+        }
 
         public void Dispose()
         {

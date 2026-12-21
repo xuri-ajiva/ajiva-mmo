@@ -60,7 +60,8 @@ public static class ParticleEffects
             WindInfluence: 0.15f, Stretch: 1.8f, Softness: 0.05f,
             LifeMin: 0.6f, LifeMax: 1.6f,
             Shape: ParticleShape.Streak,
-            CollideWithDepth: true, LitByScene: false),
+            CollideWithDepth: true, LitByScene: false,
+            LightRadius: 3.8f, LightIntensity: 0.06f, LightMaxEnergy: 16f),
 
         // 1: Smoke
         new(
@@ -88,7 +89,8 @@ public static class ParticleEffects
             Softness: 0.35f,
             LifeMin: 0.5f, LifeMax: 1.15f, SpinMin: -2.5f, SpinMax: 2.5f,
             Shape: ParticleShape.Soft,
-            CollideWithDepth: false, LitByScene: false),
+            CollideWithDepth: false, LitByScene: false,
+            LightRadius: 5.5f, LightIntensity: 0.10f, LightMaxEnergy: 16f),
 
         // 3: Magic (swirling arcane motes)
         new(
@@ -103,7 +105,8 @@ public static class ParticleEffects
             Softness: 0.2f,
             LifeMin: 1.4f, LifeMax: 2.8f, SpinMin: -3f, SpinMax: 3f,
             Shape: ParticleShape.Soft,
-            CollideWithDepth: true, LitByScene: false),
+            CollideWithDepth: true, LitByScene: false,
+            LightRadius: 4.5f, LightIntensity: 0.18f, LightMaxEnergy: 14f),
 
         // 4: WaterDrop (fountain stream -> splashes on impact)
         new(
@@ -159,7 +162,8 @@ public static class ParticleEffects
             Shape: ParticleShape.Streak,
             CollideWithDepth: true, DieOnCollide: false, LitByScene: false,
             OnDeath: new ParticleSubSpawn(TypeFireworkStar, Count: 48, Speed: 9.5f, Spread: MathF.PI, RandomHue: 1f),
-            TrailTypeIndex: TypeFireworkTrail, TrailInterval: 0.025f),
+            TrailTypeIndex: TypeFireworkTrail, TrailInterval: 0.025f,
+            LightRadius: 5.0f, LightIntensity: 0.14f, LightMaxEnergy: 14f),
 
         // 8: FireworkTrail
         new(
@@ -187,7 +191,8 @@ public static class ParticleEffects
             LifeMin: 1.0f, LifeMax: 1.8f,
             Shape: ParticleShape.Streak,
             CollideWithDepth: true, LitByScene: false,
-            TrailTypeIndex: TypeFireworkGlitter, TrailInterval: 0.06f),
+            TrailTypeIndex: TypeFireworkGlitter, TrailInterval: 0.06f,
+            LightRadius: 6.5f, LightIntensity: 0.12f, LightMaxEnergy: 18f),
 
         // 10: FireworkGlitter
         new(
@@ -213,7 +218,8 @@ public static class ParticleEffects
             GravityScale: 0f, Drag: 4f, Softness: 0.8f,
             LifeMin: 0.15f, LifeMax: 0.28f,
             Shape: ParticleShape.Soft,
-            CollideWithDepth: false, LitByScene: false),
+            CollideWithDepth: false, LitByScene: false,
+            LightRadius: 14.0f, LightIntensity: 0.55f, LightMaxEnergy: 32f),
 
         // 12: ExplosionFireball
         new(
@@ -228,7 +234,8 @@ public static class ParticleEffects
             Softness: 0.7f,
             LifeMin: 0.8f, LifeMax: 1.7f, SpinMin: -2f, SpinMax: 2f,
             Shape: ParticleShape.Soft,
-            CollideWithDepth: true, LitByScene: true),
+            CollideWithDepth: true, LitByScene: true,
+            LightRadius: 8.0f, LightIntensity: 0.12f, LightMaxEnergy: 22f),
 
         // 13: ExplosionSpark (fast glowing embers that spawn secondary sparks on bounce)
         new(
@@ -243,7 +250,8 @@ public static class ParticleEffects
             LifeMin: 0.7f, LifeMax: 1.8f,
             Shape: ParticleShape.Streak,
             CollideWithDepth: true, LitByScene: false,
-            OnCollide: new ParticleSubSpawn(TypeSpark, Count: 3, Speed: 3.5f, Spread: 1.2f)),
+            OnCollide: new ParticleSubSpawn(TypeSpark, Count: 3, Speed: 3.5f, Spread: 1.2f),
+            LightRadius: 4.5f, LightIntensity: 0.08f, LightMaxEnergy: 16f),
 
         // 14: LaserBolt (densely overlapped glowing cutting rod that stops at depth and sprays sparks)
         new(
@@ -258,7 +266,8 @@ public static class ParticleEffects
             LifeMin: 0.75f, LifeMax: 0.85f,
             Shape: ParticleShape.Streak,
             CollideWithDepth: true, DieOnCollide: true, LitByScene: false,
-            OnCollide: new ParticleSubSpawn(TypeSpark, Count: 10, Speed: 6.5f, Spread: 1.15f)),
+            OnCollide: new ParticleSubSpawn(TypeSpark, Count: 10, Speed: 6.5f, Spread: 1.15f),
+            LightRadius: 4.8f, LightIntensity: 0.055f, LightMaxEnergy: 18f),
 
         // 15: DebrisRock (P8c rock chunks)
         new(
@@ -468,14 +477,12 @@ public static class ParticleEffects
                 Name = "Fire", TypeIndex = TypeFire, Position = position, Direction = Vector3.UnitY,
                 Shape = EmitterShape.Disc, ShapeSize = new Vector3(0.4f * s, 0.05f, 0.4f * s),
                 Rate = 70f * s, SpeedMin = 1.2f, SpeedMax = 2.8f, SpreadAngle = 0.35f, SizeScale = s,
-                LightColor = new Vector3(1.0f, 0.48f, 0.14f) * (10f * s), LightRadius = 8f * s, LightFlicker = 0.22f,
             },
             ParticleEffectKind.Magic => new ParticleEmitter
             {
                 Name = "Magic Vortex", TypeIndex = TypeMagic, Position = position, Direction = Vector3.UnitY,
                 Shape = EmitterShape.Disc, ShapeSize = new Vector3(1.1f * s, 0.2f * s, 1.1f * s),
                 Rate = 95f * s, SpeedMin = 0.8f, SpeedMax = 2.4f, SpreadAngle = 0.7f, SizeScale = s,
-                LightColor = new Vector3(0.35f, 0.65f, 1.0f) * (12f * s), LightRadius = 9f * s, LightFlicker = 0.12f,
             },
             ParticleEffectKind.Fountain => new ParticleEmitter
             {
@@ -501,7 +508,6 @@ public static class ParticleEffects
             {
                 Name = "Laser Beam", TypeIndex = TypeLaserBolt, Position = position, Direction = dir,
                 Rate = 500f * s, SpeedMin = 35f, SpeedMax = 36f, SpreadAngle = 0.003f, SizeScale = s,
-                LightColor = new Vector3(1.0f, 0.42f, 0.20f) * (14f * s), LightRadius = 8f * s, LightFlicker = 0.15f,
             },
             ParticleEffectKind.WallDebris => new ParticleEmitter
             {

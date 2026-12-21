@@ -32,7 +32,6 @@ public partial class ParticleSolidShader
         vec3 emissive,
         vec3 ambientLight,
         vec3 sunLight,
-        vec4 fog,
         vec3 faceNormal,
         u32 shape,
         u32 seed
@@ -53,17 +52,11 @@ public partial class ParticleSolidShader
     [VertexShader]
     public Varyings vs_main([Builtin("vertex_index")] u32 vertexIndex, [Builtin("instance_index")] u32 instanceIndex)
     {
-        var slot = aliveList.Items[instanceIndex];
+        // Solid particles (Leaf, Chunk) are compacted into the second half of aliveList.
+        var slot = aliveList.Items[ub.MaxParticles + instanceIndex];
         var p = particles.Items[slot];
         var typeIdx = p.TypeAndFlags & 255u;
         var pType = types.Items[typeIdx];
-
-        // Only Leaf (2) and Chunk (3) render in the solid depth-writing pass; cull Soft/Streak offscreen.
-        if (pType.Shape < 2u)
-        {
-            return new Varyings(vec4(0.0f, 0.0f, 2.0f, 1.0f), vec2(0.0f), vec4(0.0f), vec3(0.0f),
-                vec3(0.0f), vec3(0.0f), vec4(0.0f), vec3(0.0f, 1.0f, 0.0f), pType.Shape, p.Seed);
-        }
 
         var t = clamp(p.Age / max(p.Lifetime, 1e-4f), 0.0f, 1.0f);
         var fadeIn = pType.EmissiveStart.a;
@@ -137,7 +130,6 @@ public partial class ParticleSolidShader
             emissive,
             p.AmbientLight,
             p.SunLight,
-            p.Fog,
             faceNormal,
             pType.Shape,
             p.Seed

@@ -79,13 +79,6 @@ public partial class ParticleRenderShader
         var typeIdx = p.TypeAndFlags & 255u;
         var pType = types.Items[typeIdx];
 
-        // Leaf (2) and Chunk (3) are rendered by ParticleSolidShader with depth writes.
-        if (pType.Shape >= 2u)
-        {
-            return new Varyings(vec4(0.0f, 0.0f, 2.0f, 1.0f), vec2(0.0f), vec4(0.0f), vec3(0.0f),
-                vec3(0.0f), vec3(0.0f), vec4(0.0f), vec3(0.0f, 1.0f, 0.0f), 1.0f, 0.0f, pType.Shape, p.Seed);
-        }
-
         var t = clamp(p.Age / max(p.Lifetime, 1e-4f), 0.0f, 1.0f);
         var fadeIn = pType.EmissiveStart.a;
         var fadeOut = pType.EmissiveEnd.a;
@@ -143,21 +136,6 @@ public partial class ParticleRenderShader
                     scaleY = halfSize + speed * pType.SizeAndShape.z * 0.03f;
                 }
             }
-        }
-        else if (pType.Shape == 2u) // Leaf: tumbling 3D quad
-        {
-            var r = ParticleCommon.Rand3(p.Seed + 31u);
-            var pitch = p.Rotation * 0.7f + r.x * 6.2831853f;
-            var yaw = p.Rotation * 1.1f + r.y * 6.2831853f;
-            var cp = cos(pitch);
-            var sp = sin(pitch);
-            var cy = cos(yaw);
-            var sy = sin(yaw);
-            axisX = vec3(cy, 0.0f, -sy);
-            axisY = vec3(sy * sp, cp, cy * sp);
-            faceNormal = normalize(cross(axisX, axisY));
-            scaleX = halfSize * 1.15f;
-            scaleY = halfSize * 0.7f;
         }
         else
         {

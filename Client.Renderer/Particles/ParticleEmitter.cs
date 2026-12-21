@@ -6,7 +6,7 @@ namespace Client.Renderer.Particles;
 public readonly record struct ParticleEmitterHandle(u64 Id);
 
 /// <summary>Pool usage read back asynchronously from the GPU when <see cref="ParticleSystem.ReadStats"/> is enabled.</summary>
-public readonly record struct ParticleStats(u32 Alive, u32 Dead, u32 Capacity);
+public readonly record struct ParticleStats(u32 Alive, u32 Dead, u32 Capacity, u32 ActiveLights = 0);
 
 /// <summary>Continuous or timed particle emitter managed by <see cref="ParticleSystem"/>.</summary>
 public sealed class ParticleEmitter
