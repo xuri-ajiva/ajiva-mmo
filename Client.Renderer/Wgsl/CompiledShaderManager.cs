@@ -58,6 +58,9 @@ public sealed class CompiledShaderManager : IShaderManager
         new TempleShader(),
         new SkinningShader(),
         new SkinningBoundsShader(),
+        new ParticleEmitShader(),
+        new ParticleSimulateShader(),
+        new ParticleRenderShader(),
     ];
 
     /// <summary>Every shader of this build, one instance each.</summary>

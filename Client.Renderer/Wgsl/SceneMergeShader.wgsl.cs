@@ -45,7 +45,8 @@ public partial class SceneMergeShader
         f32 depthOffset,
         // How many of uSampleDepths count for a pixel; with 1 uDepth does instead.
         u32 depthSamples,
-        u32 padding0
+        // 1 adds uParticleLight on top of the merged scene, 0 skips it.
+        u32 particleLightEnabled
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -73,6 +74,8 @@ public partial class SceneMergeShader
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private SkyAverage ubSky;
+
+    [Group(0)] private readonly texture_2d<f32> uParticleLight = null!;
 
     [VertexShader]
     public FullscreenVaryings vs_main([Builtin("vertex_index")] u32 vertexIndex)
@@ -167,6 +170,11 @@ public partial class SceneMergeShader
         }
 
         lit = avgTransparentColor * totalOpacity + lit * (1.0f - totalOpacity);
+        if (ub.ParticleLightEnabled != 0u)
+        {
+            lit += textureLoad(uParticleLight, pixel, 0).rgb;
+        }
+
         coverage = totalOpacity + coverage * (1.0f - totalOpacity);
 
         // The sun is brighter than half floats hold, and one infinite pixel would blur over the whole picture.

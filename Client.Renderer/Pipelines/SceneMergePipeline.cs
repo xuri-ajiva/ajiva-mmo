@@ -29,7 +29,7 @@ internal sealed class SceneMergePipeline : IDisposable
     private readonly record struct BindGroupKey(
         Buffer Exposure, TextureView Color, TextureView Accum, TextureView Reveal, TextureView Sky, Sampler SkySampler,
         TextureView Depth, TextureView SampleDepths, Buffer FogUniforms, u64 FogOffset, u64 FogSize, TextureView Fog,
-        Buffer SkyDiffuse);
+        Buffer SkyDiffuse, TextureView ParticleLight);
 
     public SceneMergePipeline(ResourceManager loader, ISceneMergeShader shader)
     {
@@ -78,23 +78,26 @@ internal sealed class SceneMergePipeline : IDisposable
     /// <param name="sampleDepths">One per sample, where <paramref name="color"/> was resolved from several.</param>
     public TextureView Apply(CommandEncoder commands, Queue queue, SceneMergeShader.Uniforms background, SkyPipeline sky,
         FogPipeline fog, Buffer exposure, TextureView color, TextureView accum, TextureView reveal, TextureView depth,
-        TextureView? sampleDepths, u32 width, u32 height, PassTimestampWrites? timestamps)
+        TextureView? sampleDepths, TextureView particleLight, bool hasParticleLight, u32 width, u32 height,
+        PassTimestampWrites? timestamps)
     {
         _result.EnsureSize(width, height);
         if (!_result.TryGetTargets(out var result))
             throw new InvalidOperationException("The merged scene has no texture.");
 
         background.DepthSamples = sampleDepths is null ? 1u : ForwardPlusPipeline.SampleCount;
+        background.ParticleLightEnabled = hasParticleLight ? 1u : 0u;
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<SceneMergeShader.Uniforms>(ref background));
         var boundSamples = sampleDepths ?? _noSamplesView;
         var key = new BindGroupKey(exposure, color, accum, reveal, sky.View, sky.Sampler, depth, boundSamples,
-            fog.Uniforms.Buffer, fog.Uniforms.OffsetBytes, fog.Uniforms.Size, fog.View, sky.Diffuse);
+            fog.Uniforms.Buffer, fog.Uniforms.OffsetBytes, fog.Uniforms.Size, fog.View, sky.Diffuse, particleLight);
         if (_bindGroup is null || _bindGroupKey != key)
         {
             if (_bindGroup is not null) _loader.Retire(_bindGroup);
             _bindGroup = _shader.CreateBindGroup0(_loader.Gpu.Device, _layout, _uniforms.Buffer, exposure, color, accum,
                 reveal, sky.View, sky.Sampler, depth, boundSamples, fog.Uniforms.Buffer, fog.View, sky.Diffuse,
+                particleLight,
                 ubOffset: _uniforms.OffsetBytes, ubSize: _uniforms.Size,
                 ubFogOffset: fog.Uniforms.OffsetBytes, ubFogSize: fog.Uniforms.Size);
             _bindGroupKey = key;

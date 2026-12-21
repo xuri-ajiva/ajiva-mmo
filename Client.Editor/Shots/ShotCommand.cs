@@ -8,6 +8,7 @@ using Client.Common;
 using Client.Renderer;
 using Client.Renderer.Capture;
 using Client.Renderer.Instancing;
+using Client.Renderer.Particles;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Culling;
 using Client.Renderer.Profiling;
@@ -326,6 +327,13 @@ internal static class ShotCommand
             renderer.SkyLight = _skyLight;
             renderer.SunShadows = _sunShadows;
             renderer.AmbientColor = Vector3.Zero;
+            renderer.Particles.Clear();
+            renderer.Particles.Enabled = false;
+            renderer.Particles.Paused = false;
+            renderer.Particles.TimeScale = 1f;
+            renderer.Particles.Collision = true;
+            renderer.Particles.FlashLights = true;
+            renderer.Particles.Wind = new Vector3(0.8f, 0f, 0.3f);
         }
 
         private void ApplyOverrides(ShotFile shot, bool hasLevelEnvironment)
@@ -406,7 +414,17 @@ internal static class ShotCommand
 
                         if (++settle >= SettleFrames) break;
                     }
-                    var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
+
+                    if (shot.Particles is { } shotParticles)
+                    {
+                        SetupParticles(shotParticles);
+                        var warmupFrames = Math.Max(1, (i32)MathF.Ceiling(shotParticles.WarmupSeconds * 60f));
+                        for (var i = 0; i < warmupFrames; i++)
+                            Frame(shot, deltaOverride: 1f / 60f);
+                    }
+
+                    var color = Frame(shot, deltaOverride: shot.Particles is not null ? 1f / 60f : null)
+                                ?? throw new InvalidOperationException("The renderer drew nothing.");
                     var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
                     var path = Path.Combine(output, $"{view.Name}.png");
                     image.SavePng(path);
@@ -540,12 +558,33 @@ internal static class ShotCommand
                     time(t.Times).ToString("F2", CultureInfo.InvariantCulture)))} |");
         }
 
+        private void SetupParticles(ShotParticles config)
+        {
+            var p = renderer.Particles;
+            p.Clear();
+            p.Enabled = true;
+            p.Collision = config.Collision;
+            p.FlashLights = config.FlashLights;
+            if (config.Wind is { } wind) p.Wind = ShotFile.ToVector(wind, p.Wind, "Particle wind");
+
+            foreach (var item in config.Effects ?? [])
+            {
+                var pos = item.PositionVector;
+                var dir = item.DirectionVector;
+                if (item.Continuous)
+                    p.Add(ParticleEffects.CreateEmitter(item.Kind, pos, dir, item.Scale));
+                else
+                    p.Burst(item.Kind, pos, dir, item.Scale);
+            }
+        }
+
         /// <summary>
         /// One frame. Usually no time passes, so animated lights stay where they start and every run looks the same.
         /// </summary>
-        private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot)
+        private VirtualFramebuffer.ColorTargetView? Frame(ShotFile shot, f32? deltaOverride = null)
         {
-            var info = new UpdateInfo(++_frame, shot.FrameSeconds, _frame * shot.FrameSeconds);
+            var dt = deltaOverride ?? shot.FrameSeconds;
+            var info = new UpdateInfo(++_frame, dt, _frame * dt);
             uploads.RunFrame();
             camera.Update(info);
             var color = renderer.Render(info, new RenderTarget(gpu.Queue), shot.Width, shot.Height, false);
@@ -578,14 +617,20 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
     Sun? Sun = null, SkyLight? SkyLight = null,
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
-    AutoExposure? AutoExposure = null, Fog? Fog = null)
+    AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter<ToneMapper>(), new JsonStringEnumConverter<RenderPath>(), new VectorConverter() },
+        Converters =
+        {
+            new JsonStringEnumConverter<ToneMapper>(),
+            new JsonStringEnumConverter<RenderPath>(),
+            new JsonStringEnumConverter<ParticleEffectKind>(),
+            new VectorConverter(),
+        },
     };
 
     /// <exception cref="InvalidDataException">The file is valid JSON but not a usable shot.</exception>
@@ -651,4 +696,23 @@ internal sealed record ShotEntity(f32[] Position, f32[]? Rotation, f32[]? Scale,
             return Quaternion.CreateFromYawPitchRoll(degrees.X, degrees.Y, degrees.Z);
         }
     }
+}
+
+/// <summary>Particle effects spawned and warmed up at 60 Hz for a shot.</summary>
+internal sealed record ShotParticles(
+    ShotParticleItem[]? Effects,
+    f32 WarmupSeconds = 1.5f,
+    bool Collision = true,
+    f32[]? Wind = null,
+    bool FlashLights = true);
+
+internal sealed record ShotParticleItem(
+    ParticleEffectKind Kind,
+    f32[] Position,
+    f32[]? Direction = null,
+    f32 Scale = 1f,
+    bool Continuous = true)
+{
+    public Vector3 PositionVector => ShotFile.ToVector(Position, default, $"Particle {Kind}'s position");
+    public Vector3 DirectionVector => ShotFile.ToVector(Direction, Vector3.UnitY, $"Particle {Kind}'s direction");
 }
