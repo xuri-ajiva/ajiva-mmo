@@ -26,6 +26,9 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     /// <summary>Behind by more ticks than this (a hitch, a fresh clock), the client skips ahead instead of catching up.</summary>
     private const u64 MaxCatchUpSteps = 5;
 
+    /// <summary>States older than this many ticks are moved forward only this far; past it a guess is worse than a glide.</summary>
+    private const u64 MaxLeadTicks = 10;
+
     private const f32 GroundHalfExtent = 4096;
 
     private readonly NClientEcsWorld _world;
@@ -106,7 +109,15 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
                 _levelName, level.Colliders.Count, triangles);
         }
 
-        for (; _tick < now; _tick++) _physics.StepAll(deltaTime);
+        // What arrived since the last step describes the start of LatestStateTick; this world is at _tick.
+        var stateTick = _network.GameLogic.LatestStateTick;
+        var lag = stateTick == 0 || stateTick >= _tick ? 0 : Math.Min(_tick - stateTick, MaxLeadTicks);
+        _physics.Lead = lag * deltaTime;
+        for (; _tick < now; _tick++)
+        {
+            _physics.StepAll(deltaTime);
+            _physics.Lead = 0; // taken in by the first step
+        }
     }
 
     /// <summary>Loads the collision of the level the scene shows, when that changes.</summary>

@@ -67,6 +67,13 @@ public sealed class EcsPhysics
     /// </summary>
     public bool HoldBodiesAtRest { get; init; }
 
+    /// <summary>
+    /// How far, in seconds, the states that others write lag behind this world, such as a server's states arriving at
+    /// a client. A pose taken in is moved forward that far along its velocity, without contacts or gravity: a falling
+    /// crate is then off by half a g·t², about 5 cm for 0.1 s, instead of by its speed times the lag.
+    /// </summary>
+    public f32 Lead { get; set; }
+
     /// <summary>Replaces the static world (level geometry, a stand-in ground) with <paramref name="colliders"/>.</summary>
     /// <returns>Triangles in the new static world.</returns>
     public i32 SetStaticWorld(IReadOnlyList<StaticCollider> colliders)
@@ -241,6 +248,15 @@ public sealed class EcsPhysics
         var origin = _position.Get(entity).Value;
         var rotation = _rotation.TryGet(entity, out var r) ? r.Value : body.Rotation;
         if (origin == body.Origin && rotation == body.Rotation) return;
+        if (Lead > 0 && !link.Held && _velocity.TryGet(entity, out var velocity))
+        {
+            origin += velocity.Linear * Lead;
+            var turn = velocity.Angular.Length() * Lead;
+            if (turn > 1e-6f)
+                rotation = Quaternion.Normalize(Quaternion.Concatenate(rotation,
+                    Quaternion.CreateFromAxisAngle(Vector3.Normalize(velocity.Angular), turn)));
+        }
+
         Physics.SetTransform(link.Body, origin, rotation);
     }
 

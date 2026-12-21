@@ -51,10 +51,14 @@ public class ChunkSystem(
         return Task.CompletedTask;
     }
 
+    /// <summary>The tick being sent, for <see cref="IWorldStream.ChunkLoad"/>.</summary>
+    private u64 _tick;
+
     public void Tick(UpdateInfo info)
     {
         using var update = Instrumentation.Trace(ActivityKind.Server);
         var tickSeconds = info.DeltaTime;
+        _tick = info.Ticks;
 
         using (Instrumentation.NamedTrace("SpatialPartitioning"))
             world.DoLocked(() => _gridVersion = world.UpdateGrid());
@@ -116,7 +120,7 @@ public class ChunkSystem(
         var sender = _senders[index];
         var deliveries = _visibility.Deliveries;
         while (Interlocked.Increment(ref _next) - 1 is var next && next < deliveries.Count)
-            _calls[next] = sender.Serialize(config.Id, deliveries[next]);
+            _calls[next] = sender.Serialize(config.Id, deliveries[next], _tick);
     }
 
     /// <summary>Takes players until none are left.</summary>

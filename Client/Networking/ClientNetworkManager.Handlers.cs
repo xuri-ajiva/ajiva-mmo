@@ -8,12 +8,12 @@ namespace Client.Networking;
 /// <summary>Calls from every game server, dispatched on the frame loop's thread.</summary>
 public partial class ClientNetworkManager : IWorldStream, ILatencyClient, INetworkLatencyClient
 {
-    public void ChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
-        => GameLogic.HandleChunkLoad(coord, entities, components);
+    public void ChunkLoad(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
+        => GameLogic.HandleChunkLoad(tick, coord, entities, components);
 
-    public void ChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
+    public void ChunkUpdate(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
         ReadOnlySpan<ChunkCoord> movedTo, ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components)
-        => GameLogic.HandleChunkUpdate(coord, removed, moved, movedTo, added, components);
+        => GameLogic.HandleChunkUpdate(tick, coord, removed, moved, movedTo, added, components);
 
     public void ChunkUnload(ChunkCoord coord) => GameLogic.HandleChunkUnload(coord);
 

@@ -67,6 +67,7 @@ public partial class ClientGameLogic : IDisposable
         // Clear all mappings
         _networkToEcs.Clear();
         _chunkMembership.Clear();
+        LatestStateTick = 0;
 
         World.ClearAllEntities();
     }

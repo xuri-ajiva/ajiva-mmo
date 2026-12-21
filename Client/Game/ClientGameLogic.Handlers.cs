@@ -13,11 +13,18 @@ public partial class ClientGameLogic
         _scene.LoadLevel(levelName);
     }
 
+    /// <summary>
+    /// The newest cluster tick a received state is from (<see cref="Common.Rpc.IWorldStream.ChunkLoad"/>); physics
+    /// moves what arrives forward from there. Read with <see cref="NClientEcsWorld.Sync"/> held.
+    /// </summary>
+    public u64 LatestStateTick { get; private set; }
+
     /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkLoad"/>.</summary>
-    public void HandleChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
+    public void HandleChunkLoad(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
     {
         _logger.LogTrace("Chunk load received: {ChunkCoord} with {EntityCount} entities", coord, entities.Length);
         using var sync = World.Sync.EnterScope();
+        LatestStateTick = Math.Max(LatestStateTick, tick);
         if (!GridCheck()) return;
 
         var chunk = Grid.GetChunkData(coord);
@@ -30,10 +37,11 @@ public partial class ClientGameLogic
     }
 
     /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkUpdate"/>.</summary>
-    public void HandleChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
+    public void HandleChunkUpdate(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
         ReadOnlySpan<ChunkCoord> movedTo, ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components)
     {
         using var sync = World.Sync.EnterScope();
+        LatestStateTick = Math.Max(LatestStateTick, tick);
         if (!GridCheck()) return;
         if (!Grid.TryGetChunk(coord, out var chunk)) return;
         using var _ = chunk.UseLock();

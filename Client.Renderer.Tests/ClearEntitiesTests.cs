@@ -19,7 +19,7 @@ public sealed class ClearEntitiesTests
         var world = new NClientEcsWorld();
         var logic = new ClientGameLogic(world, null!, NullLogger<ClientGameLogic>.Instance);
         logic.InitializeSpacialGrid(GridInfo);
-        logic.HandleChunkLoad(Chunk, [Entity], []);
+        logic.HandleChunkLoad(0, Chunk, [Entity], []);
         Assert.Equal(1, logic.EntityCount);
 
         logic.ClearEntities();
@@ -29,7 +29,7 @@ public sealed class ClearEntitiesTests
         Assert.Equal(GridInfo, logic.Grid?.GridInfo);
         Assert.False(logic.Grid!.TryGetChunk(Chunk, out _));
 
-        logic.HandleChunkLoad(Chunk, [Entity], []);
+        logic.HandleChunkLoad(0, Chunk, [Entity], []);
         Assert.Equal(1, logic.EntityCount);
     }
 }

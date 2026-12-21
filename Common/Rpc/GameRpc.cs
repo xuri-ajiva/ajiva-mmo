@@ -69,13 +69,18 @@ public interface IWorldStream : IRpcSystem
     /// The client starts seeing <paramref name="coord"/>, or sees it from scratch: <paramref name="entities"/> is its
     /// full membership and <paramref name="components"/> has everything about them.
     /// </summary>
-    void ChunkLoad(ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components);
+    /// <param name="tick">
+    /// The cluster tick whose start the components describe (chunks are sent before that tick's physics). Clients
+    /// move what they receive forward from there to their own tick.
+    /// </param>
+    void ChunkLoad(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components);
 
     /// <summary>
     /// Changes to a loaded chunk since the last call for it. First <paramref name="removed"/> and
     /// <paramref name="moved"/> leave, then <paramref name="added"/> join at the end. <paramref name="components"/> is
     /// about the members after that: what changed for the ones that stayed, everything for the added ones.
     /// </summary>
+    /// <param name="tick">As for <see cref="ChunkLoad"/>.</param>
     /// <param name="removed">Entities that no longer exist.</param>
     /// <param name="moved">
     /// Entities that are in another chunk now. Chunks are sent at different paces, so the one that adds them may have
@@ -85,7 +90,7 @@ public interface IWorldStream : IRpcSystem
     /// The chunk each of <paramref name="moved"/> is in now. If the client doesn't have that chunk, the entity left its
     /// view.
     /// </param>
-    void ChunkUpdate(ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
+    void ChunkUpdate(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> removed, ReadOnlySpan<NetEntId> moved,
         ReadOnlySpan<ChunkCoord> movedTo, ReadOnlySpan<NetEntId> added, ReadOnlySpan<u8> components);
 
     /// <summary>The client stops seeing <paramref name="coord"/>.</summary>

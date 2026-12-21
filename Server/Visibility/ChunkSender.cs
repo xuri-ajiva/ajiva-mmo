@@ -45,11 +45,12 @@ public sealed class ChunkSender(NServerEcs world, RpcSystemRegistry registry)
 
     /// <summary>Only reads the world. The call stays valid until <see cref="Reset"/>.</summary>
     /// <returns>Null if it was added to <see cref="Unsendable"/>.</returns>
-    public RpcCall? Serialize(ServerId server, in ChunkDelivery delivery)
+    /// <param name="tick">The tick being sent; see <see cref="IWorldStream.ChunkLoad"/>.</param>
+    public RpcCall? Serialize(ServerId server, in ChunkDelivery delivery, u64 tick)
     {
         try
         {
-            return SerializeCall(server, delivery);
+            return SerializeCall(server, delivery, tick);
         }
         catch (RpcException e)
         {
@@ -58,15 +59,15 @@ public sealed class ChunkSender(NServerEcs world, RpcSystemRegistry registry)
         }
     }
 
-    private RpcCall SerializeCall(ServerId server, in ChunkDelivery delivery)
+    private RpcCall SerializeCall(ServerId server, in ChunkDelivery delivery, u64 tick)
     {
         _update.Build(world, world.Grid.GridInfo, delivery.Coord, delivery.Chunk, delivery.Seen, _chunkOf);
         var added = Name(_update.Added, _added, server);
         var components = CollectionsMarshal.AsSpan(_update.Components);
-        if (delivery.Seen == ChunkUpdate.NothingSeen) _buffer.Proxy.ChunkLoad(delivery.Coord, added, components);
+        if (delivery.Seen == ChunkUpdate.NothingSeen) _buffer.Proxy.ChunkLoad(tick, delivery.Coord, added, components);
         else
         {
-            _buffer.Proxy.ChunkUpdate(delivery.Coord, Name(_update.Removed, _removed, server),
+            _buffer.Proxy.ChunkUpdate(tick, delivery.Coord, Name(_update.Removed, _removed, server),
                 Name(_update.Moved, _moved, server), CollectionsMarshal.AsSpan(_update.MovedTo), added, components);
         }
 
