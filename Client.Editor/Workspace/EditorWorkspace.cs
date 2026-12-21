@@ -61,7 +61,8 @@ public sealed class EditorWorkspace(
     /// Creates a new isolated <see cref="RenderWorld"/> sharing the global <see cref="AssetResources"/> GPU cache,
     /// switches to it, and returns it.
     /// </summary>
-    public RenderWorld CreateShadowWorld(string? name = null, bool loadStudioFloor = true)
+    public RenderWorld CreateShadowWorld(string? name = null, bool loadStudioFloor = true,
+        IReadOnlyList<IDebugLineSource>? debugLineSources = null)
     {
         var label = string.IsNullOrWhiteSpace(name) ? $"Shadow {_nextUntitled++}" : name;
         var ecs = new NClientEcsWorld();
@@ -69,7 +70,7 @@ public sealed class EditorWorkspace(
         if (loadStudioFloor) scene.LoadProceduralLevel();
         var camera = new FreeCamera();
         var builder = new UnifiedRenderableInstanceCollectionBuilder(ecs, loader, scene, camera);
-        var world = new RenderWorld(label, isLive: false, ecs, scene, builder, camera);
+        var world = new RenderWorld(label, isLive: false, ecs, scene, builder, camera, debugLineSources: debugLineSources);
         _shadowWorlds.Add(world);
         SelectWorld(world);
         return world;
