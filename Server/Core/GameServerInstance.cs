@@ -21,6 +21,8 @@ public class GameServerInstanceConfig
     public ServerId Id { get; set; } = ServerId.Invalid;
     public SpacialGridInfo GridInfo { get; set; } = new();
     public RegionAssignment InitialRegion { get; set; } = new();
+    /// <summary>The level assigned by the cluster manager, if any; overrides <see cref="ServerConfiguration.Level"/>.</summary>
+    public string? Level { get; set; }
     /// <summary>When this instance's ticks happen; synced with the cluster manager before the instance starts.</summary>
     public TickSchedule TickSchedule { get; set; } = new(0, TimeSpan.FromMilliseconds(50));
 
@@ -54,6 +56,7 @@ public class GameServerInstance(
     private NetworkSystem _networkSystem = null!;
     private NServerEcs _world = null!;
     private ManagementSystem _managementSystem = null!;
+    private PhysicsSystem _physicsSystem = null!;
     internal TransactionSystem TransactionSystem = null!;
 
     private bool _isInitialized;
@@ -90,7 +93,7 @@ public class GameServerInstance(
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<ChunkSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<GameLogicSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<FreeMotionSystem>());
-        systemManager.RegisterSystem(serviceProvider.GetRequiredService<PhysicsSystem>());
+        systemManager.RegisterSystem(_physicsSystem = serviceProvider.GetRequiredService<PhysicsSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<StructureSystem>());
         systemManager.RegisterSystem(TransactionSystem = serviceProvider.GetRequiredService<TransactionSystem>());
 
@@ -145,6 +148,9 @@ public class GameServerInstance(
         else
             logger.LogWarning("TraceTick was called without a trace; nothing to continue");
     }
+
+    /// <summary>Switches the instance's static level collision, optionally clearing existing entities.</summary>
+    public void LoadLevel(string level, bool clearEntities) => _physicsSystem?.LoadLevel(level, clearEntities);
 
     /// <summary>
     /// Start the server instance

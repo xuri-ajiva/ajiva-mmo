@@ -51,11 +51,22 @@ public interface IClusterObservation : IRpcSystem
 }
 
 /// <summary>Implemented by workers; the cluster manager calls it after <see cref="IClusterRegistry.Register"/>.</summary>
-[RpcSystem("cluster.worker", 2)]
+[RpcSystem("cluster.worker", 3)]
 public interface IClusterWorker : IRpcSystem
 {
     /// <summary>The worker syncs its ticks with <see cref="IClusterClock"/>, starts its instance, then reports ready.</summary>
-    void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment);
+    void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level);
+
+    /// <summary>Switches the worker's static world to <paramref name="level"/>, optionally clearing existing entities.</summary>
+    void LoadLevel(string level, bool clearEntities);
+}
+
+/// <summary>Served by the cluster manager to <c>Management</c> peers: cluster-wide level control.</summary>
+[RpcSystem("cluster.control", 1)]
+public interface IClusterControl : IRpcSystem
+{
+    /// <summary>Tells all workers and connected clients to switch to <paramref name="level"/>.</summary>
+    void SwitchLevel(string level, bool clearEntities);
 }
 
 /// <summary>

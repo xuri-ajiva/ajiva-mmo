@@ -26,7 +26,7 @@ namespace Server.Systems;
 /// <para>Sleeping and static bodies cost nothing per tick and send nothing.</para>
 /// </remarks>
 [ExcludeFromInterception]
-public sealed class PhysicsSystem : IServerSystem
+public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
 {
     /// <summary>The stand-in ground's top, at y = 0, under the worker's region.</summary>
     private const f32 GroundTop = 0;
@@ -35,17 +35,23 @@ public sealed class PhysicsSystem : IServerSystem
     /// <summary>Corrections for all awake bodies that touch something together, about 20 KB/s to a player who sees every one of them.</summary>
     private const f32 CorrectionsPerSecond = 500;
 
+    private sealed record PendingLevel(string Name, LevelColliderSet Colliders, bool ClearEntities);
+
     private readonly NServerEcs _world;
     private readonly ILogger<PhysicsSystem> _logger;
     private readonly GameServerInstanceConfig _config;
-    private readonly string? _levelName;
     private readonly IAssetSource? _assets;
     private readonly EcsPhysics _ecs;
     private readonly Action _tickLocked;
+    private readonly Lock _levelLock = new();
 
     /// <summary>Awake bodies that touched something in the step before.</summary>
     private i32 _touching;
-    private LevelColliderSet? _pendingLevel;
+    private string? _levelName;
+    private AssetId _levelRoot;
+    private IReadOnlySet<AssetId> _loadedAssets = new HashSet<AssetId>();
+    private CancellationTokenSource? _levelLoad;
+    private PendingLevel? _pendingLevel;
     private u64 _steps;
     private PhysicsSyncStats _stats;
     private f32 _deltaTime;
@@ -58,7 +64,8 @@ public sealed class PhysicsSystem : IServerSystem
         _world = world;
         _logger = logger;
         _config = config;
-        _levelName = server?.Level;
+        _levelName = string.IsNullOrWhiteSpace(config.Level) ? server?.Level : config.Level;
+        if (_levelName is not null) _levelRoot = LevelColliders.LevelAssetId(_levelName);
         _assets = assets;
         _ecs = new EcsPhysics(world, world.DeletedBodies, logger) { IsMirror = world.Mirrors.Contains };
         _tickLocked = TickLocked;
@@ -97,29 +104,92 @@ public sealed class PhysicsSystem : IServerSystem
 
     public Task StartAsync(CancellationToken token = default)
     {
-        if (_levelName is null) return Task.CompletedTask;
+        if (_assets is not null) _assets.Follow(this);
+        string? initial;
+        lock (_levelLock) initial = _levelName;
+        if (initial is null) return Task.CompletedTask;
         if (_assets is null)
         {
             _logger.LogWarning("Level {Level} has no collision here: the worker has no asset server; a flat ground stands in",
-                _levelName);
+                initial);
             return Task.CompletedTask;
         }
 
-        _ = Task.Run(() => LoadLevelAsync(_levelName, _assets, token), CancellationToken.None);
+        StartLevelLoad(initial, clearEntities: false);
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken token = default)
+    {
+        _assets?.Unfollow(this);
+        lock (_levelLock)
+        {
+            _levelLoad?.Cancel();
+            _levelLoad?.Dispose();
+            _levelLoad = null;
+        }
+
         return Task.CompletedTask;
     }
 
     /// <summary>Replaces the static world with <paramref name="level"/> at the start of the next tick.</summary>
-    public void UseLevel(LevelColliderSet level) => Volatile.Write(ref _pendingLevel, level);
+    public void UseLevel(LevelColliderSet level, string? levelName = null, bool clearEntities = false)
+        => Volatile.Write(ref _pendingLevel, new PendingLevel(levelName ?? _levelName ?? "(set directly)", level, clearEntities));
 
-    private async Task LoadLevelAsync(string levelName, IAssetSource assets, CancellationToken token)
+    /// <summary>Loads <paramref name="levelName"/> in the background and swaps it in on the next tick once ready.</summary>
+    public void LoadLevel(string levelName, bool clearEntities = false)
+    {
+        if (string.IsNullOrWhiteSpace(levelName)) return;
+        if (_assets is null)
+        {
+            _logger.LogWarning("Level {Level} cannot be loaded: the worker has no asset server", levelName);
+            return;
+        }
+
+        StartLevelLoad(levelName, clearEntities);
+    }
+
+    public void OnRevision(u64 revision, IReadOnlySet<AssetId>? changed)
+    {
+        string? name;
+        lock (_levelLock)
+        {
+            name = _levelName;
+            if (name is null) return;
+            if (changed is not null && !changed.Contains(_levelRoot) && !changed.Overlaps(_loadedAssets))
+                return;
+        }
+
+        StartLevelLoad(name, clearEntities: false);
+    }
+
+    private void StartLevelLoad(string levelName, bool clearEntities)
+    {
+        if (_assets is null) return;
+        CancellationToken token;
+        lock (_levelLock)
+        {
+            _levelName = levelName;
+            _levelRoot = LevelColliders.LevelAssetId(levelName);
+            _levelLoad?.Cancel();
+            _levelLoad?.Dispose();
+            _levelLoad = new CancellationTokenSource();
+            token = _levelLoad.Token;
+        }
+
+        _ = Task.Run(() => LoadLevelAsync(levelName, clearEntities, _assets, token), CancellationToken.None);
+    }
+
+    private async Task LoadLevelAsync(string levelName, bool clearEntities, IAssetSource assets, CancellationToken token)
     {
         try
         {
             var (min, max) = RegionBounds(_config, margin: 1);
             var level = await LevelColliders.LoadAsync(assets, levelName,
                 (lower, upper) => lower.X <= max.X && upper.X >= min.X && lower.Z <= max.Y && upper.Z >= min.Y, token);
-            UseLevel(level);
+            if (token.IsCancellationRequested) return;
+            lock (_levelLock) _loadedAssets = level.ClosureAssets;
+            UseLevel(level, levelName, clearEntities);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -141,13 +211,15 @@ public sealed class PhysicsSystem : IServerSystem
 
     private void TickLocked()
     {
-        if (Interlocked.Exchange(ref _pendingLevel, null) is { } level)
+        if (Interlocked.Exchange(ref _pendingLevel, null) is { } pending)
         {
+            if (pending.ClearEntities) ClearOwnedEntities();
+            var level = pending.Colliders;
             var triangles = _ecs.SetStaticWorld(level.Colliders, level.Volumes);
             Level = level;
             _logger.LogInformation(
                 "Level {Level} collides: {Colliders} meshes, {Triangles} triangles near this region ({Skipped} instances left out), revision {Revision}",
-                _levelName ?? "(set directly)", level.Colliders.Count, triangles, level.Skipped, level.Revision);
+                pending.Name, level.Colliders.Count, triangles, level.Skipped, level.Revision);
         }
 
         _ecs.SyncIn();
@@ -200,6 +272,19 @@ public sealed class PhysicsSystem : IServerSystem
         }
 
         _ecs.EndStep();
+    }
+
+    private void ClearOwnedEntities()
+    {
+        var toDelete = new List<EntityId>();
+        foreach (var entity in _world.Query(_world.Position))
+        {
+            if (!_world.Mirrors.Contains(entity))
+                toDelete.Add(entity);
+        }
+
+        foreach (var entity in toDelete)
+            _world.DeleteEntity(entity);
     }
 
     /// <summary>

@@ -34,13 +34,13 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
     public ClusterManagerClient Client { get; set; } = null!;
 
     /// <summary>Replaces the running game instance, if any, with a new one for <paramref name="serverId"/>.</summary>
-    public void StartInstance(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
+    public void StartInstance(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level = null)
     {
         _ = Task.Run(async () =>
         {
             try
             {
-                await ReplaceInstanceAsync(serverId, gridInfo, assignment);
+                await ReplaceInstanceAsync(serverId, gridInfo, assignment, level);
             }
             catch (Exception e)
             {
@@ -49,7 +49,10 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
         });
     }
 
-    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
+    /// <summary>Switches the running game instance's level, if one is active.</summary>
+    public void LoadLevel(string level, bool clearEntities) => _instance?.LoadLevel(level, clearEntities);
+
+    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level)
     {
         await _instanceLock.WaitAsync();
         try
@@ -69,6 +72,7 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
             config.Id = serverId;
             config.TickSchedule = schedule;
             config.InitialRegion = assignment;
+            config.Level = level;
 
             _instance = services.GetRequiredService<GameServerInstance>();
             await _instance.InitializeAsync();

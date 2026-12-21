@@ -37,6 +37,7 @@ public partial class ClusterServer(
         _managementServer = factory.CreateServer(configuration.ManagementPort)
             .Serve<IClusterRegistry>(LinkRole.Cluster, Peer)
             .Serve<IClusterObservation>(LinkRole.Cluster | LinkRole.Management, Peer)
+            .Serve<IClusterControl>(LinkRole.Management, Peer)
             .Serve<IClusterClock>(LinkRole.Cluster, Peer)
             .Calls<IClusterWorker>(LinkRole.Cluster)
             .Calls<IClusterClockListener>(LinkRole.Cluster)

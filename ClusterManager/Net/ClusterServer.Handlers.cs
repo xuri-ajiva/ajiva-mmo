@@ -18,6 +18,8 @@ public partial class ClusterServer
 
     private readonly Dictionary<LinkServerConnection, ManagementConnectionContext> _peers = [];
 
+    private string _level = configuration.Level;
+
     /// <summary>The game endpoints of every ready worker.</summary>
     public string[] FindGameServers()
     {
@@ -58,7 +60,7 @@ public partial class ClusterServer
 
             try
             {
-                connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment);
+                connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, _level);
             }
             catch (RpcException e)
             {
@@ -131,6 +133,30 @@ public partial class ClusterServer
             var (assignments, servers) = clusterMapService.GetClusterState();
             SendMaps(peer, assignments, servers);
         }
+    }
+
+    internal void SwitchLevel(string level, bool clearEntities)
+    {
+        if (string.IsNullOrWhiteSpace(level)) return;
+        lock (_stateLock)
+        {
+            _level = level;
+            logger.LogInformation("Switching cluster level to {Level} (clearEntities={ClearEntities})", level, clearEntities);
+            foreach (var peer in _peers.Values)
+            {
+                if (peer.ServerId is null) continue;
+                try
+                {
+                    peer.Connection.GetProxy<IClusterWorker>().LoadLevel(level, clearEntities);
+                }
+                catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+                {
+                    logger.LogDebug(e, "Could not send LoadLevel to worker {ServerId}", peer.ServerId);
+                }
+            }
+        }
+
+        gatewayServer.BroadcastLevel(level);
     }
 
     /// <summary>Call under <see cref="_stateLock"/> after a peer changed.</summary>

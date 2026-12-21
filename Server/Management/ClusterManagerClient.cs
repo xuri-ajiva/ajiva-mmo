@@ -63,10 +63,16 @@ public partial class ClusterManagerClient(
         return Task.CompletedTask;
     }
 
-    public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
+    public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level)
     {
-        logger.LogDebug("ClusterManager assigned us server id {ServerId}", serverId);
-        host.StartInstance(serverId, gridInfo, assignment);
+        logger.LogDebug("ClusterManager assigned us server id {ServerId} (level {Level})", serverId, level);
+        host.StartInstance(serverId, gridInfo, assignment, level);
+    }
+
+    public void LoadLevel(string level, bool clearEntities)
+    {
+        logger.LogInformation("ClusterManager requested level {Level} (clearEntities={ClearEntities})", level, clearEntities);
+        host.LoadLevel(level, clearEntities);
     }
 
     public void ClusterMapUpdate(RegionAssignment[] assignments)

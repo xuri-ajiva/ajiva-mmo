@@ -15,6 +15,7 @@ public partial class GatewayServer
     private readonly Lock _sendLock = new();
 
     private readonly Dictionary<LinkServerConnection, Guid> _joined = [];
+    private string _level = configuration.Level;
 
     /// <summary>Needs no lock: it only reads the clock and the cluster's fixed tick schedule.</summary>
     public void RequestSample(i64 clientSentNs)
@@ -44,9 +45,19 @@ public partial class GatewayServer
             logger.LogInformation("Client {ClientId} joined from {EndPoint}", clientId, connection.RemoteEndPoint);
             TrySend(connection, client =>
             {
-                client.LoadLevel(configuration.Level, _gridInfo);
+                client.LoadLevel(_level, _gridInfo);
                 client.ServerList(Cluster.FindGameServers());
             });
+        }
+    }
+
+    public void BroadcastLevel(string level)
+    {
+        lock (_sendLock)
+        {
+            _level = level;
+            foreach (var connection in _joined.Keys.ToArray()) // TrySend may remove
+                TrySend(connection, client => client.LoadLevel(level, _gridInfo));
         }
     }
 

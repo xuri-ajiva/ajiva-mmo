@@ -10,7 +10,7 @@ namespace ClusterManager.Net;
 /// cluster server's state lock.
 /// </summary>
 public sealed class ManagementConnectionContext(LinkServerConnection connection, ClusterServer cluster)
-    : IClusterRegistry, IClusterObservation, IClusterClock
+    : IClusterRegistry, IClusterObservation, IClusterControl, IClusterClock
 {
     public LinkServerConnection Connection { get; } = connection;
     public ServerId? ServerId { get; set; }
@@ -23,5 +23,6 @@ public sealed class ManagementConnectionContext(LinkServerConnection connection,
     public void Register(string name) => cluster.Register(this, name);
     public void Ready(i32 gamePort, i32 managementPort) => cluster.Ready(this, gamePort, managementPort);
     public void Observe() => cluster.Observe(this);
+    public void SwitchLevel(string level, bool clearEntities) => cluster.SwitchLevel(level, clearEntities);
     public void RequestSample(i64 workerSentNs) => cluster.AnswerClockSample(this, workerSentNs);
 }

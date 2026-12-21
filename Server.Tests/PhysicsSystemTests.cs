@@ -136,6 +136,36 @@ public sealed class PhysicsSystemTests
         Assert.Equal(3, worker.Physics.Physics.BodyCount);
     }
 
+    /// <summary>
+    /// Switching or reloading a level swaps static colliders immediately on the next tick, keeps entities when
+    /// <c>clearEntities</c> is false, and clears owned entities (leaving mirrors alone) when true.
+    /// </summary>
+    [Fact]
+    public void Switching_level_can_keep_or_clear_owned_entities_while_keeping_mirrors()
+    {
+        var grid = new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1));
+        var worker = new Scenes.SceneWorker(0, new HyperAreaCoord(new ChunkCoord(-10, -10, -10, 0), new ChunkExtent(20, 20, 20, 1)), grid,
+            new LevelColliderSet([], 0, 0));
+        var owned = worker.SpawnBox(new Vector3(0, 2, 0), new Vector3(0.5f), BodyType.Dynamic);
+        var mirror = worker.SpawnBox(new Vector3(4, 2, 0), new Vector3(0.5f), BodyType.Dynamic);
+        worker.World.Mirrors.Add(mirror);
+        worker.Physics.Step(Dt);
+
+        var rev1 = new LevelColliderSet([], 0, Revision: 1);
+        worker.Physics.UseLevel(rev1, "demo", clearEntities: false);
+        worker.Physics.Step(Dt);
+        Assert.Equal(1u, worker.Physics.Level?.Revision);
+        Assert.True(worker.World.IsAlive(owned));
+        Assert.True(worker.World.IsAlive(mirror));
+
+        var rev2 = new LevelColliderSet([], 0, Revision: 2);
+        worker.Physics.UseLevel(rev2, "other", clearEntities: true);
+        worker.Physics.Step(Dt);
+        Assert.Equal(2u, worker.Physics.Level?.Revision);
+        Assert.False(worker.World.IsAlive(owned));
+        Assert.True(worker.World.IsAlive(mirror));
+    }
+
     private static List<EntityId> Changed(ComponentStore store, u32 version)
     {
         var changed = new List<EntityId>();

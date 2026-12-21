@@ -54,6 +54,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private PeriodicUpdater.UpdateHandle? _updateHandle;
     private CancellationTokenSource? _levelLoad;
     private string? _levelName;
+    private u64 _levelRevision;
     private LevelColliderSet? _pendingLevel;
     private u64 _tick;
 
@@ -163,12 +164,14 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         if (stepped) _destruction?.AfterStep(_smoothing);
     }
 
-    /// <summary>Loads the collision of the level the scene shows, when that changes.</summary>
+    /// <summary>Loads the collision of the level the scene shows, when that changes or republishes.</summary>
     private void FollowLevel()
     {
-        var name = _scene.AssetLevel?.Level;
-        if (name == _levelName || name is null || _assets is null) return;
-        _levelName = name;
+        var status = _scene.AssetLevel;
+        if (status is null || _assets is null) return;
+        if (status.Level == _levelName && status.Revision == _levelRevision) return;
+        var name = _levelName = status.Level;
+        _levelRevision = status.Revision;
         _levelLoad?.Cancel();
         var load = _levelLoad = new CancellationTokenSource();
         _ = Task.Run(async () =>

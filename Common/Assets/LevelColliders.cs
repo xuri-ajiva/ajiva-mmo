@@ -39,7 +39,8 @@ public static class LevelColliders
                 meshes[instance.Mesh] = await ReadAsync(assets, mesh, token);
         }
 
-        return Build(data, id => meshes.GetValueOrDefault(id), wanted, closure.Revision);
+        var built = Build(data, id => meshes.GetValueOrDefault(id), wanted, closure.Revision);
+        return built with { ClosureAssets = entries.Keys.ToHashSet() };
     }
 
     /// <param name="collisionBlob">A mesh's collision blob, or null when it has none.</param>
@@ -166,4 +167,7 @@ public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i
 
     /// <summary>What the triggers with an effect do.</summary>
     public IReadOnlyList<PhysicsVolume> Volumes { get; init; } = [];
+
+    /// <summary>Assets in the collision closure that produced this set (the level plus its referenced collision meshes).</summary>
+    public IReadOnlySet<AssetId> ClosureAssets { get; init; } = new HashSet<AssetId>();
 }
