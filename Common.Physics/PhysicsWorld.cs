@@ -262,7 +262,7 @@ public sealed class PhysicsWorld
         if (deltaTime <= 0) return;
         _fellAsleep.Clear();
         _impacts.Clear();
-        var substeps = _settings.Substeps;
+        var substeps = Math.Max(_settings.Substeps, (i32)MathF.Ceiling(deltaTime / _settings.MaxSubstep - 1e-3f));
         var h = deltaTime / substeps;
 
         for (var i = 0; i < _awake.Count; i++) UpdateAwakeBounds(_awake[i], deltaTime);
@@ -432,8 +432,11 @@ public sealed class PhysicsWorld
         c.MinSeparation = manifold.MinSeparation;
         c.Count = manifold.Count;
 
+        // Last step's impulses only start this one if the contact still pushes the same way: at a seam or corner the
+        // normal can turn, and the old push along the new normal would kick.
         var cached = _cache.TryGetValue(new ContactKey(ia, ib, feature), out var found) &&
-                     found.GenerationA == a.Generation && found.GenerationB == b.Generation;
+                     found.GenerationA == a.Generation && found.GenerationB == b.Generation &&
+                     Vector3.Dot(found.Normal, c.Normal) > WarmStartNormalDot;
         var inverseRotationA = Quaternion.Conjugate(a.Rotation);
         for (var i = 0; i < manifold.Count; i++)
         {
@@ -470,6 +473,7 @@ public sealed class PhysicsWorld
             {
                 GenerationA = _bodies[c.BodyA].Generation,
                 GenerationB = _bodies[c.BodyB].Generation,
+                Normal = c.Normal,
                 Count = c.Count,
             };
             for (var i = 0; i < c.Count; i++)
@@ -710,9 +714,13 @@ public sealed class PhysicsWorld
         private CachedPoint _element;
     }
 
+    /// <summary>About 18°: a contact whose normal turned more than this starts cold.</summary>
+    private const f32 WarmStartNormalDot = 0.95f;
+
     private struct CachedContact
     {
         public u32 GenerationA, GenerationB;
+        public Vector3 Normal;
         public i32 Count;
         public CachedPoints Points;
     }

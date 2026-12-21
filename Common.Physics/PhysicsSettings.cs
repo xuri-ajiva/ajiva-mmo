@@ -12,6 +12,13 @@ public sealed record PhysicsSettings
     /// <summary>Solver substeps per <see cref="PhysicsWorld.Step"/>. More makes stacks stiffer and costs linearly.</summary>
     public i32 Substeps { get; init; } = 4;
 
+    /// <summary>
+    /// The longest substep, in seconds: a longer <see cref="PhysicsWorld.Step"/> takes more than <see cref="Substeps"/>,
+    /// so a worker's 50 ms tick solves as stiffly as 60 Hz does (Box2D's 4 substeps at 60 Hz). Both sides of a synced
+    /// world step the same lengths, so they take the same substeps.
+    /// </summary>
+    public f32 MaxSubstep { get; init; } = 1 / 240f;
+
     /// <summary>How stiff contacts push apart overlapping bodies, in Hz; capped at a quarter of the substep rate.</summary>
     public f32 ContactHertz { get; init; } = 30;
 
@@ -49,6 +56,7 @@ public sealed record PhysicsSettings
     public void Validate()
     {
         if (Substeps < 1) throw new ArgumentOutOfRangeException(nameof(Substeps), Substeps, "At least one substep.");
+        if (!(MaxSubstep > 0)) throw new ArgumentOutOfRangeException(nameof(MaxSubstep), MaxSubstep, "Must be positive.");
         if (GridCellSize <= 0) throw new ArgumentOutOfRangeException(nameof(GridCellSize), GridCellSize, "Must be positive.");
         if (SpeculativeDistance < LinearSlop)
             throw new ArgumentOutOfRangeException(nameof(SpeculativeDistance), SpeculativeDistance, "Must be at least LinearSlop.");
