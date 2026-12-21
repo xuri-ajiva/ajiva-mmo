@@ -119,7 +119,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         using var sync = _world.Sync.EnterScope();
         if (Interlocked.Exchange(ref _pendingLevel, null) is { } level)
         {
-            var triangles = _physics.SetStaticWorld(level.Colliders);
+            var triangles = _physics.SetStaticWorld(level.Colliders, level.Volumes);
             Level = level;
             _logger.LogInformation("Level {Level} collides: {Colliders} meshes, {Triangles} triangles",
                 _levelName, level.Colliders.Count, triangles);

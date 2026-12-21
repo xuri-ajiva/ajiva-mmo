@@ -259,7 +259,25 @@ public sealed partial record LevelTriggerVolume(
     Vector3 Position,
     Quaternion Rotation,
     Vector3 Size,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    LevelVolumeEffects? Effects = null);
+
+/// <summary>
+/// What a <see cref="LevelTriggerVolume"/> does to bodies in it; null leaves things as they are. Vectors are in world
+/// space. Servers and clients both apply them, so what moves differently in it does so for everyone.
+/// </summary>
+/// <param name="Gravity">Instead of the usual gravity, in m/s².</param>
+/// <param name="Wind">Speed of the air in it, in m/s.</param>
+/// <param name="Drag">How hard the air holds on to bodies, per second. Without wind it brakes them, like water.</param>
+/// <param name="Delete">Its server deletes what enters it, such as below the floor. Players stay.</param>
+/// <param name="Priority">Where volumes overlap, the higher one decides.</param>
+[MemoryPackable]
+public sealed partial record LevelVolumeEffects(
+    Vector3? Gravity = null,
+    Vector3? Wind = null,
+    f32? Drag = null,
+    bool Delete = false,
+    i32 Priority = 0);
 
 /// <summary>Collision-channel blob of an <see cref="AssetType.Level"/> asset, consumed by server and client physics.</summary>
 [MemoryPackable]

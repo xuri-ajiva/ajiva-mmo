@@ -402,8 +402,10 @@ public sealed class LevelCooker(
             var channels = explicitChannels ?? LevelChannelPreset.Trigger.ToChannels();
             if ((channels & (AssetChannels.Collision | AssetChannels.Logic)) != 0)
             {
-                var size = ToVector3(trigger.Size, new Vector3(4, 4, 4), $"{nodeContext}.trigger.size");
-                ctx.Triggers.Add(new LevelTriggerVolume(name, worldPos, worldRot, size * worldScale, validatedTags));
+                // A node with a mood zone and a trigger is one volume, unless the trigger has its own size.
+                var size = ToVector3(trigger.Size ?? node.Zone?.Size, new Vector3(4, 4, 4), $"{nodeContext}.trigger.size");
+                ctx.Triggers.Add(new LevelTriggerVolume(name, worldPos, worldRot, size * worldScale, validatedTags,
+                    EffectsOf(trigger, worldRot, nodeContext)));
             }
         }
 
@@ -1087,7 +1089,26 @@ public sealed class LevelCooker(
             Sun, Sky, Fog, ColorGrading, AutoExposure, Bloom, IndirectLighting, AmbientColor);
     }
 
-    private sealed record LevelTriggerSource(f32[]? Size = null);
+    /// <summary><c>gravity</c> and <c>wind</c> turn with the node, so a room on its side falls towards its own floor.</summary>
+    private sealed record LevelTriggerSource(
+        f32[]? Size = null,
+        f32[]? Gravity = null,
+        f32[]? Wind = null,
+        f32? Drag = null,
+        bool Delete = false,
+        i32 Priority = 0);
+
+    private static LevelVolumeEffects? EffectsOf(LevelTriggerSource trigger, Quaternion rotation, string context)
+    {
+        if (trigger is { Gravity: null, Wind: null, Drag: null, Delete: false }) return null;
+        if (trigger.Drag < 0) throw new InvalidDataException($"{context}.trigger.drag is negative.");
+        return new LevelVolumeEffects(Turned(trigger.Gravity, "gravity"), Turned(trigger.Wind, "wind"), trigger.Drag,
+            trigger.Delete, trigger.Priority);
+
+        Vector3? Turned(f32[]? source, string name) => source is null
+            ? null
+            : Vector3.Transform(ToVector3(source, Vector3.Zero, $"{context}.trigger.{name}"), rotation);
+    }
 
     private sealed record LevelScriptSource(string? Type = null, Dictionary<string, JsonElement>? Slots = null);
 

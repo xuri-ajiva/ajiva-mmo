@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using System.Numerics;
+using Common.Assets;
 using Common.Ecs;
 using Common.Physics;
 using Common.SpacialPartitioning;
@@ -103,6 +104,36 @@ public sealed class PhysicsSystemTests
         }
 
         f32 Y(EntityId id) => world.Position.Get(id).Value.Y;
+    }
+
+    /// <summary>
+    /// Entities whose body enters a deleting volume, or passes through it within a tick, are deleted. A mirror is its
+    /// owner's to delete, and a player's body is kinematic, so both stay.
+    /// </summary>
+    [Fact]
+    public void What_falls_into_a_deleting_volume_is_deleted()
+    {
+        var grid = new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1));
+        var worker = new Scenes.SceneWorker(0, new HyperAreaCoord(new ChunkCoord(-10, -10, -10, 0), new ChunkExtent(20, 20, 20, 1)), grid,
+            new LevelColliderSet([], 0, 0)
+            {
+                Volumes = [new PhysicsVolume(new RigidTransform(new Vector3(0, -20, 0), Quaternion.Identity), new Vector3(50, 0.5f, 50)) { Discards = true }],
+            });
+        var falling = worker.SpawnBox(new Vector3(0, 0, 0), new Vector3(0.5f), BodyType.Dynamic);
+        var fast = worker.SpawnBox(new Vector3(10, 0, 0), new Vector3(0.5f), BodyType.Dynamic);
+        worker.World.Velocity.Set(fast, new Velocity { Linear = new Vector3(0, -300, 0) }); // 15 m a tick
+        var mirror = worker.SpawnBox(new Vector3(20, 0, 0), new Vector3(0.5f), BodyType.Dynamic);
+        worker.World.Mirrors.Add(mirror);
+        var player = worker.SpawnBox(new Vector3(30, -20, 0), new Vector3(0.5f), BodyType.Kinematic);
+        var beside = worker.SpawnBox(new Vector3(60, 0, 0), new Vector3(0.5f), BodyType.Dynamic);
+
+        for (var tick = 0; tick < 2; tick++) worker.Physics.Step(Dt);
+        Assert.Equal((true, false), (worker.World.IsAlive(falling), worker.World.IsAlive(fast)));
+        for (var tick = 0; tick < 48; tick++) worker.Physics.Step(Dt);
+
+        Assert.Equal((false, true, true, true), (worker.World.IsAlive(falling), worker.World.IsAlive(mirror),
+            worker.World.IsAlive(player), worker.World.IsAlive(beside)));
+        Assert.Equal(3, worker.Physics.Physics.BodyCount);
     }
 
     private static List<EntityId> Changed(ComponentStore store, u32 version)

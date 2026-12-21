@@ -143,7 +143,7 @@ public sealed class PhysicsSystem : IServerSystem
     {
         if (Interlocked.Exchange(ref _pendingLevel, null) is { } level)
         {
-            var triangles = _ecs.SetStaticWorld(level.Colliders);
+            var triangles = _ecs.SetStaticWorld(level.Colliders, level.Volumes);
             Level = level;
             _logger.LogInformation(
                 "Level {Level} collides: {Colliders} meshes, {Triangles} triangles near this region ({Skipped} instances left out), revision {Revision}",
@@ -192,6 +192,13 @@ public sealed class PhysicsSystem : IServerSystem
             _stats.Impacts++;
         }
 
+        foreach (var body in physics.Discarded)
+        {
+            if (!_ecs.TryGetEntity(body, out var entity) || _world.Mirrors.Contains(entity)) continue; // its owner deletes it
+            _world.DeleteEntity(entity);
+            _stats.Discarded++;
+        }
+
         _ecs.EndStep();
     }
 
@@ -237,11 +244,14 @@ public sealed class PhysicsSystem : IServerSystem
     }
 }
 
-/// <summary>How many bodies a physics step marked for sending, by reason. A body can count under several.</summary>
-public record struct PhysicsSyncStats(i32 Corrections, i32 FellAsleep, i32 WokeUp, i32 Impacts, i32 ChunkChanges)
+/// <summary>
+/// How many bodies a physics step marked for sending, by reason; a body can count under several. And how many it
+/// deleted, because they entered a volume that does that.
+/// </summary>
+public record struct PhysicsSyncStats(i32 Corrections, i32 FellAsleep, i32 WokeUp, i32 Impacts, i32 ChunkChanges, i32 Discarded)
 {
     public readonly i32 Total => Corrections + FellAsleep + WokeUp + Impacts + ChunkChanges;
 
     public static PhysicsSyncStats operator +(PhysicsSyncStats a, PhysicsSyncStats b) => new(a.Corrections + b.Corrections,
-        a.FellAsleep + b.FellAsleep, a.WokeUp + b.WokeUp, a.Impacts + b.Impacts, a.ChunkChanges + b.ChunkChanges);
+        a.FellAsleep + b.FellAsleep, a.WokeUp + b.WokeUp, a.Impacts + b.Impacts, a.ChunkChanges + b.ChunkChanges, a.Discarded + b.Discarded);
 }

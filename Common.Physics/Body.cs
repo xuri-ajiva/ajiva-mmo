@@ -81,6 +81,12 @@ public struct Body
     internal f32 AngularDamping;
     internal f32 GravityScale;
 
+    /// <summary>What pulls the body in this step: gravity, and the wind of the volumes it is in.</summary>
+    internal Vector3 Pull;
+
+    /// <summary>Drag of the volumes it is in, on top of its own damping.</summary>
+    internal f32 VolumeDrag;
+
     /// <summary>Distance of the farthest surface point from the centre of mass.</summary>
     internal f32 Extent;
 

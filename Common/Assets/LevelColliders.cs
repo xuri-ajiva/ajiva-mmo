@@ -92,8 +92,23 @@ public static class LevelColliders
             }
         }
 
-        return new LevelColliderSet(colliders, skipped, revision);
+        return new LevelColliderSet(colliders, skipped, revision) { Volumes = [.. data.Triggers.Select(VolumeOf).OfType<PhysicsVolume>()] };
     }
+
+    /// <summary>What a trigger does to bodies, or null when it only watches.</summary>
+    private static PhysicsVolume? VolumeOf(LevelTriggerVolume trigger) => trigger.Effects is not { } effects
+        ? null
+        : new PhysicsVolume(new RigidTransform(trigger.Position, Quaternion.Normalize(trigger.Rotation)), Vector3.Abs(trigger.Size) / 2)
+        {
+            Gravity = effects.Gravity,
+            Wind = effects.Wind ?? Vector3.Zero,
+            Drag = effects.Drag ?? (effects.Wind is null ? null : DefaultWindDrag),
+            Discards = effects.Delete,
+            Priority = effects.Priority,
+        };
+
+    /// <summary>Drag of a volume that has wind and doesn't say how hard it pushes: most of its speed after two seconds.</summary>
+    private const f32 DefaultWindDrag = 1;
 
     /// <summary>The positions and indices of a collision blob (<see cref="CollisionBlobHeader"/>).</summary>
     public static (Vector3[] Positions, u32[] Indices) Parse(ReadOnlySpan<u8> blob)
@@ -141,4 +156,7 @@ public static class LevelColliders
 }
 
 /// <param name="Skipped">Instances left out: dynamic, outside the wanted area, or without a collision mesh.</param>
-public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i32 Skipped, u64 Revision);
+public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i32 Skipped, u64 Revision)
+{
+    public IReadOnlyList<PhysicsVolume> Volumes { get; init; } = [];
+}

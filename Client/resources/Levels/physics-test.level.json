@@ -22,6 +22,8 @@
   },
 
   "nodes": [
+    // Deletes what falls off the ground's edge.
+    { "name": "Below", "position": [0, -40, 0], "trigger": { "size": [2000, 20, 2000], "delete": true } },
     { "name": "Ground", "position": [0, -1, 0], "scale": [160, 2, 160], "mesh": "@cube#mesh/Cube", "material": "@shapes#material/Stone", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
     { "name": "BorderX", "position": [0, 0.005, 0], "scale": [0.1, 0.01, 160], "mesh": "@cube#mesh/Cube", "material": "@shapes#material/Brass", "channels": "visual" },
     { "name": "BorderZ", "position": [0, 0.005, 0], "scale": [160, 0.01, 0.1], "mesh": "@cube#mesh/Cube", "material": "@shapes#material/Brass", "channels": "visual" },

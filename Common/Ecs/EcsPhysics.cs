@@ -121,10 +121,13 @@ public sealed class EcsPhysics
     /// </summary>
     public List<PoseCorrection>? Corrections { get; init; }
 
-    /// <summary>Replaces the static world (level geometry, a stand-in ground) with <paramref name="colliders"/>.</summary>
+    /// <summary>
+    /// Replaces the static world (level geometry, a stand-in ground) with <paramref name="colliders"/>, and its volumes.
+    /// </summary>
     /// <returns>Triangles in the new static world.</returns>
-    public i32 SetStaticWorld(IReadOnlyList<StaticCollider> colliders)
+    public i32 SetStaticWorld(IReadOnlyList<StaticCollider> colliders, IReadOnlyList<PhysicsVolume>? volumes = null)
     {
+        Physics.SetVolumes(volumes ?? []);
         foreach (var body in _staticBodies)
             if (Physics.IsValid(body)) Physics.DestroyBody(body); // wakes what rested on it
         _staticBodies.Clear();

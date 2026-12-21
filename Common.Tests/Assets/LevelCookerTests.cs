@@ -212,7 +212,7 @@ public sealed class LevelCookerTests
                     },
                     {
                       "name": "ArenaTrigger",
-                      "trigger": { "size": [8, 4, 8] },
+                      "trigger": { "size": [8, 4, 8], "gravity": [0, 0, 5], "wind": [1, 0, 0], "delete": true, "priority": 2 },
                       "tags": ["boss_room"]
                     },
                     {
@@ -263,7 +263,14 @@ public sealed class LevelCookerTests
         Assert.Equal(PhysicsBodyKind.Destructible, collision.Instances[0].BodyKind);
         Assert.Equal(0, collision.Instances[0].MaterialIndex);
         Assert.True(collision.Instances[0].Anchor);
-        Assert.Single(collision.Triggers);
+        var trigger = Assert.Single(collision.Triggers);
+
+        // What the trigger does turns with its node (+90 deg around Y), and becomes a volume of the physics.
+        var volume = Assert.Single(LevelColliders.Build(collision, _ => null).Volumes);
+        Assert.True(Vector3.Distance(new Vector3(5, 0, 0), volume.Gravity!.Value) < 1e-4f, $"Got {volume.Gravity}");
+        Assert.True(Vector3.Distance(new Vector3(0, 0, -1), volume.Wind) < 1e-4f, $"Got {volume.Wind}");
+        Assert.Equal((trigger.Position, new Vector3(4, 2, 4), true, 2), (volume.Transform.Position, volume.HalfExtents, volume.Discards, volume.Priority));
+        Assert.True(volume.Drag > 0, "wind without drag would do nothing");
 
         // Environment, light, probe, zone
         Assert.NotNull(render.Environment);

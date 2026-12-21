@@ -49,6 +49,9 @@ public sealed class PhysicsWorld
 
     private readonly List<BodyId> _fellAsleep = [];
     private readonly List<BodyId> _impacts = [];
+    private readonly List<BodyId> _discarded = [];
+    private PhysicsVolume[] _volumes = [];
+    private Aabb[] _volumeBounds = [];
     private List<BodyId> _wokeUp = [];
     private List<BodyId> _wokePending = [];
     private readonly Comparison<i32> _byIsland;
@@ -77,6 +80,27 @@ public sealed class PhysicsWorld
 
     /// <summary>Bodies that woke in the last step, by a contact, or by a call made before it. Some may be destroyed since.</summary>
     public ReadOnlySpan<BodyId> WokeUp => CollectionsMarshal.AsSpan(_wokeUp);
+
+    /// <summary>
+    /// Dynamic bodies that entered or passed through a volume with <see cref="PhysicsVolume.Discards"/> in the last step.
+    /// They still exist: whoever decides about them destroys them.
+    /// </summary>
+    public ReadOnlySpan<BodyId> Discarded => CollectionsMarshal.AsSpan(_discarded);
+
+    /// <summary>Replaces all volumes, and wakes what sleeps where one moves bodies or did.</summary>
+    public void SetVolumes(IEnumerable<PhysicsVolume> volumes)
+    {
+        WakeInVolumes();
+        _volumes = [.. volumes.OrderBy(volume => volume.Priority)];
+        _volumeBounds = [.. _volumes.Select(volume => volume.Bounds)];
+        WakeInVolumes();
+    }
+
+    private void WakeInVolumes()
+    {
+        for (var i = 0; i < _volumes.Length; i++)
+            if (_volumes[i].Moves) WakeAround(_volumeBounds[i], -1);
+    }
 
     /// <summary>The <paramref name="index"/>th awake body, for copying poses out; indices change when bodies sleep or wake.</summary>
     public BodyId AwakeBody(i32 index) => IdOf(_awake[index]);
@@ -353,6 +377,7 @@ public sealed class PhysicsWorld
         if (deltaTime <= 0) return;
         _fellAsleep.Clear();
         _impacts.Clear();
+        _discarded.Clear();
         var substeps = Math.Max(_settings.Substeps, (i32)MathF.Ceiling(deltaTime / _settings.MaxSubstep - 1e-3f));
         var h = deltaTime / substeps;
 
@@ -365,7 +390,9 @@ public sealed class PhysicsWorld
             ref var body = ref _bodies[index];
             body.StartCenter = body.Center;
             body.StartRotation = body.Rotation;
-            if (body.IsDynamic) body.InverseInertiaWorld = body.InverseInertiaLocal.Rotated(body.Rotation);
+            if (!body.IsDynamic) continue;
+            body.InverseInertiaWorld = body.InverseInertiaLocal.Rotated(body.Rotation);
+            ApplyVolumes(ref body);
         }
 
         var contactHertz = MathF.Min(_settings.ContactHertz, 0.25f / h);
@@ -389,9 +416,47 @@ public sealed class PhysicsWorld
         LimitSpeeds();
         FindImpacts(contacts);
         StoreImpulses();
+        FindDiscarded();
         UpdateSleep(deltaTime);
         (_wokeUp, _wokePending) = (_wokePending, _wokeUp);
         _wokePending.Clear();
+    }
+
+    /// <summary>Works out what pulls a body this step. Volumes are in order of priority, so the last one with an effect wins.</summary>
+    private void ApplyVolumes(ref Body body)
+    {
+        var gravity = _settings.Gravity;
+        var wind = Vector3.Zero;
+        var drag = 0f;
+        for (var i = 0; i < _volumes.Length; i++)
+        {
+            ref readonly var volume = ref _volumes[i];
+            if (!volume.Moves || !_volumeBounds[i].Contains(new Aabb(body.Center, body.Center)) || !volume.Contains(body.Center)) continue;
+            gravity = volume.Gravity ?? gravity;
+            if (volume.Drag is not { } slows) continue;
+            (wind, drag) = (volume.Wind, slows);
+        }
+
+        body.Pull = gravity * body.GravityScale + wind * drag;
+        body.VolumeDrag = drag;
+    }
+
+    private void FindDiscarded()
+    {
+        if (_volumes.Length == 0) return;
+        foreach (var index in _awake)
+        {
+            ref readonly var body = ref _bodies[index];
+            if (!body.IsDynamic) continue;
+            var way = new Aabb(Vector3.Min(body.StartCenter, body.Center), Vector3.Max(body.StartCenter, body.Center));
+            for (var i = 0; i < _volumes.Length; i++)
+            {
+                if (!_volumes[i].Discards || !way.Overlaps(_volumeBounds[i]) ||
+                    !_volumes[i].Crosses(body.StartCenter, body.Center)) continue;
+                _discarded.Add(IdOf(index));
+                break;
+            }
+        }
     }
 
     private void FindImpacts(ReadOnlySpan<ContactConstraint> contacts)
@@ -586,17 +651,16 @@ public sealed class PhysicsWorld
 
     private void IntegrateVelocities(f32 h)
     {
-        var gravity = _settings.Gravity;
         var maxSpeed = _settings.MaxLinearSpeed;
         foreach (var index in _awake)
         {
             ref var body = ref _bodies[index];
             if (!body.IsDynamic) continue;
-            var v = (body.LinearVelocity + gravity * (body.GravityScale * h)) / (1 + h * body.LinearDamping);
+            var v = (body.LinearVelocity + body.Pull * h) / (1 + h * (body.LinearDamping + body.VolumeDrag));
             var speedSquared = v.LengthSquared();
             if (speedSquared > maxSpeed * maxSpeed) v *= maxSpeed / MathF.Sqrt(speedSquared);
             body.LinearVelocity = v;
-            body.AngularVelocity /= 1 + h * body.AngularDamping;
+            body.AngularVelocity /= 1 + h * (body.AngularDamping + body.VolumeDrag);
         }
     }
 
@@ -612,7 +676,7 @@ public sealed class PhysicsWorld
         {
             ref var body = ref _bodies[index];
             body.IsTouching = false;
-            body.SpeedLimit = SurfaceSpeed(body) + MathF.Max(MathF.Abs(body.GravityScale), 1) * free;
+            body.SpeedLimit = SurfaceSpeed(body) + MathF.Max(free, _settings.MaxPushOutSpeed + body.Pull.Length() * deltaTime);
         }
 
         foreach (ref readonly var c in contacts)
