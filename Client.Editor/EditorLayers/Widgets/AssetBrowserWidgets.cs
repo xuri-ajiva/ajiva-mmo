@@ -488,11 +488,23 @@ public sealed class AssetBrowserWidgets(
                     lines.Add(("Scripts", logic.Scripts.Count.ToString(CultureInfo.InvariantCulture)));
                     lines.Add(("Preload entries", logic.Preload.Count.ToString(CultureInfo.InvariantCulture)));
                     break;
+                case AssetType.Mesh when (blob.Channel & AssetChannels.Render) != 0 && blob.Variant == MeshSkinData.BlobVariant:
+                    var skin = MemoryPackSerializer.Deserialize<MeshSkinData>(bytes)!;
+                    lines.Add(("Skin bones", skin.Skeleton.Bones.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Skinned vertices", skin.VertexCount.ToString(CultureInfo.InvariantCulture)));
+                    break;
                 case AssetType.Mesh when blob.Channel == AssetChannels.Render:
                     AddFields(MeshBlobHeader.Read(bytes, blob.Size), "Render ", lines, Name);
                     break;
                 case AssetType.Mesh when blob.Channel == AssetChannels.Collision:
                     AddFields(CollisionBlobHeader.Read(bytes, blob.Size), "Collision ", lines, Name);
+                    break;
+                case AssetType.SkeletalAnimation:
+                    var clip = MemoryPackSerializer.Deserialize<AnimationClipData>(bytes)!;
+                    lines.Add(("Duration (s)", clip.Duration.ToString("F3", CultureInfo.InvariantCulture)));
+                    lines.Add(("Channels", clip.Channels.Count.ToString(CultureInfo.InvariantCulture)));
+                    lines.Add(("Keyframes", clip.Channels.Sum(c => c.Positions.Length + c.Rotations.Length + c.Scales.Length)
+                        .ToString(CultureInfo.InvariantCulture)));
                     break;
                 case AssetType.Texture:
                     texture = TextureBlobHeader.Read(bytes, blob.Size);

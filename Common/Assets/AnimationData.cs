@@ -26,8 +26,18 @@ public readonly partial record struct SkeletonBone(
     f32 BoundsRadius);
 
 /// <summary>A skeleton's bone hierarchy in topological parent-before-child order.</summary>
+/// <param name="RootToMesh">
+/// Transforms root-bone space into mesh local space (<c>Invert(meshNodeGlobal)</c>, identity when the mesh node has no
+/// transform). Applied to root bones after local TRS so animated root channels still land in mesh local space.
+/// </param>
 [MemoryPackable]
-public sealed partial record SkeletonData(IReadOnlyList<SkeletonBone> Bones);
+public sealed partial record SkeletonData(
+    IReadOnlyList<SkeletonBone> Bones,
+    Matrix4x4 RootToMesh = default)
+{
+    [MemoryPackIgnore]
+    public Matrix4x4 EffectiveRootToMesh => RootToMesh == default ? Matrix4x4.Identity : RootToMesh;
+}
 
 /// <summary>
 /// Per-vertex skin weights and skeleton stored alongside a skinned <see cref="AssetType.Mesh"/> under

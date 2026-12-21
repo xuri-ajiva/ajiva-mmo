@@ -18,11 +18,16 @@ public sealed record ModelCookOptions(string KeyPrefix, VertexLayout Layout, f32
 /// <param name="Scene">The model's static instances and local mesh bounds, reusable by <see cref="LevelCooker"/>.</param>
 /// <param name="Meshes">In mesh index order; several meshes can share a name.</param>
 /// <param name="Materials">By material name.</param>
+/// <param name="Animations">Cooked skeletal animation clips in clip index order.</param>
 public sealed record CookedModel(
     AssetId Level,
     StaticScene Scene,
     IReadOnlyList<(string Name, AssetId Id)> Meshes,
-    IReadOnlyDictionary<string, AssetId> Materials);
+    IReadOnlyDictionary<string, AssetId> Materials,
+    IReadOnlyList<(string Name, AssetId Id)>? Animations = null)
+{
+    public IReadOnlyList<(string Name, AssetId Id)> AnimationClips => Animations ?? [];
+}
 
 /// <summary>
 /// Cooks one model file into assets: a texture per used image, a material per used material, a mesh (render and
@@ -39,8 +44,9 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         CheckObjMaterialLibraries(modelPath, modelDirectory, options);
 
         var model = ModelImporter.Import(modelPath, options.Scale);
-        logger.LogInformation("Imported {Model}: {Meshes} meshes, {Materials} materials, {Instances} instances",
-            modelPath, model.Meshes.Count, model.Materials.Count, model.Instances.Count);
+        logger.LogInformation(
+            "Imported {Model}: {Meshes} meshes, {Materials} materials, {Instances} instances, {Animations} animations",
+            modelPath, model.Meshes.Count, model.Materials.Count, model.Instances.Count, model.AnimationClips.Count);
 
         var materials = new Dictionary<i32, AssetId>();
         var meshes = new AssetId[model.Meshes.Count];
@@ -50,6 +56,13 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             var material = model.MeshMaterials[i];
             if (!materials.ContainsKey(material))
                 materials[material] = CookMaterial(model.Materials[material], modelDirectory, options);
+        }
+
+        List<(string Name, AssetId Id)> animations = new(model.AnimationClips.Count);
+        for (var i = 0; i < model.AnimationClips.Count; i++)
+        {
+            var clip = model.AnimationClips[i];
+            animations.Add((clip.Name, CookAnimation(clip, i, options)));
         }
 
         StaticMeshInstance[] instances = [.. model.Instances.Select(instance => new StaticMeshInstance(
@@ -86,7 +99,8 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             ]));
         Dictionary<string, AssetId> materialsByName = [];
         foreach (var (index, id) in materials) materialsByName[model.Materials[index].Name] = id;
-        return new CookedModel(level, staticScene, [.. model.Meshes.Select((mesh, i) => (mesh.Name, meshes[i]))], materialsByName);
+        return new CookedModel(level, staticScene, [.. model.Meshes.Select((mesh, i) => (mesh.Name, meshes[i]))],
+            materialsByName, animations);
     }
 
     internal static (Vector3 Min, Vector3 Max) TransformBounds((Vector3 Min, Vector3 Max) local, Matrix4x4 transform)
@@ -110,11 +124,25 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     private AssetId CookMesh(MeshSource mesh, i32 index, ModelCookOptions options)
     {
         var id = AssetId.FromKey($"{options.KeyPrefix}/mesh/{index}/{mesh.Name}");
-        session.Add(new AssetEntry(id, AssetType.Mesh, mesh.Name,
-            [
-                session.WriteBlob(AssetChannels.Render, options.Layout.Hash, MeshCooker.CookRender(mesh, options.Layout)),
-                session.WriteBlob(AssetChannels.Collision, 0, MeshCooker.CookCollision(mesh)),
-            ], []));
+        List<AssetBlob> blobs =
+        [
+            session.WriteBlob(AssetChannels.Render, options.Layout.Hash, MeshCooker.CookRender(mesh, options.Layout)),
+            session.WriteBlob(AssetChannels.Collision, 0, MeshCooker.CookCollision(mesh)),
+        ];
+        if (mesh.Skin is { } skin)
+            blobs.Add(session.WriteBlob(AssetChannels.Render | AssetChannels.Logic, MeshSkinData.BlobVariant,
+                MemoryPackSerializer.Serialize(skin)));
+
+        session.Add(new AssetEntry(id, AssetType.Mesh, mesh.Name, blobs, []));
+        return id;
+    }
+
+    private AssetId CookAnimation(AnimationClipData clip, i32 index, ModelCookOptions options)
+    {
+        var id = AssetId.FromKey($"{options.KeyPrefix}/animation/{index}/{clip.Name}");
+        session.Add(new AssetEntry(id, AssetType.SkeletalAnimation, clip.Name,
+            [session.WriteBlob(AssetChannels.Render | AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(clip))],
+            []));
         return id;
     }
 

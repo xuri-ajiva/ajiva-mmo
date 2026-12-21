@@ -128,11 +128,12 @@ public static class PoseEvaluator
         Span<Matrix4x4> skinMatrices)
     {
         var bones = skeleton.Bones;
+        var rootToMesh = skeleton.EffectiveRootToMesh;
         for (var i = 0; i < bones.Count; i++)
         {
             var local = localPoses[i].ToMatrix();
             var parent = bones[i].Parent;
-            var model = parent >= 0 ? local * modelMatrices[parent] : local;
+            var model = parent >= 0 ? local * modelMatrices[parent] : local * rootToMesh;
             modelMatrices[i] = model;
             skinMatrices[i] = bones[i].InverseBindMatrix * model;
         }
