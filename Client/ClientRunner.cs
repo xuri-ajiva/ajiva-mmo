@@ -36,6 +36,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<Scene>();
         services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
         services.AddSingleton<WalkingPlayer>();
+        services.AddSingleton<PhysicsDebugView>();
+        services.AddSingleton<IDebugLineSource>(provider => provider.GetRequiredService<PhysicsDebugView>());
         services.AddSingleton<PlayerCamera>();
         services.AddSingleton<ICamera>(provider => provider.GetRequiredService<PlayerCamera>());
 

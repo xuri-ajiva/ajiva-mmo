@@ -45,6 +45,7 @@ public sealed class CompiledShaderManager : IShaderManager
         new MeshletIndexShader(),
         new DeferredShader(),
         new GizmoShader(),
+        new DebugLineShader(),
         new ImGuiShader(),
         new ObjectSamplingShader(),
         new PbrDeferredLightingShader(),

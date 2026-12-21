@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Client.Common;
+using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Capture;
 using Client.Renderer.Instancing;
@@ -20,6 +21,7 @@ using Client.Wgsl;
 using Common;
 using Common.Assets;
 using Common.Ecs;
+using Common.Physics;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using MemoryPack;
@@ -194,7 +196,10 @@ internal static class ShotCommand
         builder.Services.AddSingleton<NClientEcsWorld>();
         builder.Services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
         builder.Services.AddSingleton<FreeCamera>();
-        builder.Services.AddSingleton<ICamera>(provider => provider.GetRequiredService<FreeCamera>());
+        builder.Services.AddSingleton<ShotView>();
+        builder.Services.AddSingleton<ICamera>(provider => provider.GetRequiredService<ShotView>());
+        builder.Services.AddSingleton<ShotLines>();
+        builder.Services.AddSingleton<IDebugLineSource>(provider => provider.GetRequiredService<ShotLines>());
         builder.Services.AddSingleton<Instanced3dDeferredRenderer>();
         builder.Services.AddSingleton<Shooter>();
         return builder.Build();
@@ -264,6 +269,8 @@ internal static class ShotCommand
         Scene scene,
         NClientEcsWorld world,
         FreeCamera camera,
+        ShotView shotView,
+        ShotLines lines,
         Instanced3dDeferredRenderer renderer)
     {
         private const int SettleFrames = 8;
@@ -380,6 +387,7 @@ internal static class ShotCommand
             {
                 if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return null;
                 renderer.SyncLevelData();
+                await lines.UseAsync(shot);
                 ApplyOverrides(shot, scene.CurrentLevelData?.Environment is not null);
                 foreach (var entity in shot.Entities ?? []) entities.Add(Spawn(entity));
                 // Lights keep the shadow maps they got, so had they been on while loading, the pictures would depend on
@@ -391,7 +399,7 @@ internal static class ShotCommand
                     camera.SetPosition(view.PositionVector);
                     camera.SetLookDirection(view.Yaw, view.Pitch);
                     camera.SetFieldOfView(view.Fov ?? FreeCamera.DefaultFieldOfView);
-                    camera.AspectRatio = shot.Width / (f32)shot.Height;
+                    shotView.Observe(view.Observes);
                     // Re-evaluate mood zones for this camera before applying any per-shot overrides.
                     renderer.ApplyLevelEnvironment = true;
                     renderer.ApplyActiveZones(view.PositionVector);
@@ -610,6 +618,8 @@ internal static class ShotCommand
 /// <param name="AutoExposure">For example <c>{ "strength": 1 }</c>; off when left out, so that pictures can be compared.</param>
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
 /// <param name="ExtraLights">Lights strewn over the level besides the demo lights.</param>
+/// <param name="Colliders">Shows what the level collides with, as lines.</param>
+/// <param name="Volumes">Shows its triggers and mood zones, as lines.</param>
 /// <param name="FrameSeconds">How much time passes per frame, to measure with lights that move.</param>
 /// <param name="OcclusionCulling">False draws what is hidden too, to see what that costs; the picture stays the same.</param>
 internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[]? Entities, u32 Width = 1280,
@@ -617,7 +627,8 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     IndirectLighting? IndirectLighting = null, SunShadows? SunShadows = null, bool OcclusionCulling = true,
     Sun? Sun = null, SkyLight? SkyLight = null,
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
-    AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null)
+    AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
+    bool Colliders = false, bool Volumes = false)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -662,11 +673,77 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     };
 }
 
+/// <summary>The shot's camera, and the one it looks at from outside, if any (<see cref="ShotCamera.Observes"/>).</summary>
+internal sealed class ShotView(FreeCamera camera) : ICamera
+{
+    private readonly FreeCamera _observed = new();
+    private bool _observes;
+
+    public f32 AspectRatio
+    {
+        set
+        {
+            camera.AspectRatio = value;
+            _observed.AspectRatio = value;
+        }
+    }
+
+    public CameraView View => Views.View;
+    public CameraViews Views => _observes ? new CameraViews(_observed.View, camera.View) : new CameraViews(camera.View);
+
+    public void Observe(ShotCamera? observed)
+    {
+        _observes = observed is not null;
+        if (observed is null) return;
+        _observed.SetPosition(observed.PositionVector);
+        _observed.SetLookDirection(observed.Yaw, observed.Pitch);
+        _observed.SetFieldOfView(observed.Fov ?? FreeCamera.DefaultFieldOfView);
+    }
+
+    public void Update(UpdateInfo info)
+    {
+    }
+}
+
+/// <summary>The level's colliders and volumes as lines, where a shot asks for them.</summary>
+internal sealed class ShotLines(IAssetSource assets, Scene scene) : IDebugLineSource
+{
+    private readonly List<BodyId> _bodies = [];
+    private PhysicsWorld? _physics;
+    private LevelColliderSet? _level;
+    private bool _volumes;
+
+    public async Task UseAsync(ShotFile shot)
+    {
+        (_physics, _level, _volumes) = (null, null, shot.Volumes);
+        if (shot.Level is not { } name || !(shot.Colliders || shot.Volumes)) return;
+        _level = await LevelColliders.LoadAsync(assets, name);
+        if (!shot.Colliders) return;
+        _physics = new PhysicsWorld();
+        foreach (var collider in _level.Colliders)
+            _physics.CreateBody(new BodyDesc(collider.Shape)
+            {
+                Type = BodyType.Static, Position = collider.Transform.Position, Rotation = collider.Transform.Rotation,
+            });
+    }
+
+    public void AddLines(DebugLines lines, in CameraViews camera)
+    {
+        var from = camera.View.Position;
+        if (_physics is { } physics) PhysicsDebugView.AddColliders(lines, physics, from, 100, _bodies);
+        if (_volumes) PhysicsDebugView.AddVolumes(lines, _level, scene.CurrentLevelData?.Zones, from);
+    }
+}
+
 /// <param name="Name">The PNG's file name, without extension.</param>
 /// <param name="Yaw">Degrees around the up axis; -90 looks along -Z.</param>
 /// <param name="Pitch">Degrees up from the horizon.</param>
 /// <param name="Fov">Vertical field of view in degrees; the camera's default if missing.</param>
-internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f32 Pitch = 0, f32? Fov = null)
+/// <param name="Observes">
+/// Another camera this one looks at from outside: only what that one sees is drawn, and its view as lines.
+/// </param>
+internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f32 Pitch = 0, f32? Fov = null,
+    ShotCamera? Observes = null)
 {
     public Vector3 PositionVector => ShotFile.ToVector(Position, default, $"Camera {Name}'s position");
 }

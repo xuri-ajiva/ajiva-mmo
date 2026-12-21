@@ -28,9 +28,12 @@ public class Instanced3dDeferredRenderer(
     Scene scene,
     IRenderableInstanceCollectionBuilder renderBuilder,
     NClientEcsWorld world,
-    IEnumerable<IExtraDrawSource>? extraDrawSources = null)
+    IEnumerable<IExtraDrawSource>? extraDrawSources = null,
+    IEnumerable<IDebugLineSource>? debugLineSources = null)
 {
     private readonly IExtraDrawSource[] _extraDrawSources = extraDrawSources?.ToArray() ?? [];
+    private readonly IDebugLineSource[] _debugLineSources = debugLineSources?.ToArray() ?? [];
+    private readonly DebugLines _debugLines = new();
 
     private readonly ILogger<Instanced3dDeferredRenderer> _logger = logger;
     private readonly IShaderManager _shaderManager = shaderManager;
@@ -88,6 +91,7 @@ public class Instanced3dDeferredRenderer(
     private LightShadowPipeline? _lightShadowPipeline;
     private ParticlePipeline? _particlePipeline;
     private GizmoPipeline? _gizmoPipeline;
+    private DebugLinePipeline? _debugLinePipeline;
     private bool _enabled = true;
     internal GizmoShader.SceneUniform GizmoUniform = new() { GizmoPixelSize = 5f };
 
@@ -368,6 +372,13 @@ public class Instanced3dDeferredRenderer(
         {
             _particlePipeline?.Dispose();
             _particlePipeline = new ParticlePipeline(_loader, particleShaders, _sceneGBuffer!);
+        }
+
+        var debugLineShader = _shaderManager.GetCurrentShader<IDebugLineShader>();
+        if (_debugLinePipeline?.IsUpToDate(debugLineShader) != true)
+        {
+            _debugLinePipeline?.Dispose();
+            _debugLinePipeline = new DebugLinePipeline(_loader, debugLineShader, _sceneGBuffer!);
         }
 
         if (_gizmoPipeline?.IsUpToDate(gizmoShader) != true)
@@ -793,6 +804,12 @@ public class Instanced3dDeferredRenderer(
             }
         }
 
+        _debugLines.Clear();
+        var cameras = new CameraViews(_cullView, _view);
+        foreach (var source in _debugLineSources) source.AddLines(_debugLines, cameras);
+        if (_observed) _debugLines.AddFrustum(_cullView, 100, new Vector4(1, 1, 1, 0.8f));
+        _debugLinePipeline!.Draw(commands, queue, _debugLines, _view, sceneViewport);
+
         commands.FinishAndSubmit(queue);
     }
 
@@ -974,6 +991,8 @@ public class Instanced3dDeferredRenderer(
         _skinningPipeline = null;
         _probePipeline = null;
         _gizmoPipeline = null;
+        _debugLinePipeline?.Dispose();
+        _debugLinePipeline = null;
         _lightsBuffer = null!;
     }
 }

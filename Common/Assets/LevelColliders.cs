@@ -92,7 +92,10 @@ public static class LevelColliders
             }
         }
 
-        return new LevelColliderSet(colliders, skipped, revision) { Volumes = [.. data.Triggers.Select(VolumeOf).OfType<PhysicsVolume>()] };
+        return new LevelColliderSet(colliders, skipped, revision) 
+        {
+            Triggers = data.Triggers, Volumes = [.. data.Triggers.Select(VolumeOf).OfType<PhysicsVolume>()],
+        };
     }
 
     /// <summary>What a trigger does to bodies, or null when it only watches.</summary>
@@ -158,5 +161,9 @@ public static class LevelColliders
 /// <param name="Skipped">Instances left out: dynamic, outside the wanted area, or without a collision mesh.</param>
 public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i32 Skipped, u64 Revision)
 {
+    /// <summary>All of the level's, with or without an effect on bodies.</summary>
+    public IReadOnlyList<LevelTriggerVolume> Triggers { get; init; } = [];
+
+    /// <summary>What the triggers with an effect do.</summary>
     public IReadOnlyList<PhysicsVolume> Volumes { get; init; } = [];
 }

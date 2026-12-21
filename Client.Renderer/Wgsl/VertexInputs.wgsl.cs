@@ -14,6 +14,13 @@ public partial struct GizmoVertex(
     vec2 tex0Coord
 );
 
+/// <summary>One end of a debug line.</summary>
+[GenerateWgsl, VertexInput]
+public partial struct LineVertex(
+    vec3 position,
+    vec4 color
+);
+
 /// <summary>Per-vertex input for ImGui draw lists.</summary>
 [GenerateWgsl, VertexInput]
 public partial struct ImGuiVertex(
