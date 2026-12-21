@@ -41,6 +41,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     private sealed record Cached<T>(AssetId Asset, T Resource, u64 GpuBytes) where T : IGpuResourceHandle;
 
     public IAssetSource Source { get; } = source;
+    public MaterialPreviews Previews { get; } = new();
 
     /// <summary>Accepts the blobs this renderer draws: render blobs, skin blobs, and meshes in the G-buffer layout.</summary>
     public static bool IsRenderBlob(AssetBlob blob) =>

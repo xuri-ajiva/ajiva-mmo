@@ -5,8 +5,8 @@ using Server.Common.Assets.Cooking;
 namespace Client.Editor.Assets;
 
 /// <summary>What to cook from source files, and how.</summary>
-/// <param name="Path">A model, a prefab, a level (<c>*.level.json</c>), or a folder of prefabs/levels.</param>
-/// <param name="Source">Where models and textures are keyed from; null for the project a level or prefab is in, or the folder.</param>
+/// <param name="Path">A model, a material (<c>*.material.json</c>), a prefab, a level (<c>*.level.json</c>), or a folder of prefabs/levels.</param>
+/// <param name="Source">Where models and textures are keyed from; null for the project a level, prefab or material is in, or the folder.</param>
 /// <param name="Key">The key of a single model, prefab, or level; null for its file name. Not for folders.</param>
 internal sealed record SourceCookInput(string Path, string? Source = null, string? Key = null, f32 Scale = 1,
     i32 Bc7UberLevel = 1, bool Strict = false, i32 MaxTextureResolution = 4096, bool AllowNewTags = false);
@@ -24,6 +24,8 @@ internal static class SourceCook
     public static bool IsPrefabFile(string path) => path.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase);
     public static bool IsLevelFile(string path) => path.EndsWith(LevelSuffix, StringComparison.OrdinalIgnoreCase);
 
+    public static bool IsMaterialFile(string path) => MaterialCooker.IsMaterial(path);
+
     /// <summary>The folder everything <see cref="Cook"/> reads is in.</summary>
     public static string SourceFolder(SourceCookInput input)
     {
@@ -31,8 +33,8 @@ internal static class SourceCook
         var start = Directory.Exists(input.Path)
             ? Path.GetFullPath(input.Path)
             : Path.GetDirectoryName(Path.GetFullPath(input.Path))!;
-        // Levels and prefabs refer to models in the folders next to theirs.
-        if (IsLevelFile(input.Path) || IsPrefabFile(input.Path) || Directory.Exists(input.Path))
+        // Levels, prefabs and materials refer to files in the folders next to theirs.
+        if (IsLevelFile(input.Path) || IsPrefabFile(input.Path) || IsMaterialFile(input.Path) || Directory.Exists(input.Path))
         {
             if (AssetProject.FindUpwards(start) is { } project) return project.RootDirectory;
             if (FindTagRoot(start) is { } tagRoot) return tagRoot;
@@ -80,7 +82,7 @@ internal static class SourceCook
         logger.LogInformation("Source {Source}: {Materials} Unity materials", source, unity.Count);
         var materials = unity.Count > 0 ? unity : null;
 
-        if (!folder && !IsPrefabFile(input.Path) && !IsLevelFile(input.Path))
+        if (!folder && !IsPrefabFile(input.Path) && !IsLevelFile(input.Path) && !IsMaterialFile(input.Path))
         {
             var key = input.Key ?? Path.GetFileNameWithoutExtension(input.Path).ToLowerInvariant();
             var level = new ModelCooker(session, files, materials, logger).Cook(input.Path, ModelOptions(input, key)).Level;
@@ -88,6 +90,8 @@ internal static class SourceCook
         }
 
         var models = new ModelSources(session, files, materials, ModelOptions(input, ""), logger);
+
+        if (!folder && IsMaterialFile(input.Path)) return $"{models.CookMaterial(input.Path, null)} ({Path.GetFileName(input.Path)})";
 
         if (!folder && IsLevelFile(input.Path))
         {

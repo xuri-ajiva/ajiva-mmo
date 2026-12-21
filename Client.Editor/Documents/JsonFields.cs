@@ -58,6 +58,17 @@ internal static class JsonFields
         return changed | Resettable(source, key);
     }
 
+    /// <summary>A color with its opacity, which the file may leave out.</summary>
+    public static bool ColorAlpha(JsonObject source, string key, string label, Vector4 fallback)
+    {
+        var value = source[key] is JsonArray { Count: 3 or 4 } written
+            ? new Vector4(Number(written[0], 0), Number(written[1], 0), Number(written[2], 0), written.Count == 4 ? Number(written[3], 1) : 1)
+            : fallback;
+        var changed = ImGui.ColorEdit4(Label(source, key, label), ref value, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.AlphaPreviewHalf);
+        if (changed) source[key] = new JsonArray(value.X, value.Y, value.Z, value.W);
+        return changed | Resettable(source, key);
+    }
+
     /// <param name="write">How the file spells a value; the cooker ignores case.</param>
     public static bool Choice<T>(JsonObject source, string key, string label, T fallback, Func<string, string>? write = null)
         where T : struct, Enum

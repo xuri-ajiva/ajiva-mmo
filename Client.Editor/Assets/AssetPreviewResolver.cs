@@ -1,6 +1,7 @@
 using System.Globalization;
 using Client.Editor.Workspace;
 using Common.Assets;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.Assets;
 
@@ -102,8 +103,39 @@ public static class AssetPreviewResolver
             }
         }
 
-        // 4. Direct catalog key.
+        // 4. Material file.
+        if (MaterialFile(expanded, documentFilePath) is { } material) return MaterialId(material);
+
+        // 5. Direct catalog key.
         return AssetId.FromKey(expanded.Trim());
+    }
+
+    /// <summary>The full path of the material file a reference names, or null if it names something else.</summary>
+    public static string? MaterialFile(string? reference, string? documentFilePath,
+        IReadOnlyDictionary<string, string>? levelAliases = null)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return null;
+        var file = ExpandAlias(reference.Trim(), levelAliases);
+        return MaterialCooker.IsMaterial(file) ? FindSourceFile(file, documentFilePath) : null;
+    }
+
+    /// <summary>What <see cref="MaterialCooker"/> calls the material of a file.</summary>
+    public static AssetId MaterialId(string fullPath) =>
+        AssetId.FromKey($"{ProjectKey(fullPath)[..^MaterialCooker.Suffix.Length].ToLowerInvariant()}/material");
+
+    /// <summary>What <see cref="MaterialCooker"/> calls a texture that a material file names.</summary>
+    public static AssetId TextureId(string file, string materialPath, TextureKind kind)
+    {
+        var full = FindSourceFile(file, materialPath);
+        var root = SourceCook.SourceFolder(new SourceCookInput(materialPath));
+        return AssetId.FromKey($"{Path.GetFileName(root).ToLowerInvariant()}/texture/{Path.GetRelativePath(root, full).Replace('\\', '/')}#{kind}");
+    }
+
+    /// <summary>A file's path from its project's folder, that folder included.</summary>
+    private static string ProjectKey(string fullPath)
+    {
+        var root = SourceCook.SourceFolder(new SourceCookInput(fullPath));
+        return $"{Path.GetFileName(root)}/{Path.GetRelativePath(root, fullPath).Replace('\\', '/')}";
     }
 
     /// <summary>Resolves an <c>@alias</c> or relative file reference to a full path on disk, or null if not a file path.</summary>
@@ -160,6 +192,31 @@ public static class AssetPreviewResolver
     public static IReadOnlyList<string> CandidateModelPrefixes(string filePart, string? documentFilePath)
     {
         var resourcesRoot = EditorPaths.FindResourcesRoot();
+        var fullModelPath = FindSourceFile(filePart, documentFilePath);
+        var rel = Path.GetRelativePath(resourcesRoot, fullModelPath).Replace('\\', '/');
+        if (rel.StartsWith("..", StringComparison.Ordinal)) return [];
+        var dot = rel.LastIndexOf('.');
+        if (dot > 0) rel = rel[..dot];
+        var lowerRel = rel.ToLowerInvariant();
+        var rootName = Path.GetFileName(resourcesRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            .ToLowerInvariant();
+        var fileNameOnly = Path.GetFileNameWithoutExtension(fullModelPath).ToLowerInvariant();
+
+        List<string> result = [lowerRel];
+        if (!string.IsNullOrEmpty(rootName))
+            result.Add($"{rootName}/{lowerRel}");
+        if (!string.IsNullOrEmpty(fileNameOnly) && !result.Contains(fileNameOnly, StringComparer.Ordinal))
+            result.Add(fileNameOnly);
+        return result;
+    }
+
+    /// <summary>
+    /// The file a document names: next to the document, from the resources folder, or the only one of that name there.
+    /// If there is none, where it would be next to the document.
+    /// </summary>
+    private static string FindSourceFile(string filePart, string? documentFilePath)
+    {
+        var resourcesRoot = EditorPaths.FindResourcesRoot();
         string fullModelPath;
         if (Path.IsPathRooted(filePart))
             fullModelPath = Path.GetFullPath(filePart);
@@ -198,21 +255,7 @@ public static class AssetPreviewResolver
             }
         }
 
-        var rel = Path.GetRelativePath(resourcesRoot, fullModelPath).Replace('\\', '/');
-        if (rel.StartsWith("..", StringComparison.Ordinal)) return [];
-        var dot = rel.LastIndexOf('.');
-        if (dot > 0) rel = rel[..dot];
-        var lowerRel = rel.ToLowerInvariant();
-        var rootName = Path.GetFileName(resourcesRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-            .ToLowerInvariant();
-        var fileNameOnly = Path.GetFileNameWithoutExtension(fullModelPath).ToLowerInvariant();
-
-        List<string> result = [lowerRel];
-        if (!string.IsNullOrEmpty(rootName))
-            result.Add($"{rootName}/{lowerRel}");
-        if (!string.IsNullOrEmpty(fileNameOnly) && !result.Contains(fileNameOnly, StringComparer.Ordinal))
-            result.Add(fileNameOnly);
-        return result;
+        return fullModelPath;
     }
 
     private static string ExpandAlias(string text, IReadOnlyDictionary<string, string>? levelAliases)

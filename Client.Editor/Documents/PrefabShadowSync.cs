@@ -18,9 +18,10 @@ namespace Client.Editor.Documents;
 /// Projects a <see cref="PrefabDocument"/> one-way into an isolated shadow <see cref="RenderWorld"/>, one entity per
 /// node with the components a cook would give it, and shows its colliders and lights as lines.
 /// </summary>
+/// <param name="materials">Shows the material files the prefab names; null to show only what the catalog has.</param>
 [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
-public sealed class PrefabShadowSync(RenderWorld shadow) : IDebugLineSource, IDocumentPreview
+public sealed class PrefabShadowSync(RenderWorld shadow, MaterialLibrary? materials = null) : IDebugLineSource, IDocumentPreview
 {
     private readonly PreviewEntities _entities = new(shadow.World);
     private readonly List<(Shape Shape, RigidTransform Transform, Vector4 Color)> _colliders = [];
@@ -51,7 +52,9 @@ public sealed class PrefabShadowSync(RenderWorld shadow) : IDebugLineSource, IDo
     {
         _path = doc.FilePath ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Props", "unsaved.prefab.json");
         _catalogContains = catalogContains;
-        _reader ??= new ComponentReader(reference => AssetPreviewResolver.Resolve(reference, _path, catalogContains: _catalogContains));
+        _reader ??= new ComponentReader(reference => materials is null
+            ? AssetPreviewResolver.Resolve(reference, _path, catalogContains: _catalogContains)
+            : materials.Resolve(reference, _path, null));
 
         var world = shadow.World;
         using var sync = world.Sync.EnterScope();

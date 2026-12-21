@@ -224,9 +224,17 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             return default;
         }
 
-        var key = $"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(file)}#{kind}";
-        return CookTexture(key, file, kind, options, _ => { });
+        return CookTextureFile(file, kind, options);
     }
+
+    /// <exception cref="InvalidDataException">There is no such file in the source folder.</exception>
+    internal AssetId CookTextureFile(string path, string relativeTo, TextureKind kind, ModelCookOptions options) =>
+        CookTextureFile(files.Resolve(path, relativeTo)
+                        ?? throw new InvalidDataException($"Texture '{path}' not found below '{files.Root}'."), kind, options);
+
+    private AssetId CookTextureFile(string file, TextureKind kind, ModelCookOptions options) =>
+        CookTexture($"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(file)}#{kind}", file, kind,
+            options, _ => { });
 
     private void CheckObjMaterialLibraries(string modelPath, string modelDirectory, ModelCookOptions options)
     {

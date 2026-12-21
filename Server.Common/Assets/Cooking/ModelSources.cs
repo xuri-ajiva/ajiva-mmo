@@ -18,6 +18,9 @@ public sealed class ModelSources(
     private readonly Dictionary<AssetId, (Vector3 Min, Vector3 Max)> _meshBounds = [];
     private readonly string _prefix = Path.GetFileName(files.Root).ToLowerInvariant();
 
+    /// <summary>Cooks the material files that prefabs and levels refer to, into the same session.</summary>
+    private MaterialCooker Materials => field ??= new MaterialCooker(session, files, this);
+
     private static readonly HashSet<string> ModelExtensions =
         new([".obj", ".fbx", ".gltf", ".glb", ".dae", ".blend", ".3ds"], StringComparer.OrdinalIgnoreCase);
 
@@ -43,6 +46,13 @@ public sealed class ModelSources(
         return model;
     }
 
+    /// <summary>Cooks a material file (<see cref="MaterialCooker"/>), found like a model in <see cref="ResolveRelative"/>.</summary>
+    public AssetId CookMaterial(string reference, string? relativeTo) => Materials.Cook(Find(reference, relativeTo));
+
+    /// <exception cref="InvalidDataException">There is no such file in the source folder.</exception>
+    internal AssetId CookTexture(string path, string relativeTo, TextureKind kind) =>
+        _cooker.CookTextureFile(path, relativeTo, kind, options with { TextureKeyPrefix = _prefix });
+
     /// <summary>Model-space bounds of a mesh cooked in this session, if known.</summary>
     public bool TryGetMeshBounds(AssetId meshId, out (Vector3 Min, Vector3 Max) bounds) =>
         _meshBounds.TryGetValue(meshId, out bounds);
@@ -51,11 +61,13 @@ public sealed class ModelSources(
     /// Resolves <paramref name="modelReference"/> relative to <paramref name="relativeTo"/>, falling back to
     /// <see cref="SourceFiles.Resolve"/> (root-relative and unique filename lookup) before resolving <paramref name="part"/>.
     /// </summary>
-    public AssetId ResolveRelative(string modelReference, string? relativeTo, string part)
+    public AssetId ResolveRelative(string modelReference, string? relativeTo, string part) =>
+        Resolve(Find(modelReference, relativeTo), part);
+
+    internal string Find(string reference, string? relativeTo)
     {
-        var direct = relativeTo is not null ? Path.Combine(relativeTo, modelReference) : modelReference;
-        var resolved = File.Exists(direct) ? direct : files.Resolve(modelReference, relativeTo) ?? direct;
-        return Resolve(resolved, part);
+        var direct = relativeTo is not null ? Path.Combine(relativeTo, reference) : reference;
+        return File.Exists(direct) ? direct : files.Resolve(reference, relativeTo) ?? direct;
     }
 
     /// <summary>

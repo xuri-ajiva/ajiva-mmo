@@ -7,14 +7,15 @@ using Common.Assets;
 namespace Client.Editor.Assets;
 
 /// <summary>
-/// What document previews read from cooked assets besides drawing them: the parts a model is made of, and how big a
-/// mesh is. Loads in the background; <see cref="Version"/> changes when something arrived, and what was there stays
+/// What document previews read from cooked assets besides drawing them: the parts a model is made of, what a material
+/// is, and how big a mesh is. Loads in the background; <see cref="Version"/> changes when something arrived, and what was there stays
 /// until its replacement is. Use from the UI thread.
 /// </summary>
 public sealed class PreviewAssets(AssetResources assets, ILogger logger)
 {
     private readonly ConcurrentDictionary<AssetId, Slot<StaticScene>> _models = [];
     private readonly ConcurrentDictionary<AssetId, Slot<MeshBounds>> _bounds = [];
+    private readonly ConcurrentDictionary<AssetId, Slot<CookedMaterial>> _materials = [];
     /// <summary>Of the cube that stands in for a missing mesh; the capsule is no bigger.</summary>
     private static readonly MeshBounds BuiltIn = new(new Vector3(-1), new Vector3(1));
 
@@ -29,6 +30,15 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     public StaticScene? Model(AssetId model, out string? problem)
     {
         var slot = Get(_models, model, LoadModelAsync);
+        problem = slot.Problem;
+        return slot.Value;
+    }
+
+    /// <summary>A cooked material, or null while it loads or if it can't be.</summary>
+    /// <param name="problem">Why it can't be loaded.</param>
+    public CookedMaterial? Material(AssetId material, out string? problem)
+    {
+        var slot = Get(_materials, material, LoadMaterialAsync);
         problem = slot.Problem;
         return slot.Value;
     }
@@ -70,13 +80,15 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     }
 
     /// <summary>Waits until nothing is loading, for tools without frames.</summary>
-    public Task IdleAsync() => Task.WhenAll([.. _models.Values.Select(slot => slot.Load), .. _bounds.Values.Select(slot => slot.Load)]);
+    public Task IdleAsync() => Task.WhenAll([.. _models.Values.Select(slot => slot.Load), .. _bounds.Values.Select(slot => slot.Load),
+        .. _materials.Values.Select(slot => slot.Load)]);
 
     /// <summary>Loads everything asked for so far again, for a new catalog revision.</summary>
     public void Refresh()
     {
         foreach (var (id, slot) in _models) Start(id, slot, LoadModelAsync);
         foreach (var (id, slot) in _bounds) Start(id, slot, LoadBoundsAsync);
+        foreach (var (id, slot) in _materials) Start(id, slot, LoadMaterialAsync);
     }
 
     private Slot<T> Get<T>(ConcurrentDictionary<AssetId, Slot<T>> slots, AssetId id, Func<AssetId, Task<T>> load)
@@ -123,6 +135,13 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         return assets.Level(entry).Geometry;
     }
 
+    private async Task<CookedMaterial> LoadMaterialAsync(AssetId id)
+    {
+        var entry = await ResolveAsync(id, AssetType.Material);
+        await assets.Source.FetchAsync(entry.Blobs.Where(AssetResources.IsRenderBlob).Select(blob => blob.Hash));
+        return new CookedMaterial(entry.Name, assets.Material(entry));
+    }
+
     private async Task<MeshBounds> LoadBoundsAsync(AssetId id)
     {
         var entry = await ResolveAsync(id, AssetType.Mesh);
@@ -153,5 +172,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         public Task Load = Task.CompletedTask;
     }
 }
+
+public sealed record CookedMaterial(string Name, MaterialData Data);
 
 public sealed record MeshBounds(Vector3 Min, Vector3 Max);

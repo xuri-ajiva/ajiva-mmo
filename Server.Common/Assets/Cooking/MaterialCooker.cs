@@ -1,0 +1,160 @@
+using System.Numerics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Common.Assets;
+using MemoryPack;
+
+namespace Server.Common.Assets.Cooking;
+
+/// <summary>
+/// Cooks a material source (<c>*.material.json</c>) into an <see cref="AssetType.Material"/> asset. It starts from
+/// another material and names only what differs:
+/// <code>
+/// {
+///   "base": "../Props/cube.obj#material/Crate",
+///   "baseColor": [0.4, 0.4, 0.45, 1], "roughness": 0.15,
+///   "normalTexture": "wet_normal.png"
+/// }
+/// </code>
+/// The base is a material of a model or another material file; without one it is a plain grey-white dielectric. Files
+/// are relative to the source. An empty texture takes out the base's. Members are those of <see cref="MaterialData"/>.
+/// </summary>
+public sealed class MaterialCooker(CookSession session, SourceFiles files, ModelSources models)
+{
+    public const string Suffix = ".material.json";
+
+    /// <summary>What a material without a base starts from; the same as models without PBR data get.</summary>
+    public static MaterialData Plain { get; } = MaterialData.Default with { MetallicFactor = 0, RoughnessFactor = 0.5f };
+
+    private static readonly JsonSerializerOptions SourceOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        Converters = { new JsonStringEnumConverter<AlphaMode>() },
+    };
+
+    private readonly Dictionary<string, (AssetId Id, MaterialData Data)> _cooked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _active = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string _prefix = Path.GetFileName(files.Root).ToLowerInvariant();
+
+    private sealed record Source(
+        string? Base = null,
+        f32[]? BaseColor = null,
+        string? BaseColorTexture = null,
+        f32? Metallic = null,
+        f32? Roughness = null,
+        string? MetallicRoughnessTexture = null,
+        string? NormalTexture = null,
+        f32? NormalScale = null,
+        string? OcclusionTexture = null,
+        f32? OcclusionStrength = null,
+        string? EmissiveTexture = null,
+        f32[]? Emissive = null,
+        f32? EmissiveStrength = null,
+        AlphaMode? AlphaMode = null,
+        f32? AlphaCutoff = null,
+        bool? DoubleSided = null);
+
+    public static bool IsMaterial(string path) => path.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Cooks the file once per session.</summary>
+    /// <exception cref="InvalidDataException">It is malformed, or refers to something that doesn't exist.</exception>
+    public AssetId Cook(string path) => CookFile(Path.GetFullPath(path)).Id;
+
+    private (AssetId Id, MaterialData Data) CookFile(string path)
+    {
+        if (_cooked.TryGetValue(path, out var cooked)) return cooked;
+        if (!File.Exists(path)) throw new InvalidDataException($"Material {path} does not exist.");
+        var relative = files.Relative(path);
+        if (relative.StartsWith("../", StringComparison.Ordinal) || Path.IsPathRooted(relative))
+            throw new InvalidDataException($"Material {path} is outside the source folder {files.Root}.");
+        if (!_active.Add(path)) throw new InvalidDataException($"Material {relative} is its own base.");
+        try
+        {
+            var directory = Path.GetDirectoryName(path)!;
+            var source = Parse(File.ReadAllText(path), relative);
+            var data = Apply(source, BaseOf(source.Base, directory), (texture, kind) => models.CookTexture(texture, directory, kind), relative);
+            var id = AssetId.FromKey($"{_prefix}/{relative[..^Suffix.Length].ToLowerInvariant()}/material");
+            session.Add(new AssetEntry(id, AssetType.Material, Path.GetFileName(path)[..^Suffix.Length],
+                [session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(data))],
+                [.. data.Textures.Select(texture => new AssetDependency(texture, AssetChannels.Render))]));
+            return _cooked[path] = (id, data);
+        }
+        finally
+        {
+            _active.Remove(path);
+        }
+    }
+
+    private MaterialData BaseOf(string? reference, string directory)
+    {
+        if (string.IsNullOrEmpty(reference)) return Plain;
+        if (IsMaterial(reference)) return CookFile(Path.GetFullPath(models.Find(reference, directory))).Data;
+        var hash = reference.IndexOf('#');
+        if (hash < 0 || !ModelSources.IsModel(reference[..hash]))
+            throw new InvalidDataException($"The base '{reference}' is neither a model's material (model.obj#material/Name) nor a material file.");
+        var id = models.ResolveRelative(reference[..hash], directory, reference[(hash + 1)..]);
+        var entry = session.Entries.First(entry => entry.Id == id);
+        if (entry.Type != AssetType.Material) throw new InvalidDataException($"The base '{reference}' is a {entry.Type}.");
+        using var stream = session.Store.OpenRead(entry.Blobs[0].Hash)!;
+        var bytes = new u8[entry.Blobs[0].Size];
+        stream.ReadExactly(bytes);
+        return MemoryPackSerializer.Deserialize<MaterialData>(bytes)!;
+    }
+
+    /// <summary>What a source makes of its base, so an editor can preview it with what a cook would.</summary>
+    /// <param name="base">The cooked base, or <see cref="Plain"/>.</param>
+    /// <param name="texture">The asset of a texture file, by the slot's kind.</param>
+    /// <exception cref="InvalidDataException">The source would not cook.</exception>
+    public static MaterialData Apply(JsonObject source, MaterialData @base, Func<string, TextureKind, AssetId> texture) =>
+        Apply(Parse(source.ToJsonString(), "The material"), @base, texture, "The material");
+
+    private static Source Parse(string json, string context)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Source>(json, SourceOptions) ?? throw new InvalidDataException($"{context} is empty.");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidDataException($"{context}: {e.Message}", e);
+        }
+    }
+
+    private static MaterialData Apply(Source source, MaterialData @base, Func<string, TextureKind, AssetId> texture, string context) =>
+        @base with
+        {
+            BaseColorFactor = source.BaseColor switch
+            {
+                null => @base.BaseColorFactor,
+                [var r, var g, var b] => new Vector4(r, g, b, 1),
+                [var r, var g, var b, var a] => new Vector4(r, g, b, a),
+                _ => throw new InvalidDataException($"{context}: baseColor needs 3 or 4 numbers."),
+            },
+            BaseColorTexture = Slot(source.BaseColorTexture, @base.BaseColorTexture, TextureKind.Color, texture),
+            MetallicFactor = source.Metallic ?? @base.MetallicFactor,
+            RoughnessFactor = source.Roughness ?? @base.RoughnessFactor,
+            MetallicRoughnessTexture = Slot(source.MetallicRoughnessTexture, @base.MetallicRoughnessTexture, TextureKind.Data, texture),
+            NormalTexture = Slot(source.NormalTexture, @base.NormalTexture, TextureKind.Normal, texture),
+            NormalScale = source.NormalScale ?? @base.NormalScale,
+            OcclusionTexture = Slot(source.OcclusionTexture, @base.OcclusionTexture, TextureKind.Data, texture),
+            OcclusionStrength = source.OcclusionStrength ?? @base.OcclusionStrength,
+            EmissiveTexture = Slot(source.EmissiveTexture, @base.EmissiveTexture, TextureKind.Color, texture),
+            EmissiveFactor = source.Emissive switch
+            {
+                null => @base.EmissiveFactor,
+                [var r, var g, var b] => new Vector3(r, g, b),
+                _ => throw new InvalidDataException($"{context}: emissive needs 3 numbers."),
+            },
+            EmissiveStrength = source.EmissiveStrength ?? @base.EmissiveStrength,
+            AlphaMode = source.AlphaMode ?? @base.AlphaMode,
+            AlphaCutoff = source.AlphaCutoff ?? @base.AlphaCutoff,
+            DoubleSided = source.DoubleSided ?? @base.DoubleSided,
+        };
+
+    private static TextureRef Slot(string? file, TextureRef from, TextureKind kind, Func<string, TextureKind, AssetId> texture) =>
+        file is null ? from : file.Length == 0 ? default : texture(file, kind);
+}

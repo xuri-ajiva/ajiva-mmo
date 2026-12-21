@@ -22,9 +22,10 @@ namespace Server.Common.Assets.Cooking;
 /// </code>
 /// Components are named by type name (the full name when the short one is ambiguous), fields as in the struct.
 /// <see cref="Vector3"/> is <c>[x, y, z]</c>, <see cref="Quaternion"/> <c>[x, y, z, w]</c>, enums are names. An <see cref="AssetId"/>
-/// is either a model file relative to the prefab and a part of it (<c>cube.obj#mesh/Cube</c>, see
-/// <see cref="ModelSources.Resolve"/>), which cooks that model into the same session, or the key an asset was cooked
-/// from, which must be among the <paramref name="known"/> assets or cooked in the same session.
+/// is a model file relative to the prefab and a part of it (<c>cube.obj#mesh/Cube</c>, see
+/// <see cref="ModelSources.Resolve"/>) or a material file (<see cref="MaterialCooker"/>), which are cooked into the same
+/// session, or the key an asset was cooked from, which must be among the <paramref name="known"/> assets or cooked in
+/// the same session.
 /// </summary>
 [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
@@ -142,6 +143,8 @@ public sealed class PrefabCooker(
             u128.TryParse(reference, System.Globalization.NumberStyles.AllowHexSpecifier,
                 System.Globalization.CultureInfo.InvariantCulture, out var parsed))
             return new AssetId(parsed);
+
+        if (MaterialCooker.IsMaterial(reference) && models is not null) return models.CookMaterial(reference, directory);
 
         var hash = reference.IndexOf('#');
         if (hash < 0 || !ModelSources.IsModel(reference[..hash])) return AssetId.FromKey(reference);

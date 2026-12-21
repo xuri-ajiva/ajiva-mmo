@@ -30,6 +30,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private readonly ModelPartPicker _modelPicker;
     private readonly Dictionary<RenderWorld, (PrefabDocument Doc, PrefabShadowSync Sync)> _prefabs = [];
     private readonly Dictionary<RenderWorld, (LevelDocument Doc, LevelShadowSync Sync)> _levels = [];
+    private readonly ILogger _logger;
     private readonly PlayMode _play;
     private readonly LiveGravityGunTarget _liveBodies;
     private u64 _lastCatalogRevision;
@@ -59,6 +60,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         LiveGravityGunTarget liveBodies,
         ILogger<EditorDocumentManager> logger)
     {
+        _logger = logger;
         _play = new PlayMode(logger);
         _liveBodies = liveBodies;
         _workspace = workspace;
@@ -76,6 +78,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         workspace.GravityGunTargetOf = GravityGunTargetOf;
         workspace.OnViewportAssetDropped = OnViewportAssetDropped;
         workspace.WorldClosed += OnWorldClosed;
+        if (workspace.Materials is { } materials) materials.CatalogContains = browser.ContainsAsset;
     }
 
     /// <summary>Shows the document as it is; a world that plays stops, as its entities are elsewhere by now.</summary>
@@ -124,9 +127,56 @@ internal sealed class EditorDocumentManager : IEditorWidget
         _levels.Remove(world);
     }
 
+    /// <summary>Opens a material file in the material panel.</summary>
+    public void OpenMaterial(string filePath)
+    {
+        if (_workspace.Materials is not { } materials) return;
+        try
+        {
+            materials.Active = materials.Open(filePath);
+            materials.PanelOpen = true;
+        }
+        catch (InvalidDataException e)
+        {
+            _logger.LogError("Can't open {Material}: {Reason}", filePath, e.Message);
+        }
+    }
+
+    /// <summary>The materials that the node selected in the shown document uses, and may use another for.</summary>
+    public IReadOnlyList<MaterialSlot> SelectedMaterials()
+    {
+        var world = _workspace.ActiveWorld;
+        if (!ReferenceEquals(_workspace.Selection.DocumentWorld, world) || _workspace.Selection.DocumentNodeId is not { } id) return [];
+        if (_prefabs.TryGetValue(world, out var prefab) && prefab.Doc.Nodes.Find(node => node.Id == id) is { } part)
+            return MaterialSlot.Of(prefab.Doc, part, () =>
+            {
+                prefab.Doc.Dirty = true;
+                world.Name = prefab.Doc.DisplayName + "*";
+                SyncPrefab(prefab.Doc, prefab.Sync, world);
+            });
+        if (_workspace.Assets is { } assets && _levels.TryGetValue(world, out var level) && level.Doc.FindNode(id, out _) is { } node)
+            return MaterialSlot.Of(level.Doc, node, assets, _browser.ContainsAsset, () =>
+            {
+                level.Doc.Dirty = true;
+                world.Name = level.Doc.DisplayName + "*";
+                SyncLevel(level.Doc, level.Sync, world);
+            });
+        return [];
+    }
+
     private void RenderToolbar(RenderWorld world)
     {
-        if (PreviewOf(world) is not null) RenderPlayButtons(world);
+        if (PreviewOf(world) is not null)
+        {
+            RenderPlayButtons(world);
+            if (_workspace.Materials is { } materials)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton("Material")) materials.PanelOpen = !materials.PanelOpen;
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip("Edit the materials of the selected node");
+            }
+        }
+
         if (!_levels.TryGetValue(world, out var level)) return;
         ImGui.SameLine();
         var zonesApply = level.Sync.ZonesApply;
@@ -215,7 +265,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     {
         LevelShadowSync sync = null!;
         var shadow = _workspace.CreateShadowWorld(doc.DisplayName,
-            preview: world => sync = new LevelShadowSync(world, _workspace.Assets));
+            preview: world => sync = new LevelShadowSync(world, _workspace.Assets, _workspace.Materials));
         SyncLevel(doc, sync, shadow);
         _levels[shadow] = (doc, sync);
         if (doc.Nodes.Count > 0)
@@ -225,7 +275,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private void AttachPrefab(PrefabDocument doc)
     {
         PrefabShadowSync sync = null!;
-        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, preview: world => sync = new PrefabShadowSync(world));
+        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, preview: world => sync = new PrefabShadowSync(world, _workspace.Materials));
         SyncPrefab(doc, sync, shadow);
         _prefabs[shadow] = (doc, sync);
         if (doc.Nodes.Count > 0)
@@ -310,6 +360,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
             foreach (var (w, (doc, sync)) in _levels)
                 if (!_play.IsActive(w)) SyncLevel(doc, sync, w);
         }
+
+        _workspace.Materials?.Update();
 
         var io = ImGui.GetIO();
         _play.Update(_workspace.ActiveWorld, io.DeltaTime);

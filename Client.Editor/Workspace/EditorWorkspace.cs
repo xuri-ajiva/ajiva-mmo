@@ -65,6 +65,9 @@ public sealed class EditorWorkspace(
     /// <summary>What previews read from cooked assets; null without an asset source.</summary>
     public PreviewAssets? Assets { get; } = sharedAssets is null ? null : new PreviewAssets(sharedAssets, loader.Logger);
 
+    /// <summary>The material files in use, shown as they are being edited; null without an asset source.</summary>
+    public MaterialLibrary? Materials => field ??= Assets is null ? null : new MaterialLibrary(Assets, sharedAssets!.Previews);
+
     /// <summary>Adds to the toolbar above the viewport what goes with the document a shadow world shows.</summary>
     public Action<RenderWorld>? RenderDocumentToolbar { get; set; }
 

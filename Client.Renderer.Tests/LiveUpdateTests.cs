@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Diagnostics;
 using Client.Renderer.Instancing;
 using Client.Renderer.Resources;
@@ -188,6 +189,40 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         {
             using var draw = looks.CreateDraw((mesh, material));
             return draw.Material.BaseColorFactorRef.X;
+        }
+    }
+
+    [Fact]
+    public async Task Entities_show_a_previewed_material_at_once_even_if_it_was_never_published()
+    {
+        Publish("1");
+        var closure = await _source.LoadAsync(AssetId.FromKey("test/level"), 0, AssetChannels.Render, token: Token);
+        var mesh = closure.Assets.First(asset => asset.Type == AssetType.Mesh).Id;
+        var unpublished = AssetId.FromKey("unpublished/material");
+        using var looks = new EntityAppearances(_services.GetRequiredService<ResourceManager>(), _scene);
+        looks.CreateDraw((mesh, Red)).Dispose();
+        await FramesUntilAsync(() => !looks.HasLoading);
+
+        var previews = _scene.Assets!.Previews;
+        var version = looks.Version;
+        previews.Show(Red, MaterialData.Default with { BaseColorFactor = new Vector4(0.25f, 0, 0, 1), DoubleSided = true });
+        previews.Show(unpublished, MaterialData.Default with { BaseColorFactor = new Vector4(0.75f, 0, 0, 1), BaseColorTexture = AssetId.FromKey("missing") });
+        Assert.NotEqual(version, looks.Version);
+        Assert.Equal((0.25f, true, 0u), Look(Red));
+
+        Look(unpublished);
+        await FramesUntilAsync(() => !looks.HasLoading);
+        Assert.Equal((0.75f, false, 0u), Look(unpublished));
+
+        previews.Hide(Red);
+        Look(Red);
+        await FramesUntilAsync(() => !looks.HasLoading);
+        Assert.Equal((1f, false, 0u), Look(Red));
+
+        (float Red, bool DoubleSided, uint Textures) Look(AssetId material)
+        {
+            using var draw = looks.CreateDraw((mesh, material));
+            return (draw.Material.BaseColorFactorRef.X, draw.DoubleSided, draw.Material.TextureFlags);
         }
     }
 

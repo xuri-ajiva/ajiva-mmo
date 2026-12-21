@@ -5,12 +5,13 @@ using Client.Editor.Documents;
 using Client.Editor.Workspace;
 using Common.Assets;
 using Hexa.NET.ImGui;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
 /// Project source-folder tree + icon grid for <c>Client/resources/</c> (<c>*.level.json</c>, <c>*.prefab.json</c>,
-/// models, textures) with double-click open into Shadow Worlds, right-click Cook &amp; Publish, and drag-and-drop
+/// <c>*.material.json</c>, models, textures) with double-click open into Shadow Worlds, right-click Cook &amp; Publish, and drag-and-drop
 /// payloads (<c>AJIVA_ASSET_REF</c>) for Inspector fields.
 /// </summary>
 internal sealed class SourceBrowserView(
@@ -21,7 +22,7 @@ internal sealed class SourceBrowserView(
     public const string DragDropPayloadType = "AJIVA_ASSET_REF";
 
     private static readonly string[] SupportedExtensions =
-        [".level.json", ".prefab.json", ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga"];
+        [".level.json", ".prefab.json", MaterialCooker.Suffix, ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga"];
 
     private string _rootDir = EditorPaths.FindResourcesRoot();
     private string _selectedDir = EditorPaths.FindResourcesRoot();
@@ -140,6 +141,8 @@ internal sealed class SourceBrowserView(
                     documents.OpenPrefab(file);
                 if (fileName.EndsWith(".level.json", StringComparison.OrdinalIgnoreCase) && ImGui.MenuItem("Open Level Editor"))
                     documents.OpenLevel(file);
+                if (dragType == AssetType.Material && ImGui.MenuItem("Open Material Editor"))
+                    documents.OpenMaterial(file);
                 if (dragType == AssetType.Mesh)
                 {
                     if (ImGui.MenuItem("Create Prefab from Model"))
@@ -179,6 +182,8 @@ internal sealed class SourceBrowserView(
             documents.OpenPrefab(file);
         else if (file.EndsWith(".level.json", StringComparison.OrdinalIgnoreCase))
             documents.OpenLevel(file);
+        else if (MaterialCooker.IsMaterial(file))
+            documents.OpenMaterial(file);
     }
 
     private void DrawCookModal()
@@ -204,8 +209,8 @@ internal sealed class SourceBrowserView(
             ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_cookKey) || !publisher.CanPublish);
             if (ImGui.Button("Cook & Publish"))
             {
-                publisher.Publish(new SourceCookInput(_cookModalFile, Path.GetDirectoryName(_cookModalFile),
-                    _cookKey.Trim(), _cookScale, _cookBc7Quality));
+                publisher.Publish(new SourceCookInput(_cookModalFile, Key: _cookKey.Trim(), Scale: _cookScale,
+                    Bc7UberLevel: _cookBc7Quality));
                 ImGui.CloseCurrentPopup();
             }
 
@@ -221,6 +226,7 @@ internal sealed class SourceBrowserView(
     {
         if (fileName.EndsWith(".level.json", StringComparison.OrdinalIgnoreCase)) return AssetType.Level;
         if (fileName.EndsWith(".prefab.json", StringComparison.OrdinalIgnoreCase)) return AssetType.Prefab;
+        if (MaterialCooker.IsMaterial(fileName)) return AssetType.Material;
         if (fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase) ||
@@ -235,6 +241,8 @@ internal sealed class SourceBrowserView(
             return ("[LVL]", new Vector4(0.20f, 0.45f, 0.70f, 0.85f));
         if (fileName.EndsWith(".prefab.json", StringComparison.OrdinalIgnoreCase))
             return ("[PFB]", new Vector4(0.25f, 0.58f, 0.42f, 0.85f));
+        if (MaterialCooker.IsMaterial(fileName))
+            return ("[MAT]", new Vector4(0.62f, 0.32f, 0.38f, 0.85f));
         if (fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase) ||

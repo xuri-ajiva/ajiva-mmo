@@ -477,14 +477,19 @@ internal static class ShotCommand
             }
 
             var previews = new PreviewAssets(scene.Assets!, logger);
+            var materials = new MaterialLibrary(previews, scene.Assets!.Previews)
+            {
+                CatalogContains = id => store.Latest?.TryGet(id, out _) == true,
+            };
             var shadow = new RenderWorld(path, isLive: false, world, scene, builder, shotView, debugLineSources: [lines]);
-            _document = lines.Document = new LevelShadowSync(shadow, previews);
+            _document = lines.Document = new LevelShadowSync(shadow, previews, materials);
             renderer.SetWorld(shadow);
             i32 version;
             do
             {
                 version = previews.Version;
-                _document.Sync(document, id => store.Latest?.TryGet(id, out _) == true);
+                _document.Sync(document, materials.CatalogContains);
+                materials.Update();
                 await previews.IdleAsync();
             } while (version != previews.Version);
 

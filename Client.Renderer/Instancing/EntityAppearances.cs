@@ -15,7 +15,8 @@ namespace Client.Renderer.Instancing;
 /// and textures from the asset catalog. A look starts loading the first time a draw is created for it, and draws are
 /// the built-in cube with the placeholder material until all of it has arrived. Looks follow the catalog: one whose
 /// assets changed loads again and replaces the old one when it is complete. <see cref="Version"/> changes when a look
-/// arrives, so the caller knows to create its draws again. Loads run on the thread pool and are published between
+/// arrives or a tool previews another material (<see cref="MaterialPreviews"/>), so the caller knows to create its
+/// draws again. Loads run on the thread pool and are published between
 /// frames. Use from the render thread only.
 /// </summary>
 [ExcludeFromInterception]
@@ -27,6 +28,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     private readonly CancellationTokenSource _disposed = new();
     private readonly TimeSpan _unusedGracePeriod;
     private i64 _lastTrimTimestamp;
+    private u64 _arrived;
 
     public EntityAppearances(ResourceManager loader, Scene scene, TimeSpan? unusedGracePeriod = null)
     {
@@ -36,8 +38,8 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         _assets?.Source.Follow(this);
     }
 
-    /// <summary>Changes whenever a look arrives.</summary>
-    public u64 Version { get; private set; }
+    /// <summary>Changes whenever a look arrives or a preview changes.</summary>
+    public u64 Version => _arrived + (_assets?.Previews.Version ?? 0);
 
     /// <summary>Number of looks currently cached (for diagnostics and tests).</summary>
     internal i32 CachedCount => _appearances.Count;
@@ -78,10 +80,10 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
 
         var look = Get(key).Look;
         var draw = new PbrInstancedMeshBuffer(look?.Mesh.Reference() ?? _loader.DefaultPbrCubeMesh.Reference(),
-            look is null ? PbrMaterials.Placeholder() : PbrMaterials.ToUniform(look.Material, 0, 0));
+            look is null ? PbrMaterials.Placeholder() : default);
         if (look is null) return draw;
 
-        ApplyLookMaterial(draw, look);
+        ApplyLookMaterial(draw, look, PreviewOf(key));
         return draw;
     }
 
@@ -100,15 +102,26 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         }
 
         var skinnedMesh = _loader.CreateSkinnedMeshInstance(label, look.Mesh);
-        var draw = new PbrInstancedMeshBuffer(skinnedMesh, PbrMaterials.ToUniform(look.Material, 0, 0));
-        ApplyLookMaterial(draw, look);
+        var draw = new PbrInstancedMeshBuffer(skinnedMesh, default);
+        ApplyLookMaterial(draw, look, PreviewOf(key));
         restMesh = look.Mesh.Reference();
         return draw;
     }
 
-    private static void ApplyLookMaterial(PbrInstancedMeshBuffer draw, Look look)
+    private MaterialData? PreviewOf((AssetId Mesh, AssetId Material) key) =>
+        _assets is not null && _assets.Previews.TryGet(key.Material, out var preview) ? preview : null;
+
+    /// <param name="preview">Drawn with the textures that the look has of it, until it has all.</param>
+    private static void ApplyLookMaterial(PbrInstancedMeshBuffer draw, Look look, MaterialData? preview)
     {
-        draw.DoubleSided = look.Material.DoubleSided;
+        var material = preview ?? look.Material;
+        draw.Material = PbrMaterials.ToUniform(material, 0, 0);
+        var (slots, loaded) = (Slots(material), Slots(look.Material));
+        for (var i = 0; i < slots.Length; i++)
+            if (look.Textures[i] is null || slots[i] != loaded[i])
+                draw.Material.TextureFlags &= ~(SlotBits[i] | SlotBits[i] << PbrMaterials.SecondUvShift);
+
+        draw.DoubleSided = material.DoubleSided;
         draw.BaseColorTexture = look.Textures[0]?.Reference();
         draw.NormalTexture = look.Textures[1]?.Reference();
         draw.MetallicRoughnessTexture = look.Textures[2]?.Reference();
@@ -116,11 +129,31 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         draw.EmissiveTexture = look.Textures[4]?.Reference();
     }
 
+    private static readonly u32[] SlotBits =
+    [
+        PbrMaterials.BaseColorBit, PbrMaterials.NormalBit, PbrMaterials.MetallicRoughnessBit, PbrMaterials.OcclusionBit,
+        PbrMaterials.EmissiveBit,
+    ];
+
+    /// <summary>In the order of <see cref="Look.Textures"/>.</summary>
+    private static TextureRef[] Slots(MaterialData material) =>
+    [
+        material.BaseColorTexture, material.NormalTexture, material.MetallicRoughnessTexture, material.OcclusionTexture,
+        material.EmissiveTexture,
+    ];
+
     private Appearance Get((AssetId Mesh, AssetId Material) key)
     {
         if (_appearances.TryGetValue(key, out var appearance))
         {
             appearance.UnusedSince = null;
+            var (wanted, asked) = (PreviewOf(key), appearance.Preview);
+            if (wanted is null ? asked is not null : asked is null || !Slots(wanted).SequenceEqual(Slots(asked)))
+            {
+                if (appearance.Loading) appearance.ReloadSince ??= Stopwatch.GetTimestamp();
+                else if (!key.Mesh.IsEmpty && !key.Material.IsEmpty) StartLoad(key, appearance, Stopwatch.GetTimestamp());
+            }
+
             return appearance;
         }
 
@@ -219,19 +252,22 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     {
         if (_assets is not { } assets) return;
         appearance.Loading = true;
-        var current = appearance.Look;
-        _ = Task.Run(() => LoadAsync(assets, key, appearance, current, since, _disposed.Token), CancellationToken.None);
+        var (current, preview) = (appearance.Look, PreviewOf(key));
+        appearance.Preview = preview;
+        _ = Task.Run(() => LoadAsync(assets, key, preview, appearance, current, since, _disposed.Token), CancellationToken.None);
     }
 
     /// <param name="current">What is drawn now; kept when the load fails or finds the same content.</param>
     /// <param name="since">When the look was first needed, or its change heard of.</param>
-    private async Task LoadAsync(AssetResources assets, (AssetId Mesh, AssetId Material) key, Appearance appearance,
-        Look? current, i64 since, CancellationToken token)
+    private async Task LoadAsync(AssetResources assets, (AssetId Mesh, AssetId Material) key, MaterialData? preview,
+        Appearance appearance, Look? current, i64 since, CancellationToken token)
     {
         Look? look = null;
         try
         {
-            look = await LoadLookAsync(assets, key, current, token);
+            look = preview is null
+                ? await LoadLookAsync(assets, key, current, token)
+                : await LoadPreviewAsync(assets, key.Mesh, preview, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -257,7 +293,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
             if (look is not null)
             {
                 appearance.Look = look;
-                Version++;
+                _arrived++;
                 if (current is not null)
                 {
                     current.Dispose();
@@ -299,6 +335,41 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
             TextureAsync(material.MetallicRoughnessTexture), TextureAsync(material.OcclusionTexture),
             TextureAsync(material.EmissiveTexture),
         ];
+        return await AssembleAsync(meshEntry.Name, closures, mesh, material, textures);
+
+        async Task<AjivaTexture?> TextureAsync(TextureRef texture) =>
+            texture.IsEmpty ? null : await assets.TextureAsync(entries[texture.Texture], token);
+    }
+
+    /// <summary>The mesh with a material that isn't in the catalog, and those of its textures that are.</summary>
+    private async Task<Look> LoadPreviewAsync(AssetResources assets, AssetId meshId, MaterialData material, CancellationToken token)
+    {
+        var closure = await assets.Source.LoadAsync(meshId, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token);
+        var entry = closure.Assets.First(asset => asset.Id == meshId);
+        if (entry.Type != AssetType.Mesh) throw new InvalidDataException($"Expected a mesh, got {entry.Type} {entry.Name}.");
+        return await AssembleAsync(entry.Name, [closure], assets.MeshAsync(entry, token), material,
+            [.. Slots(material).Select(TextureAsync)]);
+
+        async Task<AjivaTexture?> TextureAsync(TextureRef texture)
+        {
+            if (texture.IsEmpty) return null;
+            try
+            {
+                var loaded = await assets.Source.LoadAsync(texture.Texture, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token);
+                return await assets.TextureAsync(loaded.Assets.First(asset => asset.Id == texture.Texture), token);
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                _loader.Logger.LogInformation(e, "Previewing a material without its texture {Texture}", texture.Texture);
+                return null;
+            }
+        }
+    }
+
+    /// <summary>A look once everything is there; what did arrive is released if something fails.</summary>
+    private static async Task<Look> AssembleAsync(string name, AssetClosure[] closures, Task<PbrMesh> mesh, MaterialData material,
+        Task<AjivaTexture?>[] textures)
+    {
         try
         {
             await Task.WhenAll([mesh, .. textures]);
@@ -311,10 +382,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
             throw;
         }
 
-        return new Look(meshEntry.Name, closures, mesh.Result, material, [.. textures.Select(texture => texture.Result)]);
-
-        async Task<AjivaTexture?> TextureAsync(TextureRef texture) =>
-            texture.IsEmpty ? null : await assets.TextureAsync(entries[texture.Texture], token);
+        return new Look(name, closures, mesh.Result, material, [.. textures.Select(texture => texture.Result)]);
     }
 
     public void Dispose()
@@ -332,6 +400,9 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
 
         public bool Loading;
 
+        /// <summary>What the latest load was for; null for the catalog's material.</summary>
+        public MaterialData? Preview;
+
         /// <summary>Set when a revision arrived during a load, which may have missed it: load again after.</summary>
         public i64? ReloadSince;
 
@@ -339,7 +410,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         public i64? UnusedSince;
     }
 
-    /// <param name="Closures">Of the mesh and the material, as loaded.</param>
+    /// <param name="Closures">Of the mesh and the material, as loaded; only of the mesh for a preview.</param>
     /// <param name="Textures">Base color, normal, metallic-roughness, occlusion, emissive; null where unused.</param>
     private sealed record Look(
         string Name,
@@ -353,7 +424,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         public bool IsAffectedBy(IReadOnlySet<AssetId>? changed) => Closures.Any(closure => closure.IsAffectedBy(changed));
 
         public bool HasSameContent(AssetClosure[] closures) =>
-            Closures.Zip(closures).All(pair => pair.First.HasSameContent(pair.Second));
+            Closures.Length == closures.Length && Closures.Zip(closures).All(pair => pair.First.HasSameContent(pair.Second));
 
         public void Dispose()
         {

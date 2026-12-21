@@ -21,9 +21,10 @@ namespace Client.Editor.Documents;
 /// environment go to the <see cref="Scene"/> as the cooker reads them, so the renderer treats them like a cooked level's.
 /// </summary>
 /// <param name="assets">Null without an asset source: models can't be shown then.</param>
+/// <param name="materials">Shows the material files the level names; null to show only what the catalog has.</param>
 [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
-public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) : IDebugLineSource, IDocumentPreview
+public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, MaterialLibrary? materials = null) : IDebugLineSource, IDocumentPreview
 {
     private static readonly StaticScene NoGeometry = new([], []);
 
@@ -98,7 +99,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
     public void Sync(LevelDocument doc, Func<AssetId, bool>? catalogContains = null)
     {
         var context = new Context(doc,
-            doc.FilePath ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Levels", "unsaved.level.json"), catalogContains);
+            doc.FilePath ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Levels", "unsaved.level.json"), materials, catalogContains);
         _problems.Clear();
         _shapes.Clear();
         _colliders.Clear();
@@ -217,9 +218,24 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         string? problem = null;
         var model = assets?.Model(AssetId.FromKey($"{key}/level"), out problem);
         if (model is not null)
+        {
+            var materials = ReplacedMaterials(node, context);
             foreach (var part in model.Instances)
-                ShowMesh(node, part.Mesh, part.Material, part.Transform * at.Matrix, channels, body);
+                ShowMesh(node, part.Mesh, materials.GetValueOrDefault(part.Material, part.Material), part.Transform * at.Matrix, channels, body);
+        }
+
         if (problem is not null) throw new InvalidDataException($"{node.Model} can't be shown until it is cooked: {problem}");
+    }
+
+    /// <summary>The node's <c>materials</c>: which of the model's are drawn as another.</summary>
+    private static Dictionary<AssetId, AssetId> ReplacedMaterials(LevelNode node, Context context)
+    {
+        Dictionary<AssetId, AssetId> replaced = [];
+        if (node.Extras.GetValueOrDefault("materials") is not JsonObject materials) return replaced;
+        foreach (var (name, reference) in materials)
+            if (reference is JsonValue value && value.TryGetValue<string>(out var material))
+                replaced[context.Resolve($"{node.Model}#material/{name}")] = context.Resolve(material);
+        return replaced;
     }
 
     private void ShowMesh(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, AssetChannels channels,
@@ -291,7 +307,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         var written = File.GetLastWriteTimeUtc(path);
         if (_prefabs.TryGetValue(path, out var known) && known.Written == written) return known;
         var components = known?.Components ??
-                         new ComponentReader(reference => AssetPreviewResolver.Resolve(reference, path, catalogContains: context.CatalogContains));
+                         new ComponentReader(context.ResolverFor(path));
         var data = PrefabDocument.Load(path).ToData(components);
         return _prefabs[path] = new PrefabSource(written, data, Bake(data), components);
     }
@@ -368,7 +384,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         List<(Renderable Look, Matrix4x4 Transform)> Baked, ComponentReader Components);
 
     /// <summary>A sync's document and what its references mean.</summary>
-    private sealed class Context(LevelDocument doc, string path, Func<AssetId, bool>? catalogContains)
+    private sealed class Context(LevelDocument doc, string path, MaterialLibrary? materials, Func<AssetId, bool>? catalogContains)
     {
         private ComponentReader? _components;
 
@@ -377,8 +393,14 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
         public Func<AssetId, bool>? CatalogContains => catalogContains;
         public ComponentReader Components => _components ??= new ComponentReader(Resolve);
 
-        public AssetId Resolve(string reference) =>
-            AssetPreviewResolver.Resolve(reference, path, doc.Assets, catalogContains);
+        public AssetId Resolve(string reference) => Resolve(reference, path, doc.Assets);
+
+        /// <summary>For the references of a file the level uses.</summary>
+        public Func<string, AssetId> ResolverFor(string file) => reference => Resolve(reference, file, null);
+
+        private AssetId Resolve(string reference, string file, Dictionary<string, string>? aliases) => materials is null
+            ? AssetPreviewResolver.Resolve(reference, file, aliases, catalogContains)
+            : materials.Resolve(reference, file, aliases);
     }
 
     /// <summary>Where a node is, the way <see cref="LevelCooker"/> works it out.</summary>

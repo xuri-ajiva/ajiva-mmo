@@ -233,16 +233,21 @@ public sealed class LevelCooker(
             var model = ResolveModel(modelRef, ctx.LevelKey, ctx.Directory, ctx.Aliases, nodeContext);
             var modelBounds = model.Scene.Meshes.ToDictionary(b => b.Mesh, b => (b.Min, b.Max));
 
+            var replacements = (node.Materials ?? []).ToDictionary(
+                pair => ResolveMaterial($"{modelRef}#material/{pair.Key}", ctx, nodeContext),
+                pair => ResolveMaterial(pair.Value, ctx, nodeContext));
+
             foreach (var inst in model.Scene.Instances)
             {
+                var material = replacements.GetValueOrDefault(inst.Material, inst.Material);
                 var instTransform = inst.Transform * worldMatrix;
                 var localBounds = modelBounds[inst.Mesh];
                 if ((channels & AssetChannels.Render) != 0)
                 {
-                    ctx.StaticInstances.Add(new StaticMeshInstance(inst.Mesh, inst.Material, instTransform));
+                    ctx.StaticInstances.Add(new StaticMeshInstance(inst.Mesh, material, instTransform));
                     ctx.MeshBounds[inst.Mesh] = localBounds;
                     AddDependency(ctx.Dependencies, inst.Mesh, AssetChannels.Render);
-                    AddDependency(ctx.Dependencies, inst.Material, AssetChannels.Render);
+                    AddDependency(ctx.Dependencies, material, AssetChannels.Render);
                 }
 
                 if ((channels & AssetChannels.Collision) != 0)
@@ -268,10 +273,7 @@ public sealed class LevelCooker(
             {
                 if (node.Material is not { Length: > 0 } matRef)
                     throw new InvalidDataException($"{nodeContext}: mesh '{meshRef}' needs a material when rendered.");
-                var matId = ResolveAsset(matRef, ctx.LevelKey, ctx.Directory, ctx.Aliases, out var matType);
-                if (matType != AssetType.Material)
-                    throw new InvalidDataException($"{nodeContext}: material '{matRef}' resolved to {matType}, expected Material.");
-
+                var matId = ResolveMaterial(matRef, ctx, nodeContext);
                 ctx.StaticInstances.Add(new StaticMeshInstance(meshId, matId, worldMatrix));
                 ctx.MeshBounds[meshId] = localBounds;
                 AddDependency(ctx.Dependencies, meshId, AssetChannels.Render);
@@ -593,6 +595,14 @@ public sealed class LevelCooker(
         return models.CookModel(Path.Combine(directory, expanded));
     }
 
+    private AssetId ResolveMaterial(string reference, WalkContext ctx, string context)
+    {
+        var id = ResolveAsset(reference, ctx.LevelKey, ctx.Directory, ctx.Aliases, out var type);
+        return type == AssetType.Material
+            ? id
+            : throw new InvalidDataException($"{context}: material '{reference}' resolved to {type}, expected Material.");
+    }
+
     private (AssetId Id, PrefabData? Data) ResolvePrefab(
         string reference, string levelKey, string? directory, Dictionary<string, string> aliases, string context)
     {
@@ -674,6 +684,13 @@ public sealed class LevelCooker(
             var model = ResolveModel(expanded, levelKey, directory, aliases, $"Level {levelKey}");
             type = AssetType.Level;
             return model.Level;
+        }
+
+        // Material file: "../Materials/wet-wood.material.json"
+        if (MaterialCooker.IsMaterial(expanded) && models is not null)
+        {
+            type = AssetType.Material;
+            return models.CookMaterial(expanded, directory);
         }
 
         // Prefab file: "../Props/lamp-post.prefab.json"
@@ -1057,6 +1074,7 @@ public sealed class LevelCooker(
         JsonElement? Channels = null,
         string[]? Tags = null,
         string? Model = null,
+        Dictionary<string, string>? Materials = null,
         string? Mesh = null,
         string? Material = null,
         string? Prefab = null,
