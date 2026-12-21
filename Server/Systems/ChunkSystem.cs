@@ -135,6 +135,8 @@ public class ChunkSystem(
     /// <summary>The player left: its entity leaves its chunk, which the players that see it are told like any change.</summary>
     public void RemovePlayerFromChunks(ConnectionContext context)
     {
+        world.Players.Remove(context.PrimaryEntity);
+        world.Strays.Remove(context.PrimaryEntity);
         world.DeleteEntity(context.PrimaryEntity);
         context.PrimaryEntity = EntityId.Invalid;
     }

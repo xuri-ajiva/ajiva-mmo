@@ -1,4 +1,5 @@
 using System.Numerics;
+using Client.Editor.Assets;
 using Client.Editor.Management;
 using Client.Editor.Workspace;
 using Client.Game;
@@ -39,6 +40,15 @@ internal sealed class AssetHubPanel(
 
     public void Render()
     {
+        EditorDragDrop.UpdateFrame();
+        var pendingFilter = EditorDragDrop.PendingCatalogFilter;
+        if (pendingFilter is { } filterType)
+        {
+            _windowOpen = true;
+            browser.SetTypeFilter(filterType);
+            EditorDragDrop.PendingCatalogFilter = null;
+        }
+
         if (!_windowOpen)
         {
             browser.ClearPreview();
@@ -56,7 +66,8 @@ internal sealed class AssetHubPanel(
                     ImGui.EndTabItem();
                 }
 
-                if (ImGui.BeginTabItem("Catalog"))
+                var catFlags = pendingFilter.HasValue ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+                if (ImGui.BeginTabItem("Catalog", catFlags))
                 {
                     if (ImGui.BeginChild("##ab_cat", Vector2.Zero)) browser.RenderContent();
                     ImGui.EndChild();
@@ -368,8 +379,9 @@ internal sealed class LiveToolsPanel(
                 sizeWorld.Y = 100;
                 centerWorld.Y = 50;
 
+                // DefaultGizmoCubeMesh spans [-1, +1] (2x2x2), so scale by half-extents.
                 var instance = new TransformInstance();
-                instance.SetTransform(Matrix4x4.CreateScale(sizeWorld) * Matrix4x4.CreateTranslation(centerWorld));
+                instance.SetTransform(Matrix4x4.CreateScale(sizeWorld * 0.5f) * Matrix4x4.CreateTranslation(centerWorld));
                 instance.HighlightColorRef = RegionColors[(worker.Key.Value - 1) % RegionColors.Length];
                 gizmos.InstanceInfos[(i32)index] = instance;
             }

@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using Client.Editor.Assets;
 using Client.Renderer;
 using Client.Renderer.PbrRenderer;
 using Common.Ecs;
@@ -30,7 +31,7 @@ public sealed class LevelShadowSync : IDebugLineSource
 
         _overlays.Clear();
         var alive = new HashSet<string>();
-        SyncList(doc.Nodes, Vector3.Zero, Quaternion.Identity, Vector3.One, ecs, alive);
+        SyncList(doc, doc.Nodes, Vector3.Zero, Quaternion.Identity, Vector3.One, ecs, alive);
 
         var stale = _nodeToEntity.Keys.Where(id => !alive.Contains(id)).ToList();
         foreach (var id in stale)
@@ -44,7 +45,7 @@ public sealed class LevelShadowSync : IDebugLineSource
         shadow.RenderBuilder.RequestReBuild();
     }
 
-    private void SyncList(List<LevelNode> nodes, Vector3 parentPos, Quaternion parentRot, Vector3 parentScale,
+    private void SyncList(LevelDocument doc, List<LevelNode> nodes, Vector3 parentPos, Quaternion parentRot, Vector3 parentScale,
         NClientEcsWorld ecs, HashSet<string> alive)
     {
         foreach (var node in nodes)
@@ -71,9 +72,17 @@ public sealed class LevelShadowSync : IDebugLineSource
                 ecs.Scale.Set(entity, new Scale { Value = worldScale });
 
                 if (hasVisual)
-                    ecs.Renderable.Set(entity, new Renderable());
+                {
+                    ecs.Renderable.Set(entity, new Renderable
+                    {
+                        Mesh = AssetPreviewResolver.Resolve(node.Mesh ?? node.Model, doc.FilePath, doc.Assets),
+                        Material = AssetPreviewResolver.Resolve(node.Material, doc.FilePath, doc.Assets),
+                    });
+                }
                 else if (ecs.Renderable.Has(entity))
+                {
                     ecs.Renderable.Remove(entity);
+                }
 
                 if (hasLight && lightNode is JsonObject lObj)
                 {
@@ -111,7 +120,7 @@ public sealed class LevelShadowSync : IDebugLineSource
                 _overlays.Add((new RigidTransform(worldPos, worldRot), size, new Vector4(0.75f, 0.35f, 1f, 0.85f)));
             }
 
-            SyncList(node.Children, worldPos, worldRot, worldScale, ecs, alive);
+            SyncList(doc, node.Children, worldPos, worldRot, worldScale, ecs, alive);
         }
     }
 

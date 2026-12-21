@@ -57,6 +57,8 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
         {
             if (world.IsAlive(PrimaryEntity))
             {
+                world.Players.Remove(PrimaryEntity);
+                world.Strays.Remove(PrimaryEntity);
                 world.DeleteEntity(PrimaryEntity);
                 PrimaryEntity = EntityId.Invalid;
                 TrySendOwnEntity(new NetEntId(serverId, EntityId.Invalid));
@@ -88,6 +90,7 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
                 Material = BuiltInAssets.PlayerMaterial,
             });
             world.Place(id);
+            world.Players.Add(id);
             PrimaryEntity = id;
             TrySendOwnEntity(new NetEntId(serverId, id));
             return;

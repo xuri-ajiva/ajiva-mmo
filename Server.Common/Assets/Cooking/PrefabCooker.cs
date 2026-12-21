@@ -138,6 +138,11 @@ public sealed class PrefabCooker(
 
     private AssetId Resolve(string key, string? directory, string reference)
     {
+        if (reference.Length == 32 &&
+            u128.TryParse(reference, System.Globalization.NumberStyles.AllowHexSpecifier,
+                System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+            return new AssetId(parsed);
+
         var hash = reference.IndexOf('#');
         if (hash < 0 || !ModelSources.IsModel(reference[..hash])) return AssetId.FromKey(reference);
         if (models is null || directory is null)

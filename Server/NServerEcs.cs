@@ -77,6 +77,12 @@ public class NServerEcs : EcsWorld
     /// </summary>
     public HashSet<EntityId> Mirrors { get; } = [];
 
+    /// <summary>
+    /// Player-controlled entities owned directly by <see cref="ConnectionContext"/>; never handed over across borders
+    /// because each worker manages its own player entity from <c>IPlayerInput.Move</c>.
+    /// </summary>
+    public HashSet<EntityId> Players { get; } = [];
+
     /// <summary>Empties the world for a new game server instance.</summary>
     /// <param name="region">The chunks it owns; null if there are no others.</param>
     public void Reset(SpacialGridInfo gridInfo, HyperAreaCoord? region = null)
@@ -84,6 +90,7 @@ public class NServerEcs : EcsWorld
         _region = region;
         Strays.Clear();
         Mirrors.Clear();
+        Players.Clear();
         ClearAllEntities();
         DeletedBodies.Clear();
         _gridVersion = 0;

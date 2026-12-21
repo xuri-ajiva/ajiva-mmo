@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
+using Client.Editor.Assets;
 using Client.Editor.Management;
 using Client.Renderer;
 using Client.Renderer.Resources;
@@ -85,6 +86,8 @@ public sealed class AssetBrowserWidgets(
 
         ImGui.End();
     }
+
+    internal void SetTypeFilter(AssetType type) => _type = type;
 
     internal void ClearPreview() => _preview.Clear();
 
@@ -216,20 +219,10 @@ public sealed class AssetBrowserWidgets(
         ImGui.TableSetColumnIndex(0);
         if (ImGui.Selectable($"{asset.Name}##{asset.Id}", asset.Id == _root.Id, ImGuiSelectableFlags.SpanAllColumns))
             Pick(asset);
-        if (ImGui.BeginDragDropSource())
-        {
-            var bytes = System.Text.Encoding.UTF8.GetBytes(asset.Name);
-            unsafe
-            {
-                fixed (byte* ptr = bytes)
-                    ImGui.SetDragDropPayload(SourceBrowserView.DragDropPayloadType, ptr, (nuint)bytes.Length);
-            }
+        // Pass exact 32-hex AssetId so both Shadow World preview and PrefabCooker resolve the exact catalog entry.
+        EditorDragDrop.BeginSource(asset.Type, asset.Id.ToString(), asset.Name);
 
-            ImGui.Text($"{asset.Type}: {asset.Name}");
-            ImGui.EndDragDropSource();
-        }
-
-        ImGui.SetItemTooltip($"{asset.Type} {asset.Id}\n{Explain(status.Availability)}\nDrag onto an Inspector AssetId/Mesh/Material field.");
+        ImGui.SetItemTooltip($"{asset.Type} {asset.Id}\n{Explain(status.Availability)}\nDrag onto a matching Inspector field.");
         ImGui.TableSetColumnIndex(1);
         RenderAvailability(status.Availability);
         ImGui.TableSetColumnIndex(2);
@@ -279,8 +272,8 @@ public sealed class AssetBrowserWidgets(
 
         ImGui.Text($"{_root.Type} {_root.Name}");
         ImGui.SameLine();
-        if (ImGui.SmallButton("Copy Key"))
-            ImGui.SetClipboardText(_root.Name);
+        if (ImGui.SmallButton("Copy ID"))
+            ImGui.SetClipboardText(_root.Id.ToString());
         ImGui.SameLine();
         RenderActions();
         ImGui.Separator();

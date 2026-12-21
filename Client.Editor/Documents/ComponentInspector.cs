@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using Client.Editor.Assets;
 using Common.Assets;
 using Common.Ecs;
 using Hexa.NET.ImGui;
@@ -158,13 +159,21 @@ public static class ComponentInspector
         }
         else if (type == typeof(AssetId))
         {
+            var expected = EditorDragDrop.InferTypeFromFieldName(name);
             var val = obj[name]?.GetValue<string>() ?? "";
+            ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
             var edited = ImGui.InputText(name, ref val, 256);
-            if (EditorLayers.Widgets.SourceBrowserView.TryAcceptDrop(out var dropped))
+            if (EditorDragDrop.TryAccept(expected, out var dropped))
             {
                 val = dropped;
                 edited = true;
             }
+
+            ImGui.SameLine();
+            if (ImGui.SmallButton($"...##browse_{name}"))
+                EditorDragDrop.PendingCatalogFilter = expected;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip($"Browse {expected} assets in Catalog");
 
             if (edited)
             {

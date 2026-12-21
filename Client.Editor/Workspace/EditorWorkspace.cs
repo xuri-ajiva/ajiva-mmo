@@ -1,5 +1,6 @@
 using System.Numerics;
 using Client.Desktop.Platform;
+using Client.Editor.Assets;
 using Client.Renderer;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
@@ -50,6 +51,9 @@ public sealed class EditorWorkspace(
 
     /// <summary>Optional hook to resolve a picked shadow ECS <see cref="EntityId"/> back to its document node ID.</summary>
     public Func<RenderWorld, EntityId, string?>? TryPickDocumentNode { get; set; }
+
+    /// <summary>Optional hook invoked when an asset is dropped onto the 3D viewport.</summary>
+    public Action<RenderWorld, AssetType, string, Vector3>? OnViewportAssetDropped { get; set; }
 
     public event Action<RenderWorld>? ActiveWorldChanged;
 
@@ -245,6 +249,37 @@ public sealed class EditorWorkspace(
                     selection.SelectDocumentNode(ActiveWorld, pickedNode);
             }
         }
+
+        // Accept asset drops directly onto the 3D viewport (previous ImGui item is the viewport InvisibleButton).
+        if (ActiveWorld.IsLive)
+        {
+            if (EditorDragDrop.TryAccept(AssetType.Prefab, out var droppedPrefab))
+                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Prefab, droppedPrefab, RaycastGround(imageMin, imageSize, view));
+        }
+        else
+        {
+            if (EditorDragDrop.TryAccept(AssetType.Mesh, out var droppedMesh))
+                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Mesh, droppedMesh, RaycastGround(imageMin, imageSize, view));
+            else if (EditorDragDrop.TryAccept(AssetType.Prefab, out var droppedPrefab))
+                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Prefab, droppedPrefab, RaycastGround(imageMin, imageSize, view));
+        }
+    }
+
+    private static Vector3 RaycastGround(Vector2 imageMin, Vector2 imageSize, in CameraView view)
+    {
+        var mouse = ImGui.GetMousePos();
+        var ndcX = (mouse.X - imageMin.X) / MathF.Max(1f, imageSize.X) * 2f - 1f;
+        var ndcY = 1f - (mouse.Y - imageMin.Y) / MathF.Max(1f, imageSize.Y) * 2f;
+        var (forward, right, up) = view.Rays;
+        var dir = Vector3.Normalize(forward + right * ndcX + up * ndcY);
+        if (MathF.Abs(dir.Y) > 1e-4f)
+        {
+            var t = -view.Position.Y / dir.Y;
+            if (t > 0.5f && t < 200f)
+                return view.Position + dir * t;
+        }
+
+        return view.Position + dir * 6f;
     }
 
     public void Dispose()

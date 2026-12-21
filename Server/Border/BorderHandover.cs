@@ -217,6 +217,12 @@ public sealed class BorderHandover(NServerEcs world, ServerId me, IBorderPeers p
         Dictionary<(ServerId To, bool Insist), List<EntityId>>? batches = null;
         foreach (var entity in world.Strays)
         {
+            if (world.Players.Contains(entity))
+            {
+                _done.Add(entity);
+                continue;
+            }
+
             _offers.TryGetValue(entity, out var offer);
             if (offer?.At is not null) continue; // its answer decides
 

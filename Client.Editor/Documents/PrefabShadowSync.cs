@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using Client.Editor.Assets;
 using Client.Renderer;
 using Client.Renderer.PbrRenderer;
 using Common.Assets;
@@ -58,8 +59,8 @@ public sealed class PrefabShadowSync : IDebugLineSource
                 var matRef = rendObj["Material"]?.GetValue<string>() ?? "";
                 ecs.Renderable.Set(entity, new Renderable
                 {
-                    Mesh = ResolvePreviewAssetId(meshRef),
-                    Material = ResolvePreviewAssetId(matRef),
+                    Mesh = AssetPreviewResolver.Resolve(meshRef, doc.FilePath),
+                    Material = AssetPreviewResolver.Resolve(matRef, doc.FilePath),
                 });
             }
             else if (ecs.Renderable.Has(entity))
@@ -133,12 +134,5 @@ public sealed class PrefabShadowSync : IDebugLineSource
         var near = new Aabb(around - new Vector3(200), around + new Vector3(200));
         foreach (var (shape, xf, color) in _colliders)
             lines.Add(shape, xf, near, color);
-    }
-
-    private static AssetId ResolvePreviewAssetId(string reference)
-    {
-        if (string.IsNullOrWhiteSpace(reference)) return default;
-        if (reference.Contains('#')) return default; // raw model file ref -> placeholder cube until cooked
-        return AssetId.FromKey(reference);
     }
 }

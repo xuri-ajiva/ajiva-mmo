@@ -72,6 +72,14 @@ public class Instanced3dDeferredRenderer(
         _lastZoneEnvironment = null;
         _depthPyramidIsCurrent = false;
         PixelReadResult = null;
+        // Reset per-scene lighting/atmosphere settings so switching worlds never carries over stale sky/fog/sun state.
+        Sun = new();
+        SkyLight = new();
+        Fog = new();
+        Bloom = new();
+        AutoExposure = new();
+        ColorGrading = new();
+        AmbientColor = new(0.15f, 0.17f, 0.22f);
         _fogPipeline?.ResetHistory();
         _exposurePipeline?.ResetHistory();
         _sunShadowPipeline?.Invalidate();

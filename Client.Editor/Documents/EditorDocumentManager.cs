@@ -3,8 +3,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Client.Editor.Assets;
 using Client.Editor.EditorLayers.Widgets;
+using Client.Editor.Management;
 using Client.Editor.Workspace;
 using Client.Renderer;
+using Common.Assets;
 using Common.Ecs;
 using Hexa.NET.ImGui;
 using Server.Common.Assets.Cooking;
@@ -13,12 +15,16 @@ namespace Client.Editor.Documents;
 
 /// <summary>
 /// Manages open <see cref="PrefabDocument"/> and <see cref="LevelDocument"/> tabs bound to Shadow
-/// <see cref="RenderWorld"/>s, wiring the File menu, Scene Tree, Inspector, Gizmos, tag validation, and Save/Cook &amp; Publish.
+/// <see cref="RenderWorld"/>s, wiring the File menu, Scene Tree, Inspector, Gizmos, Save As, tag validation,
+/// Viewport drag-and-drop, and Save/Cook &amp; Publish.
 /// </summary>
 internal sealed class EditorDocumentManager : IEditorWidget
 {
+    private const string TreeNodeDragPayload = "AJIVA_PREFAB_NODE_IDX";
+
     private readonly EditorWorkspace _workspace;
     private readonly SourcePublisher _publisher;
+    private readonly ManagementClient _management;
     private readonly Dictionary<RenderWorld, (PrefabDocument Doc, PrefabShadowSync Sync)> _prefabs = [];
     private readonly Dictionary<RenderWorld, (LevelDocument Doc, LevelShadowSync Sync)> _levels = [];
     private string _dragMergeKey = "";
@@ -27,21 +33,29 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private Vector3 _dragStartScale;
     private bool _draggingNode;
     private string _newTagInput = "";
+    private bool _openSaveAsModal;
+    private string _saveAsName = "";
+    private bool _openLiveSpawnModal;
+    private string _liveSpawnRef = "";
+    private Vector3 _liveSpawnPos;
 
     public EditorDocumentManager(
         EditorWorkspace workspace,
         SceneTreePanel sceneTree,
         InspectorPanel inspector,
-        SourcePublisher publisher)
+        SourcePublisher publisher,
+        ManagementClient management)
     {
         _workspace = workspace;
         _publisher = publisher;
+        _management = management;
 
         sceneTree.RenderShadowTree = RenderShadowTree;
         inspector.RenderDocumentInspector = RenderDocumentInspector;
         workspace.TryGetDocumentTransform = TryGetDocumentTransform;
         workspace.ApplyDocumentTransform = ApplyDocumentTransform;
         workspace.TryPickDocumentNode = TryPickDocumentNode;
+        workspace.OnViewportAssetDropped = OnViewportAssetDropped;
     }
 
     private string? TryPickDocumentNode(RenderWorld world, EntityId entity)
@@ -68,6 +82,37 @@ internal sealed class EditorDocumentManager : IEditorWidget
     }
 
     public void NewPrefab() => AttachPrefab(PrefabDocument.CreateEmpty());
+
+    public void CreatePrefabFromModel(string modelFilePath)
+    {
+        var propsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Props");
+        var rel = Path.GetRelativePath(propsDir, Path.GetFullPath(modelFilePath)).Replace('\\', '/');
+        var baseName = Path.GetFileNameWithoutExtension(modelFilePath);
+        var doc = PrefabDocument.CreateEmpty();
+        doc.Nodes[0].Name = baseName;
+        doc.Nodes[0].Components["Renderable"] = new JsonObject
+        {
+            ["Mesh"] = $"{rel}#mesh/{baseName}",
+            ["Material"] = "",
+        };
+        AttachPrefab(doc);
+    }
+
+    public void CreateLevelFromModel(string modelFilePath)
+    {
+        var levelsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
+        var rel = Path.GetRelativePath(levelsDir, Path.GetFullPath(modelFilePath)).Replace('\\', '/');
+        var baseName = Path.GetFileNameWithoutExtension(modelFilePath);
+        var doc = LevelDocument.CreateEmpty();
+        doc.Assets[baseName] = rel;
+        doc.Nodes.Add(new LevelNode
+        {
+            Name = baseName,
+            Model = $"@{baseName}",
+            Channels = "solid",
+        });
+        AttachLevel(doc);
+    }
 
     public void OpenLevel(string filePath)
     {
@@ -145,11 +190,14 @@ internal sealed class EditorDocumentManager : IEditorWidget
             ImGui.EndMenu();
         }
 
+        var hasDoc = _prefabs.ContainsKey(_workspace.ActiveWorld) || _levels.ContainsKey(_workspace.ActiveWorld);
         var hasPath = (_prefabs.TryGetValue(_workspace.ActiveWorld, out var activePrefab) && activePrefab.Doc.FilePath is not null)
                       || (_levels.TryGetValue(_workspace.ActiveWorld, out var activeLevel) && activeLevel.Doc.FilePath is not null);
         ImGui.Separator();
-        if (ImGui.MenuItem("Save", "Ctrl+S", false, hasPath))
-            SaveActive();
+        if (ImGui.MenuItem("Save", "Ctrl+S", false, hasDoc))
+            SaveOrSaveAsActive();
+        if (ImGui.MenuItem("Save As...", string.Empty, false, hasDoc))
+            RequestSaveAs();
 
         if (ImGui.MenuItem("Cook & Publish", string.Empty, false, hasPath && _publisher.CanPublish))
             CookAndPublishActive();
@@ -161,7 +209,151 @@ internal sealed class EditorDocumentManager : IEditorWidget
     {
         var io = ImGui.GetIO();
         if (io.KeyCtrl && !io.WantTextInput && ImGui.IsKeyPressed(ImGuiKey.S))
-            SaveActive();
+            SaveOrSaveAsActive();
+
+        DrawSaveAsModal();
+        DrawLiveSpawnModal();
+    }
+
+    private void SaveOrSaveAsActive()
+    {
+        if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var p))
+        {
+            if (p.Doc.FilePath is null) RequestSaveAs();
+            else SaveActive();
+        }
+        else if (_levels.TryGetValue(_workspace.ActiveWorld, out var l))
+        {
+            if (l.Doc.FilePath is null) RequestSaveAs();
+            else SaveActive();
+        }
+    }
+
+    private void RequestSaveAs()
+    {
+        if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var p))
+            _saveAsName = Path.GetFileNameWithoutExtension(p.Doc.DisplayName).Replace(".prefab", "", StringComparison.OrdinalIgnoreCase);
+        else if (_levels.TryGetValue(_workspace.ActiveWorld, out var l))
+            _saveAsName = Path.GetFileNameWithoutExtension(l.Doc.DisplayName).Replace(".level", "", StringComparison.OrdinalIgnoreCase);
+        _openSaveAsModal = true;
+    }
+
+    private void DrawSaveAsModal()
+    {
+        if (_openSaveAsModal)
+        {
+            ImGui.OpenPopup("Save Document As");
+            _openSaveAsModal = false;
+        }
+
+        var open = true;
+        if (!ImGui.BeginPopupModal("Save Document As", ref open, ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        var isPrefab = _prefabs.ContainsKey(_workspace.ActiveWorld);
+        var folder = Path.Combine(EditorPaths.FindResourcesRoot(), isPrefab ? "Props" : "Levels");
+        var ext = isPrefab ? ".prefab.json" : ".level.json";
+
+        ImGui.Text($"Folder: {folder}");
+        ImGui.InputText("Name", ref _saveAsName, 128);
+        ImGui.TextDisabled($"File: {_saveAsName.Trim()}{ext}");
+        ImGui.Separator();
+
+        ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_saveAsName));
+        if (ImGui.Button("Save"))
+        {
+            var path = Path.Combine(folder, _saveAsName.Trim() + ext);
+            if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var p))
+            {
+                p.Doc.Save(path);
+                _workspace.ActiveWorld.Name = p.Doc.DisplayName;
+                p.Sync.Sync(p.Doc, _workspace.ActiveWorld);
+            }
+            else if (_levels.TryGetValue(_workspace.ActiveWorld, out var l))
+            {
+                l.Doc.Save(path);
+                _workspace.ActiveWorld.Name = l.Doc.DisplayName;
+                l.Sync.Sync(l.Doc, _workspace.ActiveWorld);
+            }
+
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndDisabled();
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
+    }
+
+    private void DrawLiveSpawnModal()
+    {
+        if (_openLiveSpawnModal)
+        {
+            ImGui.OpenPopup("Spawn Prefab in Live World");
+            _openLiveSpawnModal = false;
+        }
+
+        var open = true;
+        if (!ImGui.BeginPopupModal("Spawn Prefab in Live World", ref open, ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        ImGui.Text($"Prefab: {_liveSpawnRef}");
+        ImGui.DragFloat3("Position", ref _liveSpawnPos, 0.25f);
+        ImGui.TextDisabled($"Connected workers: {_management.Servers.Count}");
+        ImGui.Separator();
+
+        if (ImGui.Button("Spawn"))
+        {
+            var id = AssetPreviewResolver.Resolve(_liveSpawnRef);
+            if (id.IsEmpty || !_liveSpawnRef.Contains("/prefab", StringComparison.OrdinalIgnoreCase))
+            {
+                var key = Path.GetFileName(_liveSpawnRef).Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase);
+                id = AssetId.FromKey($"{key}/prefab");
+            }
+
+            _management.SpawnTestEntities(id, revision: 0);
+            ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+        ImGui.EndPopup();
+    }
+
+    private void OnViewportAssetDropped(RenderWorld world, AssetType type, string reference, Vector3 worldPos)
+    {
+        if (world.IsLive)
+        {
+            if (type == AssetType.Prefab)
+            {
+                _liveSpawnRef = reference;
+                _liveSpawnPos = worldPos;
+                _openLiveSpawnModal = true;
+            }
+
+            return;
+        }
+
+        if (_prefabs.TryGetValue(world, out var p))
+        {
+            var node = p.Doc.AddNode(-1, Path.GetFileNameWithoutExtension(reference));
+            p.Doc.SetLocalTransform(node, worldPos, Quaternion.Identity, Vector3.One);
+            if (type == AssetType.Mesh)
+                node.Components["Renderable"] = new JsonObject { ["Mesh"] = reference, ["Material"] = "" };
+            p.Sync.Sync(p.Doc, world);
+            _workspace.Selection.SelectDocumentNode(world, node.Id);
+            world.Name = p.Doc.DisplayName + "*";
+        }
+        else if (_levels.TryGetValue(world, out var l))
+        {
+            var node = l.Doc.AddNode(null, Path.GetFileNameWithoutExtension(reference));
+            node.Position = worldPos;
+            if (type == AssetType.Prefab) node.Prefab = reference;
+            else node.Mesh = reference;
+            l.Sync.Sync(l.Doc, world);
+            _workspace.Selection.SelectDocumentNode(world, node.Id);
+            world.Name = l.Doc.DisplayName + "*";
+        }
     }
 
     private void SaveActive()
@@ -215,14 +407,24 @@ internal sealed class EditorDocumentManager : IEditorWidget
         }
 
         ImGui.SameLine();
-        if (doc.FilePath is not null && ImGui.SmallButton(doc.Dirty ? "Save*" : "Save"))
-            SaveActive();
+        if (ImGui.SmallButton(doc.Dirty ? "Save*" : "Save"))
+            SaveOrSaveAsActive();
 
         if (doc.FilePath is not null && _publisher.CanPublish)
         {
             ImGui.SameLine();
             if (ImGui.SmallButton("Cook & Publish"))
                 CookAndPublishActive();
+        }
+
+        if (doc.FilePath is not null && _management.Servers.Count > 0)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Spawn Live"))
+            {
+                var key = Path.GetFileName(doc.FilePath).Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase);
+                _management.SpawnTestEntities(AssetId.FromKey($"{key}/prefab"), revision: 0);
+            }
         }
 
         ImGui.Separator();
@@ -250,6 +452,29 @@ internal sealed class EditorDocumentManager : IEditorWidget
         var open = ImGui.TreeNodeEx($"{node.Name}###pnode_{node.Id}", flags);
         if (ImGui.IsItemClicked())
             _workspace.Selection.SelectDocumentNode(world, node.Id);
+
+        if (ImGui.BeginDragDropSource())
+        {
+            unsafe { ImGui.SetDragDropPayload(TreeNodeDragPayload, &index, sizeof(i32)); }
+            ImGui.Text($"Reparent {node.Name}");
+            ImGui.EndDragDropSource();
+        }
+
+        if (ImGui.BeginDragDropTarget())
+        {
+            unsafe
+            {
+                var payload = ImGui.AcceptDragDropPayload(TreeNodeDragPayload);
+                if (!payload.IsNull && payload.Data != null && payload.DataSize == sizeof(i32))
+                {
+                    var dragged = *(i32*)payload.Data;
+                    if (doc.ReparentNode(dragged, index))
+                        sync.Sync(doc, world);
+                }
+            }
+
+            ImGui.EndDragDropTarget();
+        }
 
         if (ImGui.BeginPopupContextItem($"ctx_{node.Id}"))
         {
@@ -418,14 +643,41 @@ internal sealed class EditorDocumentManager : IEditorWidget
         }
 
         ImGui.SameLine();
-        if (doc.FilePath is not null && ImGui.SmallButton(doc.Dirty ? "Save*" : "Save"))
-            SaveActive();
+        if (ImGui.SmallButton(doc.Dirty ? "Save*" : "Save"))
+            SaveOrSaveAsActive();
 
         if (doc.FilePath is not null && _publisher.CanPublish)
         {
             ImGui.SameLine();
             if (ImGui.SmallButton("Cook & Publish"))
                 CookAndPublishActive();
+        }
+
+        if (ImGui.CollapsingHeader("Environment###lvl_env"))
+        {
+            doc.Environment ??= new JsonObject();
+            var sun = doc.Environment["sun"] as JsonObject ?? (JsonObject)(doc.Environment["sun"] = new JsonObject());
+            var tod = sun["timeOfDay"]?.GetValue<f32>() ?? 10f;
+            if (ImGui.SliderFloat("Time of Day", ref tod, 0f, 24f, "%.1f h")) { sun["timeOfDay"] = tod; doc.Dirty = true; }
+            var heading = sun["sunriseHeading"]?.GetValue<f32>() ?? 40f;
+            if (ImGui.SliderFloat("Sun Heading", ref heading, 0f, 360f, "%.0f°")) { sun["sunriseHeading"] = heading; doc.Dirty = true; }
+
+            var sky = doc.Environment["sky"] as JsonObject ?? (JsonObject)(doc.Environment["sky"] = new JsonObject());
+            var skyEn = sky["enabled"]?.GetValue<bool>() ?? true;
+            if (ImGui.Checkbox("Sky Enabled", ref skyEn)) { sky["enabled"] = skyEn; doc.Dirty = true; }
+            var skyBr = sky["brightness"]?.GetValue<f32>() ?? 1f;
+            if (ImGui.DragFloat("Sky Brightness", ref skyBr, 0.05f, 0f, 10f)) { sky["brightness"] = skyBr; doc.Dirty = true; }
+
+            var fog = doc.Environment["fog"] as JsonObject ?? (JsonObject)(doc.Environment["fog"] = new JsonObject());
+            var fogEn = fog["enabled"]?.GetValue<bool>() ?? false;
+            if (ImGui.Checkbox("Fog Enabled", ref fogEn)) { fog["enabled"] = fogEn; doc.Dirty = true; }
+            if (fogEn)
+            {
+                var dens = fog["density"]?.GetValue<f32>() ?? 0.02f;
+                if (ImGui.DragFloat("Fog Density", ref dens, 0.002f, 0f, 1f)) { fog["density"] = dens; doc.Dirty = true; }
+                var col = PrefabDocument.ReadVec3(fog["color"], new Vector3(0.7f, 0.8f, 0.9f));
+                if (ImGui.ColorEdit3("Fog Color", ref col)) { fog["color"] = PrefabDocument.WriteVec3(col); doc.Dirty = true; }
+            }
         }
 
         ImGui.Separator();
@@ -538,22 +790,32 @@ internal sealed class EditorDocumentManager : IEditorWidget
         var channels = node.Channels ?? "";
         if (ImGui.InputText("Channels", ref channels, 64)) { node.Channels = string.IsNullOrWhiteSpace(channels) ? null : channels; doc.Dirty = true; }
         var mesh = node.Mesh ?? "";
-        if (ImGui.InputText("Mesh", ref mesh, 256) || SourceBrowserView.TryAcceptDrop(out mesh))
+        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
+        if (ImGui.InputText("Mesh", ref mesh, 256) || EditorDragDrop.TryAccept(AssetType.Mesh, out mesh))
         {
             node.Mesh = string.IsNullOrWhiteSpace(mesh) ? null : mesh;
             doc.Dirty = true;
             sync.Sync(doc, world);
         }
 
+        ImGui.SameLine();
+        if (ImGui.SmallButton("...##lvl_mesh")) EditorDragDrop.PendingCatalogFilter = AssetType.Mesh;
+
         var mat = node.Material ?? "";
-        if (ImGui.InputText("Material", ref mat, 256) || SourceBrowserView.TryAcceptDrop(out mat))
+        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
+        if (ImGui.InputText("Material", ref mat, 256) || EditorDragDrop.TryAccept(AssetType.Material, out mat))
         {
             node.Material = string.IsNullOrWhiteSpace(mat) ? null : mat;
             doc.Dirty = true;
+            sync.Sync(doc, world);
         }
 
+        ImGui.SameLine();
+        if (ImGui.SmallButton("...##lvl_mat")) EditorDragDrop.PendingCatalogFilter = AssetType.Material;
+
         var model = node.Model ?? "";
-        if (ImGui.InputText("Model", ref model, 256) || SourceBrowserView.TryAcceptDrop(out model))
+        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
+        if (ImGui.InputText("Model", ref model, 256) || EditorDragDrop.TryAccept(AssetType.Mesh, out model))
         {
             node.Model = string.IsNullOrWhiteSpace(model) ? null : model;
             doc.Dirty = true;
@@ -561,12 +823,16 @@ internal sealed class EditorDocumentManager : IEditorWidget
         }
 
         var prefab = node.Prefab ?? "";
-        if (ImGui.InputText("Prefab", ref prefab, 256) || SourceBrowserView.TryAcceptDrop(out prefab))
+        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
+        if (ImGui.InputText("Prefab", ref prefab, 256) || EditorDragDrop.TryAccept(AssetType.Prefab, out prefab))
         {
             node.Prefab = string.IsNullOrWhiteSpace(prefab) ? null : prefab;
             doc.Dirty = true;
             sync.Sync(doc, world);
         }
+
+        ImGui.SameLine();
+        if (ImGui.SmallButton("...##lvl_pfb")) EditorDragDrop.PendingCatalogFilter = AssetType.Prefab;
 
         ImGui.SeparatorText("Tags");
         string? removeTag = null;

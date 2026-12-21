@@ -27,7 +27,11 @@ internal sealed class SourceBrowserView(
     private string _selectedDir = EditorPaths.FindResourcesRoot();
     private string _filter = "";
     private f32 _tileSize = 84f;
-    private string? _dragPayload;
+    private string? _cookModalFile;
+    private string _cookKey = "";
+    private f32 _cookScale = 1f;
+    private i32 _cookBc7Quality = 1;
+    private bool _openCookModal;
 
     public void RenderContent()
     {
@@ -56,6 +60,7 @@ internal sealed class SourceBrowserView(
             DrawFileGrid();
 
         ImGui.EndChild();
+        DrawCookModal();
     }
 
     private void DrawFolderTree(string dir)
@@ -122,20 +127,9 @@ internal sealed class SourceBrowserView(
             if (ImGui.IsItemHovered() && ImGui.IsMouseDoubleClicked(ImGuiMouseButton.Left))
                 OpenFile(file);
 
-            if (ImGui.BeginDragDropSource())
-            {
-                var rel = Path.GetRelativePath(_rootDir, file).Replace('\\', '/');
-                _dragPayload = rel;
-                var bytes = Encoding.UTF8.GetBytes(rel);
-                unsafe
-                {
-                    fixed (byte* ptr = bytes)
-                        ImGui.SetDragDropPayload(DragDropPayloadType, ptr, (nuint)bytes.Length);
-                }
-
-                ImGui.Text(rel);
-                ImGui.EndDragDropSource();
-            }
+            var rel = Path.GetRelativePath(_rootDir, file).Replace('\\', '/');
+            var dragType = AssetTypeForFile(fileName);
+            EditorDragDrop.BeginSource(dragType, rel, fileName);
 
             if (ImGui.BeginPopupContextItem($"fctx_{fileName}"))
             {
@@ -143,12 +137,23 @@ internal sealed class SourceBrowserView(
                     documents.OpenPrefab(file);
                 if (fileName.EndsWith(".level.json", StringComparison.OrdinalIgnoreCase) && ImGui.MenuItem("Open Level Editor"))
                     documents.OpenLevel(file);
-                if (ImGui.MenuItem("Cook & Publish", string.Empty, false, publisher.CanPublish))
+                if (dragType == AssetType.Mesh)
                 {
-                    var key = Path.GetFileNameWithoutExtension(fileName)
+                    if (ImGui.MenuItem("Create Prefab from Model"))
+                        documents.CreatePrefabFromModel(file);
+                    if (ImGui.MenuItem("Create Level from Model"))
+                        documents.CreateLevelFromModel(file);
+                }
+
+                if (ImGui.MenuItem("Cook & Publish...", string.Empty, false, publisher.CanPublish))
+                {
+                    _cookModalFile = file;
+                    _cookKey = Path.GetFileNameWithoutExtension(fileName)
                         .Replace(".prefab", "", StringComparison.OrdinalIgnoreCase)
                         .Replace(".level", "", StringComparison.OrdinalIgnoreCase);
-                    publisher.Publish(new SourceCookInput(file, Path.GetDirectoryName(file), key, 1f, 1));
+                    _cookScale = 1f;
+                    _cookBc7Quality = 1;
+                    _openCookModal = true;
                 }
 
                 ImGui.EndPopup();
@@ -169,6 +174,54 @@ internal sealed class SourceBrowserView(
             documents.OpenPrefab(file);
         else if (file.EndsWith(".level.json", StringComparison.OrdinalIgnoreCase))
             documents.OpenLevel(file);
+    }
+
+    private void DrawCookModal()
+    {
+        if (_openCookModal)
+        {
+            ImGui.OpenPopup("Cook & Publish Asset");
+            _openCookModal = false;
+        }
+
+        var open = true;
+        if (!ImGui.BeginPopupModal("Cook & Publish Asset", ref open, ImGuiWindowFlags.AlwaysAutoResize))
+            return;
+
+        if (_cookModalFile is not null)
+        {
+            ImGui.Text($"Source: {Path.GetFileName(_cookModalFile)}");
+            ImGui.InputText("Catalog Key", ref _cookKey, 128);
+            ImGui.DragFloat("Model Scale", ref _cookScale, 0.01f, 0.001f, 100f);
+            ImGui.SliderInt("BC7 Quality", ref _cookBc7Quality, 0, 4);
+            ImGui.Separator();
+
+            ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_cookKey) || !publisher.CanPublish);
+            if (ImGui.Button("Cook & Publish"))
+            {
+                publisher.Publish(new SourceCookInput(_cookModalFile, Path.GetDirectoryName(_cookModalFile),
+                    _cookKey.Trim(), _cookScale, _cookBc7Quality));
+                ImGui.CloseCurrentPopup();
+            }
+
+            ImGui.EndDisabled();
+            ImGui.SameLine();
+            if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+        }
+
+        ImGui.EndPopup();
+    }
+
+    private static AssetType AssetTypeForFile(string fileName)
+    {
+        if (fileName.EndsWith(".level.json", StringComparison.OrdinalIgnoreCase)) return AssetType.Level;
+        if (fileName.EndsWith(".prefab.json", StringComparison.OrdinalIgnoreCase)) return AssetType.Prefab;
+        if (fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase) ||
+            fileName.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
+            return AssetType.Mesh;
+        return AssetType.Texture;
     }
 
     private static (string Badge, Vector4 Color) Classify(string fileName)
