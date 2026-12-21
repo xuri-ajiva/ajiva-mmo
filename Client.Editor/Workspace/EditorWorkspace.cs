@@ -66,19 +66,45 @@ public sealed class EditorWorkspace(
     /// Creates a new isolated <see cref="RenderWorld"/> sharing the global <see cref="AssetResources"/> GPU cache,
     /// switches to it, and returns it.
     /// </summary>
-    public RenderWorld CreateShadowWorld(string? name = null, bool loadStudioFloor = true,
+    public RenderWorld CreateShadowWorld(string? name = null, bool showStudioGrid = true,
         IReadOnlyList<IDebugLineSource>? debugLineSources = null)
     {
         var label = string.IsNullOrWhiteSpace(name) ? $"Shadow {_nextUntitled++}" : name;
         var ecs = new NClientEcsWorld();
         var scene = new Scene(loader, uploads, assetSource, sharedAssets);
-        if (loadStudioFloor) scene.LoadProceduralLevel();
         var camera = new FreeCamera();
         var builder = new UnifiedRenderableInstanceCollectionBuilder(ecs, loader, scene, camera);
-        var world = new RenderWorld(label, isLive: false, ecs, scene, builder, camera, debugLineSources: debugLineSources);
+        var lines = new List<IDebugLineSource>();
+        if (showStudioGrid) lines.Add(StudioGridLines.Instance);
+        if (debugLineSources is not null) lines.AddRange(debugLineSources);
+        var world = new RenderWorld(label, isLive: false, ecs, scene, builder, camera, debugLineSources: lines);
         _shadowWorlds.Add(world);
         SelectWorld(world);
         return world;
+    }
+
+    private sealed class StudioGridLines : IDebugLineSource
+    {
+        public static readonly StudioGridLines Instance = new();
+        private static readonly Vector4 GridMajor = new(0.35f, 0.35f, 0.38f, 0.7f);
+        private static readonly Vector4 GridMinor = new(0.22f, 0.22f, 0.25f, 0.45f);
+        private static readonly Vector4 AxisX = new(0.85f, 0.25f, 0.25f, 0.9f);
+        private static readonly Vector4 AxisZ = new(0.25f, 0.50f, 0.90f, 0.9f);
+
+        public void AddLines(DebugLines lines, in CameraViews camera)
+        {
+            const i32 extent = 20;
+            for (var i = -extent; i <= extent; i++)
+            {
+                if (i == 0) continue;
+                var col = i % 5 == 0 ? GridMajor : GridMinor;
+                lines.Add(new Vector3(i, 0, -extent), new Vector3(i, 0, extent), col);
+                lines.Add(new Vector3(-extent, 0, i), new Vector3(extent, 0, i), col);
+            }
+
+            lines.Add(new Vector3(-extent, 0, 0), new Vector3(extent, 0, 0), AxisX);
+            lines.Add(new Vector3(0, 0, -extent), new Vector3(0, 0, extent), AxisZ);
+        }
     }
 
     /// <summary>Closes and disposes a shadow world without releasing shared GPU assets still used by other worlds.</summary>

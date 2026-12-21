@@ -90,7 +90,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private void AttachLevel(LevelDocument doc)
     {
         var sync = new LevelShadowSync();
-        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, loadStudioFloor: false, debugLineSources: [sync]);
+        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, showStudioGrid: true, debugLineSources: [sync]);
         sync.Sync(doc, shadow);
         _levels[shadow] = (doc, sync);
         if (doc.Nodes.Count > 0)
@@ -99,8 +99,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     private void AttachPrefab(PrefabDocument doc)
     {
-        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, loadStudioFloor: true);
         var sync = new PrefabShadowSync();
+        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, showStudioGrid: true, debugLineSources: [sync]);
         sync.Sync(doc, shadow);
         _prefabs[shadow] = (doc, sync);
         if (doc.Nodes.Count > 0)
@@ -616,12 +616,144 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         ImGui.EndDisabled();
 
-        if (node.Extras.Count > 0)
+        ImGui.SeparatorText("Node Features");
+        if (DrawLevelNodeFeatures(node))
         {
-            ImGui.SeparatorText("Attached Data");
-            foreach (var (k, v) in node.Extras)
-                ImGui.TextWrapped($"{k}: {v?.ToJsonString() ?? "null"}");
+            doc.Dirty = true;
+            world.Name = doc.DisplayName + "*";
+            sync.Sync(doc, world);
         }
+    }
+
+    private static bool DrawLevelNodeFeatures(LevelNode node)
+    {
+        var changed = false;
+        string? toRemove = null;
+
+        if (node.Extras.TryGetValue("physics", out var physNode) && physNode is JsonObject phys)
+        {
+            var open = ImGui.CollapsingHeader("Physics###lf_phys", ImGuiTreeNodeFlags.DefaultOpen);
+            ImGui.SameLine(MathF.Max(120, ImGui.GetContentRegionAvail().X - 55));
+            if (ImGui.SmallButton("Remove##rm_phys")) toRemove = "physics";
+            if (open)
+            {
+                string[] kinds = ["static", "dynamic", "destructible"];
+                var cur = phys["body"]?.GetValue<string>() ?? "static";
+                var idx = Math.Max(0, Array.FindIndex(kinds, k => k.Equals(cur, StringComparison.OrdinalIgnoreCase)));
+                if (ImGui.Combo("Body##lp_body", ref idx, kinds, kinds.Length)) { phys["body"] = kinds[idx]; changed = true; }
+                var mat = phys["material"]?.GetValue<string>() ?? "stone";
+                if (ImGui.InputText("Material##lp_mat", ref mat, 64)) { phys["material"] = mat; changed = true; }
+            }
+        }
+
+        if (node.Extras.TryGetValue("light", out var lightNode) && lightNode is JsonObject light)
+        {
+            var open = ImGui.CollapsingHeader("Light###lf_light", ImGuiTreeNodeFlags.DefaultOpen);
+            ImGui.SameLine(MathF.Max(120, ImGui.GetContentRegionAvail().X - 55));
+            if (ImGui.SmallButton("Remove##rm_light")) toRemove = "light";
+            if (open)
+            {
+                var col = PrefabDocument.ReadVec3(light["color"], Vector3.One);
+                if (ImGui.ColorEdit3("Color##ll_col", ref col)) { light["color"] = PrefabDocument.WriteVec3(col); changed = true; }
+                var intensity = light["intensity"]?.GetValue<f32>() ?? 10f;
+                if (ImGui.DragFloat("Intensity##ll_int", ref intensity, 0.5f, 0, 5000)) { light["intensity"] = intensity; changed = true; }
+                var radius = light["radius"]?.GetValue<f32>() ?? 8f;
+                if (ImGui.DragFloat("Radius##ll_rad", ref radius, 0.25f, 0.1f, 500)) { light["radius"] = radius; changed = true; }
+            }
+        }
+
+        if (node.Extras.TryGetValue("trigger", out var trigNode) && trigNode is JsonObject trig)
+        {
+            var open = ImGui.CollapsingHeader("Trigger / Physics Volume###lf_trig", ImGuiTreeNodeFlags.DefaultOpen);
+            ImGui.SameLine(MathF.Max(120, ImGui.GetContentRegionAvail().X - 55));
+            if (ImGui.SmallButton("Remove##rm_trig")) toRemove = "trigger";
+            if (open)
+            {
+                var size = PrefabDocument.ReadVec3(trig["size"], new Vector3(4, 4, 4));
+                if (ImGui.DragFloat3("Size##lt_size", ref size, 0.1f, 0.1f, 5000)) { trig["size"] = PrefabDocument.WriteVec3(size); changed = true; }
+                var del = trig["delete"]?.GetValue<bool>() ?? false;
+                if (ImGui.Checkbox("Delete entities##lt_del", ref del)) { trig["delete"] = del; changed = true; }
+                var wind = PrefabDocument.ReadVec3(trig["wind"], Vector3.Zero);
+                if (ImGui.DragFloat3("Wind##lt_wind", ref wind, 0.1f)) { trig["wind"] = PrefabDocument.WriteVec3(wind); changed = true; }
+                var drag = trig["drag"]?.GetValue<f32>() ?? 0f;
+                if (ImGui.DragFloat("Drag##lt_drag", ref drag, 0.05f, 0, 20)) { trig["drag"] = drag; changed = true; }
+                var prio = trig["priority"]?.GetValue<i32>() ?? 0;
+                if (ImGui.DragInt("Priority##lt_prio", ref prio)) { trig["priority"] = prio; changed = true; }
+            }
+        }
+
+        if (node.Extras.TryGetValue("zone", out var zoneNode) && zoneNode is JsonObject zone)
+        {
+            var open = ImGui.CollapsingHeader("Mood Zone###lf_zone", ImGuiTreeNodeFlags.DefaultOpen);
+            ImGui.SameLine(MathF.Max(120, ImGui.GetContentRegionAvail().X - 55));
+            if (ImGui.SmallButton("Remove##rm_zone")) toRemove = "zone";
+            if (open)
+            {
+                var size = PrefabDocument.ReadVec3(zone["size"], new Vector3(10, 5, 10));
+                if (ImGui.DragFloat3("Size##lz_size", ref size, 0.1f, 0.1f, 5000)) { zone["size"] = PrefabDocument.WriteVec3(size); changed = true; }
+                var blend = zone["blendDistance"]?.GetValue<f32>() ?? 2f;
+                if (ImGui.DragFloat("Blend distance##lz_blend", ref blend, 0.1f, 0, 100)) { zone["blendDistance"] = blend; changed = true; }
+                var prio = zone["priority"]?.GetValue<i32>() ?? 1;
+                if (ImGui.DragInt("Priority##lz_prio", ref prio)) { zone["priority"] = prio; changed = true; }
+            }
+        }
+
+        if (node.Extras.TryGetValue("probe", out var probeNode) && probeNode is JsonObject probe)
+        {
+            var open = ImGui.CollapsingHeader("Reflection Probe###lf_probe", ImGuiTreeNodeFlags.DefaultOpen);
+            ImGui.SameLine(MathF.Max(120, ImGui.GetContentRegionAvail().X - 55));
+            if (ImGui.SmallButton("Remove##rm_probe")) toRemove = "probe";
+            if (open)
+            {
+                var size = PrefabDocument.ReadVec3(probe["boxSize"], new Vector3(8, 5, 8));
+                if (ImGui.DragFloat3("Box size##lpr_size", ref size, 0.1f, 0.5f, 500)) { probe["boxSize"] = PrefabDocument.WriteVec3(size); changed = true; }
+                var prio = probe["priority"]?.GetValue<i32>() ?? 0;
+                if (ImGui.DragInt("Priority##lpr_prio", ref prio)) { probe["priority"] = prio; changed = true; }
+            }
+        }
+
+        if (toRemove is not null)
+        {
+            node.Extras.Remove(toRemove);
+            changed = true;
+        }
+
+        if (ImGui.BeginCombo("##add_level_feature", "+ Add Feature"))
+        {
+            if (!node.Extras.ContainsKey("physics") && ImGui.Selectable("Physics"))
+            {
+                node.Extras["physics"] = new JsonObject { ["body"] = "static", ["material"] = "stone" };
+                changed = true;
+            }
+
+            if (!node.Extras.ContainsKey("light") && ImGui.Selectable("Point Light"))
+            {
+                node.Extras["light"] = new JsonObject { ["kind"] = "point", ["color"] = PrefabDocument.WriteVec3(Vector3.One), ["intensity"] = 20f, ["radius"] = 10f };
+                changed = true;
+            }
+
+            if (!node.Extras.ContainsKey("trigger") && ImGui.Selectable("Trigger / Physics Volume"))
+            {
+                node.Extras["trigger"] = new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(4, 4, 4)), ["delete"] = false, ["priority"] = 0 };
+                changed = true;
+            }
+
+            if (!node.Extras.ContainsKey("zone") && ImGui.Selectable("Mood Zone (Camera / Fog)"))
+            {
+                node.Extras["zone"] = new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(10, 5, 10)), ["blendDistance"] = 2f, ["priority"] = 1 };
+                changed = true;
+            }
+
+            if (!node.Extras.ContainsKey("probe") && ImGui.Selectable("Reflection Probe"))
+            {
+                node.Extras["probe"] = new JsonObject { ["boxSize"] = PrefabDocument.WriteVec3(new Vector3(8, 5, 8)), ["priority"] = 0 };
+                changed = true;
+            }
+
+            ImGui.EndCombo();
+        }
+
+        return changed;
     }
 
     private void ApplyLevelTransform(RenderWorld world, LevelDocument doc, LevelShadowSync sync, string nodeId,
@@ -683,7 +815,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     private static List<string> FindResourceFiles(string pattern)
     {
-        var root = Path.Combine(Directory.GetCurrentDirectory(), "Client", "resources");
+        var root = EditorPaths.FindResourcesRoot();
         if (!Directory.Exists(root)) return [];
         return [.. Directory.EnumerateFiles(root, pattern, SearchOption.AllDirectories).OrderBy(p => p)];
     }

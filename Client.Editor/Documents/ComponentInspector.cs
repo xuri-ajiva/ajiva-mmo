@@ -182,6 +182,17 @@ public static class ComponentInspector
 
     public static JsonObject CreateDefaultJson([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType)
     {
+        if (clrType == typeof(RigidBody))
+        {
+            return new JsonObject
+            {
+                ["Type"] = "Dynamic",
+                ["Shape"] = "Box",
+                ["Size"] = PrefabDocument.WriteVec3(new Vector3(0.5f)),
+                ["Material"] = "Wood",
+            };
+        }
+
         var obj = new JsonObject();
         foreach (var field in clrType.GetFields(BindingFlags.Public | BindingFlags.Instance))
             obj[field.Name] = DefaultValueFor(field.FieldType);

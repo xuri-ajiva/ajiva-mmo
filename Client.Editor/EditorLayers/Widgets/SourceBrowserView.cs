@@ -23,8 +23,8 @@ internal sealed class SourceBrowserView(
     private static readonly string[] SupportedExtensions =
         [".level.json", ".prefab.json", ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga"];
 
-    private string _rootDir = Path.Combine(Directory.GetCurrentDirectory(), "Client", "resources");
-    private string _selectedDir = Path.Combine(Directory.GetCurrentDirectory(), "Client", "resources");
+    private string _rootDir = EditorPaths.FindResourcesRoot();
+    private string _selectedDir = EditorPaths.FindResourcesRoot();
     private string _filter = "";
     private f32 _tileSize = 84f;
     private string? _dragPayload;

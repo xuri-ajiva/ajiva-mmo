@@ -216,7 +216,20 @@ public sealed class AssetBrowserWidgets(
         ImGui.TableSetColumnIndex(0);
         if (ImGui.Selectable($"{asset.Name}##{asset.Id}", asset.Id == _root.Id, ImGuiSelectableFlags.SpanAllColumns))
             Pick(asset);
-        ImGui.SetItemTooltip($"{asset.Type} {asset.Id}\n{Explain(status.Availability)}");
+        if (ImGui.BeginDragDropSource())
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(asset.Name);
+            unsafe
+            {
+                fixed (byte* ptr = bytes)
+                    ImGui.SetDragDropPayload(SourceBrowserView.DragDropPayloadType, ptr, (nuint)bytes.Length);
+            }
+
+            ImGui.Text($"{asset.Type}: {asset.Name}");
+            ImGui.EndDragDropSource();
+        }
+
+        ImGui.SetItemTooltip($"{asset.Type} {asset.Id}\n{Explain(status.Availability)}\nDrag onto an Inspector AssetId/Mesh/Material field.");
         ImGui.TableSetColumnIndex(1);
         RenderAvailability(status.Availability);
         ImGui.TableSetColumnIndex(2);
@@ -265,6 +278,9 @@ public sealed class AssetBrowserWidgets(
         }
 
         ImGui.Text($"{_root.Type} {_root.Name}");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Copy Key"))
+            ImGui.SetClipboardText(_root.Name);
         ImGui.SameLine();
         RenderActions();
         ImGui.Separator();
