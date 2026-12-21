@@ -32,6 +32,9 @@ public sealed record PhysicsSettings
     /// <summary>Below this approach speed (m/s) nothing bounces, so resting things don't jitter.</summary>
     public f32 RestitutionThreshold { get; init; } = 1;
 
+    /// <summary>A contact that pushes while bodies approach faster than this (m/s) is an impact; see <see cref="PhysicsWorld.Impacts"/>.</summary>
+    public f32 ImpactSpeed { get; init; } = 1;
+
     public f32 MaxLinearSpeed { get; init; } = 400;
 
     /// <summary>A body slower than this (m/s, turning counted at its farthest point) counts as resting.</summary>

@@ -69,7 +69,7 @@ public sealed class EntityColumnsTests
         var rotation = Quaternion.CreateFromYawPitchRoll(1, 2, 3);
         _source.Store<Position>().Set(entity, position);
         _source.Store<Rotation>().Set(entity, new Rotation(rotation));
-        _source.Store<Velocity>().Set(entity, new Velocity());
+        _source.Store<DenseNumber>().Set(entity, new DenseNumber { Value = 7 }); // workers only
         var copy = _client.CreateEntity();
         Assert.Empty(Read(Write([entity], ComponentSync.Clients), _client, [copy], ComponentSync.Clients));
 
@@ -77,7 +77,7 @@ public sealed class EntityColumnsTests
         Assert.Equal(1, received.Level);
         Assert.True(Vector3.Distance(position.Value, received.Value) < 1e-3f, $"{received.Value}");
         Assert.True(MathF.Abs(Quaternion.Dot(rotation, _client.Store<Rotation>().Get(copy).Value)) > 0.99999f);
-        Assert.Null(_client.FindStore(ComponentTypes.Get<Velocity>()));
+        Assert.Null(_client.FindStore(ComponentTypes.Get<DenseNumber>()));
     }
 
     [Fact]

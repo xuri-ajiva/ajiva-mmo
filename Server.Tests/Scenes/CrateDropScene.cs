@@ -65,12 +65,23 @@ public sealed class CrateDropScene(ITestOutputHelper output)
         Directory.CreateDirectory(folder);
         i32[] snapshots = [60, 120, 200, 300, 500];
         (i32, i32, i32, i32) last = default;
+        PhysicsSyncStats marked = default;
         for (var tick = 1; tick <= snapshots[^1]; tick++)
         {
             // As a worker's tick: ChunkSystem (grid, then send) before PhysicsSystem.
             foreach (var worker in workers) client.Receive(worker, worker.World.UpdateGrid());
-            foreach (var worker in workers) worker.Physics.Step(Dt);
+            foreach (var worker in workers)
+            {
+                worker.Physics.Step(Dt);
+                marked += worker.Physics.LastStep;
+            }
+
             if (!snapshots.Contains(tick)) continue;
+            output.WriteLine($"  since the last report: {client.Bytes / 1024.0:F0} KiB of components to the client, marked " +
+                             $"{marked.Total} (corrections {marked.Corrections}, woke {marked.WokeUp}, impacts {marked.Impacts}, " +
+                             $"asleep {marked.FellAsleep}, chunk changes {marked.ChunkChanges})");
+            client.Bytes = 0;
+            marked = default;
             last = Report(tick, workers, client);
             Render(Path.Combine(folder, $"tick-{tick:D4}.png"), workers, client);
         }
@@ -295,6 +306,10 @@ public sealed class CrateDropScene(ITestOutputHelper output)
         public readonly EcsWorld World = new(EcsSide.Client);
         public readonly Dictionary<(i32 Server, EntityId Entity), EntityId> Ids = [];
         public i32 Unreadable;
+
+        /// <summary>Component bytes received since the last report.</summary>
+        public i64 Bytes;
+
         private readonly Dictionary<ChunkCoord, List<EntityId>> _chunks = [];
         private readonly ChunkUpdate _update = new();
 
@@ -326,6 +341,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                     members.Add(local);
                 }
 
+                Bytes += _update.Components.Count;
                 try
                 {
                     EntityColumns.Read(CollectionsMarshal.AsSpan(_update.Components), World,

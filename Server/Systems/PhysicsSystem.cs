@@ -21,8 +21,11 @@ namespace Server.Systems;
 /// Sleeping and static bodies cost nothing per tick and send nothing.</para>
 /// <para>The static world is the level's collision geometry near the worker's region (<see cref="ServerConfiguration.Level"/>),
 /// loaded from the asset server in the background. Until it is there, or without a level, a flat ground stands in.</para>
-/// <para>Physics' own writes and edits by others carry the same world versions, so an edit is told apart by its value:
-/// a changed component whose value is not what physics wrote last is someone else's.</para>
+/// <para>Physics writes poses and velocities quietly (<see cref="ComponentStore{T}.EditQuietly"/>): clients run the same
+/// physics, so a body only goes out when they can't know what it does (P5). It is marked as changed when it wakes, falls
+/// asleep, hits something (<see cref="PhysicsWorld.Impacts"/>), or enters another chunk (the grid must move it, and
+/// the new chunk's viewers need it), and every few seconds as a correction, staggered by entity. Edits by others are
+/// marked by them; physics' own marks show up as changes too, and are told apart by value as before.</para>
 /// <para>PROTOTYPE: one physics world for all of <see cref="Position.Level"/>, so bodies on different levels collide;
 /// a world per level comes when levels are used for that.</para>
 /// </remarks>
@@ -41,6 +44,8 @@ public sealed class PhysicsSystem : IServerSystem
     private readonly List<BodyId> _staticBodies = [];
     private BodyId _ground;
     private LevelColliderSet? _pendingLevel;
+    private u64 _steps;
+    private PhysicsSyncStats _stats;
     private readonly PhysicsWorld _physics = new();
     private readonly Dictionary<(ColliderShape, Vector3), Shape> _shapes = [];
     private readonly Action _tickLocked;
@@ -64,6 +69,19 @@ public sealed class PhysicsSystem : IServerSystem
     }
 
     public PhysicsWorld Physics => _physics;
+
+    /// <summary>What the last step marked for sending, by reason.</summary>
+    public PhysicsSyncStats LastStep => _stats;
+
+    /// <summary>
+    /// How many ticks apart an awake body's corrections are: 5 s with up to 1000 awake bodies, growing to 30 s at 20000.
+    /// A sleeping body gets none; it doesn't move.
+    /// </summary>
+    public static u64 CorrectionInterval(i32 awake, f32 deltaTime)
+    {
+        var seconds = 5 + 25 * Math.Clamp((awake - 1000) / 19000f, 0, 1);
+        return (u64)Math.Max(1, MathF.Round(seconds / deltaTime));
+    }
 
     /// <summary>The level geometry in use, or null while the stand-in ground is.</summary>
     public LevelColliderSet? Level { get; private set; }
@@ -127,10 +145,23 @@ public sealed class PhysicsSystem : IServerSystem
         foreach (var entity in _world.Velocity.ChangedSince(_seenVersion)) ApplyVelocity(entity);
 
         _physics.Step(_deltaTime);
+        _steps++;
+        _stats = default;
 
-        for (var i = 0; i < _physics.AwakeCount; i++) WriteBack(_physics.AwakeBody(i));
+        var interval = CorrectionInterval(_physics.AwakeCount, _deltaTime);
+        for (var i = 0; i < _physics.AwakeCount; i++)
+        {
+            var body = _physics.AwakeBody(i);
+            var due = ((u64)(u32)Unpack(_physics.Get(body).UserData).Index + _steps) % interval == 0;
+            if (WriteBack(body, due) && due) _stats.Corrections++;
+        }
+
         foreach (var body in _physics.FellAsleep)
-            if (_physics.IsValid(body)) WriteBack(body);
+            if (_physics.IsValid(body) && WriteBack(body, mark: true)) _stats.FellAsleep++;
+        foreach (var body in _physics.WokeUp)
+            if (Mark(body)) _stats.WokeUp++;
+        foreach (var body in _physics.Impacts)
+            if (Mark(body)) _stats.Impacts++;
 
         // Our writes are in the current version; anything after them in this tick is too, and is caught by value.
         _seenVersion = _world.Version - 1;
@@ -194,20 +225,58 @@ public sealed class PhysicsSystem : IServerSystem
         _physics.SetVelocity(link.Body, velocity.Linear, velocity.Angular);
     }
 
-    private void WriteBack(BodyId id)
+    /// <summary>Copies a body's state into its entity, quietly unless <paramref name="mark"/> or it changed chunk.</summary>
+    /// <returns>Whether the body has an entity that got it.</returns>
+    private bool WriteBack(BodyId id, bool mark)
     {
         ref readonly var body = ref _physics.Get(id);
-        if (body.UserData == 0) return; // a body without an entity, such as the ground
+        if (body.UserData == 0) return false; // a body without an entity, such as the ground
         var entity = Unpack(body.UserData);
-        if (!_world.Position.Has(entity)) return;
+        if (!_world.Position.Has(entity)) return false;
 
-        ref var position = ref _world.Position.Edit(entity);
+        ref var position = ref _world.Position.EditQuietly(entity);
         position.Value = body.Origin;
-        if (_world.Rotation.Has(entity)) _world.Rotation.Edit(entity).Value = body.Rotation;
+        if (_world.Rotation.Has(entity)) _world.Rotation.EditQuietly(entity).Value = body.Rotation;
         else _world.Rotation.Set(entity, new Rotation(body.Rotation));
-        var velocity = new Velocity { Linear = body.LinearVelocity, Angular = body.AngularVelocity };
-        if (!_world.Velocity.TryGet(entity, out var old) || old.Linear != velocity.Linear || old.Angular != velocity.Angular)
-            _world.Velocity.Set(entity, velocity);
+        if (_world.Velocity.Has(entity))
+        {
+            ref var velocity = ref _world.Velocity.EditQuietly(entity);
+            velocity.Linear = body.LinearVelocity;
+            velocity.Angular = body.AngularVelocity;
+        }
+        else
+        {
+            _world.Velocity.Set(entity, new Velocity { Linear = body.LinearVelocity, Angular = body.AngularVelocity });
+        }
+
+        if (!mark && _world.Spacial.TryGet(entity, out var place) &&
+            place.CurrentChunk != _world.Grid.GetChunkCoord(position.Value, position.Level))
+        {
+            mark = true;
+            _stats.ChunkChanges++;
+        }
+
+        if (mark) MarkEntity(entity);
+        return true;
+    }
+
+    /// <summary>Marks a body's pose and velocity as changed, for its viewers; the values are already written.</summary>
+    private bool Mark(BodyId id)
+    {
+        if (!_physics.IsValid(id)) return false;
+        var data = _physics.Get(id).UserData;
+        if (data == 0) return false;
+        var entity = Unpack(data);
+        if (!_world.Position.Has(entity)) return false;
+        MarkEntity(entity);
+        return true;
+    }
+
+    private void MarkEntity(EntityId entity)
+    {
+        _world.Position.MarkChanged(entity);
+        if (_world.Rotation.Has(entity)) _world.Rotation.MarkChanged(entity);
+        if (_world.Velocity.Has(entity)) _world.Velocity.MarkChanged(entity);
     }
 
     /// <summary>Shapes are shared by every body with the same kind and size, so a thousand crates make one hull.</summary>
@@ -291,4 +360,13 @@ public sealed class PhysicsSystem : IServerSystem
 
     private static u64 Pack(EntityId entity) => (u64)(u32)entity.Index << 32 | entity.Generation;
     private static EntityId Unpack(u64 data) => new((i32)(data >> 32), (u32)data);
+}
+
+/// <summary>How many bodies a physics step marked for sending, by reason. A body can count under several.</summary>
+public record struct PhysicsSyncStats(i32 Corrections, i32 FellAsleep, i32 WokeUp, i32 Impacts, i32 ChunkChanges)
+{
+    public readonly i32 Total => Corrections + FellAsleep + WokeUp + Impacts + ChunkChanges;
+
+    public static PhysicsSyncStats operator +(PhysicsSyncStats a, PhysicsSyncStats b) => new(a.Corrections + b.Corrections,
+        a.FellAsleep + b.FellAsleep, a.WokeUp + b.WokeUp, a.Impacts + b.Impacts, a.ChunkChanges + b.ChunkChanges);
 }

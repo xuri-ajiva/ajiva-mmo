@@ -18,7 +18,8 @@ public sealed class PhysicsSystemTests
     private const f32 Dt = 0.05f; // the server's 20 ticks a second
 
     /// <summary>
-    /// One scene, one world: crates fall onto the ground and onto a static box, go to sleep and stop changing; then
+    /// One scene, one world: crates fall onto the ground and onto a static box (quietly while nothing happens), go to
+    /// sleep and stop changing; then
     /// edits by others (teleport, new velocity), deletion and removing the body each reach physics.
     /// </summary>
     [Fact]
@@ -47,7 +48,15 @@ public sealed class PhysicsSystemTests
         var stacked = Spawn(new Vector3(40, 3, 10), crate, spin: new Vector3(0, 2, 0));
         var drifting = Spawn(new Vector3(50, 5, 10), null, new Vector3(1, 0, 0));
 
-        for (var tick = 0; tick < 80; tick++) physics.Step(Dt);
+        // Falling inside its chunk, before it hits anything, a crate moves quietly: clients work that out themselves.
+        physics.Step(Dt);
+        var falling = world.CloseVersion();
+        for (var tick = 0; tick < 5; tick++) physics.Step(Dt);
+        Assert.True(Y(dropped) < 5);
+        Assert.DoesNotContain(dropped, Changed(world.Position, falling));
+        Assert.DoesNotContain(dropped, Changed(world.Velocity, falling));
+
+        for (var tick = 0; tick < 74; tick++) physics.Step(Dt);
 
         AssertNear(0.5f, Y(dropped), "crate on the ground");
         AssertNear(1, Y(big), "crate of scale 2");

@@ -258,6 +258,26 @@ public abstract class ComponentStore<T> : ComponentStore where T : struct, IEcsC
     /// <inheritdoc cref="Get"/>
     public abstract ref T Edit(EntityId id);
 
+    /// <summary>
+    /// The component for writing without counting as a change: no change version moves, so neither the grid, nor
+    /// clients, nor systems that look for changes hear of it. For values others work out themselves, such as a pose
+    /// physics moved; <see cref="MarkChanged(EntityId)"/> once they can't.
+    /// </summary>
+    /// <inheritdoc cref="Get"/>
+    public ref T EditQuietly(EntityId id)
+    {
+        Require(id);
+        return ref Slot(id.Index);
+    }
+
+    /// <summary>Counts the component as changed now, as an <see cref="Edit"/> would, without writing it.</summary>
+    /// <inheritdoc cref="Get"/>
+    public void MarkChanged(EntityId id)
+    {
+        Require(id);
+        MarkChanged(id.Index);
+    }
+
     /// <summary>Gives the entity the component, or replaces the one it has.</summary>
     /// <exception cref="InvalidOperationException">The entity doesn't exist.</exception>
     public void Set(EntityId id, in T component)

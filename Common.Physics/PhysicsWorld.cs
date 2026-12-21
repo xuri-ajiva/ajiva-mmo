@@ -48,6 +48,7 @@ public sealed class PhysicsWorld
     private readonly List<i32> _sleepers = [];
 
     private readonly List<BodyId> _fellAsleep = [];
+    private readonly List<BodyId> _impacts = [];
     private List<BodyId> _wokeUp = [];
     private List<BodyId> _wokePending = [];
     private readonly Comparison<i32> _byIsland;
@@ -67,6 +68,12 @@ public sealed class PhysicsWorld
 
     /// <summary>Bodies that fell asleep in the last step. They need one last pose and no updates until they wake.</summary>
     public ReadOnlySpan<BodyId> FellAsleep => CollectionsMarshal.AsSpan(_fellAsleep);
+
+    /// <summary>
+    /// Dynamic bodies that hit something in the last step: a contact pushed while they approached faster than
+    /// <see cref="PhysicsSettings.ImpactSpeed"/>. Resting and sliding contacts aren't impacts. A body may be listed twice.
+    /// </summary>
+    public ReadOnlySpan<BodyId> Impacts => CollectionsMarshal.AsSpan(_impacts);
 
     /// <summary>Bodies that woke in the last step, by a contact, or by a call made before it. Some may be destroyed since.</summary>
     public ReadOnlySpan<BodyId> WokeUp => CollectionsMarshal.AsSpan(_wokeUp);
@@ -217,6 +224,7 @@ public sealed class PhysicsWorld
     {
         if (deltaTime <= 0) return;
         _fellAsleep.Clear();
+        _impacts.Clear();
         var substeps = _settings.Substeps;
         var h = deltaTime / substeps;
 
@@ -248,10 +256,27 @@ public sealed class PhysicsWorld
         }
 
         ContactSolver.ApplyRestitution(contacts, _bodies, _settings.RestitutionThreshold);
+        FindImpacts(contacts);
         StoreImpulses();
         UpdateSleep(deltaTime);
         (_wokeUp, _wokePending) = (_wokePending, _wokeUp);
         _wokePending.Clear();
+    }
+
+    private void FindImpacts(ReadOnlySpan<ContactConstraint> contacts)
+    {
+        var approach = -_settings.ImpactSpeed;
+        foreach (ref readonly var c in contacts)
+        {
+            for (var i = 0; i < c.Count; i++)
+            {
+                ref readonly var p = ref c.Points[i];
+                if (p.RelativeVelocity >= approach || p.MaxNormalImpulse == 0) continue;
+                if (_bodies[c.BodyA].IsDynamic) _impacts.Add(IdOf(c.BodyA));
+                if (_bodies[c.BodyB].IsDynamic) _impacts.Add(IdOf(c.BodyB));
+                break;
+            }
+        }
     }
 
     private void UpdateAwakeBounds(i32 index, f32 deltaTime)

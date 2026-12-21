@@ -28,7 +28,8 @@ public partial struct Scale
     public Vector3 Value;
 }
 
-[EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Workers)]
+/// <summary>Sent to clients too: they move bodies themselves between the server's corrections.</summary>
+[EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Clients | ComponentSync.Workers)]
 public partial struct Velocity
 {
     public Vector3 Linear;
@@ -45,9 +46,9 @@ public enum ColliderShape : u8
 /// <summary>
 /// Makes the entity a physics body. Physics then owns its <see cref="Position"/>, <see cref="Rotation"/> and
 /// <see cref="Velocity"/>: it writes them while the body is awake, and an edit by anyone else moves the body (a teleport
-/// or a new velocity). Changing this component rebuilds the body.
+/// or a new velocity). Changing this component rebuilds the body. Clients get it to simulate the body themselves.
 /// </summary>
-[EcsComponent(Sync = ComponentSync.Workers)]
+[EcsComponent(Sync = ComponentSync.Clients | ComponentSync.Workers)]
 public partial struct RigidBody
 {
     public BodyType Type;
