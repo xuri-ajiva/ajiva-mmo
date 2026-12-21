@@ -13,8 +13,6 @@ public partial class GatewayServer(
     ClusterConfiguration configuration,
     ClusterMetrics metrics) : QServerEventListener, IGateway, IGatewayClock
 {
-    private const string LevelName = "Sponza";
-
     private readonly LinkServer _gatewayServer = factory.CreateServer(configuration.EntryPort)
         .Serve<IGateway>(LinkRole.Public | LinkRole.Management)
         .Serve<IGatewayClock>(LinkRole.Public | LinkRole.Management)

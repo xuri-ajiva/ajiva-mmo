@@ -137,7 +137,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     }
 
     /// <summary>The level's asset key is <c>{name}/level</c>, as the cook command writes it.</summary>
-    public static AssetId LevelAssetId(string levelName) => AssetId.FromKey($"{levelName.ToLowerInvariant()}/level");
+    public static AssetId LevelAssetId(string levelName) => LevelColliders.LevelAssetId(levelName);
 
     /// <summary>One level from its load until another replaces it, with the revisions it has yet to look at.</summary>
     private sealed class LevelSession : IAssetRevisionListener

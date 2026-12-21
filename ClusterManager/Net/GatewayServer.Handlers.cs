@@ -44,7 +44,7 @@ public partial class GatewayServer
             logger.LogInformation("Client {ClientId} joined from {EndPoint}", clientId, connection.RemoteEndPoint);
             TrySend(connection, client =>
             {
-                client.LoadLevel(LevelName, _gridInfo);
+                client.LoadLevel(configuration.Level, _gridInfo);
                 client.ServerList(Cluster.FindGameServers());
             });
         }

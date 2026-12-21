@@ -31,6 +31,7 @@ var clusterManager = builder.AddDotnetProject("cluster-manager", "../ClusterMana
     .WithQuicEndpoint("gateway", cluster.EntryPort)
     .WithEnvironment("ClusterConfiguration__ManagementPort", cluster.ManagementPort.ToString())
     .WithEnvironment("ClusterConfiguration__EntryPort", cluster.EntryPort.ToString())
+    .WithEnvironment("ClusterConfiguration__Level", cluster.Level)
     .WithLinkTokenKey(linkTokenKey);
 var management = clusterManager.GetEndpoint("management");
 var gateway = clusterManager.GetEndpoint("gateway");
@@ -85,7 +86,8 @@ for (var i = 1; i <= Math.Max(cluster.Workers, cluster.MaxWorkers); i++)
     health.AddTypeActivatedCheck<WorkerHealthCheck>($"{name}-ready", name);
     var worker = builder.AddDotnetProject(name, "../Server/Server.csproj")
         .WithArgs("--ServerConfiguration:ClusterManagerAddress", management, "--ServerConfiguration:Name", name,
-            "--Assets:Address", assetEndpoint, "--Assets:ReadOnlyBlobFolder", assetStorePath)
+            "--Assets:Address", assetEndpoint, "--Assets:ReadOnlyBlobFolder", assetStorePath,
+            "--ServerConfiguration:Level", cluster.Level)
         .WithLinkTokenKey(linkTokenKey)
         .WithHealthCheck($"{name}-ready")
         .WithParentRelationship(clusterManager)
@@ -143,6 +145,9 @@ internal sealed record ClusterOptions
 
     /// <summary>The cluster manager's gateway port for game clients.</summary>
     public int EntryPort { get; init; } = 7777;
+
+    /// <summary>The level clients load and workers collide with.</summary>
+    public string Level { get; init; } = "Sponza";
 
     /// <summary>Workers started with the app host.</summary>
     public int Workers { get; init; } = 4;

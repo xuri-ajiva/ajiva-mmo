@@ -1,9 +1,11 @@
 using System.Numerics;
 using Common;
+using Common.Assets;
 using Common.Ecs;
 using Common.Physics;
 using Common.Systems;
 using Interception;
+using Server.Common.Config;
 using Server.Common.Core;
 using Server.Core;
 
@@ -17,6 +19,8 @@ namespace Server.Systems;
 /// whose <see cref="RigidBody"/> changed; apply edits that others made to a body's position, rotation or velocity;
 /// step; then write position, rotation and velocity of awake bodies, and once more of bodies that fell asleep.
 /// Sleeping and static bodies cost nothing per tick and send nothing.</para>
+/// <para>The static world is the level's collision geometry near the worker's region (<see cref="ServerConfiguration.Level"/>),
+/// loaded from the asset server in the background. Until it is there, or without a level, a flat ground stands in.</para>
 /// <para>Physics' own writes and edits by others carry the same world versions, so an edit is told apart by its value:
 /// a changed component whose value is not what physics wrote last is someone else's.</para>
 /// <para>PROTOTYPE: one physics world for all of <see cref="Position.Level"/>, so bodies on different levels collide;
@@ -25,12 +29,18 @@ namespace Server.Systems;
 [ExcludeFromInterception]
 public sealed class PhysicsSystem : IServerSystem
 {
-    // PROTOTYPE: a flat ground under the worker's region, at y = 0, until the static level collides (P3).
+    /// <summary>The stand-in ground's top, at y = 0, under the worker's region.</summary>
     private const f32 GroundTop = 0;
     private const f32 MaxGroundHalfExtent = 4096;
 
     private readonly NServerEcs _world;
     private readonly ILogger<PhysicsSystem> _logger;
+    private readonly GameServerInstanceConfig _config;
+    private readonly string? _levelName;
+    private readonly IAssetSource? _assets;
+    private readonly List<BodyId> _staticBodies = [];
+    private BodyId _ground;
+    private LevelColliderSet? _pendingLevel;
     private readonly PhysicsWorld _physics = new();
     private readonly Dictionary<(ColliderShape, Vector3), Shape> _shapes = [];
     private readonly Action _tickLocked;
@@ -39,15 +49,59 @@ public sealed class PhysicsSystem : IServerSystem
     /// <summary>Changes after this version are looked at next tick; physics' own writes are newer, too.</summary>
     private u32 _seenVersion;
 
-    public PhysicsSystem(NServerEcs world, GameServerInstanceConfig config, ILogger<PhysicsSystem> logger)
+    /// <param name="server">Names the level to load; without it the stand-in ground stays.</param>
+    /// <param name="assets">Where the level comes from; null when the worker has no asset server.</param>
+    public PhysicsSystem(NServerEcs world, GameServerInstanceConfig config, ILogger<PhysicsSystem> logger,
+        ServerConfiguration? server = null, IAssetSource? assets = null)
     {
         _world = world;
         _logger = logger;
+        _config = config;
+        _levelName = server?.Level;
+        _assets = assets;
         _tickLocked = TickLocked;
         AddGround(config);
     }
 
     public PhysicsWorld Physics => _physics;
+
+    /// <summary>The level geometry in use, or null while the stand-in ground is.</summary>
+    public LevelColliderSet? Level { get; private set; }
+
+    public Task StartAsync(CancellationToken token = default)
+    {
+        if (_levelName is null) return Task.CompletedTask;
+        if (_assets is null)
+        {
+            _logger.LogWarning("Level {Level} has no collision here: the worker has no asset server; a flat ground stands in",
+                _levelName);
+            return Task.CompletedTask;
+        }
+
+        _ = Task.Run(() => LoadLevelAsync(_levelName, _assets, token), CancellationToken.None);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>Replaces the static world with <paramref name="level"/> at the start of the next tick.</summary>
+    public void UseLevel(LevelColliderSet level) => Volatile.Write(ref _pendingLevel, level);
+
+    private async Task LoadLevelAsync(string levelName, IAssetSource assets, CancellationToken token)
+    {
+        try
+        {
+            var (min, max) = RegionBounds(_config, margin: 1);
+            var level = await LevelColliders.LoadAsync(assets, levelName,
+                (lower, upper) => lower.X <= max.X && upper.X >= min.X && lower.Z <= max.Y && upper.Z >= min.Y, token);
+            UseLevel(level);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+        catch (Exception e)
+        {
+            _logger.LogWarning(e, "Level {Level} has no collision: it could not be loaded; a flat ground stands in", levelName);
+        }
+    }
 
     public void Tick(UpdateInfo info) => Step(info.DeltaTime);
 
@@ -60,6 +114,8 @@ public sealed class PhysicsSystem : IServerSystem
 
     private void TickLocked()
     {
+        if (Interlocked.Exchange(ref _pendingLevel, null) is { } level) ApplyLevel(level);
+
         foreach (var body in _world.DeletedBodies)
             if (_physics.IsValid(body)) _physics.DestroyBody(body);
         _world.DeletedBodies.Clear();
@@ -178,17 +234,51 @@ public sealed class PhysicsSystem : IServerSystem
         return shape;
     }
 
-    private void AddGround(GameServerInstanceConfig config)
+    private void ApplyLevel(LevelColliderSet level)
+    {
+        foreach (var body in _staticBodies)
+            if (_physics.IsValid(body)) _physics.DestroyBody(body);
+        _staticBodies.Clear();
+        if (_physics.IsValid(_ground)) _physics.DestroyBody(_ground); // wakes what rested on it
+        _ground = BodyId.None;
+
+        var triangles = 0;
+        foreach (var collider in level.Colliders)
+        {
+            _staticBodies.Add(_physics.CreateBody(new BodyDesc(collider.Shape)
+            {
+                Type = BodyType.Static,
+                Position = collider.Transform.Position,
+                Rotation = collider.Transform.Rotation,
+                Material = collider.Material,
+            }));
+            if (collider.Shape is TriangleMeshShape mesh) triangles += mesh.TriangleCount;
+        }
+
+        Level = level;
+        _logger.LogInformation(
+            "Level {Level} collides: {Colliders} meshes, {Triangles} triangles near this region ({Skipped} instances left out), revision {Revision}",
+            _levelName ?? "(set directly)", level.Colliders.Count, triangles, level.Skipped, level.Revision);
+    }
+
+    /// <summary>The region's ground-plane bounds (x, z), grown by <paramref name="margin"/> chunks.</summary>
+    private static (Vector2 Min, Vector2 Max) RegionBounds(GameServerInstanceConfig config, i32 margin)
     {
         var area = config.InitialRegion.Area;
         var chunk = config.GridInfo.ChunkSize;
-        var min = new Vector2(area.Min.X * (f32)chunk.X, area.Min.Z * (f32)chunk.Z);
-        var max = new Vector2(area.Max.X * (f32)chunk.X, area.Max.Z * (f32)chunk.Z);
+        var grow = new Vector2(chunk.X, chunk.Z) * margin;
+        return (new Vector2(area.Min.X * (f32)chunk.X, area.Min.Z * (f32)chunk.Z) - grow,
+            new Vector2(area.Max.X * (f32)chunk.X, area.Max.Z * (f32)chunk.Z) + grow);
+    }
+
+    private void AddGround(GameServerInstanceConfig config)
+    {
+        var (min, max) = RegionBounds(config, margin: 1);
         var center = (min + max) / 2;
         // Larger boxes lose precision in the contact maths; regions beyond this get ground only near their middle.
-        var half = Vector2.Min((max - min) / 2 + new Vector2(chunk.X, chunk.Z), new Vector2(MaxGroundHalfExtent));
+        var half = Vector2.Min((max - min) / 2, new Vector2(MaxGroundHalfExtent));
         if (half.X <= 0 || half.Y <= 0) return;
-        _physics.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(half.X, 1, half.Y)))
+        _ground = _physics.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(half.X, 1, half.Y)))
         {
             Type = BodyType.Static,
             Position = new Vector3(center.X, GroundTop - 1, center.Y),

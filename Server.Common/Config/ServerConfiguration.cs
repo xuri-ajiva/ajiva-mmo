@@ -22,4 +22,10 @@ public class ServerConfiguration
     /// and finds the worker by it for its health check. Without it, the worker registers under a random name.
     /// </summary>
     public string? Name { get; set; }
+
+    /// <summary>
+    /// The level whose collision geometry a worker loads from the asset server, the one the cluster manager sends
+    /// clients (<see cref="ClusterConfiguration.Level"/>). Without it, or until it has loaded, a flat ground stands in.
+    /// </summary>
+    public string? Level { get; set; }
 }
