@@ -63,6 +63,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     internal AjivaTexture DefaultEmissive = null!;
     internal AjivaTexture StainedGlassTexture = null!;
     internal PbrMesh DefaultPbrCubeMesh = null!;
+    internal PbrMesh DefaultPbrCapsuleMesh = null!;
     internal AjivaMesh<GizmoVertex> DefaultGizmoCubeMesh = null!;
 
     /// <summary>The built-in textures, for tools. The handles stay owned by the manager.</summary>
@@ -157,6 +158,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         }
 
         var defaultPbrCubeMesh = CreatePbrMesh(nameof(DefaultPbrCubeMesh), cubeVerticesPbr, indices);
+        var defaultPbrCapsuleMesh = CreateCapsuleMesh(nameof(DefaultPbrCapsuleMesh), radius: 0.3f, halfHeight: 0.6f, segments: 20, rings: 8);
         var defaultGizmoCubeMesh = new AjivaMesh<GizmoVertex>(
             CreateMesh(nameof(DefaultGizmoCubeMesh), gizmoCubeVertices, indices));
 
@@ -169,6 +171,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
             defaultEmissive,
             stainedGlass,
             defaultPbrCubeMesh,
+            defaultPbrCapsuleMesh,
             defaultGizmoCubeMesh
         ];
         DefaultTexture = defaultTexture.Clone("defensive_copy");
@@ -178,6 +181,7 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         StainedGlassTexture = stainedGlass.Clone("defensive_copy");
         DefaultMetallicRoughnessAo = defaultMetallicRoughnessAo.Clone("defensive_copy");
         DefaultPbrCubeMesh = defaultPbrCubeMesh.Clone("defensive_copy");
+        DefaultPbrCapsuleMesh = defaultPbrCapsuleMesh.Clone("defensive_copy");
         DefaultGizmoCubeMesh = defaultGizmoCubeMesh.Clone("defensive_copy");
 
         return Task.CompletedTask;
@@ -373,12 +377,80 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
     public Task StartingAsync(CancellationToken cancellationToken) => InitDefaultResources();
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+    private PbrMesh CreateCapsuleMesh(string label, f32 radius, f32 halfHeight, i32 segments, i32 rings)
+    {
+        var verts = new List<SceneVertex>();
+        var idx = new List<u32>();
+        var totalRings = rings * 2 + 1;
+        for (var r = 0; r <= totalRings; r++)
+        {
+            var isTop = r <= rings;
+            f32 phi;
+            f32 yOffset;
+            if (isTop)
+            {
+                phi = MathF.PI * 0.5f * r / rings;
+                yOffset = halfHeight;
+            }
+            else
+            {
+                phi = MathF.PI * 0.5f + MathF.PI * 0.5f * (r - rings - 1) / rings;
+                yOffset = -halfHeight;
+            }
+
+            var sinPhi = MathF.Sin(phi);
+            var cosPhi = MathF.Cos(phi);
+            var v = (f32)r / totalRings;
+
+            for (var s = 0; s <= segments; s++)
+            {
+                var theta = 2f * MathF.PI * s / segments;
+                var cosT = MathF.Cos(theta);
+                var sinT = MathF.Sin(theta);
+                var nx = sinPhi * cosT;
+                var ny = cosPhi;
+                var nz = sinPhi * sinT;
+                var pos = new vec3(nx * radius, ny * radius + yOffset, nz * radius);
+                var nrm = new vec3(nx, ny, nz);
+                var tan = new vec4(-sinT, 0, cosT, 1);
+                var uv = new vec2((f32)s / segments, v);
+                verts.Add(new SceneVertex
+                {
+                    Position = pos,
+                    Tex0Coord = uv,
+                    Tex1Coord = uv,
+                    Normal = nrm,
+                    Tangent = tan,
+                });
+            }
+        }
+
+        var stride = (u32)(segments + 1);
+        for (u32 r = 0; r < (u32)totalRings; r++)
+        {
+            for (u32 s = 0; s < (u32)segments; s++)
+            {
+                var a = r * stride + s;
+                var b = a + stride;
+                idx.Add(a);
+                idx.Add(a + 1);
+                idx.Add(b);
+                idx.Add(a + 1);
+                idx.Add(b + 1);
+                idx.Add(b);
+            }
+        }
+
+        return CreatePbrMesh(label, System.Runtime.InteropServices.CollectionsMarshal.AsSpan(verts),
+            System.Runtime.InteropServices.CollectionsMarshal.AsSpan(idx));
+    }
+
     public Task StopAsync(CancellationToken cancellationToken)
     {
         IAjivaVersionedObject[] defensiveCopies =
         [
             DefaultTexture, DefaultNormal, DefaultRoughness, DefaultEmissive, DefaultMetallicRoughnessAo, StainedGlassTexture,
-            DefaultPbrCubeMesh, DefaultGizmoCubeMesh
+            DefaultPbrCubeMesh, DefaultPbrCapsuleMesh, DefaultGizmoCubeMesh
         ];
         foreach (var copy in defensiveCopies)
         {

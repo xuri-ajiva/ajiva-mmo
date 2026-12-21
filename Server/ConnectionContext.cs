@@ -1,7 +1,11 @@
-﻿using Common.Ecs;
+﻿using System.Numerics;
+using Common.Assets;
+using Common.Ecs;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
+using Common.Physics;
 using Common.Rpc;
+using Common.SpacialPartitioning;
 using Server.Visibility;
 
 namespace Server;
@@ -11,9 +15,18 @@ namespace Server;
 /// connection, see <see cref="Systems.NetworkSystem"/>). Calls are dispatched from the tick under the world lock, and
 /// everything else only touches it under that lock too.
 /// </summary>
-public sealed class ConnectionContext(LinkServerConnection connection, NServerEcs world, ILogger logger)
+public sealed class ConnectionContext(LinkServerConnection connection, NServerEcs world, ServerId serverId, ILogger logger)
     : IPlayerInput, ILatency
 {
+    /// <summary>Displacements larger than this in one update are treated as teleports and impart no push.</summary>
+    private const f32 MaxPushStep = 2.5f;
+
+    /// <summary>Upper bound on client-reported player speed used for kinematic pushing (m/s).</summary>
+    private const f32 MaxPlayerSpeed = 12f;
+
+    /// <summary>Matches <see cref="CharacterSettings"/> (radius 0.3 m, total height 1.8 m -> half-height 0.6 m).</summary>
+    private static readonly Vector3 PlayerCapsuleSize = new(0.3f, 0.6f, 0);
+
     /// <summary>The chunks the client has; see <see cref="Systems.ChunkSystem"/>.</summary>
     public ChunkViewer View { get; } = new();
 
@@ -34,13 +47,84 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
 
     public void Kick() => _ = Connection.DisconnectAsync(LinkCodes.Kicked);
 
-    public void Move(Position position, Rotation rotation)
+    public void Move(Position position, Rotation rotation, Vector3 velocity)
     {
-        // todo validation / anti-cheat
         Position.Value = position.Value;
-        if (!world.IsAlive(PrimaryEntity)) return;
-        world.Position.Edit(PrimaryEntity).Value = position.Value;
-        world.Rotation.Edit(PrimaryEntity).Value = rotation.Value;
+        Position.Level = position.Level;
+
+        world.ChunkFor(position, out var outside);
+        if (outside)
+        {
+            if (world.IsAlive(PrimaryEntity))
+            {
+                world.DeleteEntity(PrimaryEntity);
+                PrimaryEntity = EntityId.Invalid;
+                TrySendOwnEntity(new NetEntId(serverId, EntityId.Invalid));
+            }
+
+            return;
+        }
+
+        var clampedVelocity = ClampSpeed(velocity);
+        var uprightRotation = YawOnly(rotation.Value);
+
+        if (!world.IsAlive(PrimaryEntity))
+        {
+            var id = world.CreateEntity(world.GroupAt(position.Value, position.Level));
+            world.Position.Set(id, position);
+            world.Rotation.Set(id, new Rotation(uprightRotation));
+            world.Scale.Set(id, new Scale { Value = Vector3.One });
+            world.Velocity.Set(id, new Velocity { Linear = clampedVelocity });
+            world.RigidBody.Set(id, new RigidBody
+            {
+                Type = BodyType.Kinematic,
+                Shape = ColliderShape.Capsule,
+                Size = PlayerCapsuleSize,
+                Material = SurfaceMaterial.Stone,
+            });
+            world.Renderable.Set(id, new Renderable
+            {
+                Mesh = BuiltInAssets.CapsuleMesh,
+                Material = BuiltInAssets.PlayerMaterial,
+            });
+            world.Place(id);
+            PrimaryEntity = id;
+            TrySendOwnEntity(new NetEntId(serverId, id));
+            return;
+        }
+
+        var previous = world.Position.Get(PrimaryEntity).Value;
+        var teleport = Vector3.DistanceSquared(previous, position.Value) > MaxPushStep * MaxPushStep;
+        world.Position.Set(PrimaryEntity, position);
+        world.Rotation.Set(PrimaryEntity, new Rotation(uprightRotation));
+        world.Velocity.Set(PrimaryEntity, new Velocity { Linear = teleport ? Vector3.Zero : clampedVelocity });
+    }
+
+    private void TrySendOwnEntity(NetEntId entity)
+    {
+        try
+        {
+            World.OwnEntity(entity);
+        }
+        catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+        {
+            logger.LogDebug(e, "Could not send OwnEntity to {Client}", this);
+        }
+    }
+
+    private static Vector3 ClampSpeed(Vector3 velocity)
+    {
+        if (!float.IsFinite(velocity.X) || !float.IsFinite(velocity.Y) || !float.IsFinite(velocity.Z))
+            return Vector3.Zero;
+        var sq = velocity.LengthSquared();
+        return sq > MaxPlayerSpeed * MaxPlayerSpeed ? velocity * (MaxPlayerSpeed / MathF.Sqrt(sq)) : velocity;
+    }
+
+    private static Quaternion YawOnly(Quaternion q)
+    {
+        // Keep the player capsule upright while preserving horizontal facing direction.
+        var yaw = MathF.Atan2(2f * (q.W * q.Y + q.X * q.Z), 1f - 2f * (q.Y * q.Y + q.Z * q.Z));
+        return float.IsFinite(yaw) ? Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw) : Quaternion.Identity;
     }
 
     public void Ping(i64 clientTimestamp)

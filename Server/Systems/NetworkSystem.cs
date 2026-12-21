@@ -24,14 +24,15 @@ public partial class NetworkSystem(
     ILogger<NetworkSystem> logger,
     LinkEndpointFactory linkEndpointFactory,
     IServiceProvider services,
+    GameServerInstanceConfig config,
     NServerEcs world)
     : IServerSystem, IAsyncDisposable
 {
     private const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
 
     private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
-        .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, logger))
-        .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, logger))
+        .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, config.Id, logger))
+        .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, config.Id, logger))
         .Serve<INetworkLatency>(PlayerRoles, connection => new NetworkLatencyResponder(connection, logger))
         .Serve<IDestruction>(PlayerRoles, connection => new DestructionHandler(connection.GetProxy<IWorldStream>(),
             services.GetRequiredService<StructureSystem>()))

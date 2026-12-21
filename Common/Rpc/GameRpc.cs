@@ -10,11 +10,11 @@ namespace Common.Rpc;
 // implementation and dispatches them from its frame loop; the server dispatches from its tick, under the world lock.
 
 /// <summary>Served by game servers to <c>Public</c> and <c>Management</c> peers: the player's own input.</summary>
-[RpcSystem("game.player", 1)]
+[RpcSystem("game.player", 2)]
 public interface IPlayerInput : IRpcSystem
 {
-    /// <summary>Where the player is; also decides which chunks the server streams to this client.</summary>
-    void Move(Position position, Rotation rotation);
+    /// <summary>Where the player is and how fast it moves; also decides which chunks the server streams to this client.</summary>
+    void Move(Position position, Rotation rotation, Vector3 velocity);
 }
 
 /// <summary>
@@ -64,9 +64,15 @@ public interface INetworkLatencyClient : IRpcSystem
 /// <see cref="WireFrame"/>. Their members are the chunk's, in the order they joined, so both ends keep that order. The
 /// contract therefore doesn't name any component, and a server can send ones it loaded after the client connected.
 /// </remarks>
-[RpcSystem("game.world", 7)]
+[RpcSystem("game.world", 8)]
 public interface IWorldStream : IRpcSystem
 {
+    /// <summary>
+    /// Names this client's own player entity on the sending server, so the client doesn't collide with itself or draw
+    /// its own body in first person. Sent with <see cref="EntityId.Invalid"/> when the player leaves this server's
+    /// region.
+    /// </summary>
+    void OwnEntity(NetEntId entity);
     /// <summary>
     /// The client starts seeing <paramref name="coord"/>, or sees it from scratch: <paramref name="entities"/> is its
     /// full membership and <paramref name="components"/> has everything about them.

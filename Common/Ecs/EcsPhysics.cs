@@ -83,6 +83,12 @@ public sealed class EcsPhysics
     public Func<EntityId, bool>? IsMirror { get; init; }
 
     /// <summary>
+    /// Entities that must not have a body in this physics world (such as the client's own replicated player capsule,
+    /// which is driven by <see cref="Character"/> instead).
+    /// </summary>
+    public Func<EntityId, bool>? SkipBody { get; init; }
+
+    /// <summary>
     /// For a world that only knows the surroundings of <see cref="Focus"/>, such as a game client its loaded chunks:
     /// dynamic bodies farther than this from it are extrapolated (<see cref="BodyMode.Extrapolated"/>), so nothing
     /// simulated touches what this world doesn't have. Without a focus, or at 0, everything is simulated. Bodies
@@ -242,7 +248,7 @@ public sealed class EcsPhysics
 
     private void Rebuild(EntityId entity)
     {
-        var has = _rigidBody.TryGet(entity, out var definition);
+        var has = _rigidBody.TryGet(entity, out var definition) && SkipBody?.Invoke(entity) != true;
         var scale = _scale.TryGet(entity, out var s) ? s.Value : Vector3.One;
         var isNew = true;
         if (_link.TryGet(entity, out var existing))

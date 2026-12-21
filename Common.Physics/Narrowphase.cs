@@ -29,6 +29,7 @@ internal struct ManifoldPoints
 internal struct ShapeContact
 {
     public i32 Feature;
+    public i32 BodyIndex;
     public Manifold Manifold;
 }
 

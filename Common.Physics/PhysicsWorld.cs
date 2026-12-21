@@ -286,7 +286,34 @@ public sealed class PhysicsWorld
     internal void CollideWith(Shape shape, in RigidTransform at, List<i32> bodies, List<ShapeContact> contacts)
     {
         foreach (var i in bodies)
+        {
+            var start = contacts.Count;
             _narrowphase.CollideAll(shape, at, _bodies[i].Shape, _bodies[i].Transform, 0, contacts);
+            for (var c = start; c < contacts.Count; c++)
+            {
+                var sc = contacts[c];
+                sc.BodyIndex = i;
+                contacts[c] = sc;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Gives a dynamic body a capped linear push along <paramref name="direction"/> (used by <see cref="Character"/>
+    /// when walking into boxes). Static and kinematic bodies are ignored.
+    /// </summary>
+    internal void PushBody(i32 bodyIndex, Vector3 direction, f32 approachSpeed, Vector3 worldPoint, f32 maxImpulse)
+    {
+        if ((u32)bodyIndex >= (u32)_slotCount || approachSpeed <= 0) return;
+        ref var body = ref _bodies[bodyIndex];
+        if (!body.InUse || body.Type != BodyType.Dynamic || body.InverseMass <= 0) return;
+        var targetSpeed = MathF.Min(approachSpeed * 0.85f, 6f);
+        var currentSpeed = Vector3.Dot(body.LinearVelocity, direction);
+        var dv = targetSpeed - currentSpeed;
+        if (dv <= 0) return;
+        var impulseMag = MathF.Min(dv / body.InverseMass, maxImpulse);
+        if (impulseMag <= 0) return;
+        ApplyLinearImpulse(IdOf(bodyIndex), direction * impulseMag, worldPoint);
     }
 
     private static bool EntersBox(in Aabb box, Vector3 origin, Vector3 inverseDirection, f32 maxDistance)

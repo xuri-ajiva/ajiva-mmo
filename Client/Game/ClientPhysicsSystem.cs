@@ -69,7 +69,13 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         _logger = logger;
         _updater = updater;
         _assets = assets;
-        _physics = new EcsPhysics(world, world.DeletedBodies, logger) { HoldBodiesAtRest = true, Corrections = [] };
+        _physics = new EcsPhysics(world, world.DeletedBodies, logger)
+        {
+            HoldBodiesAtRest = true,
+            Corrections = [],
+            SkipBody = world.IsOwnEntity,
+        };
+        network.GameLogic.OnOwnEntityChanged += _physics.RebuildBody;
         _destruction = destruction;
         _player = player;
         destruction?.Attach(_physics);
@@ -100,6 +106,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     public void Dispose()
     {
+        _network.GameLogic.OnOwnEntityChanged -= _physics.RebuildBody;
         _updateHandle?.Dispose();
         _updateHandle = null;
         _levelLoad?.Cancel();

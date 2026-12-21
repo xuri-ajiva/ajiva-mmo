@@ -4,6 +4,7 @@ using Client.Renderer.Resources;
 using Client.Wgsl;
 using Common.Assets;
 using Common.Ecs;
+using GlmSharp;
 using Interception;
 using WebGpuSharp;
 
@@ -58,6 +59,23 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     /// <summary>A draw for entities that look like <paramref name="key"/>; the caller owns it.</summary>
     public PbrInstancedMeshBuffer CreateDraw((AssetId Mesh, AssetId Material) key)
     {
+        if (key.Mesh == BuiltInAssets.CapsuleMesh)
+        {
+            var playerMat = new PbrMaterial(
+                baseColorFactor: new vec4(0.22f, 0.72f, 0.85f, 1.0f),
+                metallicFactor: 0.05f,
+                roughnessFactor: 0.55f,
+                occlusionStrength: 1,
+                objectId: 0,
+                materialId: 0,
+                emissiveFactor: new vec3(0),
+                normalScale: 1,
+                textureFlags: 0,
+                alphaCutoff: 0.5f,
+                alphaMode: 0);
+            return new PbrInstancedMeshBuffer(_loader.DefaultPbrCapsuleMesh.Reference(), playerMat);
+        }
+
         var look = Get(key).Look;
         var draw = new PbrInstancedMeshBuffer(look?.Mesh.Reference() ?? _loader.DefaultPbrCubeMesh.Reference(),
             look is null ? PbrMaterials.Placeholder() : PbrMaterials.ToUniform(look.Material, 0, 0));

@@ -125,4 +125,27 @@ public sealed class CharacterTests(ITestOutputHelper output)
         Assert.True(lost.IsGrounded);
         Assert.InRange(lost.Feet.X, -60.3f, -59);
     }
+
+    [Fact]
+    public void Walking_into_a_dynamic_crate_pushes_it()
+    {
+        var box = _world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(0.5f)))
+        {
+            Type = BodyType.Dynamic,
+            Position = new Vector3(5, 0.5f, -20),
+            Material = SurfaceMaterials.Get(SurfaceMaterial.Wood),
+        });
+        for (var i = 0; i < 40; i++) _world.Step(Dt);
+        var startX = _world.Get(box).Transform.Position.X;
+
+        var walker = At(3, 0, -20);
+        for (var i = 0; i < 60; i++)
+        {
+            walker.Step(_world, new Vector3(4.5f, 0, 0), false, Dt);
+            _world.Step(Dt);
+        }
+
+        Assert.True(_world.Get(box).Transform.Position.X > startX + 0.5f,
+            $"Expected crate to be pushed forward from {startX}, got {_world.Get(box).Transform.Position.X}");
+    }
 }

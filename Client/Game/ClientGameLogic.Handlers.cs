@@ -19,6 +19,31 @@ public partial class ClientGameLogic
     /// </summary>
     public u64 LatestStateTick { get; private set; }
 
+    /// <summary>Called under <see cref="NClientEcsWorld.Sync"/> when an existing entity becomes (or stops being) this client's own player.</summary>
+    public event Action<EntityId>? OnOwnEntityChanged;
+
+    /// <summary>See <see cref="Common.Rpc.IWorldStream.OwnEntity"/>.</summary>
+    public void HandleOwnEntity(NetEntId entity)
+    {
+        using var sync = World.Sync.EnterScope();
+        if (World.OwnNetEntities.TryGetValue(entity.Server, out var previous) &&
+            previous != entity && _networkToEcs.TryGetValue(previous, out var prevLocal))
+        {
+            World.OwnNetEntities.Remove(entity.Server);
+            OnOwnEntityChanged?.Invoke(prevLocal);
+        }
+
+        if (entity.Entity == EntityId.Invalid)
+        {
+            World.OwnNetEntities.Remove(entity.Server);
+            return;
+        }
+
+        World.OwnNetEntities[entity.Server] = entity;
+        if (_networkToEcs.TryGetValue(entity, out var local))
+            OnOwnEntityChanged?.Invoke(local);
+    }
+
     /// <summary>See <see cref="Common.Rpc.IWorldStream.ChunkLoad"/>.</summary>
     public void HandleChunkLoad(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
     {

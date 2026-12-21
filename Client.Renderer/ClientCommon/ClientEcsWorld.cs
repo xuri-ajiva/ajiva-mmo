@@ -26,6 +26,15 @@ public class NClientEcsWorld : EcsWorld
     public SparseStore<Animator> Animator { get; }
     public SpacialGrid? Grid { get; private set; }
 
+    /// <summary>This client's own player entity per server, reported via <c>IWorldStream.OwnEntity</c>.</summary>
+    public Dictionary<ServerId, NetEntId> OwnNetEntities { get; } = [];
+
+    /// <summary>Whether <paramref name="entity"/> is this client's own server-replicated player capsule.</summary>
+    public bool IsOwnEntity(EntityId entity) =>
+        NetState.TryGet(entity, out var state) &&
+        OwnNetEntities.TryGetValue(state.Id.Server, out var own) &&
+        own == state.Id;
+
     /// <summary>
     /// Held by whoever reads or changes the entities: network updates arrive on the update thread, while drawing and the
     /// editor run on the render thread.
@@ -50,6 +59,7 @@ public class NClientEcsWorld : EcsWorld
     public override void ClearAllEntities()
     {
         base.ClearAllEntities();
+        OwnNetEntities.Clear();
         Grid = null;
     }
 

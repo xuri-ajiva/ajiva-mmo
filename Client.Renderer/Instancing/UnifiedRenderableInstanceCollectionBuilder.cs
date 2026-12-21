@@ -16,10 +16,12 @@ namespace Client.Renderer.Instancing;
 /// One instanced draw per (mesh, material) pair of the entities' <see cref="Renderable"/>, plus one dedicated
 /// deformable draw per animated entity with a rigged mesh so GPU skinning can write its private vertices.
 /// </summary>
-public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, ResourceManager loader, Scene scene)
+public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, ResourceManager loader, Scene scene,
+    ICamera? camera = null)
     : IRenderableInstanceCollectionBuilder, IDisposable
 {
     private readonly NClientEcsWorld _world = world;
+    private readonly ICamera? _camera = camera;
     private readonly EntityAppearances _appearances = new(loader, scene);
     private readonly AnimationClipCache _clips = new(loader, scene);
 
@@ -319,6 +321,13 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     {
         if (ecs.TryGetPlacement(entity, out var transform))
         {
+            if (_camera is not null && ecs.IsOwnEntity(entity) &&
+                Vector3.DistanceSquared(_camera.Views.Shown.Position, transform.Position) < 1.1f * 1.1f)
+            {
+                instance.SetTransform(default);
+                return;
+            }
+
             ref var shown = ref _shown[entity.Index];
             if (_shownIds[entity.Index] != entity) (shown, _shownIds[entity.Index]) = (default, entity);
             var cc = _world.Grid!.GetChunkCoord(transform.Position, 0);

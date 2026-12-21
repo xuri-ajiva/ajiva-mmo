@@ -17,9 +17,13 @@ namespace Client.Game;
 [ExcludeFromInterception]
 public class PlayerInputSystem(
     ClientNetworkManager networkManager,
-    ICamera camera)
+    ICamera camera,
+    WalkingPlayer? walkingPlayer = null)
     : IAjivaLayer, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
 {
+    /// <summary>Vertical offset from the player's eye to the capsule centre (EyeHeight 1.65 - Height/2 0.90).</summary>
+    private static readonly Vector3 EyeToCapsuleCenter = new(0, -0.75f, 0);
+
     public Vector3 CurrentPosition { get; set; }
     public Quaternion CurrentRotation { get; set; }
     private i32 _lastConnectedServerCount;
@@ -41,23 +45,36 @@ public class PlayerInputSystem(
             return;
         }
 
-        // Get camera transform
+        // Report the player capsule centre & velocity when walking, or eye-derived capsule centre when flying.
         var view = camera.View;
-        var cameraPosition = view.Position;
         var cameraRotation = Quaternion.CreateFromRotationMatrix(view.ViewMatrix);
+        Vector3 bodyPosition;
+        Vector3 velocity;
+        if (walkingPlayer?.State is { } walk)
+        {
+            bodyPosition = walk.Outline.Transform.Position;
+            velocity = walk.Velocity;
+        }
+        else
+        {
+            bodyPosition = view.Position + EyeToCapsuleCenter;
+            velocity = _sentInitialUpdate && info.DeltaTime > 1e-4f
+                ? (bodyPosition - CurrentPosition) / info.DeltaTime
+                : Vector3.Zero;
+        }
+
         var serversChanged = connectedServers != _lastConnectedServerCount;
         _lastConnectedServerCount = connectedServers;
 
         if (!_sentInitialUpdate || serversChanged
-            || Vector3.Distance(CurrentPosition, cameraPosition) > 0.01f
+            || Vector3.Distance(CurrentPosition, bodyPosition) > 0.01f
             || Quaternion.Dot(CurrentRotation, cameraRotation) < 0.9999f)
         {
-            // Send to server
-            networkManager.SendPlayerUpdate(cameraPosition, cameraRotation);
+            networkManager.SendPlayerUpdate(bodyPosition, cameraRotation, velocity);
             _sentInitialUpdate = true;
         }
 
-        CurrentPosition = cameraPosition;
+        CurrentPosition = bodyPosition;
         CurrentRotation = cameraRotation;
     }
 

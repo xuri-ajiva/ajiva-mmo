@@ -245,7 +245,7 @@ public partial class ClientNetworkManager(
     public Task ConnectToAllGameServers(CancellationToken cancellationToken = default) =>
         Task.WhenAll(GameServerEndpoints.Select(endpoint => ConnectGame(endpoint, cancellationToken)));
 
-    public void SendPlayerUpdate(Vector3 position, Quaternion rotation)
+    public void SendPlayerUpdate(Vector3 position, Quaternion rotation, Vector3 velocity = default)
     {
         if (!IsConnected) return;
 
@@ -254,7 +254,7 @@ public partial class ClientNetworkManager(
             if (!context.Client.IsConnected) continue;
             try
             {
-                context.Input.Move(new Position(position), new Rotation(rotation));
+                context.Input.Move(new Position(position), new Rotation(rotation), velocity);
             }
             catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
             {

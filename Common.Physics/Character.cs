@@ -23,6 +23,9 @@ public sealed record CharacterSettings
     /// <summary>How fast the wanted speed is reached on the ground and in the air, in m/s².</summary>
     public f32 GroundAcceleration { get; init; } = 60;
     public f32 AirAcceleration { get; init; } = 12;
+
+    /// <summary>Per-contact impulse cap (N·s) when walking into dynamic bodies, so heavy blocks resist and nothing launches.</summary>
+    public f32 MaxPushImpulse { get; init; } = 1200;
 }
 
 /// <summary>
@@ -175,6 +178,14 @@ public sealed class Character
 
                 var missing = depth - Vector3.Dot(push, outwards);
                 if (missing > 0) push += outwards * missing;
+                if (round == 0 && contact.Manifold.Count > 0)
+                {
+                    var towards = -outwards;
+                    var approach = Vector3.Dot(Velocity, towards);
+                    if (approach > 0.05f)
+                        world.PushBody(contact.BodyIndex, towards, approach, contact.Manifold.Points[0].PointB,
+                            _settings.MaxPushImpulse);
+                }
                 way = WithoutTowards(way, outwards);
                 Velocity = WithoutTowards(Velocity, outwards);
             }

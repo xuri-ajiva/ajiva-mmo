@@ -10,6 +10,8 @@ namespace Client.Networking;
 /// <summary>Calls from every game server, dispatched on the frame loop's thread.</summary>
 public partial class ClientNetworkManager : IWorldStream, ILatencyClient, INetworkLatencyClient
 {
+    public void OwnEntity(NetEntId entity) => GameLogic.HandleOwnEntity(entity);
+
     public void ChunkLoad(u64 tick, ChunkCoord coord, ReadOnlySpan<NetEntId> entities, ReadOnlySpan<u8> components)
     {
         if (!entities.IsEmpty) LearnServer(entities[0].Server);
