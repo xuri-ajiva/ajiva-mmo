@@ -17,11 +17,13 @@ namespace Client.Renderer.Particles;
 internal readonly record struct ParticleShaders(
     IParticleEmitShader Emit,
     IParticleSimulateShader Simulate,
+    IParticleSolidShader Solid,
     IParticleRenderShader Render)
 {
     public static ParticleShaders From(IShaderManager shaders) => new(
         shaders.GetCurrentShader<IParticleEmitShader>(),
         shaders.GetCurrentShader<IParticleSimulateShader>(),
+        shaders.GetCurrentShader<IParticleSolidShader>(),
         shaders.GetCurrentShader<IParticleRenderShader>());
 }
 
@@ -42,9 +44,9 @@ internal sealed class ParticlePipeline : IDisposable
     private readonly ParticleShaders _shaders;
     private readonly GBuffer _gBuffer;
 
-    private readonly BindGroupLayout _emitLayout, _simPoolLayout, _simSceneLayout, _renderLayout;
+    private readonly BindGroupLayout _emitLayout, _simPoolLayout, _simSceneLayout, _solidLayout, _renderLayout;
     private readonly ComputePipeline _emitPipeline, _simPipeline;
-    private readonly RenderPipeline _renderPipeline;
+    private readonly RenderPipeline _solidPipeline, _renderPipeline;
 
     private readonly AjivaBuffer<ParticleEmitUniforms> _emitBatchUniforms, _emitSubUniforms;
     private readonly AjivaBuffer<ParticleSimUniforms> _simUniforms;
@@ -57,10 +59,11 @@ internal sealed class ParticlePipeline : IDisposable
 
     private u32 _capacity;
     private Buffer? _particles, _deadList, _aliveList;
-    private BindGroup? _emitBatchGroup, _emitSubGroup, _simPoolGroup, _simSceneGroup, _renderGroup;
+    private BindGroup? _emitBatchGroup, _emitSubGroup, _simPoolGroup, _simSceneGroup, _solidGroup, _renderGroup;
     private (Buffer Particles, Buffer Dead, Buffer Batches, u64 BatchesSize)? _emitBatchKey, _emitSubKey;
     private (Buffer Particles, Buffer Dead, Buffer Alive, Buffer Stirs, u64 StirsSize)? _simPoolKey;
     private SimSceneKey? _simSceneKey;
+    private (Buffer Particles, Buffer Alive)? _solidKey;
     private (Buffer Particles, Buffer Alive, TextureView Depth)? _renderKey;
 
     private u32 _subRequestParity;
@@ -93,6 +96,8 @@ internal sealed class ParticlePipeline : IDisposable
             typesMinSize: 0, requestsMinSize: 0, stirsMinSize: 0);
         _simSceneLayout = shaders.Simulate.CreateBindGroupLayout1(device,
             lightsBufferMinSize: 0, clusterLightsMinSize: 0);
+        _solidLayout = shaders.Solid.CreateBindGroupLayout0(device,
+            particlesMinSize: 0, aliveListMinSize: 0, typesMinSize: 0);
         _renderLayout = shaders.Render.CreateBindGroupLayout0(device,
             particlesMinSize: 0, aliveListMinSize: 0, typesMinSize: 0);
 
@@ -112,6 +117,35 @@ internal sealed class ParticlePipeline : IDisposable
                 Label = "Particles: Simulate",
                 Layout = layout,
                 Compute = new ComputeState { Module = module, EntryPoint = shaders.Simulate.ComputeEntryPoint },
+            });
+
+        using (var layout = shaders.Solid.CreatePipelineLayout(device, _solidLayout))
+        using (var module = shaders.Solid.CreateShaderModule(device))
+            _solidPipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+            {
+                Label = "Particles: Solid",
+                Layout = layout,
+                Vertex = new VertexState { Module = module, EntryPoint = shaders.Solid.VertexEntryPoint },
+                Primitive = new PrimitiveState
+                {
+                    Topology = PrimitiveTopology.TriangleList,
+                    FrontFace = FrontFace.CCW,
+                    CullMode = CullMode.None,
+                },
+                DepthStencil = new DepthStencilState
+                {
+                    Format = gBuffer.DepthStencilFormat,
+                    DepthCompare = CompareFunction.GreaterEqual,
+                    DepthWriteEnabled = OptionalBool.True,
+                    StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
+                    StencilBack = new StencilFaceState { Compare = CompareFunction.Always },
+                },
+                Fragment = new FragmentState
+                {
+                    Module = module,
+                    EntryPoint = shaders.Solid.FragmentEntryPoint,
+                    Targets = [new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All }],
+                },
             });
 
         using (var layout = shaders.Render.CreatePipelineLayout(device, _renderLayout))
@@ -469,12 +503,46 @@ internal sealed class ParticlePipeline : IDisposable
         system.ClearFrameQueues();
     }
 
-    /// <summary>Draws live particles into WBOIT accum/reveal (Load) and the additive HDR particle light target (Clear).</summary>
+    /// <summary>
+    /// Draws solid particles (leaves, debris chunks) with depth writes into the lit scene target, then draws
+    /// transparent/emissive particles into WBOIT accum/reveal (Load) and the additive HDR particle light target (Clear).
+    /// </summary>
     public void Draw(CommandEncoder commands, ParticleSystem system, u32 width, u32 height,
         PassTimestampWrites? timestamps)
     {
         if (!system.Enabled || !_hadSimulated || _particles is null || _aliveList is null) return;
         if (!_gBuffer.TryGetAlphaBlendViews(out _, out var accum, out var reveal, out var depth)) return;
+
+        // Solid depth-writing pass for leaves and debris chunks so they occlude each other and particles behind them.
+        if (_gBuffer.TryGetForwardPassViews(out var emissive, out _, out _, out _))
+        {
+            var solidKey = (_particles, _aliveList);
+            if (_solidGroup is null || _solidKey != solidKey)
+            {
+                if (_solidGroup is not null) _loader.Retire(_solidGroup);
+                _solidGroup = _shaders.Solid.CreateBindGroup0(_loader.Gpu.Device, _solidLayout,
+                    _simUniforms.Buffer, _particles, _aliveList, _typesBuffer.Buffer,
+                    ubOffset: _simUniforms.OffsetBytes, ubSize: _simUniforms.Size,
+                    typesOffset: _typesBuffer.OffsetBytes, typesSize: _typesBuffer.Size);
+                _solidKey = solidKey;
+            }
+
+            using var solidPass = commands.BeginRenderPass(new RenderPassDescriptor
+            {
+                Label = "Particles: Solid",
+                ColorAttachments =
+                [
+                    new RenderPassColorAttachment { View = emissive.View, LoadOp = LoadOp.Load, StoreOp = StoreOp.Store },
+                ],
+                DepthStencilAttachment = new RenderPassDepthStencilAttachment
+                {
+                    View = depth.View, DepthLoadOp = LoadOp.Load, DepthStoreOp = StoreOp.Store, StencilReadOnly = true,
+                },
+            });
+            solidPass.SetPipeline(_solidPipeline);
+            solidPass.SetBindGroup(0, _solidGroup);
+            solidPass.DrawIndirect(_counters, 0);
+        }
 
         _particleLight.EnsureSize(width, height);
         if (!_particleLight.TryGetTargets(out var lightTarget)) return;
@@ -548,9 +616,10 @@ internal sealed class ParticlePipeline : IDisposable
         if (_emitBatchGroup is not null) _loader.Retire(_emitBatchGroup);
         if (_emitSubGroup is not null) _loader.Retire(_emitSubGroup);
         if (_simPoolGroup is not null) _loader.Retire(_simPoolGroup);
+        if (_solidGroup is not null) _loader.Retire(_solidGroup);
         if (_renderGroup is not null) _loader.Retire(_renderGroup);
-        (_emitBatchGroup, _emitSubGroup, _simPoolGroup, _renderGroup) = (null, null, null, null);
-        (_emitBatchKey, _emitSubKey, _simPoolKey, _renderKey) = (null, null, null, null);
+        (_emitBatchGroup, _emitSubGroup, _simPoolGroup, _solidGroup, _renderGroup) = (null, null, null, null, null);
+        (_emitBatchKey, _emitSubKey, _simPoolKey, _solidKey, _renderKey) = (null, null, null, null, null);
 
         if (_particles is not null) _loader.Retire(_particles);
         if (_deadList is not null) _loader.Retire(_deadList);
@@ -565,10 +634,12 @@ internal sealed class ParticlePipeline : IDisposable
         _simSceneKey = null;
         _loader.Retire(_emitPipeline);
         _loader.Retire(_simPipeline);
+        _loader.Retire(_solidPipeline);
         _loader.Retire(_renderPipeline);
         _loader.Retire(_emitLayout);
         _loader.Retire(_simPoolLayout);
         _loader.Retire(_simSceneLayout);
+        _loader.Retire(_solidLayout);
         _loader.Retire(_renderLayout);
         _loader.Retire(_counters);
         _loader.Retire(_readback);
