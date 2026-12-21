@@ -468,12 +468,14 @@ public static class ParticleEffects
                 Name = "Fire", TypeIndex = TypeFire, Position = position, Direction = Vector3.UnitY,
                 Shape = EmitterShape.Disc, ShapeSize = new Vector3(0.4f * s, 0.05f, 0.4f * s),
                 Rate = 70f * s, SpeedMin = 1.2f, SpeedMax = 2.8f, SpreadAngle = 0.35f, SizeScale = s,
+                LightColor = new Vector3(1.0f, 0.48f, 0.14f) * (10f * s), LightRadius = 8f * s, LightFlicker = 0.22f,
             },
             ParticleEffectKind.Magic => new ParticleEmitter
             {
                 Name = "Magic Vortex", TypeIndex = TypeMagic, Position = position, Direction = Vector3.UnitY,
                 Shape = EmitterShape.Disc, ShapeSize = new Vector3(1.1f * s, 0.2f * s, 1.1f * s),
                 Rate = 95f * s, SpeedMin = 0.8f, SpeedMax = 2.4f, SpreadAngle = 0.7f, SizeScale = s,
+                LightColor = new Vector3(0.35f, 0.65f, 1.0f) * (12f * s), LightRadius = 9f * s, LightFlicker = 0.12f,
             },
             ParticleEffectKind.Fountain => new ParticleEmitter
             {
@@ -499,6 +501,7 @@ public static class ParticleEffects
             {
                 Name = "Laser Beam", TypeIndex = TypeLaserBolt, Position = position, Direction = dir,
                 Rate = 500f * s, SpeedMin = 35f, SpeedMax = 36f, SpreadAngle = 0.003f, SizeScale = s,
+                LightColor = new Vector3(1.0f, 0.42f, 0.20f) * (14f * s), LightRadius = 8f * s, LightFlicker = 0.15f,
             },
             ParticleEffectKind.WallDebris => new ParticleEmitter
             {

@@ -58,6 +58,7 @@ public sealed class CompiledShaderManager : IShaderManager
         new TempleShader(),
         new ParticleEmitShader(),
         new ParticleSimulateShader(),
+        new ParticleSolidShader(),
         new ParticleRenderShader(),
     ];
 

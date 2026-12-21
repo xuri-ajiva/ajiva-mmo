@@ -30,6 +30,8 @@ public sealed class ParticleSystem
     private readonly List<ParticleEmitBatch> _pendingBatches = [];
     private readonly List<ParticleStirImpulse> _pendingStirs = [];
     private readonly List<ParticleFlashLight> _flashLights = [];
+    private readonly List<ParticleFlashLight> _frameLights = [];
+    private f32 _lightTime;
     private i32 _typeCount;
     private u64 _nextEmitterId = 1;
     private u32 _batchSeed = 1;
@@ -185,15 +187,35 @@ public sealed class ParticleSystem
     internal ReadOnlySpan<ParticleFlashLight> StepFlashLights(f32 deltaTime)
     {
         var dt = Paused ? 0f : Math.Max(deltaTime, 0f) * Math.Max(TimeScale, 0f);
+        _lightTime += dt;
+        _frameLights.Clear();
+        if (!Enabled || !FlashLights) return [];
+
         for (var i = _flashLights.Count - 1; i >= 0; i--)
         {
             var f = _flashLights[i];
             f.Age += dt;
             if (f.Age >= f.Lifetime) _flashLights.RemoveAt(i);
-            else _flashLights[i] = f;
+            else
+            {
+                _flashLights[i] = f;
+                _frameLights.Add(f);
+            }
         }
 
-        return CollectionsMarshal.AsSpan(_flashLights);
+        for (var i = 0; i < _emitters.Count; i++)
+        {
+            var (id, em) = _emitters[i];
+            if (!em.Enabled || em.LightRadius <= 0f || em.LightColor == Vector3.Zero) continue;
+            var flicker = em.LightFlicker > 0f
+                ? 1f + em.LightFlicker * (0.65f * MathF.Sin(_lightTime * 11f + id * 1.7f) +
+                                          0.35f * MathF.Sin(_lightTime * 23f + id * 3.1f))
+                : 1f;
+            _frameLights.Add(new ParticleFlashLight(em.Position + Vector3.UnitY * 0.35f,
+                em.LightColor * MathF.Max(flicker, 0.1f), em.LightRadius, 1f));
+        }
+
+        return CollectionsMarshal.AsSpan(_frameLights);
     }
 
     internal bool ConsumeTypesDirty(out ReadOnlySpan<ParticleTypeGpu> gpuTypes)

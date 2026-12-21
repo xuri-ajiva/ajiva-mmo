@@ -64,9 +64,11 @@ public partial class ParticleRenderShader
 
     [Group(0)] private readonly texture_depth_2d uDepth = null!;
 
-    private static f32 BlendWeight(f32 viewDepth)
+    private static f32 BlendWeight(f32 viewDepth, f32 opacity)
     {
-        return clamp(50.0f / (1.0f + pow(viewDepth / 5.0f, 2.0f) + pow(viewDepth / 200.0f, 6.0f)), 1e-2f, 50.0f);
+        // Steeper depth falloff so nearer smoke/transparent particles dominate ones behind them.
+        var depthWeight = clamp(10.0f / (1e-5f + pow(viewDepth / 8.0f, 3.0f) + pow(viewDepth / 200.0f, 6.0f)), 1e-2f, 500.0f);
+        return clamp(opacity * depthWeight, 1e-2f, 500.0f);
     }
 
     [VertexShader]
@@ -76,6 +78,13 @@ public partial class ParticleRenderShader
         var p = particles.Items[slot];
         var typeIdx = p.TypeAndFlags & 255u;
         var pType = types.Items[typeIdx];
+
+        // Leaf (2) and Chunk (3) are rendered by ParticleSolidShader with depth writes.
+        if (pType.Shape >= 2u)
+        {
+            return new Varyings(vec4(0.0f, 0.0f, 2.0f, 1.0f), vec2(0.0f), vec4(0.0f), vec3(0.0f),
+                vec3(0.0f), vec3(0.0f), vec4(0.0f), vec3(0.0f, 1.0f, 0.0f), 1.0f, 0.0f, pType.Shape, p.Seed);
+        }
 
         var t = clamp(p.Age / max(p.Lifetime, 1e-4f), 0.0f, 1.0f);
         var fadeIn = pType.EmissiveStart.a;
@@ -279,7 +288,7 @@ public partial class ParticleRenderShader
         litColor = litColor * v.Fog.a + v.Fog.rgb;
 
         var opacity = clamp(v.BaseColor.a * mask, 0.0f, 1.0f);
-        var weight = BlendWeight(v.ViewDepth);
+        var weight = BlendWeight(v.ViewDepth, opacity);
         var accum = vec4(min(litColor, vec3(200.0f)), 1.0f) * (opacity * weight);
 
         // Additive HDR emissive light attenuated by fog transmittance.
