@@ -63,6 +63,7 @@ public partial class ClientNetworkManager(
 
     private ClientConnectionContext? _primaryContext;
     private readonly ConcurrentDictionary<string, ClientConnectionContext> _clients = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, bool> _connecting = new(StringComparer.OrdinalIgnoreCase);
     private i64 _lastPing;
     public string[] GameServerEndpoints { get; private set; } = [];
     public event Action<string[]>? ServerListChanged;
@@ -240,6 +241,28 @@ public partial class ClientNetworkManager(
         _clients.Clear();
         _primaryContext = null;
         RemoteEndPoint = "Not connected";
+    }
+
+    /// <summary>Connects to a listed game server unless that already happened or is under way.</summary>
+    private void ConnectInBackground(string endpoint)
+    {
+        if (_clients.TryGetValue(endpoint, out var known) && known.Client.IsConnected) return;
+        if (!_connecting.TryAdd(endpoint, true)) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ConnectGame(endpoint, _stopping.Token);
+            }
+            catch (Exception e)
+            {
+                logger.LogError(e, "Could not connect to game server {ServerAddress}", endpoint);
+            }
+            finally
+            {
+                _connecting.TryRemove(endpoint, out _);
+            }
+        });
     }
 
     public Task ConnectToAllGameServers(CancellationToken cancellationToken = default) =>

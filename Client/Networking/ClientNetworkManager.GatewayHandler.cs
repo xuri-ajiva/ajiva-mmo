@@ -20,6 +20,8 @@ public partial class ClientNetworkManager : IGatewayClient
         GameServerEndpoints = endpoints;
         logger.LogInformation("Received server list with {ServerCount} servers", endpoints.Length);
         ServerListChanged?.Invoke(endpoints);
+        if (!clientConfiguration.AutoConnect) return;
+        foreach (var endpoint in endpoints) ConnectInBackground(endpoint);
     }
 
     /// <summary>

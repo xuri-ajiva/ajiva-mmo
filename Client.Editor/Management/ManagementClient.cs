@@ -9,7 +9,6 @@ using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
 using Common.Systems;
-using Polly;
 using Server.Common.Rpc;
 using Server.Common.SpacialPartitioning;
 using Common.Assets;
@@ -35,6 +34,8 @@ public sealed class ManagementClient(
 {
     /// <summary>Only checked in the handshake; every connection attempt mints a new one.</summary>
     private static readonly TimeSpan TokenLifetime = TimeSpan.FromMinutes(10);
+
+    private static readonly TimeSpan LeastReconnectDelay = TimeSpan.FromMilliseconds(100), MostReconnectDelay = TimeSpan.FromSeconds(5);
 
     private readonly CancellationTokenSource _cts = new();
     private readonly Dictionary<ServerId, PerServerManagementWorker> _servers = [];
@@ -91,27 +92,38 @@ public sealed class ManagementClient(
     private LinkAccessToken MintToken() =>
         tokenIssuer!.Issue(new LinkTokenClaims(LinkRole.Management, []), TokenLifetime);
 
+    /// <summary>Keeps a connection to the cluster manager until <paramref name="token"/> is cancelled.</summary>
     private async Task ObserveClusterAsync(LinkClient clusterManager, string address, CancellationToken token)
     {
-        try
+        var delay = LeastReconnectDelay;
+        while (!token.IsCancellationRequested)
         {
-            await Policy.Handle<Exception>(e => e is not OperationCanceledException)
-                .WaitAndRetryAsync(15, attempt => TimeSpan.FromMilliseconds(Math.Min(100 * Math.Pow(2, attempt - 1), 5000)),
-                    (exception, delay) => logger.LogWarning(exception,
-                        "Failed to connect to the cluster manager, retrying in {Delay}", delay))
-                .ExecuteAsync(async ct =>
-                {
-                    clusterManager.AccessToken = MintToken();
-                    await clusterManager.ConnectAsync(instrumentation, address, ct);
-                }, token);
-            clusterManager.GetProxy<IClusterObservation>().Observe();
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
-        {
-        }
-        catch (Exception e)
-        {
-            logger.LogError(e, "Could not observe the cluster at {Address}; cluster management is off", address);
+            var lost = new TaskCompletionSource<LinkDisconnectInfo>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnDisconnected(LinkPeer _, LinkDisconnectInfo info) => lost.TrySetResult(info);
+            clusterManager.Disconnected += OnDisconnected;
+            try
+            {
+                clusterManager.AccessToken = MintToken();
+                await clusterManager.ConnectAsync(instrumentation, address, token);
+                clusterManager.GetProxy<IClusterObservation>().Observe();
+                delay = LeastReconnectDelay;
+                logger.LogWarning("Lost the cluster manager at {Address}: {Reason}", address, await lost.Task.WaitAsync(token));
+            }
+            catch (Exception) when (token.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception e)
+            {
+                logger.LogWarning(e, "Can't observe the cluster at {Address}, retrying in {Delay}", address, delay);
+            }
+            finally
+            {
+                clusterManager.Disconnected -= OnDisconnected;
+            }
+
+            await Task.Delay(delay, token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, MostReconnectDelay.Ticks));
         }
     }
 
