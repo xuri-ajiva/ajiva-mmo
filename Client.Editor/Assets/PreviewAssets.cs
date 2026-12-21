@@ -15,6 +15,9 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
 {
     private readonly ConcurrentDictionary<AssetId, Slot<StaticScene>> _models = [];
     private readonly ConcurrentDictionary<AssetId, Slot<MeshBounds>> _bounds = [];
+    /// <summary>Of the cube that stands in for a missing mesh; the capsule is no bigger.</summary>
+    private static readonly MeshBounds BuiltIn = new(new Vector3(-1), new Vector3(1));
+
     private i32 _version;
 
     /// <summary>Changes whenever something finished loading, successfully or not.</summary>
@@ -32,7 +35,10 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
 
     /// <summary>The box around a mesh in its own space, or null while it isn't known.</summary>
     public MeshBounds? Bounds(AssetId mesh) =>
-        mesh.IsEmpty || mesh == BuiltInAssets.CapsuleMesh ? null : Get(_bounds, mesh, LoadBoundsAsync).Value;
+        mesh.IsEmpty || mesh == BuiltInAssets.CapsuleMesh ? BuiltIn : Get(_bounds, mesh, LoadBoundsAsync).Value;
+
+    /// <summary>Waits until nothing is loading, for tools without frames.</summary>
+    public Task IdleAsync() => Task.WhenAll([.. _models.Values.Select(slot => slot.Load), .. _bounds.Values.Select(slot => slot.Load)]);
 
     /// <summary>Loads everything asked for so far again, for a new catalog revision.</summary>
     public void Refresh()
@@ -53,7 +59,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     private void Start<T>(AssetId id, Slot<T> slot, Func<AssetId, Task<T>> load) where T : class
     {
         var attempt = ++slot.Attempt;
-        _ = Task.Run(async () =>
+        slot.Load = Task.Run(async () =>
         {
             T? value = null;
             string? problem = null;
@@ -110,6 +116,9 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         public volatile T? Value;
         public volatile string? Problem;
         public volatile i32 Attempt;
+
+        /// <summary>The latest attempt; never fails.</summary>
+        public Task Load = Task.CompletedTask;
     }
 }
 

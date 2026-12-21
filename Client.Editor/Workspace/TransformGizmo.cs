@@ -1,5 +1,4 @@
 using System.Numerics;
-using Client.Renderer.PbrRenderer;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.Workspace;
@@ -35,18 +34,18 @@ public sealed class TransformGizmo
     /// Draws the gizmo at <paramref name="position"/> and handles interactive dragging when <paramref name="readOnly"/>
     /// is false. Returns true if the transform changed this frame.
     /// </summary>
-    public bool DrawAndInteract(Vector2 imageMin, Vector2 imageSize, in CameraView view,
+    public bool DrawAndInteract(ViewportProjection screen,
         ref Vector3 position, ref Quaternion rotation, ref Vector3 scale, bool readOnly,
         out bool dragStarted, out bool dragEnded)
     {
         dragStarted = false;
         dragEnded = false;
 
-        if (!Project(position, view.ViewProjectionMatrix, imageMin, imageSize, out var originScreen))
+        if (!screen.TryProject(position, out var originScreen))
             return false;
 
         var draw = ImGui.GetWindowDrawList();
-        var dist = MathF.Max(0.5f, Vector3.Distance(view.Position, position));
+        var dist = MathF.Max(0.5f, Vector3.Distance(screen.View.Position, position));
         var axisLen = dist * 0.16f;
 
         var rotBasis = Space == GizmoSpace.Local ? rotation : Quaternion.Identity;
@@ -73,12 +72,12 @@ public sealed class TransformGizmo
 
         for (var i = 0; i < 3; i++)
         {
-            valid[i] = Project(position + axes[i] * axisLen, view.ViewProjectionMatrix, imageMin, imageSize, out tips[i]);
+            valid[i] = screen.TryProject(position + axes[i] * axisLen, out tips[i]);
             if (!valid[i]) continue;
 
             if (!readOnly && _activeAxis < 0)
             {
-                var d = DistanceToSegment(mouse, originScreen, tips[i]);
+                var d = ViewportProjection.DistanceToSegment(mouse, originScreen, tips[i]);
                 if (d < bestDist)
                 {
                     bestDist = d;
@@ -175,30 +174,5 @@ public sealed class TransformGizmo
         }
 
         return false;
-    }
-
-    private static bool Project(Vector3 world, Matrix4x4 viewProj, Vector2 min, Vector2 size, out Vector2 screen)
-    {
-        var clip = Vector4.Transform(new Vector4(world, 1f), viewProj);
-        if (clip.W <= 1e-4f)
-        {
-            screen = default;
-            return false;
-        }
-
-        var ndc = new Vector2(clip.X / clip.W, clip.Y / clip.W);
-        screen = new Vector2(
-            min.X + (ndc.X * 0.5f + 0.5f) * size.X,
-            min.Y + (0.5f - ndc.Y * 0.5f) * size.Y);
-        return true;
-    }
-
-    private static f32 DistanceToSegment(Vector2 p, Vector2 a, Vector2 b)
-    {
-        var ab = b - a;
-        var lenSq = ab.LengthSquared();
-        if (lenSq < 1e-4f) return Vector2.Distance(p, a);
-        var t = Math.Clamp(Vector2.Dot(p - a, ab) / lenSq, 0f, 1f);
-        return Vector2.Distance(p, a + ab * t);
     }
 }

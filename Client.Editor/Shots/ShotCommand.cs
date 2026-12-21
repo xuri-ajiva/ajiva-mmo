@@ -5,6 +5,8 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Client.Common;
+using Client.Editor.Assets;
+using Client.Editor.Documents;
 using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Capture;
@@ -185,6 +187,7 @@ internal static class ShotCommand
         builder.Services.AddMetrics();
         builder.Services.AddSingleton(new Instrumentation("Client.Editor.Shot", "1.0.0"));
         builder.Services.AddSingleton<IAssetSource>(store);
+        builder.Services.AddSingleton(store);
         builder.Services.AddWebGpu(builder.Configuration,
         [
             .. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC,
@@ -271,6 +274,8 @@ internal static class ShotCommand
         FreeCamera camera,
         ShotView shotView,
         ShotLines lines,
+        IRenderableInstanceCollectionBuilder builder,
+        StoreAssetSource store,
         Instanced3dDeferredRenderer renderer)
     {
         private const int SettleFrames = 8;
@@ -285,7 +290,10 @@ internal static class ShotCommand
         private readonly SkyLight _skyLight = renderer.SkyLight;
         private readonly SunShadows _sunShadows = renderer.SunShadows;
 
+        private readonly RenderWorld _world = renderer.ActiveWorld;
+
         private u64 _frame;
+        private LevelShadowSync? _document;
 
         /// <param name="timedFrames">Frames to time per camera after its picture; 0 for none.</param>
         public async Task<bool> RunAsync(IReadOnlyList<(string Name, ShotFile Shot)> shots, string output, u32 timedFrames,
@@ -386,6 +394,7 @@ internal static class ShotCommand
             try
             {
                 if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return null;
+                if (shot.Document is { } document && !await ShowAsync(document, logger)) return null;
                 renderer.SyncLevelData();
                 await lines.UseAsync(shot);
                 ApplyOverrides(shot, scene.CurrentLevelData?.Environment is not null);
@@ -445,9 +454,45 @@ internal static class ShotCommand
             finally
             {
                 foreach (var entity in entities) world.DeleteEntity(entity);
+                _document?.Clear();
+                (_document, lines.Document) = (null, null);
+                renderer.SetWorld(_world);
                 renderer.ApplyLevelEnvironment = true;
                 scene.UnloadLevel();
             }
+        }
+
+        /// <summary>Shows a level document the way the editor does, without cooking it.</summary>
+        private async Task<bool> ShowAsync(string path, Microsoft.Extensions.Logging.ILogger logger)
+        {
+            LevelDocument document;
+            try
+            {
+                document = LevelDocument.Load(path);
+            }
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException)
+            {
+                logger.LogError("Can't read {File}: {Error}", path, e.Message);
+                return false;
+            }
+
+            var previews = new PreviewAssets(scene.Assets!, logger);
+            var shadow = new RenderWorld(path, isLive: false, world, scene, builder, shotView, debugLineSources: [lines]);
+            _document = lines.Document = new LevelShadowSync(shadow, previews);
+            renderer.SetWorld(shadow);
+            i32 version;
+            do
+            {
+                version = previews.Version;
+                _document.Sync(document, id => store.Latest?.TryGet(id, out _) == true);
+                await previews.IdleAsync();
+            } while (version != previews.Version);
+
+            foreach (var node in document.AllNodes())
+                if (_document.ProblemOf(node.Id) is { } problem)
+                    logger.LogWarning("{Node}: {Problem}", node.Name, problem);
+            if (_document.EnvironmentProblem is { } environment) logger.LogWarning("Environment: {Problem}", environment);
+            return true;
         }
 
         private async Task<bool> LoadAsync(string level, ShotFile shot, Microsoft.Extensions.Logging.ILogger logger)
@@ -604,6 +649,9 @@ internal static class ShotCommand
 
 /// <summary>What to render: a level, cameras and extra entities. Vectors are arrays of 3 numbers.</summary>
 /// <param name="Level">A level name as <c>shot --list</c> shows it, without <c>/level</c>; none for an empty scene.</param>
+/// <param name="Document">
+/// A <c>.level.json</c> instead, relative to the shot file: shown the way the editor previews it, from cooked models.
+/// </param>
 /// <param name="Exposure">Multiplies the scene light before tone mapping.</param>
 /// <param name="ToneMapper"><c>PbrNeutral</c>, <c>AgX</c> or <c>Clamp</c>.</param>
 /// <param name="RenderPath"><c>Deferred</c>, <c>ForwardPlus</c> or <c>VisibilityBuffer</c>; the renderer's default when left out.</param>
@@ -628,7 +676,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     Sun? Sun = null, SkyLight? SkyLight = null,
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
     AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
-    bool Colliders = false, bool Volumes = false)
+    bool Colliders = false, bool Volumes = false, string? Document = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -650,10 +698,13 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
         var shot = JsonSerializer.Deserialize<ShotFile>(File.ReadAllText(path), Json)
                    ?? throw new InvalidDataException("The file is empty.");
         if (shot.Cameras is not { Length: > 0 }) throw new InvalidDataException("It has no cameras.");
+        if (shot is { Level: not null, Document: not null }) throw new InvalidDataException("It names a level and a document.");
         if (shot.Width == 0 || shot.Height == 0) throw new InvalidDataException("Width and height must be above 0.");
         foreach (var camera in shot.Cameras) _ = camera.PositionVector;
         foreach (var entity in shot.Entities ?? []) _ = (entity.PositionVector, entity.RotationQuaternion, entity.ScaleVector);
-        return shot;
+        return shot.Document is { } document
+            ? shot with { Document = Path.GetFullPath(document, Path.GetDirectoryName(Path.GetFullPath(path))!) }
+            : shot;
     }
 
     private sealed class VectorConverter : JsonConverter<Vector3>
@@ -713,6 +764,9 @@ internal sealed class ShotLines(IAssetSource assets, Scene scene) : IDebugLineSo
     private LevelColliderSet? _level;
     private bool _volumes;
 
+    /// <summary>The document whose lights and volumes are drawn too, where a shot asks for volumes.</summary>
+    public LevelShadowSync? Document { get; set; }
+
     public async Task UseAsync(ShotFile shot)
     {
         (_physics, _level, _volumes) = (null, null, shot.Volumes);
@@ -731,6 +785,7 @@ internal sealed class ShotLines(IAssetSource assets, Scene scene) : IDebugLineSo
     {
         var from = camera.View.Position;
         if (_physics is { } physics) PhysicsDebugView.AddColliders(lines, physics, from, 100, _bodies);
+        if (_volumes) Document?.AddLines(lines, camera);
         if (_volumes) PhysicsDebugView.AddVolumes(lines, _level, scene.CurrentLevelData?.Zones, from);
     }
 }

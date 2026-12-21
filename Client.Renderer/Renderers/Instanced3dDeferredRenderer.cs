@@ -612,7 +612,9 @@ public class Instanced3dDeferredRenderer(
 
     private void UpdateProbes(Queue queue)
     {
-        _probePipeline?.Update(queue, _sceneRenderCollection!.Meshes, _scene.DrawPendingMeshes, _scene.PendingUploads,
+        // An editor's world has its level as entities. They are captured where they are when the draws last changed.
+        var surroundings = ActiveWorld.IsLive ? _sceneRenderCollection!.Meshes : DynamicInstances.Meshes;
+        _probePipeline?.Update(queue, surroundings, _scene.DrawPendingMeshes, _scene.PendingUploads,
             _sceneLights, Sun, SkyLight, AmbientColor, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
     }
 

@@ -240,6 +240,17 @@ public sealed class LevelDocument
         Dirty = false;
     }
 
+    /// <summary>Every node, parents before their children.</summary>
+    public IEnumerable<LevelNode> AllNodes()
+    {
+        var open = new Stack<LevelNode>(Nodes.AsEnumerable().Reverse());
+        while (open.TryPop(out var node))
+        {
+            yield return node;
+            foreach (var child in node.Children.AsEnumerable().Reverse()) open.Push(child);
+        }
+    }
+
     public LevelNode? FindNode(string id, out LevelNode? parent)
     {
         return FindIn(Nodes, null, id, out parent);

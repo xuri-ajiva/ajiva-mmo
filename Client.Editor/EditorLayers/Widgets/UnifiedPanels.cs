@@ -7,6 +7,7 @@ using Client.Networking;
 using Client.Renderer;
 using Client.Renderer.Instancing;
 using Client.Renderer.Renderers;
+using Client.Renderer.Resources;
 using Client.Wgsl;
 using Common.Assets;
 using Common.Ecs;
@@ -248,7 +249,9 @@ internal sealed class LiveToolsPanel(
                             UpdateRegionGizmos();
 
                         if (renderer.PixelReadResult is { } pick)
-                            ImGui.TextDisabled($"Pick: obj={pick.ObjectId} inst={pick.InstanceId} depth={pick.Depth:F4}");
+                            ImGui.TextDisabled((pick.ObjectId & PbrMaterials.LevelObject) != 0
+                                ? $"Pick: level mesh {pick.ObjectId & ~PbrMaterials.LevelObject} inst={pick.InstanceId} depth={pick.Depth:F4}"
+                                : $"Pick: obj={pick.ObjectId} inst={pick.InstanceId} depth={pick.Depth:F4}");
                     }
 
                     ImGui.EndChild();

@@ -427,6 +427,9 @@ public static class PbrMaterials
     /// <summary>Shifting a texture bit by this marks the texture as sampled with the second UV set.</summary>
     public const i32 SecondUvShift = 8;
 
+    /// <summary>Set in the object ids of the level's own draws, so that they aren't mistaken for those of entities.</summary>
+    public const u32 LevelObject = 1u << 31;
+
     public static PbrMaterial ToUniform(MaterialData material, u32 materialId, u32 objectId)
     {
         var uniform = new PbrMaterial

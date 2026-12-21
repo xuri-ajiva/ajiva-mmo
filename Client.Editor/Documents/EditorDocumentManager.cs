@@ -66,6 +66,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         workspace.TryGetDocumentTransform = TryGetDocumentTransform;
         workspace.ApplyDocumentTransform = ApplyDocumentTransform;
         workspace.PreviewOf = PreviewOf;
+        workspace.RenderDocumentToolbar = RenderToolbar;
         workspace.OnViewportAssetDropped = OnViewportAssetDropped;
         workspace.WorldClosed += OnWorldClosed;
     }
@@ -80,6 +81,23 @@ internal sealed class EditorDocumentManager : IEditorWidget
     {
         _prefabs.Remove(world);
         _levels.Remove(world);
+    }
+
+    private void RenderToolbar(RenderWorld world)
+    {
+        if (!_levels.TryGetValue(world, out var level)) return;
+        ImGui.SameLine();
+        var zonesApply = level.Sync.ZonesApply;
+        if (ImGui.Checkbox("Zones", ref zonesApply))
+        {
+            level.Sync.ZonesApply = zonesApply;
+            SyncLevel(level.Doc, level.Sync, world);
+        }
+
+        if (ImGui.IsItemHovered())
+            ImGui.SetTooltip("Mood zones change the picture while the camera is in them");
+        ImGui.SameLine();
+        ImGui.TextDisabled(level.Sync.DescribeVolumesAt(world.Camera.View.Position));
     }
 
     private IDocumentPreview? PreviewOf(RenderWorld world)
@@ -231,6 +249,11 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     public void Render()
     {
+        if (PreviewOf(_workspace.ActiveWorld) is { } preview)
+            preview.SelectedNode = ReferenceEquals(_workspace.Selection.DocumentWorld, _workspace.ActiveWorld)
+                ? _workspace.Selection.DocumentNodeId
+                : null;
+
         _browser.PollCatalogBackground();
         if (_browser.CatalogRevision != _lastCatalogRevision)
         {

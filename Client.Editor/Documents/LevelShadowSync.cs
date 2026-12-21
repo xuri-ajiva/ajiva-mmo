@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -51,6 +52,19 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) :
 
     /// <summary>The level's fixed geometry and its triggers, as a cook would make them collide.</summary>
     public (IReadOnlyList<PreviewCollider> Colliders, IReadOnlyList<LevelTriggerVolume> Triggers) Collision => (_colliders, _triggers);
+
+    /// <summary>The volumes around a point, such as the camera, and how far into a zone's blend it is.</summary>
+    public string DescribeVolumesAt(Vector3 point)
+    {
+        List<string> inside = [];
+        foreach (var zone in _zones)
+            if (EnvironmentBlender.BoxWeight(point, zone.Position, zone.Rotation, zone.Size, zone.BlendDistance) is > 0 and var weight)
+                inside.Add(string.Create(CultureInfo.InvariantCulture, $"{zone.Name} {weight:P0}"));
+        foreach (var trigger in _triggers)
+            if (EnvironmentBlender.BoxWeight(point, trigger.Position, trigger.Rotation, trigger.Size, 0) > 0)
+                inside.Add(trigger.Name);
+        return inside.Count == 0 ? "" : $"Inside {string.Join(", ", inside)}";
+    }
 
     public string? NodeOf(EntityId entity) => _entities.NodeOf(entity);
     public IReadOnlyList<EntityId> EntitiesOf(string node) => _entities.Of(node);

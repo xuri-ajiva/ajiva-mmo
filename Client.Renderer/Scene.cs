@@ -423,7 +423,8 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 }
 
                 var label = entries[meshId].Name;
-                var uniform = PbrMaterials.ToUniform(material, materialIndex[materialId], (u32)buffers.Count + 1);
+                var uniform = PbrMaterials.ToUniform(material, materialIndex[materialId],
+                    PbrMaterials.LevelObject | (u32)buffers.Count + 1);
                 uniform.TextureFlags &= ~TextureBits;
                 var buffer = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Clone(label), uniform);
                 buffers.Add(buffer);

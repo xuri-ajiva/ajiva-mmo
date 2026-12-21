@@ -28,6 +28,9 @@ public sealed class EditorWorkspace(
     AssetResources? sharedAssets = null) : IViewportHeader, IDisposable
 {
     private readonly List<RenderWorld> _shadowWorlds = [];
+    private static readonly u32 SelectionColor = ImGui.ColorConvertFloat4ToU32(new Vector4(1, 0.6f, 0.1f, 1));
+    private static readonly u32 ShapeOutlineColor = ImGui.ColorConvertFloat4ToU32(new Vector4(0, 0, 0, 0.7f));
+
     private i32 _nextUntitled = 1;
     private RenderWorld? _pendingTabSelect;
 
@@ -56,6 +59,9 @@ public sealed class EditorWorkspace(
 
     /// <summary>What previews read from cooked assets; null without an asset source.</summary>
     public PreviewAssets? Assets { get; } = sharedAssets is null ? null : new PreviewAssets(sharedAssets, loader.Logger);
+
+    /// <summary>Adds to the toolbar above the viewport what goes with the document a shadow world shows.</summary>
+    public Action<RenderWorld>? RenderDocumentToolbar { get; set; }
 
     /// <summary>Optional hook invoked when an asset is dropped onto the 3D viewport.</summary>
     public Action<RenderWorld, AssetType, string, Vector3>? OnViewportAssetDropped { get; set; }
@@ -194,6 +200,7 @@ public sealed class EditorWorkspace(
             ImGui.SameLine();
             ImGui.TextDisabled("Live World (read-only selection)");
         }
+        else RenderDocumentToolbar?.Invoke(ActiveWorld);
     }
 
     public void RenderOverlay(Vector2 imageMin, Vector2 imageSize, bool isHovered)
@@ -212,7 +219,12 @@ public sealed class EditorWorkspace(
             else if (ImGui.IsKeyPressed(ImGuiKey.Y)) Undo.Redo();
         }
 
-        var view = ActiveWorld.Camera.Views.Shown;
+        var screen = new ViewportProjection(ActiveWorld.Camera.Views.Shown, imageMin, imageSize);
+        var preview = PreviewOf?.Invoke(ActiveWorld);
+        ImGui.GetWindowDrawList().PushClipRect(imageMin, imageMin + imageSize, true);
+        if (preview is not null) DrawShapeMiddles(preview, screen);
+        DrawSelectionBox(preview, screen);
+        ImGui.GetWindowDrawList().PopClipRect();
         if (ActiveWorld.IsLive)
         {
             if (selection.Kind == SelectionKind.LiveEntity)
@@ -227,7 +239,7 @@ public sealed class EditorWorkspace(
                     var pos = placement.Position;
                     var rot = placement.Rotation;
                     var scale = placement.Scale;
-                    Gizmo.DrawAndInteract(imageMin, imageSize, view, ref pos, ref rot, ref scale, readOnly: true,
+                    Gizmo.DrawAndInteract(screen, ref pos, ref rot, ref scale, readOnly: true,
                         out _, out _);
                 }
             }
@@ -237,47 +249,76 @@ public sealed class EditorWorkspace(
                  selection.DocumentNodeId is { } nodeId &&
                  TryGetDocumentTransform?.Invoke(ActiveWorld, nodeId) is var (pos, rot, scale))
         {
-            var changed = Gizmo.DrawAndInteract(imageMin, imageSize, view, ref pos, ref rot, ref scale, readOnly: false,
+            var changed = Gizmo.DrawAndInteract(screen, ref pos, ref rot, ref scale, readOnly: false,
                 out _, out var dragEnded);
             if (changed || dragEnded)
                 ApplyDocumentTransform?.Invoke(ActiveWorld, nodeId, pos, rot, scale, dragEnded);
         }
 
-        if (isHovered && !Gizmo.IsDragging && ImGui.IsMouseClicked(ImGuiMouseButton.Left) &&
-            renderer.PixelReadResult is { } pick && pick.ObjectId > 0)
-        {
-            var picked = ActiveWorld.RenderBuilder.GetEntityId(pick.ObjectId, pick.InstanceId);
-            if (picked != EntityId.Invalid)
-            {
-                if (ActiveWorld.IsLive)
-                    selection.SelectLiveEntity(picked);
-                else if (PreviewOf?.Invoke(ActiveWorld)?.NodeOf(picked) is { } pickedNode)
-                    selection.SelectDocumentNode(ActiveWorld, pickedNode);
-            }
-        }
+        if (isHovered && !Gizmo.IsDragging && ImGui.IsMouseClicked(ImGuiMouseButton.Left))
+            Pick(preview, screen, ImGui.GetMousePos());
 
         // Accept asset drops directly onto the 3D viewport (previous ImGui item is the viewport InvisibleButton).
         if (ActiveWorld.IsLive)
         {
             if (EditorDragDrop.TryAccept(AssetType.Prefab, out var droppedPrefab))
-                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Prefab, droppedPrefab, RaycastGround(imageMin, imageSize, view));
+                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Prefab, droppedPrefab, RaycastGround(screen));
         }
         else
         {
             if (EditorDragDrop.TryAccept(AssetType.Mesh, out var droppedMesh))
-                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Mesh, droppedMesh, RaycastGround(imageMin, imageSize, view));
+                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Mesh, droppedMesh, RaycastGround(screen));
             else if (EditorDragDrop.TryAccept(AssetType.Prefab, out var droppedPrefab))
-                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Prefab, droppedPrefab, RaycastGround(imageMin, imageSize, view));
+                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Prefab, droppedPrefab, RaycastGround(screen));
         }
     }
 
-    private static Vector3 RaycastGround(Vector2 imageMin, Vector2 imageSize, in CameraView view)
+    /// <summary>Selects what was clicked; what only the editor draws comes before what is behind it.</summary>
+    private void Pick(IDocumentPreview? preview, ViewportProjection screen, Vector2 mouse)
     {
-        var mouse = ImGui.GetMousePos();
-        var ndcX = (mouse.X - imageMin.X) / MathF.Max(1f, imageSize.X) * 2f - 1f;
-        var ndcY = 1f - (mouse.Y - imageMin.Y) / MathF.Max(1f, imageSize.Y) * 2f;
-        var (forward, right, up) = view.Rays;
-        var dir = Vector3.Normalize(forward + right * ndcX + up * ndcY);
+        if (preview is not null && PreviewPicking.ShapeAt(preview.Shapes, screen, mouse) is { } shape)
+        {
+            selection.SelectDocumentNode(ActiveWorld, shape.Node);
+            return;
+        }
+
+        if (renderer.PixelReadResult is not { ObjectId: > 0 } pick) return;
+        var picked = ActiveWorld.RenderBuilder.GetEntityId(pick.ObjectId, pick.InstanceId);
+        if (picked == EntityId.Invalid) return;
+        if (ActiveWorld.IsLive) selection.SelectLiveEntity(picked);
+        else if (preview?.NodeOf(picked) is { } node) selection.SelectDocumentNode(ActiveWorld, node);
+    }
+
+    private static void DrawShapeMiddles(IDocumentPreview preview, ViewportProjection screen)
+    {
+        var draw = ImGui.GetWindowDrawList();
+        foreach (var shape in preview.Shapes)
+        {
+            if (!screen.TryProject(shape.Transform.Position, out var at)) continue;
+            var radius = shape.Node == preview.SelectedNode ? 6f : 4f;
+            draw.AddCircleFilled(at, radius + 1.5f, ShapeOutlineColor);
+            draw.AddCircleFilled(at, radius, ImGui.ColorConvertFloat4ToU32(shape.Color with { W = 0.9f }));
+        }
+    }
+
+    private void DrawSelectionBox(IDocumentPreview? preview, ViewportProjection screen)
+    {
+        IReadOnlyList<EntityId> entities = selection switch
+        {
+            { Kind: SelectionKind.LiveEntity } when ActiveWorld.IsLive => [selection.LiveEntity],
+            { Kind: SelectionKind.DocumentNode, DocumentNodeId: { } node } when ReferenceEquals(selection.DocumentWorld, ActiveWorld) =>
+                preview?.EntitiesOf(node) ?? [],
+            _ => [],
+        };
+        if (entities.Count == 0 || Assets is null || PreviewPicking.Around(ActiveWorld.World, entities, Assets) is not { } box) return;
+        var draw = ImGui.GetWindowDrawList();
+        foreach (var (from, to) in box.On(screen)) draw.AddLine(from, to, SelectionColor, 2);
+    }
+
+    private static Vector3 RaycastGround(ViewportProjection screen)
+    {
+        var view = screen.View;
+        var dir = screen.RayThrough(ImGui.GetMousePos());
         if (MathF.Abs(dir.Y) > 1e-4f)
         {
             var t = -view.Position.Y / dir.Y;
