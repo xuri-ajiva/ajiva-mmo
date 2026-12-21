@@ -56,6 +56,21 @@ public sealed class Structure
         for (var i = 0; i < _pieces.Count; i++) BondWithOthers(i);
     }
 
+    /// <summary>A structure with its pieces at these indices, gaps included, as <see cref="Pieces"/> lists them.</summary>
+    public static Structure FromSlots(IEnumerable<StructurePiece?> slots)
+    {
+        var structure = new Structure([]);
+        foreach (var piece in slots)
+        {
+            structure._pieces.Add(piece);
+            structure._bonds.Add([]);
+        }
+
+        for (var i = 0; i < structure._pieces.Count; i++)
+            if (structure._pieces[i] is not null) structure.BondWithOthers(i);
+        return structure;
+    }
+
     /// <summary>The pieces by index; null where one was cut or came loose.</summary>
     public IReadOnlyList<StructurePiece?> Pieces => _pieces;
 
