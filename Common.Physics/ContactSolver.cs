@@ -50,6 +50,10 @@ internal struct ContactPoints
 internal struct ContactConstraint
 {
     public i32 BodyA, BodyB;
+
+    /// <summary>Which of a body's contacts with a mesh this is (the lowest triangle in it); 0 for convex pairs.</summary>
+    public i32 Feature;
+
     public Vector3 Normal, Tangent1, Tangent2;
     public f32 Friction, Restitution;
     public f32 MinSeparation;

@@ -33,8 +33,9 @@ public sealed class PhysicsWorld
 
     private ContactConstraint[] _contacts = new ContactConstraint[64];
     private i32 _contactCount;
-    private Dictionary<u64, CachedContact> _cache = [];
-    private Dictionary<u64, CachedContact> _nextCache = [];
+    private Dictionary<ContactKey, CachedContact> _cache = [];
+    private Dictionary<ContactKey, CachedContact> _nextCache = [];
+    private readonly List<MeshContact> _meshContacts = [];
 
     // Scratch, kept between steps so a step doesn't allocate once sizes have settled.
     private readonly List<(i32 A, i32 B)> _pairs = [];
@@ -76,6 +77,8 @@ public sealed class PhysicsWorld
     public BodyId CreateBody(in BodyDesc desc)
     {
         ArgumentNullException.ThrowIfNull(desc.Shape);
+        if (desc.Shape.Kind == ShapeKind.Mesh && desc.Type != BodyType.Static)
+            throw new ArgumentException("A triangle mesh can only be static.", nameof(desc));
         if (desc.Type == BodyType.Dynamic && desc.Material.Density <= 0)
             throw new ArgumentOutOfRangeException(nameof(desc), "A dynamic body needs a positive density.");
 
@@ -342,35 +345,59 @@ public sealed class PhysicsWorld
             var ib = Math.Max(first, second);
             ref readonly var a = ref _bodies[ia];
             ref readonly var b = ref _bodies[ib];
-            _narrowphase.Collide(a.Shape, a.Transform, b.Shape, b.Transform, Margin(a, b, deltaTime), out var manifold);
-            if (manifold.Count == 0) continue;
-
-            if (_contactCount == _contacts.Length) Array.Resize(ref _contacts, _contacts.Length * 2);
-            ref var c = ref _contacts[_contactCount++];
-            c = default;
-            c.BodyA = ia;
-            c.BodyB = ib;
-            c.Normal = manifold.Normal;
-            c.Tangent1 = Geometry.Perpendicular(manifold.Normal);
-            c.Tangent2 = Vector3.Cross(manifold.Normal, c.Tangent1);
-            c.Friction = MathF.Sqrt(a.Material.Friction * b.Material.Friction);
-            c.Restitution = MathF.Max(a.Material.Restitution, b.Material.Restitution);
-            c.MinSeparation = manifold.MinSeparation;
-            c.Count = manifold.Count;
-
-            var cached = _cache.TryGetValue(PairKey(ia, ib), out var found) &&
-                         found.GenerationA == a.Generation && found.GenerationB == b.Generation;
-            var inverseRotationA = Quaternion.Conjugate(a.Rotation);
-            for (var i = 0; i < manifold.Count; i++)
+            var margin = Margin(a, b, deltaTime);
+            if (a.Shape is TriangleMeshShape || b.Shape is TriangleMeshShape)
             {
-                ref readonly var mp = ref manifold.Points[i];
-                ref var p = ref c.Points[i];
-                p.AnchorA = mp.PointA - a.Center;
-                p.AnchorB = mp.PointB - b.Center;
-                p.AdjustedSeparation = mp.Separation - Vector3.Dot(p.AnchorB - p.AnchorA, c.Normal);
-                p.LocalAnchorA = Vector3.Transform(p.AnchorA, inverseRotationA);
-                if (cached) WarmStartFrom(found, ref p, c.Tangent1, c.Tangent2);
+                // Static meshes only pair with dynamic bodies, so exactly one of the two is a mesh.
+                var meshIsA = a.Shape is TriangleMeshShape;
+                _meshContacts.Clear();
+                if (meshIsA) _narrowphase.CollideMesh(b.Shape, b.Transform, (TriangleMeshShape)a.Shape, a.Transform, margin, _meshContacts);
+                else _narrowphase.CollideMesh(a.Shape, a.Transform, (TriangleMeshShape)b.Shape, b.Transform, margin, _meshContacts);
+                foreach (var contact in _meshContacts)
+                {
+                    var manifold = contact.Manifold;
+                    if (meshIsA) manifold.Flip();
+                    AddContact(ia, ib, contact.Feature, manifold);
+                }
+
+                continue;
             }
+
+            _narrowphase.Collide(a.Shape, a.Transform, b.Shape, b.Transform, margin, out var single);
+            if (single.Count > 0) AddContact(ia, ib, 0, single);
+        }
+    }
+
+    private void AddContact(i32 ia, i32 ib, i32 feature, in Manifold manifold)
+    {
+        ref readonly var a = ref _bodies[ia];
+        ref readonly var b = ref _bodies[ib];
+        if (_contactCount == _contacts.Length) Array.Resize(ref _contacts, _contacts.Length * 2);
+        ref var c = ref _contacts[_contactCount++];
+        c = default;
+        c.BodyA = ia;
+        c.BodyB = ib;
+        c.Feature = feature;
+        c.Normal = manifold.Normal;
+        c.Tangent1 = Geometry.Perpendicular(manifold.Normal);
+        c.Tangent2 = Vector3.Cross(manifold.Normal, c.Tangent1);
+        c.Friction = MathF.Sqrt(a.Material.Friction * b.Material.Friction);
+        c.Restitution = MathF.Max(a.Material.Restitution, b.Material.Restitution);
+        c.MinSeparation = manifold.MinSeparation;
+        c.Count = manifold.Count;
+
+        var cached = _cache.TryGetValue(new ContactKey(ia, ib, feature), out var found) &&
+                     found.GenerationA == a.Generation && found.GenerationB == b.Generation;
+        var inverseRotationA = Quaternion.Conjugate(a.Rotation);
+        for (var i = 0; i < manifold.Count; i++)
+        {
+            ref readonly var mp = ref manifold.Points[i];
+            ref var p = ref c.Points[i];
+            p.AnchorA = mp.PointA - a.Center;
+            p.AnchorB = mp.PointB - b.Center;
+            p.AdjustedSeparation = mp.Separation - Vector3.Dot(p.AnchorB - p.AnchorA, c.Normal);
+            p.LocalAnchorA = Vector3.Transform(p.AnchorA, inverseRotationA);
+            if (cached) WarmStartFrom(found, ref p, c.Tangent1, c.Tangent2);
         }
     }
 
@@ -406,7 +433,7 @@ public sealed class PhysicsWorld
                     c.Tangent1 * p.TangentImpulse1 + c.Tangent2 * p.TangentImpulse2);
             }
 
-            _nextCache[PairKey(c.BodyA, c.BodyB)] = cached;
+            _nextCache[new ContactKey(c.BodyA, c.BodyB, c.Feature)] = cached;
         }
 
         (_cache, _nextCache) = (_nextCache, _cache);
@@ -626,7 +653,8 @@ public sealed class PhysicsWorld
         return id.Index;
     }
 
-    private static u64 PairKey(i32 a, i32 b) => (u64)(u32)a << 32 | (u32)b;
+    /// <summary>A contact between two bodies; <c>Feature</c> tells apart the several a body can have with one mesh.</summary>
+    private readonly record struct ContactKey(i32 BodyA, i32 BodyB, i32 Feature);
 
     private readonly record struct CachedPoint(Vector3 LocalAnchorA, f32 NormalImpulse, Vector3 FrictionImpulse);
 

@@ -22,6 +22,13 @@ internal struct ManifoldPoints
     private ManifoldPoint _element;
 }
 
+/// <summary>One manifold against a mesh, keyed by the lowest triangle that contributed to it.</summary>
+internal struct MeshContact
+{
+    public i32 Feature;
+    public Manifold Manifold;
+}
+
 /// <summary>Up to four contact points between two shapes, sharing one normal that points from A to B.</summary>
 internal struct Manifold
 {
@@ -73,6 +80,27 @@ internal sealed class Narrowphase
     /// <summary>An edge axis must beat the best face axis by this much to be used; faces give stabler manifolds.</summary>
     private const f32 EdgeTolerance = 0.005f;
 
+    /// <summary>How far behind a mesh triangle its prism reaches.</summary>
+    private const f32 PrismDepth = 0.25f;
+
+    /// <summary>
+    /// A mesh triangle's own face is used unless another axis separates by this much more. Without it, a box sliding
+    /// from one triangle onto the next catches on the seam, whose side axis briefly separates best.
+    /// </summary>
+    private const f32 MeshFaceTolerance = 0.05f;
+
+    /// <summary>A contact normal this close to a triangle's own is a face contact.</summary>
+    private const f32 FaceNormal = 0.999f;
+
+    /// <summary>How close to an active edge, in the triangle's plane, a contact point keeps a sideways normal.</summary>
+    private const f32 ActiveEdgeDistance = 0.02f;
+
+    /// <summary>Contacts that share a normal this closely, against different triangles, become one manifold.</summary>
+    private const f32 SameNormal = 0.995f;
+
+    private readonly ConvexHull _prism = ConvexHull.Prism();
+    private readonly List<i32> _triangles = [];
+
     private Vector3[] _verticesA = new Vector3[16];
     private Vector3[] _verticesB = new Vector3[16];
     private Plane[] _planesA = new Plane[16];
@@ -120,8 +148,108 @@ internal sealed class Narrowphase
                 Hulls(ha, ta, hb, tb, margin, ref manifold);
                 break;
             default:
-                throw new UnreachableException($"No collision for {a.Kind} and {b.Kind}.");
+                throw new UnreachableException($"No collision for {a.Kind} and {b.Kind}; meshes go through CollideMesh.");
         }
+    }
+
+    /// <summary>
+    /// Appends contacts between a convex shape and the triangles of <paramref name="mesh"/> near it to
+    /// <paramref name="output"/>, normals pointing from the convex shape to the mesh. Each triangle collides as a prism
+    /// behind it, facing the convex shape's centre; contacts on triangles sharing a normal are merged.
+    /// </summary>
+    public void CollideMesh(Shape convex, in RigidTransform tc, TriangleMeshShape mesh, in RigidTransform tm, f32 margin,
+        List<MeshContact> output)
+    {
+        // In the mesh's frame; only the merged manifolds go back to the world.
+        var local = new RigidTransform(tm.ApplyInverse(tc.Position), Quaternion.Conjugate(tm.Rotation) * tc.Rotation);
+        _triangles.Clear();
+        mesh.Query(convex.ComputeBounds(local).Expanded(margin), _triangles);
+        if (_triangles.Count == 0) return;
+
+        var first = output.Count;
+        var center = local.Position;
+        foreach (var t in _triangles)
+        {
+            mesh.GetTriangle(t, out var a, out var b, out var c, out var normal);
+            if (Vector3.Dot(normal, center - a) < 0) normal = -normal;
+            if (Vector3.Dot(normal, Vector3.Cross(b - a, c - a)) > 0) _prism.SetPrism(a, b, c, normal, PrismDepth);
+            else _prism.SetPrism(a, c, b, normal, PrismDepth);
+
+            Collide(convex, local, _prism, RigidTransform.Identity, margin, out var manifold);
+            if (manifold.Count == 0) continue;
+            if (Vector3.Dot(manifold.Normal, -normal) < FaceNormal && !OnActiveEdge(manifold, a, b, c, normal, mesh.ActiveEdges(t)))
+            {
+                ToFaceNormal(ref manifold, a, normal, margin);
+                if (manifold.Count == 0) continue;
+            }
+
+            Merge(output, first, mesh.SourceIndex(t), manifold);
+        }
+
+        for (var i = first; i < output.Count; i++)
+        {
+            var contact = output[i];
+            ref var m = ref contact.Manifold;
+            m.Normal = tm.Rotate(m.Normal);
+            for (var p = 0; p < m.Count; p++)
+            {
+                ref var point = ref m.Points[p];
+                point.PointA = tm.Apply(point.PointA);
+                point.PointB = tm.Apply(point.PointB);
+            }
+
+            output[i] = contact;
+        }
+    }
+
+    /// <summary>Whether a contact point lies, seen along the normal, on one of the triangle's active edges.</summary>
+    private static bool OnActiveEdge(in Manifold manifold, Vector3 a, Vector3 b, Vector3 c, Vector3 normal, u8 activeEdges)
+    {
+        if (activeEdges == 0) return false;
+        for (var i = 0; i < manifold.Count; i++)
+        {
+            var p = manifold.Points[i].PointB;
+            p -= normal * Vector3.Dot(normal, p - a);
+            if ((activeEdges & 1) != 0 && Vector3.DistanceSquared(p, Geometry.ClosestOnSegment(p, a, b)) < ActiveEdgeDistance * ActiveEdgeDistance) return true;
+            if ((activeEdges & 2) != 0 && Vector3.DistanceSquared(p, Geometry.ClosestOnSegment(p, b, c)) < ActiveEdgeDistance * ActiveEdgeDistance) return true;
+            if ((activeEdges & 4) != 0 && Vector3.DistanceSquared(p, Geometry.ClosestOnSegment(p, c, a)) < ActiveEdgeDistance * ActiveEdgeDistance) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Turns a contact into one along the triangle's normal: each point on the convex shape against the plane.</summary>
+    private static void ToFaceNormal(ref Manifold manifold, Vector3 a, Vector3 normal, f32 margin)
+    {
+        var face = new Manifold { Normal = -normal };
+        for (var i = 0; i < manifold.Count; i++)
+        {
+            var onConvex = manifold.Points[i].PointA;
+            var separation = Vector3.Dot(normal, onConvex - a);
+            if (separation <= margin) face.Add(onConvex, onConvex - normal * separation, separation);
+        }
+
+        manifold = face;
+    }
+
+    private static void Merge(List<MeshContact> output, i32 first, i32 feature, in Manifold manifold)
+    {
+        for (var i = first; i < output.Count; i++)
+        {
+            var existing = output[i];
+            if (Vector3.Dot(existing.Manifold.Normal, manifold.Normal) < SameNormal) continue;
+
+            Span<ManifoldPoint> points = stackalloc ManifoldPoint[2 * Manifold.MaxPoints];
+            var count = 0;
+            for (var p = 0; p < existing.Manifold.Count; p++) points[count++] = existing.Manifold.Points[p];
+            for (var p = 0; p < manifold.Count; p++) points[count++] = manifold.Points[p];
+            var merged = new Manifold { Normal = existing.Manifold.Normal };
+            ReduceTo4(points[..count], merged.Normal, ref merged);
+            output[i] = new MeshContact { Feature = Math.Min(existing.Feature, feature), Manifold = merged };
+            return;
+        }
+
+        output.Add(new MeshContact { Feature = feature, Manifold = manifold });
     }
 
     private static void Spheres(Vector3 ca, f32 ra, Vector3 cb, f32 rb, f32 margin, ref Manifold manifold)
@@ -404,6 +532,19 @@ internal sealed class Narrowphase
         if (edgeSeparation > margin) return;
 
         var faceSeparation = MathF.Max(separationA, separationB);
+        if (ReferenceEquals(hb, _prism))
+        {
+            var triangleSeparation = f32.MaxValue;
+            foreach (var v in verticesA) triangleSeparation = MathF.Min(triangleSeparation, planesB[0].Distance(v));
+            var best = edgeA >= 0 ? MathF.Max(faceSeparation, edgeSeparation) : faceSeparation;
+            if (triangleSeparation >= best - MeshFaceTolerance)
+            {
+                FaceContact(hb, verticesB, planesB, 0, ha, verticesA, planesA, margin, ref manifold);
+                manifold.Flip();
+                return;
+            }
+        }
+
         if (edgeA >= 0 && edgeSeparation > faceSeparation + EdgeTolerance)
         {
             var ea = ha.Edges[edgeA];

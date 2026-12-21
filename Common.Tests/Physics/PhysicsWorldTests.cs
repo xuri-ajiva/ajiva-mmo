@@ -200,6 +200,96 @@ public sealed class PhysicsWorldTests
         Assert.False(world.IsValid(floor));
     }
 
+    [Fact]
+    public void TriangleMeshesHoldBodiesFromEitherSideAndDontCatchOnSeams()
+    {
+        var world = new PhysicsWorld();
+        Assert.Throws<ArgumentException>(() => world.CreateBody(new BodyDesc(Grid(2, 1, clockwise: false))));
+
+        // A floor of 1 m cells, 800 triangles: a frictionless box slides across 12 seams and their diagonals.
+        world.CreateBody(new BodyDesc(Grid(20, 20, clockwise: false)) { Type = BodyType.Static });
+        var slider = world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(0.5f)))
+        {
+            Position = new Vector3(-7, 0.5f, 0.3f),
+            LinearVelocity = new Vector3(6, 0, 0),
+            Material = PhysicsMaterial.Default with { Friction = 0 },
+        });
+        var sphere = world.CreateBody(new BodyDesc(new SphereShape(0.5f)) { Position = new Vector3(0, 1, 5) });
+        var capsule = world.CreateBody(new BodyDesc(new CapsuleShape(0.5f, 0.25f))
+        {
+            Position = new Vector3(0, 1, -5),
+            Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2),
+        });
+
+        // Wound the other way: the side a body comes from decides, not the winding. One box arrives at 40 m/s.
+        world.CreateBody(new BodyDesc(Grid(8, 2, clockwise: true)) { Type = BodyType.Static, Position = new Vector3(40, 0, 0) });
+        var dropped = world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(0.5f))) { Position = new Vector3(39, 2, 0) });
+        var fast = world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(0.5f)))
+        {
+            Position = new Vector3(41.5f, 1.5f, 0),
+            LinearVelocity = new Vector3(0, -40, 0),
+        });
+
+        // A tilted mesh body: its transform applies. 20° needs friction above 0.36.
+        var slope = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.35f);
+        var up = Vector3.Transform(Vector3.UnitY, slope);
+        var rampAt = new Vector3(80, 0, 0);
+        world.CreateBody(new BodyDesc(Grid(20, 4, clockwise: false)) { Type = BodyType.Static, Position = rampAt, Rotation = slope });
+        var grippy = world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(0.5f))) { Position = rampAt + up * 0.5f, Rotation = slope });
+        var ice = world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(0.5f)))
+        {
+            Position = rampAt + up * 0.5f + new Vector3(0, 0, 3),
+            Rotation = slope,
+            Material = PhysicsMaterial.Default with { Friction = 0 },
+        });
+        var grippyStart = world.Get(grippy).Origin;
+        var iceStart = world.Get(ice).Origin;
+
+        f32 sliderBounce = 0, sliderSpin = 0;
+        for (var i = 0; i < 120; i++)
+        {
+            world.Step(Dt);
+            if (i < 5) continue; // settling onto the floor
+            sliderBounce = MathF.Max(sliderBounce, MathF.Abs(world.Get(slider).LinearVelocity.Y));
+            sliderSpin = MathF.Max(sliderSpin, world.Get(slider).AngularVelocity.Length());
+        }
+
+        var slid = world.Get(slider);
+        Assert.True(sliderBounce < 0.1f && sliderSpin < 0.1f, $"slider caught on a seam: bounce {sliderBounce} m/s, spin {sliderSpin} rad/s");
+        Assert.True(slid.LinearVelocity.X > 5.9f, $"slider slowed to {slid.LinearVelocity.X} m/s");
+        AssertNear(new Vector3(5, 0.5f, 0.3f), slid.Origin, 0.05f, "slider");
+        Assert.Equal(0.5f, world.Get(sphere).Origin.Y, 0.02f);
+        Assert.Equal(0.25f, world.Get(capsule).Origin.Y, 0.02f);
+        Assert.Equal(0.5f, world.Get(dropped).Origin.Y, 0.02f);
+        Assert.Equal(0.5f, world.Get(fast).Origin.Y, 0.05f);
+        Assert.True(Vector3.Distance(grippyStart, world.Get(grippy).Origin) < 0.05f,
+            $"friction 0.6 slid {Vector3.Distance(grippyStart, world.Get(grippy).Origin)} m on the ramp");
+        Assert.True(Vector3.Distance(iceStart, world.Get(ice).Origin) > 2, "frictionless box didn't slide down the ramp");
+    }
+
+    /// <summary>A square floor of <paramref name="cells"/>² cells at y = 0, two triangles each.</summary>
+    internal static TriangleMeshShape Grid(f32 size, i32 cells, bool clockwise)
+    {
+        var vertices = new List<Vector3>();
+        var indices = new List<u32>();
+        for (var z = 0; z <= cells; z++)
+        for (var x = 0; x <= cells; x++)
+            vertices.Add(new Vector3((x / (f32)cells - 0.5f) * size, 0, (z / (f32)cells - 0.5f) * size));
+        for (var z = 0; z < cells; z++)
+        for (var x = 0; x < cells; x++)
+        {
+            var a = (u32)(z * (cells + 1) + x);
+            var b = a + 1;
+            var c = a + (u32)cells + 1;
+            var d = c + 1;
+            // Counter-clockwise seen from above (+Y) is a, c, b with X right and Z towards the viewer.
+            if (clockwise) indices.AddRange([a, b, c, b, d, c]);
+            else indices.AddRange([a, c, b, b, c, d]);
+        }
+
+        return new TriangleMeshShape(vertices.ToArray(), indices.ToArray());
+    }
+
     internal static BodyId Ground(PhysicsWorld world) =>
         world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(50, 1, 50))) { Type = BodyType.Static, Position = new Vector3(0, -1, 0) });
 

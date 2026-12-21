@@ -7,6 +7,9 @@ public enum ShapeKind : u8
     Sphere,
     Capsule,
     Hull,
+
+    /// <summary>Last, so the narrowphase always sees it as the second shape.</summary>
+    Mesh,
 }
 
 /// <summary>Mass, centre of mass and inertia about that centre, in the shape's frame.</summary>
@@ -123,12 +126,46 @@ public sealed class ConvexHull : Shape
     internal HullEdge[] Edges { get; }
 
     /// <summary>The mean of the vertices: inside the hull, which is all the narrowphase needs it for.</summary>
-    internal Vector3 Centroid { get; }
+    internal Vector3 Centroid { get; private set; }
 
     public i32 VertexCount => Vertices.Length;
     public i32 FaceCount => Faces.Length;
 
     internal ReadOnlySpan<i32> FaceIndices(i32 face) => FaceVertices.AsSpan(Faces[face].First, Faces[face].Count);
+
+    /// <summary>
+    /// A triangle and the prism <c>depth</c> behind it, for colliding with one mesh triangle. Faces: 0 the triangle,
+    /// 1 its back, 2..4 the sides. The topology never changes, so <see cref="SetPrism"/> only moves vertices.
+    /// </summary>
+    internal static ConvexHull Prism() =>
+        FromPolyhedron([new(0, 0, 0), new(1, 0, 0), new(0, 0, -1), new(0, -1, 0), new(1, -1, 0), new(0, -1, -1)],
+            [[0, 1, 2], [3, 5, 4], [0, 3, 4, 1], [1, 4, 5, 2], [2, 5, 3, 0]]);
+
+    /// <summary>Reshapes a <see cref="Prism"/>: <paramref name="normal"/> is the unit normal of a, b, c (counter-clockwise).</summary>
+    internal void SetPrism(Vector3 a, Vector3 b, Vector3 c, Vector3 normal, f32 depth)
+    {
+        var back = normal * depth;
+        Vertices[0] = a;
+        Vertices[1] = b;
+        Vertices[2] = c;
+        Vertices[3] = a - back;
+        Vertices[4] = b - back;
+        Vertices[5] = c - back;
+        var center = (a + b + c) / 3;
+        Faces[0] = Faces[0] with { Normal = normal, Offset = Vector3.Dot(normal, a) };
+        Faces[1] = Faces[1] with { Normal = -normal, Offset = Vector3.Dot(-normal, a - back) };
+        Faces[2] = Side(Faces[2], a, b);
+        Faces[3] = Side(Faces[3], b, c);
+        Faces[4] = Side(Faces[4], c, a);
+        Centroid = center - back * 0.5f;
+
+        HullFace Side(HullFace face, Vector3 from, Vector3 to)
+        {
+            var outward = Vector3.Normalize(Vector3.Cross(to - from, normal));
+            if (Vector3.Dot(outward, center - from) > 0) outward = -outward;
+            return face with { Normal = outward, Offset = Vector3.Dot(outward, from) };
+        }
+    }
 
     public static ConvexHull Box(Vector3 halfExtents)
     {
