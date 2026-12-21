@@ -46,7 +46,8 @@ public sealed record LevelLoadStatus(string Level, AssetId Root, LevelLoadPhase 
 /// asset server configured) no level loads.
 /// </summary>
 [ExcludeFromInterception]
-public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource? assetSource = null)
+public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource? assetSource = null,
+    AssetResources? sharedAssets = null)
 {
     private const u32 TextureBits = PbrMaterials.BaseColorBit | PbrMaterials.NormalBit |
                                     PbrMaterials.MetallicRoughnessBit | PbrMaterials.EmissiveBit |
@@ -54,7 +55,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
     private readonly ResourceManager _loader = loader;
     private readonly AssetResources? _assets =
-        assetSource is null ? null : new AssetResources(loader, assetSource, uploads);
+        sharedAssets ?? (assetSource is null ? null : new AssetResources(loader, assetSource, uploads));
     private LevelSession? _level;
 
     private RenderableInstanceCollection _instances = new();

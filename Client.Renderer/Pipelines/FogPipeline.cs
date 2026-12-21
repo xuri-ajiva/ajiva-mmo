@@ -55,6 +55,13 @@ internal sealed class FogPipeline : IDisposable
     private u32 _frameIndex;
     private Fog? _lastSettings;
     private Vector3 _prevPosition, _prevForward;
+
+    /// <summary>Drops temporal reprojection history so the next frame starts fresh (e.g. after switching render worlds).</summary>
+    public void ResetHistory()
+    {
+        _hasHistory = false;
+        _lastSettings = null;
+    }
     private Matrix4x4 _prevViewProjection;
     private f32 _prevDistance;
 

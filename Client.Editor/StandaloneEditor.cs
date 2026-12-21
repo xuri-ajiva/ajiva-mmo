@@ -1,11 +1,13 @@
 ﻿using Client.Common;
 using Client.Config;
 using Client.Desktop;
+using Client.Desktop.Platform;
 using Client.Editor.Assets;
 using Client.Editor.EditorLayers;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
 using Client.Editor.Shots;
+using Client.Editor.Workspace;
 using Client.LayerSystem;
 using Client.WebGpu;
 using Client.Wgsl;
@@ -67,6 +69,8 @@ builder.Services.AddSingleton(builder.Configuration.GetSection("Window").Get<Win
 var clientConfiguration = new ClientConfiguration { ShadersFromSource = true };
 builder.Configuration.GetSection(nameof(ClientConfiguration)).Bind(clientConfiguration);
 var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfiguration);
+builder.Services.AddSingleton<EditorWorkspace>();
+builder.Services.AddSingleton<IViewportHeader>(provider => provider.GetRequiredService<EditorWorkspace>());
 builder.Services.AddScoped<EditorLayer>();
 builder.Services.AddScoped<IEditorWidget, NetworkWidgets>();
 builder.Services.AddScoped<IEditorWidget, EntityWidgets>();

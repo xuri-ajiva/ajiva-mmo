@@ -75,6 +75,13 @@ internal sealed class LightShadowPipeline : IDisposable
     /// <summary>Maps drawn in this frame.</summary>
     public i32 Drawn => _pool?.Draws.Length ?? 0;
 
+    /// <summary>Invalidates all cached point/spot shadow maps (e.g. when switching render worlds).</summary>
+    public void Invalidate()
+    {
+        _pool?.InvalidateAll();
+        _staticSignature = 0;
+    }
+
     /// <summary>Chooses this frame's shadows; <see cref="Apply"/> and <see cref="Draw"/> follow.</summary>
     public void Update(LightShadows settings, ReadOnlySpan<ShadowLight> lights,
         IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,

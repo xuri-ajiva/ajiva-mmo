@@ -7,7 +7,13 @@ using Hexa.NET.ImGui;
 
 namespace Client.Desktop.Platform;
 
-public class ViewPortRenderer(Instanced3dDeferredRenderer renderer) : IRenderLayer
+/// <summary>Optional header rendered above the 3D viewport inside the Scene window (e.g. editor world tabs and toolbar).</summary>
+public interface IViewportHeader
+{
+    void RenderHeader();
+}
+
+public class ViewPortRenderer(Instanced3dDeferredRenderer renderer, IViewportHeader? header = null) : IRenderLayer
 {
     public void Attach() => renderer.Initiallize();
     public void Detach() => renderer.Teardown();
@@ -28,29 +34,31 @@ public class ViewPortRenderer(Instanced3dDeferredRenderer renderer) : IRenderLay
             return;
         }
 
+        if (header is not null)
+        {
+            ImGui.PopStyleVar();
+            header.RenderHeader();
+            ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(0, 0));
+        }
+
         var size = ImGui.GetContentRegionAvail();
 
-        //var imDrawListPtr = ImGui.GetBackgroundDrawList();
-        //var size = imDrawListPtr.GetClipRectMax();
-        u32 width = (u32)size.X, height = (u32)Math.Max(0, size.Y);
+        u32 width = (u32)Math.Max(1, size.X), height = (u32)Math.Max(1, size.Y);
 
-        var mousePosition = ImGui.GetMousePos() -
-                            (ImGui.GetCursorPos() + ImGui.GetWindowPos()) * ImGui.GetWindowDpiScale();
+        var imageOrigin = ImGui.GetCursorScreenPos();
+        var mousePosition = (ImGui.GetMousePos() - imageOrigin) * ImGui.GetWindowDpiScale();
 
-        renderer.PixelReadRequest = new uvec2(Math.Clamp((u32)mousePosition.X, 0, width - 1),
-            Math.Clamp((u32)mousePosition.Y, 0, height - 1));
+        renderer.PixelReadRequest = new uvec2(Math.Clamp((u32)Math.Max(0, mousePosition.X), 0, width - 1),
+            Math.Clamp((u32)Math.Max(0, mousePosition.Y), 0, height - 1));
 
         if (renderer.Render(info, target, width, height, _isSceneViewHovered) is { } colorOutput)
         {
             unsafe
             {
-                //imDrawListPtr.AddImage(color0.GetIntPtr(), new Vector2(0, 0), new Vector2(width, height));
                 ImGui.Image(new ImTextureRef(texId: colorOutput.View.ImGuiId), new Vector2(width, height));
                 _isSceneViewHovered = ImGui.IsItemHovered();
             }
         }
-        
-        ImGui.Text($"Mouse: {ImGui.GetMousePos()}, Cursor: {ImGui.GetCursorPos()}, WindowPos: {ImGui.GetWindowPos()}, DpiScale: {ImGui.GetWindowDpiScale()}, Request: {renderer.PixelReadRequest}, {renderer.PixelReadResult}");
 
         ImGui.End();
         ImGui.PopStyleVar();

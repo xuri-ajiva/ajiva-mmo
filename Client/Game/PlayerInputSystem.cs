@@ -4,6 +4,7 @@ using Client.Game;
 using Client.LayerSystem;
 using Client.Networking;
 using Client.Renderer.PbrRenderer;
+using Client.Renderer.Renderers;
 using Common.Ecs;
 using Common.Systems;
 using Interception;
@@ -18,11 +19,15 @@ namespace Client.Game;
 public class PlayerInputSystem(
     ClientNetworkManager networkManager,
     ICamera camera,
-    WalkingPlayer? walkingPlayer = null)
+    WalkingPlayer? walkingPlayer = null,
+    Instanced3dDeferredRenderer? renderer = null)
     : IAjivaLayer, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
 {
     /// <summary>Vertical offset from the player's eye to the capsule centre (EyeHeight 1.65 - Height/2 0.90).</summary>
     private static readonly Vector3 EyeToCapsuleCenter = new(0, -0.75f, 0);
+
+    private ICamera ActiveCamera => renderer?.ActiveWorld is { IsLive: false } shadow ? shadow.Camera : camera;
+    private bool IsLiveWorld => renderer?.ActiveWorld.IsLive ?? true;
 
     public Vector3 CurrentPosition { get; set; }
     public Quaternion CurrentRotation { get; set; }
@@ -35,7 +40,8 @@ public class PlayerInputSystem(
 
     public void Update(UpdateInfo info)
     {
-        camera.Update(info);
+        ActiveCamera.Update(info);
+        if (!IsLiveWorld) return;
 
         var connectedServers = networkManager.ConnectedGameServerCount;
         if (!networkManager.IsConnected || connectedServers == 0)
@@ -87,7 +93,7 @@ public class PlayerInputSystem(
 
     public void OnEvent(ref AjivaEvent<AjivaMouseEvent> inputEvent)
     {
-        if (camera is IEventHandler<AjivaMouseEvent> handler)
+        if (ActiveCamera is IEventHandler<AjivaMouseEvent> handler)
         {
             handler.OnEvent(ref inputEvent);
         }
@@ -95,7 +101,7 @@ public class PlayerInputSystem(
 
     public void OnEvent(ref AjivaEvent<AjivaKeyboardEvent> inputEvent)
     {
-        if (camera is IEventHandler<AjivaKeyboardEvent> handler)
+        if (ActiveCamera is IEventHandler<AjivaKeyboardEvent> handler)
         {
             handler.OnEvent(ref inputEvent);
         }

@@ -232,6 +232,16 @@ public sealed class SunShadowPipeline : IDisposable
     /// </summary>
     /// <param name="light">The directional light the shadows follow: its index in the lights buffer and the direction
     /// its light travels; none to turn shadows off.</param>
+    /// <summary>Invalidates all cached static and glass shadow cascades (e.g. when switching render worlds).</summary>
+    public void Invalidate()
+    {
+        Array.Clear(_staticValid);
+        Array.Clear(_staleFrames);
+        Array.Clear(_hadDynamicGlass);
+        _staticSignature = 0;
+        _glassSignature = 0;
+    }
+
     /// <param name="drawPending">Whether static casters whose mesh is still a placeholder cast too.</param>
     public void Prepare(Queue queue, SunShadows settings, Matrix4x4 view, Matrix4x4 projection,
         (u32 Index, Vector3 Direction)? light, IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,

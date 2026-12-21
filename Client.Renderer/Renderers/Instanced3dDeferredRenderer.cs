@@ -31,22 +31,54 @@ public class Instanced3dDeferredRenderer(
     IEnumerable<IExtraDrawSource>? extraDrawSources = null,
     IEnumerable<IDebugLineSource>? debugLineSources = null)
 {
-    private readonly IExtraDrawSource[] _extraDrawSources = extraDrawSources?.ToArray() ?? [];
-    private readonly IDebugLineSource[] _debugLineSources = debugLineSources?.ToArray() ?? [];
     private readonly DebugLines _debugLines = new();
 
     private readonly ILogger<Instanced3dDeferredRenderer> _logger = logger;
     private readonly IShaderManager _shaderManager = shaderManager;
     private readonly ResourceManager _loader = loader;
-    private readonly Scene _scene = scene;
-    private readonly IRenderableInstanceCollectionBuilder _renderBuilder = renderBuilder;
-    private readonly NClientEcsWorld _world = world;
-    private readonly ICamera _camera = camera;
+
+    /// <summary>The world currently rendered. Switch via <see cref="SetWorld"/>.</summary>
+    public RenderWorld ActiveWorld { get; private set; } = new("Live", isLive: true, world, scene, renderBuilder, camera,
+        extraDrawSources: extraDrawSources?.ToArray() ?? [], debugLineSources: debugLineSources?.ToArray() ?? []);
+
+    private Scene _scene => ActiveWorld.Scene;
+    private IRenderableInstanceCollectionBuilder _renderBuilder => ActiveWorld.RenderBuilder;
+    private NClientEcsWorld _world => ActiveWorld.World;
+    private ICamera _camera => ActiveWorld.Camera;
+    private IReadOnlyList<IExtraDrawSource> _extraDrawSources => ActiveWorld.ExtraDrawSources;
+    private IReadOnlyList<IDebugLineSource> _debugLineSources => ActiveWorld.DebugLineSources;
+    internal RenderableInstanceCollection DynamicInstances => ActiveWorld.DynamicInstances;
+
     private CameraView _view; // What this frame's picture is taken from.
     private CameraView _cullView; // What decides what is in it; the same, unless somebody looks on from outside.
     private bool _observed;
 
-    internal readonly RenderableInstanceCollection DynamicInstances = new();
+    /// <summary>Switches the active <see cref="RenderWorld"/> and resets all cross-frame/cached GPU state so no artifacts leak across worlds.</summary>
+    public void SetWorld(RenderWorld next)
+    {
+        if (ReferenceEquals(ActiveWorld, next)) return;
+
+        if (_extrasDrawn > 0)
+        {
+            var prevMeshes = ActiveWorld.DynamicInstances.Meshes;
+            if (_extrasDrawn <= prevMeshes.Count)
+                prevMeshes.RemoveRange(prevMeshes.Count - _extrasDrawn, _extrasDrawn);
+            _extrasDrawn = 0;
+        }
+
+        ActiveWorld = next;
+        _sceneRenderCollection = null;
+        _appliedLevelData = null;
+        _lastZoneEnvironment = null;
+        _depthPyramidIsCurrent = false;
+        PixelReadResult = null;
+        _fogPipeline?.ResetHistory();
+        _exposurePipeline?.ResetHistory();
+        _sunShadowPipeline?.Invalidate();
+        _lightShadowPipeline?.Invalidate();
+        _probePipeline?.Invalidate();
+        next.RenderBuilder.RequestReBuild();
+    }
 
     /// <summary>This frame's draws from <see cref="IExtraDrawSource"/>s.</summary>
     private readonly List<PbrInstancedMeshBuffer> _extraDraws = [];
@@ -180,8 +212,8 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Applies a loaded level's environment settings automatically when the level swaps in.</summary>
     public bool ApplyLevelEnvironment { get; set; } = true;
 
-    /// <summary>GPU compute particle simulation, presets, and P8c debris fields.</summary>
-    public ParticleSystem Particles { get; } = new();
+    /// <summary>GPU compute particle simulation, presets, and P8c debris fields of the active world.</summary>
+    public ParticleSystem Particles => ActiveWorld.Particles;
 
     public void Initiallize()
     {
@@ -984,6 +1016,9 @@ public class Instanced3dDeferredRenderer(
         _pbrPipeline = null;
         _visibilityPipeline = null;
         _forwardPipeline = null;
+        _indirectLightPipeline = null;
+        _sunShadowPipeline = null;
+        _lightShadowPipeline = null;
         _samplingPipeline = null;
         _transparentPipeline = null;
         _particlePipeline = null;

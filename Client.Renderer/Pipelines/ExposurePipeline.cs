@@ -43,6 +43,9 @@ internal sealed class ExposurePipeline : IDisposable
     private bool _adjusts; // Whether the GPU has the say over the exposure.
     private Task<MapAsyncStatus>? _reading;
 
+    /// <summary>Forces the next frame to snap exposure to the new scene instead of adapting from the previous world.</summary>
+    public void ResetHistory() => _adjusts = false;
+
     public ExposurePipeline(ResourceManager loader, ExposureShaders shaders)
     {
         (_loader, _shaders) = (loader, shaders);

@@ -33,7 +33,16 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton(clientConfiguration);
 
         // Platform and core systems
-        services.AddSingleton<Scene>();
+        services.AddSingleton<AssetResources>(provider =>
+            provider.GetService<IAssetSource>() is { } source
+                ? new AssetResources(provider.GetRequiredService<ResourceManager>(), source,
+                    provider.GetRequiredService<GpuUploadQueue>())
+                : null!);
+        services.AddSingleton<Scene>(provider => new Scene(
+            provider.GetRequiredService<ResourceManager>(),
+            provider.GetRequiredService<GpuUploadQueue>(),
+            provider.GetService<IAssetSource>(),
+            provider.GetService<AssetResources>()));
         services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
         services.AddSingleton<WalkingPlayer>();
         services.AddSingleton<PhysicsDebugView>();
