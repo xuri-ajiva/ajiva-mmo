@@ -3,10 +3,12 @@ using Client.Renderer.PbrRenderer;
 using Client.Wgsl;
 using Common.Physics;
 using GlmSharp;
+using Interception;
 
 namespace Client.Renderer;
 
 /// <summary>Something that can be looked at as lines in the scene, such as colliders. Asked every frame on the render thread.</summary>
+[ExcludeFromInterception]
 public interface IDebugLineSource
 {
     void AddLines(DebugLines lines, in CameraViews camera);

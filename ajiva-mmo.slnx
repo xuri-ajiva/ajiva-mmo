@@ -12,7 +12,6 @@
         <Project Path="Generators/WgslGenerator/WgslGenerator.csproj" />
     </Folder>
     <Folder Name="/Libs/">
-        <Project Path="../RmlUi.Net/RmlUi.Net/RmlUi.Net.csproj" />
         <Project Path="../WebGPUSharp/WebGpuSharp.csproj" />
     </Folder>
     <Folder Name="/native/">
