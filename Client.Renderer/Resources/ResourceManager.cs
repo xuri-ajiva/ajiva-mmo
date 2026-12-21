@@ -355,8 +355,18 @@ public class ResourceManager(GpuContextHost gpuHost, GpuRetireQueue retireQueue,
         CreatePbrMesh(label, vertices, MeshletBuilder.Build(vertices, indices));
 
     /// <summary>Uploads a mesh cut into meshlets before; <paramref name="meshlets"/> can't be uploaded again.</summary>
-    public PbrMesh CreatePbrMesh(string label, ReadOnlySpan<SceneVertex> vertices, MeshletMesh meshlets) =>
-        new(new PbrMeshData(this, label, SceneBuffers.Upload(vertices, meshlets)));
+    public PbrMesh CreatePbrMesh(string label, ReadOnlySpan<SceneVertex> vertices, MeshletMesh meshlets,
+        SkinnedMeshInfo? skin = null) =>
+        new(new PbrMeshData(this, label, SceneBuffers.Upload(vertices, meshlets), skin));
+
+    /// <summary>Allocates a dedicated deformable mesh instance backed by <paramref name="restMesh"/>'s topology.</summary>
+    public PbrMesh CreateSkinnedMeshInstance(string label, PbrMesh restMesh)
+    {
+        var skin = restMesh.Skin
+                   ?? throw new InvalidOperationException($"Mesh {restMesh.Name} has no skinning data.");
+        var geometry = SceneBuffers.AllocateSkinnedInstance(restMesh.Geometry.Vertices.Count, skin.MeshletTemplate);
+        return new PbrMesh(new PbrMeshData(this, label, geometry));
+    }
 
     #endregion
 

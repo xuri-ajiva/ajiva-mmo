@@ -31,9 +31,6 @@ public partial class SkinningShader
     private SkinDispatchParams ubParams;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
-    private VerticesBuffer restVertices;
-
-    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private SkinVerticesBuffer skinVertices;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
@@ -45,8 +42,9 @@ public partial class SkinningShader
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private SkinWorkgroupsBuffer workgroups;
 
+    // Rest-pose source and animated destination live in disjoint ranges of SceneBuffers.Vertices.
     [Group(0), BindingMode(BindingType.Storage)]
-    private VerticesBuffer destVertices;
+    private VerticesBuffer vertices;
 
     [ComputeShader]
     [WorkgroupSize(64)]
@@ -61,7 +59,7 @@ public partial class SkinningShader
             var v = wg.FirstVertex + local;
             if (v < job.VertexCount)
             {
-                var rest = restVertices.Items[job.SourceVertexOffset + v];
+                var rest = vertices.Items[job.SourceVertexOffset + v];
                 var skin = skinVertices.Items[job.SkinVertexOffset + v];
                 var w = skin.Weights;
 
@@ -95,7 +93,7 @@ public partial class SkinningShader
                     t = orthoT / tLen;
                 }
 
-                destVertices.Items[job.DestVertexOffset + v] = new MeshVertex(
+                vertices.Items[job.DestVertexOffset + v] = new MeshVertex(
                     pos.x, pos.y, pos.z,
                     rest.Tex0CoordX, rest.Tex0CoordY,
                     rest.Tex1CoordX, rest.Tex1CoordY,

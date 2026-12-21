@@ -70,6 +70,7 @@ public class Instanced3dDeferredRenderer(
     private PixelSamplingPipeline? _samplingPipeline;
     private WboitPipeline? _transparentPipeline;
     private SkyPipeline? _skyPipeline;
+    private SkinningPipeline? _skinningPipeline;
     private ProbePipeline? _probePipeline;
     private LightShadowPipeline? _lightShadowPipeline;
     private GizmoPipeline? _gizmoPipeline;
@@ -115,6 +116,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>Local room reflection/irradiance probes still waiting to be captured.</summary>
     public i32 PendingProbes => _probePipeline?.Waiting ?? 0;
+
+    /// <summary>Whether any dynamic entity meshes, materials, or animation clips are still loading.</summary>
+    public bool PendingEntityAssets => _renderBuilder.HasPendingAssets;
 
     /// <summary>Extra lights strewn over the level, to try out many.</summary>
     public i32 ExtraLights { get; set; }
@@ -201,7 +205,7 @@ public class Instanced3dDeferredRenderer(
         nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
         nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView),
-        nameof(_visibilityPipeline))]
+        nameof(_visibilityPipeline), nameof(_skinningPipeline))]
     private void CreatePipelines()
     {
         var compositor = _shaderManager.GetCurrentShader<ICompositorShader>();
@@ -280,6 +284,14 @@ public class Instanced3dDeferredRenderer(
             _skyPipeline = new SkyPipeline(_loader, skyShaders);
         }
 
+        var skinningShader = _shaderManager.GetCurrentShader<ISkinningShader>();
+        var skinningBoundsShader = _shaderManager.GetCurrentShader<ISkinningBoundsShader>();
+        if (_skinningPipeline?.IsUpToDate(skinningShader, skinningBoundsShader) != true)
+        {
+            _skinningPipeline?.Dispose();
+            _skinningPipeline = new SkinningPipeline(_loader, skinningShader, skinningBoundsShader);
+        }
+
         var probeShaders = ProbeShaders.From(_shaderManager);
         if (materialLayoutsChanged || meshletsChanged || _probePipeline?.IsUpToDate(probeShaders) != true)
         {
@@ -356,9 +368,17 @@ public class Instanced3dDeferredRenderer(
         _renderBuilder.UpdateDrawEntities(info, DynamicInstances);
 
         UpdateScene(target.Queue, DynamicInstances);
+        _renderBuilder.EvaluateAnimations(info, _skinningPipeline!);
         UpdateLights(info, target.Queue, sceneViewport);
 
         GpuTimer?.Begin();
+        if (_skinningPipeline!.QueuedJobs > 0)
+        {
+            using var skinCommands = CreateEncoder("Skinning_Encoder");
+            _skinningPipeline.Dispatch(skinCommands, target.Queue, GpuTimer);
+            skinCommands.FinishAndSubmit(target.Queue);
+        }
+
         _skyPipeline!.Update(target.Queue, Sun, SkyLight, GpuTimer);
         _depthPyramidIsCurrent = false;
         switch (RenderPath)
@@ -850,6 +870,7 @@ public class Instanced3dDeferredRenderer(
         _samplingPipeline?.Dispose();
         _transparentPipeline?.Dispose();
         _skyPipeline?.Dispose();
+        _skinningPipeline?.Dispose();
         _probePipeline?.Dispose();
         _gizmoPipeline?.Dispose();
 
@@ -872,6 +893,7 @@ public class Instanced3dDeferredRenderer(
         _samplingPipeline = null;
         _transparentPipeline = null;
         _skyPipeline = null;
+        _skinningPipeline = null;
         _probePipeline = null;
         _gizmoPipeline = null;
         _lightsBuffer = null!;

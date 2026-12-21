@@ -44,6 +44,17 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     /// <summary>Whether any cached look is currently unused and waiting for its grace period to elapse.</summary>
     internal bool HasUnused { get; private set; }
 
+    /// <summary>Whether any appearance is currently being fetched or uploaded asynchronously.</summary>
+    public bool HasLoading
+    {
+        get
+        {
+            foreach (var appearance in _appearances.Values)
+                if (appearance.Loading) return true;
+            return false;
+        }
+    }
+
     /// <summary>A draw for entities that look like <paramref name="key"/>; the caller owns it.</summary>
     public PbrInstancedMeshBuffer CreateDraw((AssetId Mesh, AssetId Material) key)
     {
@@ -52,13 +63,39 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
             look is null ? PbrMaterials.Placeholder() : PbrMaterials.ToUniform(look.Material, 0, 0));
         if (look is null) return draw;
 
+        ApplyLookMaterial(draw, look);
+        return draw;
+    }
+
+    /// <summary>
+    /// Creates a dedicated deformable draw for one animated entity when its look has finished loading and carries skin
+    /// data; returns null while loading or for non-rigged meshes.
+    /// </summary>
+    public PbrInstancedMeshBuffer? TryCreateSkinnedDraw((AssetId Mesh, AssetId Material) key, string label,
+        out PbrMesh? restMesh)
+    {
+        var look = Get(key).Look;
+        if (look?.Mesh.Skin is null)
+        {
+            restMesh = null;
+            return null;
+        }
+
+        var skinnedMesh = _loader.CreateSkinnedMeshInstance(label, look.Mesh);
+        var draw = new PbrInstancedMeshBuffer(skinnedMesh, PbrMaterials.ToUniform(look.Material, 0, 0));
+        ApplyLookMaterial(draw, look);
+        restMesh = look.Mesh.Reference();
+        return draw;
+    }
+
+    private static void ApplyLookMaterial(PbrInstancedMeshBuffer draw, Look look)
+    {
         draw.DoubleSided = look.Material.DoubleSided;
         draw.BaseColorTexture = look.Textures[0]?.Reference();
         draw.NormalTexture = look.Textures[1]?.Reference();
         draw.MetallicRoughnessTexture = look.Textures[2]?.Reference();
         draw.OcclusionTexture = look.Textures[3]?.Reference();
         draw.EmissiveTexture = look.Textures[4]?.Reference();
-        return draw;
     }
 
     private Appearance Get((AssetId Mesh, AssetId Material) key)

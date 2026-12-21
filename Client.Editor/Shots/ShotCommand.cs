@@ -391,8 +391,21 @@ internal static class ShotCommand
                     ApplyOverrides(shot, scene.CurrentLevelData?.Environment is not null);
                     // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
                     // bounces once more each frame and needs a few to replace the previous camera's light.
-                    for (var i = 1; i < SettleFrames || ((renderer.LightShadowMaps.Waiting > 0 || renderer.PendingProbes > 0) && i < MostFrames); i++)
+                    var settle = 0;
+                    for (var i = 1; i < MostFrames; i++)
+                    {
                         Frame(shot);
+                        var busy = renderer.LightShadowMaps.Waiting > 0 || renderer.PendingProbes > 0 ||
+                                   renderer.PendingEntityAssets || scene.PendingUploads > 0;
+                        if (busy)
+                        {
+                            if (renderer.PendingEntityAssets) await Task.Delay(1);
+                            settle = 0;
+                            continue;
+                        }
+
+                        if (++settle >= SettleFrames) break;
+                    }
                     var color = Frame(shot) ?? throw new InvalidOperationException("The renderer drew nothing.");
                     var image = await FrameCapture.ReadAsync(gpu, color.Tex, shot.Width, shot.Height);
                     var path = Path.Combine(output, $"{view.Name}.png");
@@ -448,6 +461,19 @@ internal static class ShotCommand
                 Mesh = spawn.Mesh is { } mesh ? AssetId.FromKey(mesh) : default,
                 Material = spawn.Material is { } material ? AssetId.FromKey(material) : default,
             });
+            if (spawn.Animation is { } animation)
+            {
+                world.Animator.Set(entity, new Animator
+                {
+                    Clip = AssetId.FromKey(animation),
+                    Time = spawn.AnimationTime,
+                    Speed = spawn.AnimationSpeed,
+                    Loop = spawn.AnimationLoop,
+                    BlendFromClip = spawn.BlendFrom is { } from ? AssetId.FromKey(from) : default,
+                    BlendFromTime = spawn.BlendFromTime,
+                    BlendWeight = spawn.BlendWeight,
+                });
+            }
             return entity;
         }
 
@@ -603,7 +629,16 @@ internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f3
 /// <param name="Rotation">Yaw, pitch and roll in degrees.</param>
 /// <param name="Mesh">An asset key; the built-in cube if missing.</param>
 /// <param name="Material">An asset key; the default material if missing.</param>
-internal sealed record ShotEntity(f32[] Position, f32[]? Rotation, f32[]? Scale, string? Mesh, string? Material)
+/// <param name="Animation">Optional skeletal animation clip asset key.</param>
+/// <param name="AnimationTime">Initial clip time in seconds.</param>
+/// <param name="AnimationSpeed">Playback speed multiplier (default 1).</param>
+/// <param name="AnimationLoop">Whether the clip loops (default true).</param>
+/// <param name="BlendFrom">Optional second clip asset key blended with <paramref name="Animation"/>.</param>
+/// <param name="BlendFromTime">Clip time in seconds for <paramref name="BlendFrom"/>.</param>
+/// <param name="BlendWeight">0 = full <paramref name="BlendFrom"/>, 1 = full <paramref name="Animation"/>.</param>
+internal sealed record ShotEntity(f32[] Position, f32[]? Rotation, f32[]? Scale, string? Mesh, string? Material,
+    string? Animation = null, f32 AnimationTime = 0, f32 AnimationSpeed = 1, bool AnimationLoop = true,
+    string? BlendFrom = null, f32 BlendFromTime = 0, f32 BlendWeight = 1)
 {
     public Vector3 PositionVector => ShotFile.ToVector(Position, default, "An entity's position");
     public Vector3 ScaleVector => ShotFile.ToVector(Scale, Vector3.One, "An entity's scale");

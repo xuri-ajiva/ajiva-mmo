@@ -42,10 +42,10 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 
     public IAssetSource Source { get; } = source;
 
-    /// <summary>Accepts the blobs this renderer draws: render blobs, and of meshes only the G-buffer layout's variant.</summary>
+    /// <summary>Accepts the blobs this renderer draws: render blobs, skin blobs, and meshes in the G-buffer layout.</summary>
     public static bool IsRenderBlob(AssetBlob blob) =>
         (blob.Channel & AssetChannels.Render) != 0 &&
-        (blob.Variant == 0 || blob.Variant == SceneVertex.Layout.Hash);
+        (blob.Variant == 0 || blob.Variant == SceneVertex.Layout.Hash || blob.Variant == MeshSkinData.BlobVariant);
 
     public async Task<AjivaTexture> TextureAsync(AssetEntry entry, CancellationToken token = default)
     {
@@ -68,6 +68,16 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     public LevelRenderData Level(AssetEntry entry) =>
         MemoryPackSerializer.Deserialize<LevelRenderData>(ReadAll(RenderBlob(entry)))
         ?? throw new InvalidDataException($"Level {entry.Name} is empty.");
+
+    public async Task<AnimationClipData> AnimationClipAsync(AssetEntry entry, CancellationToken token = default)
+    {
+        var blob = RenderBlob(entry);
+        if (!Source.Blobs.Contains(blob.Hash))
+            await Source.FetchAsync([blob.Hash], token);
+        using var bytes = PooledBlob.Read(Source.Blobs, blob);
+        return MemoryPackSerializer.Deserialize<AnimationClipData>(bytes.Span)
+               ?? throw new InvalidDataException($"Animation {entry.Name} is empty.");
+    }
 
     /// <summary>The resources that finished loading, textures first.</summary>
     public List<AssetResourceInfo> Snapshot()
@@ -247,10 +257,52 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             throw new InvalidDataException($"Mesh {entry.Name} was cooked for another vertex layout.");
 
         var meshlets = BuildMeshlets(header, bytes);
+        MeshSkinData? skinData = null;
+        SkinVertex[]? skinVertices = null;
+        MeshletMesh? meshletTemplate = null;
+        var skinBlob = entry.Blobs.FirstOrDefault(b =>
+            (b.Channel & AssetChannels.Render) != 0 && b.Variant == MeshSkinData.BlobVariant);
+        if (skinBlob.Hash != default)
+        {
+            if (!Source.Blobs.Contains(skinBlob.Hash))
+                await Source.FetchAsync([skinBlob.Hash], token);
+            using var skinBytes = PooledBlob.Read(Source.Blobs, skinBlob);
+            skinData = MemoryPackSerializer.Deserialize<MeshSkinData>(skinBytes.Span)
+                       ?? throw new InvalidDataException($"Skin data for mesh {entry.Name} is empty.");
+            if (skinData.VertexCount != header.VertexCount)
+                throw new InvalidDataException(
+                    $"Skin data for mesh {entry.Name} has {skinData.VertexCount} vertices, expected {header.VertexCount}.");
+
+            skinVertices = new SkinVertex[skinData.VertexCount];
+            for (var v = 0; v < skinData.VertexCount; v++)
+            {
+                var s = v * MeshSkinData.InfluencesPerVertex;
+                skinVertices[v] = new SkinVertex(
+                    new uvec4(skinData.JointIndices[s], skinData.JointIndices[s + 1],
+                        skinData.JointIndices[s + 2], skinData.JointIndices[s + 3]),
+                    new vec4(skinData.Weights[s], skinData.Weights[s + 1],
+                        skinData.Weights[s + 2], skinData.Weights[s + 3]));
+            }
+
+            // Preserve unmutated meshlet topology before SceneBuffers.Upload rewrites offsets in-place.
+            meshletTemplate = new MeshletMesh([.. meshlets.Meshlets], [.. meshlets.Vertices], [.. meshlets.Triangles],
+                meshlets.Center, meshlets.Radius);
+        }
+
         var gpuBytes = header.VertexBytes + (u64)(meshlets.Vertices.Length + meshlets.Triangles.Length) * sizeof(u32) +
-                       (u64)meshlets.Meshlets.Length * (u64)Unsafe.SizeOf<Meshlet>();
-        var mesh = await uploads.Upload(entry.Name, gpuBytes,
-            () => loader.CreatePbrMesh(entry.Name, Vertices(header, bytes), meshlets), token);
+                       (u64)meshlets.Meshlets.Length * (u64)Unsafe.SizeOf<Meshlet>() +
+                       (u64)(skinVertices?.Length ?? 0) * (u64)Unsafe.SizeOf<SkinVertex>();
+        var mesh = await uploads.Upload(entry.Name, gpuBytes, () =>
+        {
+            SkinnedMeshInfo? skinInfo = null;
+            if (skinData is not null && skinVertices is not null && meshletTemplate is not null)
+            {
+                var skinRange = loader.SceneBuffers.UploadSkinVertices(skinVertices);
+                skinInfo = new SkinnedMeshInfo(skinData.Skeleton, skinRange, meshletTemplate);
+            }
+
+            return loader.CreatePbrMesh(entry.Name, Vertices(header, bytes), meshlets, skinInfo);
+        }, token);
         return new Cached<PbrMesh>(entry.Id, mesh, gpuBytes);
     }
 
