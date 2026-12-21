@@ -56,6 +56,9 @@ public sealed class CompiledShaderManager : IShaderManager
         new PbrGBufferShader(),
         new RmlShader(),
         new TempleShader(),
+        new ParticleEmitShader(),
+        new ParticleSimulateShader(),
+        new ParticleRenderShader(),
     ];
 
     /// <summary>Every shader of this build, one instance each.</summary>

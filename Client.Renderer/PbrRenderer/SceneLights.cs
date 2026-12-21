@@ -1,6 +1,7 @@
 ﻿using System.Numerics;
 using System.Runtime.InteropServices;
 using Client.Renderer.Culling;
+using Client.Renderer.Particles;
 using Client.Renderer.Pipelines;
 using Client.Renderer.Shadows;
 using Common.Assets;
@@ -172,6 +173,17 @@ internal class SceneLights
         }
 
         return CollectionsMarshal.AsSpan(_probeLightData);
+    }
+
+    /// <summary>Adds transient unshadowed point lights from particle flashes (explosions, laser hits, magic).</summary>
+    public void AddParticleFlashLights(ReadOnlySpan<ParticleFlashLight> flashes)
+    {
+        for (var i = 0; i < flashes.Length; i++)
+        {
+            ref readonly var f = ref flashes[i];
+            var fade = Math.Clamp(1f - f.Age / Math.Max(f.Lifetime, 1e-4f), 0f, 1f);
+            Add(f.Position, f.Color * (fade * fade), f.Radius, moves: true, castShadows: false);
+        }
     }
 
     private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null)

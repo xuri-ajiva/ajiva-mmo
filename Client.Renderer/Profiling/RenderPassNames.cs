@@ -22,6 +22,8 @@ public static class RenderPassNames
     public const string MaterialShading = "Material shading";
     public const string IndirectComposite = "Indirect composite";
     public const string Transparent = "Transparent (WBOIT)";
+    public const string ParticlesSimulate = "Particles (simulate)";
+    public const string ParticlesDraw = "Particles (draw)";
     public const string Gizmos = "Gizmos";
     public const string Fog = "Fog";
     public const string SceneMerge = "Scene merge";

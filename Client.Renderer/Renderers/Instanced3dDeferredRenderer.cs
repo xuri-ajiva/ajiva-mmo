@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Client.Renderer.Culling;
 using Client.Renderer.Instancing;
+using Client.Renderer.Particles;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Pipelines;
 using Client.Renderer.Profiling;
@@ -72,6 +73,7 @@ public class Instanced3dDeferredRenderer(
     private SkyPipeline? _skyPipeline;
     private ProbePipeline? _probePipeline;
     private LightShadowPipeline? _lightShadowPipeline;
+    private ParticlePipeline? _particlePipeline;
     private GizmoPipeline? _gizmoPipeline;
     private bool _enabled = true;
     internal GizmoShader.SceneUniform GizmoUniform = new() { GizmoPixelSize = 5f };
@@ -158,6 +160,9 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Applies a loaded level's environment settings automatically when the level swaps in.</summary>
     public bool ApplyLevelEnvironment { get; set; } = true;
 
+    /// <summary>GPU compute particle simulation, presets, and P8c debris fields.</summary>
+    public ParticleSystem Particles { get; } = new();
+
     public void Initiallize()
     {
         _logger.LogDebug("Creating View Buffers");
@@ -199,7 +204,7 @@ public class Instanced3dDeferredRenderer(
     [TraceInterception]
     [MemberNotNull(nameof(_fogPipeline), nameof(_sceneMergePipeline), nameof(_exposurePipeline), nameof(_bloomBlur),
         nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
-        nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_gizmoPipeline),
+        nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_particlePipeline), nameof(_gizmoPipeline),
         nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView),
         nameof(_visibilityPipeline))]
     private void CreatePipelines()
@@ -334,6 +339,13 @@ public class Instanced3dDeferredRenderer(
             _transparentPipeline = new WboitPipeline(_loader, pbrForward, _pbrPipeline, _forwardPipeline, _sceneGBuffer!);
         }
 
+        var particleShaders = ParticleShaders.From(_shaderManager);
+        if (_particlePipeline?.IsUpToDate(particleShaders) != true)
+        {
+            _particlePipeline?.Dispose();
+            _particlePipeline = new ParticlePipeline(_loader, particleShaders, _sceneGBuffer!);
+        }
+
         if (_gizmoPipeline?.IsUpToDate(gizmoShader) != true)
         {
             _gizmoPipeline?.Dispose();
@@ -390,7 +402,23 @@ public class Instanced3dDeferredRenderer(
             commands.FinishAndSubmit(target.Queue);
         }
 
+        using (var commands = CreateEncoder("Particles_Simulate_Encoder"))
+        {
+            _particlePipeline!.Simulate(commands, target.Queue, Particles, info.DeltaTime, info.TotalTime, _view, Sun,
+                _forwardPipeline!, _sunShadowPipeline!, _skyPipeline!, _fogPipeline!,
+                GpuTimer?.Pass(RenderPassNames.ParticlesSimulate));
+            commands.FinishAndSubmit(target.Queue);
+        }
+
         DrawTransparentMeshes(target.Queue, sceneViewport);
+
+        using (var commands = CreateEncoder("Particles_Draw_Encoder"))
+        {
+            _particlePipeline!.Draw(commands, Particles, sceneViewport.Width, sceneViewport.Height,
+                GpuTimer?.Pass(RenderPassNames.ParticlesDraw));
+            commands.FinishAndSubmit(target.Queue);
+        }
+
         DrawGizmos(target.Queue, sceneViewport);
     }
 
@@ -490,6 +518,7 @@ public class Instanced3dDeferredRenderer(
     private void UpdateLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
         _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world);
+        _sceneLights.AddParticleFlashLights(Particles.StepFlashLights(info.DeltaTime));
         _sceneLights.Scatter(ExtraLights, _sceneRenderCollection!.Meshes);
         var shadows = _lightShadowPipeline!;
         var settings = RenderPath == RenderPath.Deferred ? LightShadows with { Enabled = false } : LightShadows;
@@ -769,8 +798,9 @@ public class Instanced3dDeferredRenderer(
                 _ => null,
             };
             var merged = _sceneMergePipeline.Apply(commands, queue, SkyBackground(), _skyPipeline!, _fogPipeline,
-                _exposurePipeline.State, emissive.View, accum.View, reveal.View, depth.DepthOnlyView, sampleDepths, width,
-                height, GpuTimer?.Pass(RenderPassNames.SceneMerge));
+                _exposurePipeline.State, emissive.View, accum.View, reveal.View, depth.DepthOnlyView, sampleDepths,
+                _particlePipeline.ParticleLightView, _particlePipeline.HasActiveLight, width, height,
+                GpuTimer?.Pass(RenderPassNames.SceneMerge));
             _exposurePipeline.Adjust(commands, queue, merged, width, height, AutoExposure, ColorGrading.Exposure,
                 info.DeltaTime, AutoExposure.Enabled ? GpuTimer?.Pass(RenderPassNames.Exposure) : null);
             var blurred = merged;
@@ -787,6 +817,7 @@ public class Instanced3dDeferredRenderer(
         }
 
         if (ReadExposure) _exposurePipeline.Read(queue);
+        _particlePipeline.ReadStats(queue, Particles);
 
         return colorOutput;
     }
@@ -849,6 +880,7 @@ public class Instanced3dDeferredRenderer(
         _lightShadowPipeline?.Dispose();
         _samplingPipeline?.Dispose();
         _transparentPipeline?.Dispose();
+        _particlePipeline?.Dispose();
         _skyPipeline?.Dispose();
         _probePipeline?.Dispose();
         _gizmoPipeline?.Dispose();
@@ -871,6 +903,7 @@ public class Instanced3dDeferredRenderer(
         _forwardPipeline = null;
         _samplingPipeline = null;
         _transparentPipeline = null;
+        _particlePipeline = null;
         _skyPipeline = null;
         _probePipeline = null;
         _gizmoPipeline = null;
