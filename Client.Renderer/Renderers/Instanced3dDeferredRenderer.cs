@@ -38,6 +38,15 @@ public class Instanced3dDeferredRenderer(
     private CameraView _view; // The camera of this frame.
 
     internal readonly RenderableInstanceCollection DynamicInstances = new();
+
+    /// <summary>
+    /// Draws of moving things that aren't entities, such as the editor's destruction demo: drawn each frame with the
+    /// entities. The owner keeps their instances current and disposes them; render thread only.
+    /// </summary>
+    public List<PbrInstancedMeshBuffer> ExtraDynamicMeshes { get; } = [];
+
+    /// <summary>How many of <see cref="ExtraDynamicMeshes"/> were put at the end of the dynamic draws last frame.</summary>
+    private i32 _extrasDrawn;
     private RenderableInstanceCollection? _sceneRenderCollection;
     private LevelRenderData? _appliedLevelData;
 
@@ -337,9 +346,13 @@ public class Instanced3dDeferredRenderer(
         if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
         UniformUpdate(info, target, sceneViewport);
 
+        // The builders keep their own draws in DynamicInstances, so the extras go after them and out again first.
+        DynamicInstances.Meshes.RemoveRange(DynamicInstances.Meshes.Count - _extrasDrawn, _extrasDrawn);
         _renderBuilder.PrepareDrawEntities(DynamicInstances);
 
         _renderBuilder.UpdateDrawEntities(info, DynamicInstances);
+        DynamicInstances.Meshes.AddRange(ExtraDynamicMeshes);
+        _extrasDrawn = ExtraDynamicMeshes.Count;
 
         UpdateScene(target.Queue, DynamicInstances);
         UpdateLights(info, target.Queue, sceneViewport);

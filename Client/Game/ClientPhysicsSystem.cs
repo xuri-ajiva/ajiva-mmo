@@ -75,6 +75,9 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     public PhysicsWorld Physics => _physics.Physics;
 
+    /// <summary>Houses to cut, on this client only; stepped with everything else.</summary>
+    public DestructionDemo Destruction { get; } = new();
+
     /// <summary>The level collision in use, or null while the stand-in ground is.</summary>
     public LevelColliderSet? Level { get; private set; }
 
@@ -131,12 +134,15 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         var stateTick = _network.GameLogic.LatestStateTick;
         var lag = stateTick == 0 || stateTick >= _tick ? 0 : Math.Min(_tick - stateTick, MaxLeadTicks);
         _physics.Lead = lag * deltaTime;
+        Destruction.ApplyCommands(_physics.Physics);
         for (; _tick < now; _tick++)
         {
             if (_tick % RefreshModesEvery == 0) _physics.RefreshModes();
             _physics.StepAll(deltaTime);
             _physics.Lead = 0; // taken in by the first step
         }
+
+        Destruction.Publish(_physics.Physics);
     }
 
     /// <summary>Loads the collision of the level the scene shows, when that changes.</summary>

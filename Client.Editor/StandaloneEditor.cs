@@ -76,6 +76,7 @@ if (clientConfiguration.ShadersFromSource)
 builder.Services.AddScoped<IEditorWidget, AssetWidgets>();
 builder.Services.AddScoped<IEditorWidget, AssetBrowserWidgets>();
 builder.Services.AddScoped<IEditorWidget, PublishWidgets>();
+builder.Services.AddScoped<IEditorWidget, DestructionWidgets>();
 builder.Services.AddAssetPublishing();
 builder.Services.AddSingleton<SessionPublisher>();
 builder.Services.AddSingleton<ShaderPublisher>();
