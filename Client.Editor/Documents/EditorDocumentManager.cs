@@ -529,13 +529,35 @@ internal sealed class EditorDocumentManager : IEditorWidget
         var channels = node.Channels ?? "";
         if (ImGui.InputText("Channels", ref channels, 64)) { node.Channels = string.IsNullOrWhiteSpace(channels) ? null : channels; doc.Dirty = true; }
         var mesh = node.Mesh ?? "";
-        if (ImGui.InputText("Mesh", ref mesh, 256)) { node.Mesh = string.IsNullOrWhiteSpace(mesh) ? null : mesh; doc.Dirty = true; sync.Sync(doc, world); }
+        if (ImGui.InputText("Mesh", ref mesh, 256) || SourceBrowserView.TryAcceptDrop(out mesh))
+        {
+            node.Mesh = string.IsNullOrWhiteSpace(mesh) ? null : mesh;
+            doc.Dirty = true;
+            sync.Sync(doc, world);
+        }
+
         var mat = node.Material ?? "";
-        if (ImGui.InputText("Material", ref mat, 256)) { node.Material = string.IsNullOrWhiteSpace(mat) ? null : mat; doc.Dirty = true; }
+        if (ImGui.InputText("Material", ref mat, 256) || SourceBrowserView.TryAcceptDrop(out mat))
+        {
+            node.Material = string.IsNullOrWhiteSpace(mat) ? null : mat;
+            doc.Dirty = true;
+        }
+
         var model = node.Model ?? "";
-        if (ImGui.InputText("Model", ref model, 256)) { node.Model = string.IsNullOrWhiteSpace(model) ? null : model; doc.Dirty = true; sync.Sync(doc, world); }
+        if (ImGui.InputText("Model", ref model, 256) || SourceBrowserView.TryAcceptDrop(out model))
+        {
+            node.Model = string.IsNullOrWhiteSpace(model) ? null : model;
+            doc.Dirty = true;
+            sync.Sync(doc, world);
+        }
+
         var prefab = node.Prefab ?? "";
-        if (ImGui.InputText("Prefab", ref prefab, 256)) { node.Prefab = string.IsNullOrWhiteSpace(prefab) ? null : prefab; doc.Dirty = true; sync.Sync(doc, world); }
+        if (ImGui.InputText("Prefab", ref prefab, 256) || SourceBrowserView.TryAcceptDrop(out prefab))
+        {
+            node.Prefab = string.IsNullOrWhiteSpace(prefab) ? null : prefab;
+            doc.Dirty = true;
+            sync.Sync(doc, world);
+        }
 
         ImGui.SeparatorText("Tags");
         string? removeTag = null;

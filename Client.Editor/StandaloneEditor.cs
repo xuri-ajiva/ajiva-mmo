@@ -82,6 +82,7 @@ if (clientConfiguration.ShadersFromSource)
     builder.Services.AddScoped<ShaderWidgets>();
 builder.Services.AddScoped<AssetWidgets>();
 builder.Services.AddScoped<AssetBrowserWidgets>();
+builder.Services.AddScoped<SourceBrowserView>();
 builder.Services.AddScoped<PublishWidgets>();
 builder.Services.AddScoped<DestructionWidgets>();
 builder.Services.AddScoped<CameraWidgets>();

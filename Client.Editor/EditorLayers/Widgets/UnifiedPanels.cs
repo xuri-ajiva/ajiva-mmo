@@ -19,6 +19,7 @@ namespace Client.Editor.EditorLayers.Widgets;
 /// Unified Asset Browser panel consolidating Browse, Publish &amp; Watch, and Asset Client diagnostics into one window.
 /// </summary>
 internal sealed class AssetHubPanel(
+    SourceBrowserView sourceBrowser,
     AssetBrowserWidgets browser,
     PublishWidgets publish,
     AssetWidgets assetClient) : IEditorWidget, IEditorWidgetStatusRight
@@ -48,7 +49,13 @@ internal sealed class AssetHubPanel(
         {
             if (ImGui.BeginTabBar("##AssetHubTabs"))
             {
-                if (ImGui.BeginTabItem("Browse"))
+                if (ImGui.BeginTabItem("Project Files"))
+                {
+                    sourceBrowser.RenderContent();
+                    ImGui.EndTabItem();
+                }
+
+                if (ImGui.BeginTabItem("Catalog"))
                 {
                     browser.RenderContent();
                     ImGui.EndTabItem();

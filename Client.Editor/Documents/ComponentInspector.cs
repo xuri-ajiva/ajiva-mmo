@@ -159,7 +159,14 @@ public static class ComponentInspector
         else if (type == typeof(AssetId))
         {
             var val = obj[name]?.GetValue<string>() ?? "";
-            if (ImGui.InputText(name, ref val, 256))
+            var edited = ImGui.InputText(name, ref val, 256);
+            if (EditorLayers.Widgets.SourceBrowserView.TryAcceptDrop(out var dropped))
+            {
+                val = dropped;
+                edited = true;
+            }
+
+            if (edited)
             {
                 obj[name] = val;
                 return true;
