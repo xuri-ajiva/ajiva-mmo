@@ -168,7 +168,7 @@ public sealed class SkinningPipeline : IDisposable
             pass.SetPipeline(_skinningPipeline);
             pass.SetBindGroup(0, skinBindGroup);
             var (gx, gy) = Grid2D(wgCount);
-            pass.DispatchWorkgroups(gx, gy);
+            pass.DispatchWorkgroups(gx, gy, 1);
         }
 
         if (meshletCount == 0) return;
@@ -186,7 +186,7 @@ public sealed class SkinningPipeline : IDisposable
             pass.SetBindGroup(0, boundsBindGroup);
             var boundsGroups = (meshletCount + WorkgroupSize - 1) / WorkgroupSize;
             var (bx, by) = Grid2D(boundsGroups);
-            pass.DispatchWorkgroups(bx, by);
+            pass.DispatchWorkgroups(bx, by, 1);
         }
     }
 

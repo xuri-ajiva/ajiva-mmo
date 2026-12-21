@@ -92,11 +92,10 @@ public partial class SkinningBoundsShader
                     radiusSq = max(radiusSq, max(dot(d0, d0), max(dot(d1, d1), dot(d2, d2))));
                 }
 
-                meshlet.Center = center;
-                meshlet.Radius = sqrt(radiusSq);
+                meshlets.Items[meshletIndex].Center = center;
+                meshlets.Items[meshletIndex].Radius = sqrt(radiusSq);
                 // Deforming surfaces can turn normals arbitrarily; disable backface cone culling on skinned meshlets.
-                meshlet.ConeCutoff = 2.0f;
-                meshlets.Items[meshletIndex] = meshlet;
+                meshlets.Items[meshletIndex].ConeCutoff = 2.0f;
             }
         }
     }
