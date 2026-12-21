@@ -735,6 +735,10 @@ internal sealed class Narrowphase
                 if (Vector3.Dot(axis, a0 - centerA) < 0) axis = -axis;
                 var separation = Vector3.Dot(axis, b0 - a0);
                 if (separation <= best) continue;
+                // Nearly parallel edges cross in a direction that is mostly rounding. The shapes then don't face each other
+                // with these edges, and the distance between them can be metres while the shapes overlap.
+                separation = MathF.Min(separation, Separation(axis, va, vb));
+                if (separation <= best) continue;
                 best = separation;
                 bestA = i;
                 bestB = j;
@@ -743,6 +747,15 @@ internal sealed class Narrowphase
         }
 
         return (best, bestA, bestB, bestAxis);
+    }
+
+    /// <summary>The gap between two shapes along an axis that points from A to B; negative while they overlap there.</summary>
+    private static f32 Separation(Vector3 axis, ReadOnlySpan<Vector3> va, ReadOnlySpan<Vector3> vb)
+    {
+        var (end, start) = (f32.MinValue, f32.MaxValue);
+        foreach (var v in va) end = MathF.Max(end, Vector3.Dot(axis, v));
+        foreach (var v in vb) start = MathF.Min(start, Vector3.Dot(axis, v));
+        return start - end;
     }
 
     private static bool IsMinkowskiFace(Vector3 a, Vector3 b, Vector3 c, Vector3 d)

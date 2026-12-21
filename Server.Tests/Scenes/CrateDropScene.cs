@@ -193,7 +193,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
         }
     }
 
-    private static TriangleMeshShape MeshBox(Vector3 half)
+    internal static TriangleMeshShape MeshBox(Vector3 half)
     {
         var vertices = new Vector3[8];
         for (var i = 0; i < 8; i++)
