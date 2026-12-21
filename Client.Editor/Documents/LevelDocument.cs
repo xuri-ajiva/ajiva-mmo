@@ -23,11 +23,18 @@ public sealed class LevelNode
     public Dictionary<string, JsonNode?> Extras { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<LevelNode> Children { get; } = [];
+
+    /// <summary>What the file spells out, so it stays there even at its default, such as a position of zero.</summary>
+    internal HashSet<string> Written { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rotation in the file and what it was read as: several angles can mean the same rotation.</summary>
+    internal (JsonNode Text, Quaternion Value)? WrittenRotation { get; set; }
 }
 
 /// <summary>
 /// Editable in-memory document for <c>*.level.json</c> files. Round-trips cleanly to the exact JSON schema
-/// <c>LevelCooker</c> expects without losing physics materials, environment, lights, probes, zones, triggers, or scripts.
+/// <c>LevelCooker</c> expects without losing physics materials, environment, lights, probes, zones, triggers, or scripts,
+/// and keeps the file's comments and layout (<see cref="SourceJson"/>).
 /// </summary>
 public sealed class LevelDocument
 {
@@ -37,16 +44,14 @@ public sealed class LevelDocument
         AllowTrailingCommas = true,
     };
 
-    private static readonly JsonSerializerOptions WriteOptions = new()
-    {
-        WriteIndented = true,
-    };
-
     private static readonly HashSet<string> KnownNodeKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "name", "position", "rotation", "scale", "channels", "tags",
         "mesh", "material", "model", "prefab", "children",
     };
+
+    /// <summary>The file as last read or written.</summary>
+    private string? _source;
 
     public string? FilePath { get; set; }
     public string DisplayName => FilePath is not null ? Path.GetFileName(FilePath) : "Untitled.level.json";
@@ -89,7 +94,7 @@ public sealed class LevelDocument
 
     public static LevelDocument Parse(string json, string? filePath = null)
     {
-        var doc = new LevelDocument { FilePath = filePath };
+        var doc = new LevelDocument { FilePath = filePath, _source = json };
         var root = JsonNode.Parse(json, documentOptions: ParseOptions)?.AsObject()
                    ?? throw new InvalidDataException("Level JSON must be an object.");
 
@@ -130,6 +135,8 @@ public sealed class LevelDocument
             Prefab = obj["prefab"]?.GetValue<string>(),
         };
 
+        if (obj["rotation"] is { } rotation) node.WrittenRotation = (rotation.DeepClone(), node.Rotation);
+
         if (obj["channels"] is JsonValue chVal && chVal.TryGetValue<string>(out var chStr))
             node.Channels = chStr;
         else if (obj["channels"] is not null)
@@ -141,6 +148,7 @@ public sealed class LevelDocument
 
         foreach (var (k, v) in obj)
         {
+            node.Written.Add(k);
             if (KnownNodeKeys.Contains(k)) continue;
             node.Extras[k] = v?.DeepClone();
         }
@@ -152,7 +160,9 @@ public sealed class LevelDocument
         return node;
     }
 
-    public string ToJson()
+    public string ToJson() => SourceJson.Write(ToJsonObject(), _source);
+
+    private JsonObject ToJsonObject()
     {
         var root = new JsonObject();
 
@@ -178,15 +188,15 @@ public sealed class LevelDocument
             nodes.Add(SerializeNode(node));
         root["nodes"] = nodes;
 
-        return root.ToJsonString(WriteOptions) + "\n";
+        return root;
     }
 
-    private static JsonObject SerializeNode(LevelNode node)
+    internal static JsonObject SerializeNode(LevelNode node)
     {
         var obj = new JsonObject { ["name"] = node.Name };
-        if (node.Position != Vector3.Zero) obj["position"] = PrefabDocument.WriteVec3(node.Position);
-        if (node.Rotation != Quaternion.Identity) obj["rotation"] = PrefabDocument.WriteQuat(Quaternion.Normalize(node.Rotation));
-        if (node.Scale != Vector3.One) obj["scale"] = PrefabDocument.WriteVec3(node.Scale);
+        if (node.Position != Vector3.Zero || node.Written.Contains("position")) obj["position"] = PrefabDocument.WriteVec3(node.Position);
+        if (node.Rotation != Quaternion.Identity || node.Written.Contains("rotation")) obj["rotation"] = WriteLevelRotation(node);
+        if (node.Scale != Vector3.One || node.Written.Contains("scale")) obj["scale"] = PrefabDocument.WriteVec3(node.Scale);
         if (!string.IsNullOrEmpty(node.Mesh)) obj["mesh"] = node.Mesh;
         if (!string.IsNullOrEmpty(node.Material)) obj["material"] = node.Material;
         if (!string.IsNullOrEmpty(node.Model)) obj["model"] = node.Model;
@@ -225,7 +235,8 @@ public sealed class LevelDocument
         var target = path ?? FilePath ?? throw new InvalidOperationException("No file path set for level save.");
         FilePath = Path.GetFullPath(target);
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, ToJson());
+        _source = ToJson();
+        File.WriteAllText(FilePath, _source);
         Dirty = false;
     }
 
@@ -311,6 +322,19 @@ public sealed class LevelDocument
         var removed = list.Remove(target);
         if (removed) Dirty = true;
         return removed;
+    }
+
+    /// <summary>In degrees as levels are written by hand, or as a quaternion where degrees would lose the rotation (straight up or down).</summary>
+    private static JsonArray WriteLevelRotation(LevelNode node)
+    {
+        if (node.WrittenRotation is { Text: JsonArray text } written && written.Value == node.Rotation)
+            return text.DeepClone().AsArray();
+        var rotation = Quaternion.Normalize(node.Rotation);
+        var euler = ComponentInspector.ToEulerDegrees(rotation);
+        var degrees = PrefabDocument.WriteVec3(new Vector3(MathF.Round(euler.Y, 3), MathF.Round(euler.X, 3), MathF.Round(euler.Z, 3)));
+        return MathF.Abs(Quaternion.Dot(ParseLevelRotation(degrees), rotation)) > 0.999999f
+            ? degrees
+            : PrefabDocument.WriteQuat(rotation);
     }
 
     /// <summary>Parses either <c>[yaw, pitch, roll]</c> degrees (LevelCooker convention) or <c>[x, y, z, w]</c> quaternion.</summary>

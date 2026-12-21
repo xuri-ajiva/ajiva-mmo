@@ -1241,13 +1241,14 @@ internal sealed class EditorDocumentManager : IEditorWidget
     {
         var manifestPath = Path.Combine(project.RootDirectory, AssetProject.FileName);
         if (!File.Exists(manifestPath)) return;
-        var root = JsonNode.Parse(File.ReadAllText(manifestPath),
+        var source = File.ReadAllText(manifestPath);
+        var root = JsonNode.Parse(source,
             documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true })?.AsObject();
         if (root is null) return;
         var tags = root["tags"] as JsonObject ?? new JsonObject();
         tags[tag] = description;
         root["tags"] = tags;
-        File.WriteAllText(manifestPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n");
+        File.WriteAllText(manifestPath, SourceJson.Write(root, source));
     }
 
     private static List<string> FindResourceFiles(string pattern)

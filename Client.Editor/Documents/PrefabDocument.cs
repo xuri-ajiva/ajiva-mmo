@@ -19,7 +19,8 @@ public sealed class PrefabNode
 
 /// <summary>
 /// Editable in-memory document for <c>*.prefab.json</c> files. Round-trips cleanly to the exact JSON schema
-/// <c>PrefabCooker</c> expects (with <c>UnmappedMemberHandling.Disallow</c>).
+/// <c>PrefabCooker</c> expects (with <c>UnmappedMemberHandling.Disallow</c>), and keeps the file's comments and layout
+/// (<see cref="SourceJson"/>).
 /// </summary>
 public sealed class PrefabDocument
 {
@@ -29,10 +30,8 @@ public sealed class PrefabDocument
         AllowTrailingCommas = true,
     };
 
-    private static readonly JsonSerializerOptions WriteOptions = new()
-    {
-        WriteIndented = true,
-    };
+    /// <summary>The file as last read or written.</summary>
+    private string? _source;
 
     public string? FilePath { get; set; }
     public string DisplayName => FilePath is not null ? Path.GetFileName(FilePath) : "Untitled.prefab.json";
@@ -60,7 +59,7 @@ public sealed class PrefabDocument
 
     public static PrefabDocument Parse(string json, string? filePath = null)
     {
-        var doc = new PrefabDocument { FilePath = filePath };
+        var doc = new PrefabDocument { FilePath = filePath, _source = json };
         var root = JsonNode.Parse(json, documentOptions: ParseOptions)?.AsObject()
                    ?? throw new InvalidDataException("Prefab JSON must be an object.");
 
@@ -109,7 +108,7 @@ public sealed class PrefabDocument
         }
 
         var root = new JsonObject { ["entities"] = entities };
-        return root.ToJsonString(WriteOptions) + "\n";
+        return SourceJson.Write(root, _source);
     }
 
     public void Save(string? path = null)
@@ -117,7 +116,8 @@ public sealed class PrefabDocument
         var target = path ?? FilePath ?? throw new InvalidOperationException("No file path set for prefab save.");
         FilePath = Path.GetFullPath(target);
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-        File.WriteAllText(FilePath, ToJson());
+        _source = ToJson();
+        File.WriteAllText(FilePath, _source);
         Dirty = false;
     }
 
