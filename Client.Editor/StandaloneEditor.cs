@@ -3,6 +3,7 @@ using Client.Config;
 using Client.Desktop;
 using Client.Desktop.Platform;
 using Client.Editor.Assets;
+using Client.Editor.Documents;
 using Client.Editor.EditorLayers;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
@@ -93,6 +94,8 @@ builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<InspectorPan
 builder.Services.AddScoped<IEditorWidget, AssetHubPanel>();
 builder.Services.AddScoped<IEditorWidget, RenderingPanel>();
 builder.Services.AddScoped<IEditorWidget, LiveToolsPanel>();
+builder.Services.AddScoped<EditorDocumentManager>();
+builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<EditorDocumentManager>());
 
 builder.Services.AddAssetPublishing();
 builder.Services.AddSingleton<SessionPublisher>();

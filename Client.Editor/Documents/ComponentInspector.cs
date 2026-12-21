@@ -1,0 +1,218 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Numerics;
+using System.Reflection;
+using System.Text.Json.Nodes;
+using Common.Assets;
+using Common.Ecs;
+using Hexa.NET.ImGui;
+
+namespace Client.Editor.Documents;
+
+/// <summary>
+/// Generic reflection-based ImGui inspector for any registered serializable <see cref="ComponentType"/> stored as a
+/// <see cref="JsonObject"/> on an editable document node.
+/// </summary>
+[RequiresUnreferencedCode("Reflects over registered ECS component structs for editor UI.")]
+public static class ComponentInspector
+{
+    /// <summary>
+    /// Draws editable fields for all components on <paramref name="node"/> plus an Add Component dropdown.
+    /// Returns true if any component was added, removed, or modified.
+    /// </summary>
+    public static bool Draw(PrefabNode node)
+    {
+        var changed = false;
+        string? toRemove = null;
+
+        foreach (var (compName, compObj) in node.Components.ToArray())
+        {
+            // Transform components are edited via the unified Transform section above.
+            if (compName.Equals("Position", StringComparison.OrdinalIgnoreCase) ||
+                compName.Equals("Rotation", StringComparison.OrdinalIgnoreCase) ||
+                compName.Equals("Scale", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var open = ImGui.CollapsingHeader($"{compName}###comp_{compName}", ImGuiTreeNodeFlags.DefaultOpen);
+            ImGui.SameLine(MathF.Max(120, ImGui.GetContentRegionAvail().X - 55));
+            if (ImGui.SmallButton($"Remove##rm_{compName}"))
+                toRemove = compName;
+
+            if (!open) continue;
+
+            ComponentType? type = null;
+            try { type = ComponentTypes.Find(compName); }
+            catch (AmbiguousMatchException) { }
+
+            if (type is null)
+            {
+                ImGui.TextDisabled("(Unregistered component type)");
+                continue;
+            }
+
+            ImGui.PushID(compName);
+            changed |= DrawStructFields(type.ClrType, compObj);
+            ImGui.PopID();
+        }
+
+        if (toRemove is not null)
+        {
+            node.Components.Remove(toRemove);
+            changed = true;
+        }
+
+        ImGui.Separator();
+        if (ImGui.BeginCombo("##add_component", "+ Add Component"))
+        {
+            foreach (var type in ComponentTypes.All.OrderBy(t => t.ClrType.Name))
+            {
+                if (!type.Serializable) continue;
+                var shortName = type.ClrType.Name;
+                if (node.Components.ContainsKey(shortName)) continue;
+                if (shortName is "Position" or "Rotation" or "Scale") continue;
+
+                if (ImGui.Selectable(shortName))
+                {
+                    node.Components[shortName] = CreateDefaultJson(type.ClrType);
+                    changed = true;
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        return changed;
+    }
+
+    private static bool DrawStructFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj)
+    {
+        var changed = false;
+        foreach (var field in clrType.GetFields(BindingFlags.Public | BindingFlags.Instance))
+            changed |= DrawMember(field.Name, field.FieldType, obj);
+        foreach (var prop in clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0)
+                changed |= DrawMember(prop.Name, prop.PropertyType, obj);
+        }
+
+        return changed;
+    }
+
+    private static bool DrawMember(string name, Type type, JsonObject obj)
+    {
+        if (type == typeof(f32))
+        {
+            var val = obj[name]?.GetValue<f32>() ?? 0f;
+            if (ImGui.DragFloat(name, ref val, 0.05f))
+            {
+                obj[name] = val;
+                return true;
+            }
+        }
+        else if (type == typeof(i32) || type == typeof(u32) || type == typeof(u16) || type == typeof(u8))
+        {
+            var val = obj[name]?.GetValue<i32>() ?? 0;
+            if (ImGui.DragInt(name, ref val))
+            {
+                obj[name] = val;
+                return true;
+            }
+        }
+        else if (type == typeof(bool))
+        {
+            var val = obj[name]?.GetValue<bool>() ?? false;
+            if (ImGui.Checkbox(name, ref val))
+            {
+                obj[name] = val;
+                return true;
+            }
+        }
+        else if (type == typeof(Vector3))
+        {
+            var val = PrefabDocument.ReadVec3(obj[name], Vector3.Zero);
+            if (ImGui.DragFloat3(name, ref val, 0.05f))
+            {
+                obj[name] = PrefabDocument.WriteVec3(val);
+                return true;
+            }
+        }
+        else if (type == typeof(Quaternion))
+        {
+            var q = PrefabDocument.ReadQuat(obj[name], Quaternion.Identity);
+            var euler = ToEulerDegrees(q);
+            if (ImGui.DragFloat3(name, ref euler, 0.5f))
+            {
+                obj[name] = PrefabDocument.WriteQuat(FromEulerDegrees(euler));
+                return true;
+            }
+        }
+        else if (type.IsEnum)
+        {
+            var names = Enum.GetNames(type);
+            var current = obj[name]?.GetValue<string>() ?? names.FirstOrDefault() ?? "";
+            var idx = Math.Max(0, Array.FindIndex(names, n => n.Equals(current, StringComparison.OrdinalIgnoreCase)));
+            if (ImGui.Combo(name, ref idx, names, names.Length))
+            {
+                obj[name] = names[idx];
+                return true;
+            }
+        }
+        else if (type == typeof(AssetId))
+        {
+            var val = obj[name]?.GetValue<string>() ?? "";
+            if (ImGui.InputText(name, ref val, 256))
+            {
+                obj[name] = val;
+                return true;
+            }
+        }
+        else
+        {
+            ImGui.TextDisabled($"{name}: ({type.Name})");
+        }
+
+        return false;
+    }
+
+    public static JsonObject CreateDefaultJson([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType)
+    {
+        var obj = new JsonObject();
+        foreach (var field in clrType.GetFields(BindingFlags.Public | BindingFlags.Instance))
+            obj[field.Name] = DefaultValueFor(field.FieldType);
+        foreach (var prop in clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0)
+                obj[prop.Name] = DefaultValueFor(prop.PropertyType);
+        }
+
+        return obj;
+    }
+
+    private static JsonNode DefaultValueFor(Type type)
+    {
+        if (type == typeof(f32)) return JsonValue.Create(0f);
+        if (type == typeof(i32) || type == typeof(u32) || type == typeof(u16) || type == typeof(u8)) return JsonValue.Create(0);
+        if (type == typeof(bool)) return JsonValue.Create(false);
+        if (type == typeof(Vector3)) return PrefabDocument.WriteVec3(Vector3.Zero);
+        if (type == typeof(Quaternion)) return PrefabDocument.WriteQuat(Quaternion.Identity);
+        if (type.IsEnum) return JsonValue.Create(Enum.GetNames(type).FirstOrDefault() ?? "");
+        if (type == typeof(AssetId)) return JsonValue.Create("");
+        return JsonValue.Create("");
+    }
+
+    public static Vector3 ToEulerDegrees(Quaternion q)
+    {
+        var sinp = 2f * (q.W * q.X - q.Z * q.Y);
+        var pitch = MathF.Abs(sinp) >= 1f ? MathF.CopySign(MathF.PI / 2f, sinp) : MathF.Asin(sinp);
+        var yaw = MathF.Atan2(2f * (q.W * q.Y + q.X * q.Z), 1f - 2f * (q.X * q.X + q.Y * q.Y));
+        var roll = MathF.Atan2(2f * (q.W * q.Z + q.X * q.Y), 1f - 2f * (q.X * q.X + q.Z * q.Z));
+        const f32 rad2Deg = 180f / MathF.PI;
+        return new Vector3(pitch * rad2Deg, yaw * rad2Deg, roll * rad2Deg);
+    }
+
+    public static Quaternion FromEulerDegrees(Vector3 eulerDeg)
+    {
+        const f32 deg2Rad = MathF.PI / 180f;
+        return Quaternion.Normalize(Quaternion.CreateFromYawPitchRoll(
+            eulerDeg.Y * deg2Rad, eulerDeg.X * deg2Rad, eulerDeg.Z * deg2Rad));
+    }
+}
