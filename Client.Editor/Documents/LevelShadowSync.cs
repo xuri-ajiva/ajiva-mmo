@@ -15,7 +15,10 @@ namespace Client.Editor.Documents;
 public sealed class LevelShadowSync : IDebugLineSource
 {
     private readonly Dictionary<string, EntityId> _nodeToEntity = [];
+    private readonly Dictionary<EntityId, string> _entityToNode = [];
     private readonly List<(RigidTransform Transform, Vector3 HalfExtents, Vector4 Color)> _overlays = [];
+
+    public string? TryGetNodeId(EntityId entity) => _entityToNode.GetValueOrDefault(entity);
 
     public void Sync(LevelDocument doc, RenderWorld shadow)
     {
@@ -34,6 +37,7 @@ public sealed class LevelShadowSync : IDebugLineSource
         {
             var e = _nodeToEntity[id];
             _nodeToEntity.Remove(id);
+            _entityToNode.Remove(e);
             if (ecs.IsAlive(e)) ecs.DeleteEntity(e);
         }
 
@@ -59,6 +63,7 @@ public sealed class LevelShadowSync : IDebugLineSource
                 {
                     entity = ecs.CreateEntity();
                     _nodeToEntity[node.Id] = entity;
+                    _entityToNode[entity] = node.Id;
                 }
 
                 ecs.Position.Set(entity, new Position(worldPos));

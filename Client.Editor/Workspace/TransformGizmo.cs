@@ -67,7 +67,7 @@ public sealed class TransformGizmo
 
         var mouse = ImGui.GetMousePos();
         var hoveredAxis = -1;
-        var bestDist = 14f;
+        var bestDist = 18f;
         Span<Vector2> tips = stackalloc Vector2[3];
         Span<bool> valid = stackalloc bool[3];
 
@@ -92,7 +92,7 @@ public sealed class TransformGizmo
             if (!valid[i]) continue;
             var isHot = _activeAxis == i || (_activeAxis < 0 && hoveredAxis == i);
             var col = isHot ? highlightColor : colors[i];
-            var thickness = isHot ? 3.5f : 2.2f;
+            var thickness = isHot ? 5f : 3.2f;
             draw.AddLine(originScreen, tips[i], col, thickness);
 
             if (Mode == GizmoMode.Scale)

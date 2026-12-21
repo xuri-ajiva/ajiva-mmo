@@ -14,6 +14,9 @@ public interface ICamera
     /// <summary>Both sides of the camera at one moment.</summary>
     CameraViews Views => new(View);
 
+    /// <summary>Whether the camera is currently attached to the local player in first person (so its own body should be hidden).</summary>
+    bool IsFirstPerson => false;
+
     /// <summary>Whether it listens to the keyboard and mouse, such as while the pointer is over the scene.</summary>
     void SetInputEnabled(bool enabled)
     {

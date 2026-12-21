@@ -64,9 +64,8 @@ public class PlayerInputSystem(
         else
         {
             bodyPosition = view.Position + EyeToCapsuleCenter;
-            velocity = _sentInitialUpdate && info.DeltaTime > 1e-4f
-                ? (bodyPosition - CurrentPosition) / info.DeltaTime
-                : Vector3.Zero;
+            // Flying/free-cam moves chunks without launching physics boxes.
+            velocity = Vector3.Zero;
         }
 
         var serversChanged = connectedServers != _lastConnectedServerCount;

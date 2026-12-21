@@ -27,6 +27,7 @@ public sealed class EditorWorkspace(
 {
     private readonly List<RenderWorld> _shadowWorlds = [];
     private i32 _nextUntitled = 1;
+    private RenderWorld? _pendingTabSelect;
 
     /// <summary>The permanent live server-synced world.</summary>
     public RenderWorld LiveWorld { get; } = renderer.ActiveWorld;
@@ -47,11 +48,15 @@ public sealed class EditorWorkspace(
     /// <summary>Optional hook called while/after dragging the gizmo on a document node.</summary>
     public Action<RenderWorld, string, Vector3, Quaternion, Vector3, bool>? ApplyDocumentTransform { get; set; }
 
+    /// <summary>Optional hook to resolve a picked shadow ECS <see cref="EntityId"/> back to its document node ID.</summary>
+    public Func<RenderWorld, EntityId, string?>? TryPickDocumentNode { get; set; }
+
     public event Action<RenderWorld>? ActiveWorldChanged;
 
     /// <summary>Switches the viewport to <paramref name="world"/>.</summary>
-    public void SelectWorld(RenderWorld world)
+    public void SelectWorld(RenderWorld world, bool fromTabClick = false)
     {
+        if (!fromTabClick) _pendingTabSelect = world;
         if (ReferenceEquals(ActiveWorld, world)) return;
         renderer.SetWorld(world);
         ActiveWorldChanged?.Invoke(world);
@@ -91,10 +96,14 @@ public sealed class EditorWorkspace(
         if (!ImGui.BeginTabBar("##EditorWorlds", ImGuiTabBarFlags.AutoSelectNewTabs | ImGuiTabBarFlags.FittingPolicyScroll))
             return;
 
-        var liveFlags = ReferenceEquals(ActiveWorld, LiveWorld) ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+        var pending = _pendingTabSelect;
+        _pendingTabSelect = null;
+
+        var liveFlags = ReferenceEquals(pending, LiveWorld) ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
         if (ImGui.BeginTabItem("Live##world_live", liveFlags))
         {
-            if (!ReferenceEquals(ActiveWorld, LiveWorld)) SelectWorld(LiveWorld);
+            if (pending is null && !ReferenceEquals(ActiveWorld, LiveWorld))
+                SelectWorld(LiveWorld, fromTabClick: true);
             ImGui.EndTabItem();
         }
 
@@ -103,10 +112,11 @@ public sealed class EditorWorkspace(
         {
             var shadow = _shadowWorlds[i];
             var open = true;
-            var flags = ReferenceEquals(ActiveWorld, shadow) ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
+            var flags = ReferenceEquals(pending, shadow) ? ImGuiTabItemFlags.SetSelected : ImGuiTabItemFlags.None;
             if (ImGui.BeginTabItem($"{shadow.Name}##world_{i}", ref open, flags))
             {
-                if (!ReferenceEquals(ActiveWorld, shadow)) SelectWorld(shadow);
+                if (pending is null && !ReferenceEquals(ActiveWorld, shadow))
+                    SelectWorld(shadow, fromTabClick: true);
                 ImGui.EndTabItem();
             }
 
@@ -201,8 +211,13 @@ public sealed class EditorWorkspace(
             renderer.PixelReadResult is { } pick && pick.ObjectId > 0)
         {
             var picked = ActiveWorld.RenderBuilder.GetEntityId(pick.ObjectId, pick.InstanceId);
-            if (picked != EntityId.Invalid && ActiveWorld.IsLive)
-                selection.SelectLiveEntity(picked);
+            if (picked != EntityId.Invalid)
+            {
+                if (ActiveWorld.IsLive)
+                    selection.SelectLiveEntity(picked);
+                else if (TryPickDocumentNode?.Invoke(ActiveWorld, picked) is { } pickedNode)
+                    selection.SelectDocumentNode(ActiveWorld, pickedNode);
+            }
         }
     }
 

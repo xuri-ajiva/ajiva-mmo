@@ -5,6 +5,7 @@ using Client.Editor.Assets;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Workspace;
 using Client.Renderer;
+using Common.Ecs;
 using Hexa.NET.ImGui;
 using Server.Common.Assets.Cooking;
 
@@ -40,6 +41,14 @@ internal sealed class EditorDocumentManager : IEditorWidget
         inspector.RenderDocumentInspector = RenderDocumentInspector;
         workspace.TryGetDocumentTransform = TryGetDocumentTransform;
         workspace.ApplyDocumentTransform = ApplyDocumentTransform;
+        workspace.TryPickDocumentNode = TryPickDocumentNode;
+    }
+
+    private string? TryPickDocumentNode(RenderWorld world, EntityId entity)
+    {
+        if (_prefabs.TryGetValue(world, out var p)) return p.Sync.TryGetNodeId(entity);
+        if (_levels.TryGetValue(world, out var l)) return l.Sync.TryGetNodeId(entity);
+        return null;
     }
 
     public void OpenPrefab(string filePath)

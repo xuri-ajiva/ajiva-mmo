@@ -45,31 +45,35 @@ internal sealed class AssetHubPanel(
             return;
         }
 
-        if (ImGui.Begin("Asset Browser", ref _windowOpen))
+        if (ImGui.Begin("Asset Browser", ref _windowOpen, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             if (ImGui.BeginTabBar("##AssetHubTabs"))
             {
                 if (ImGui.BeginTabItem("Project Files"))
                 {
-                    sourceBrowser.RenderContent();
+                    if (ImGui.BeginChild("##ab_proj", Vector2.Zero)) sourceBrowser.RenderContent();
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
                 if (ImGui.BeginTabItem("Catalog"))
                 {
-                    browser.RenderContent();
+                    if (ImGui.BeginChild("##ab_cat", Vector2.Zero)) browser.RenderContent();
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
                 if (ImGui.BeginTabItem("Publish & Watch"))
                 {
-                    publish.RenderContent();
+                    if (ImGui.BeginChild("##ab_pub", Vector2.Zero)) publish.RenderContent();
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
                 if (ImGui.BeginTabItem("Asset Client"))
                 {
-                    assetClient.RenderContent();
+                    if (ImGui.BeginChild("##ab_cli", Vector2.Zero)) assetClient.RenderContent();
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
@@ -112,32 +116,39 @@ internal sealed class RenderingPanel(
 
         var settingsTab = false;
         var particleTab = false;
-        if (ImGui.Begin("Rendering", ref _windowOpen))
+        if (ImGui.Begin("Rendering", ref _windowOpen, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             if (ImGui.BeginTabBar("##RenderingTabs"))
             {
                 if (ImGui.BeginTabItem("Settings"))
                 {
                     settingsTab = true;
-                    renderSettings.RenderContent(active: true);
-                    ImGui.SeparatorText("Instance Smoothing");
-                    ImGui.InputFloat("SmoothingFrames", ref renderBuilder.SmoothingFrames, 0.1f, 1f);
-                    ImGui.Checkbox("Chunk colors", ref renderBuilder.ChunkColors);
-                    if (ImGui.Button("ReInitialize Renderable Meshes"))
-                        renderBuilder.RequestReBuild();
+                    if (ImGui.BeginChild("##ren_set", Vector2.Zero))
+                    {
+                        renderSettings.RenderContent(active: true);
+                        ImGui.SeparatorText("Instance Smoothing");
+                        ImGui.InputFloat("SmoothingFrames", ref renderBuilder.SmoothingFrames, 0.1f, 1f);
+                        ImGui.Checkbox("Chunk colors", ref renderBuilder.ChunkColors);
+                        if (ImGui.Button("ReInitialize Renderable Meshes"))
+                            renderBuilder.RequestReBuild();
+                    }
+
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
                 if (shaders is not null && ImGui.BeginTabItem("Shaders"))
                 {
-                    shaders.RenderContent();
+                    if (ImGui.BeginChild("##ren_shd", Vector2.Zero)) shaders.RenderContent();
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
                 if (ImGui.BeginTabItem("Particles"))
                 {
                     particleTab = true;
-                    particles.RenderSettingsContent(active: true);
+                    if (ImGui.BeginChild("##ren_prt", Vector2.Zero)) particles.RenderSettingsContent(active: true);
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
@@ -212,31 +223,38 @@ internal sealed class LiveToolsPanel(
     {
         if (!_windowOpen) return;
 
-        if (ImGui.Begin("Live Tools", ref _windowOpen))
+        if (ImGui.Begin("Live Tools", ref _windowOpen, ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.NoScrollWithMouse))
         {
             if (ImGui.BeginTabBar("##LiveToolsTabs"))
             {
                 if (ImGui.BeginTabItem("Camera & Debug"))
                 {
-                    cameraWidgets.RenderContent();
-                    ImGui.SeparatorText("Overlays");
-                    if (ImGui.Checkbox("Server Region Gizmos", ref _serverRegionGizmos))
-                        UpdateRegionGizmos();
+                    if (ImGui.BeginChild("##lt_cam", Vector2.Zero))
+                    {
+                        cameraWidgets.RenderContent();
+                        ImGui.SeparatorText("Overlays");
+                        if (ImGui.Checkbox("Server Region Gizmos", ref _serverRegionGizmos))
+                            UpdateRegionGizmos();
 
-                    if (renderer.PixelReadResult is { } pick)
-                        ImGui.TextDisabled($"Pick: obj={pick.ObjectId} inst={pick.InstanceId} depth={pick.Depth:F4}");
+                        if (renderer.PixelReadResult is { } pick)
+                            ImGui.TextDisabled($"Pick: obj={pick.ObjectId} inst={pick.InstanceId} depth={pick.Depth:F4}");
+                    }
+
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
                 if (ImGui.BeginTabItem("Cluster & Network"))
                 {
-                    RenderClusterTab();
+                    if (ImGui.BeginChild("##lt_net", Vector2.Zero)) RenderClusterTab();
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 
                 if (ImGui.BeginTabItem("Sandbox"))
                 {
-                    RenderSandboxTab();
+                    if (ImGui.BeginChild("##lt_sbx", Vector2.Zero)) RenderSandboxTab();
+                    ImGui.EndChild();
                     ImGui.EndTabItem();
                 }
 

@@ -52,6 +52,8 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
 
     public CameraView View => Views.View;
 
+    public bool IsFirstPerson => Detached == DetachedCamera.None;
+
     public CameraViews Views
     {
         get

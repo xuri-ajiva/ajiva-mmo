@@ -321,8 +321,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     {
         if (ecs.TryGetPlacement(entity, out var transform))
         {
-            if (_camera is not null && ecs.IsOwnEntity(entity) &&
-                Vector3.DistanceSquared(_camera.Views.Shown.Position, transform.Position) < 1.1f * 1.1f)
+            if (_camera is { IsFirstPerson: true } && ecs.IsOwnEntity(entity))
             {
                 instance.SetTransform(default);
                 return;

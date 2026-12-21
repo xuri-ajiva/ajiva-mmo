@@ -59,8 +59,13 @@ public class ViewPortRenderer(Instanced3dDeferredRenderer renderer, IViewportHea
             unsafe
             {
                 ImGui.Image(new ImTextureRef(texId: colorOutput.View.ImGuiId), new Vector2(width, height));
-                _isSceneViewHovered = ImGui.IsItemHovered();
             }
+
+            // Capture mouse clicks/drags over the 3D viewport so dragging gizmo handles does not drag the ImGui window.
+            ImGui.SetCursorScreenPos(imageOrigin);
+            ImGui.InvisibleButton("##viewport_canvas", new Vector2(width, height),
+                ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle);
+            _isSceneViewHovered = ImGui.IsItemHovered();
 
             header?.RenderOverlay(imageOrigin, new Vector2(width, height), _isSceneViewHovered);
         }
