@@ -45,6 +45,11 @@ public sealed class PrefabDocumentTests
         Assert.Equal(new Vector3(11, 2, 3), childWorldPos);
         Assert.Equal(new Vector3(2, 2, 2), childWorldScale);
 
+        // The spawner doesn't pass scale on to children, so neither does the preview.
+        doc.SetLocalTransform(doc.Nodes[0], new Vector3(10, 0, 0), Quaternion.Identity, new Vector3(5));
+        Assert.Equal((new Vector3(11, 2, 3), new Vector3(2, 2, 2)), (doc.ComputeWorldTransform(1).Position, doc.ComputeWorldTransform(1).Scale));
+        doc.SetLocalTransform(doc.Nodes[0], new Vector3(10, 0, 0), Quaternion.Identity, Vector3.One);
+
         // Round-trip through PrefabCooker (UnmappedMemberHandling.Disallow).
         var serialized = doc.ToJson();
         var blobs = new MemoryBlobStore();

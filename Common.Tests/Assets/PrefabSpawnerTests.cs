@@ -43,6 +43,29 @@ public sealed class PrefabSpawnerTests
     }
 
     [Fact]
+    public void A_scale_applies_to_distances_too_and_overrides_go_to_the_first_entity()
+    {
+        var prefab = new PrefabData([
+            new PrefabEntity(-1, [
+                PrefabComponent.Of(new Scale { Value = new Vector3(3) }),
+                PrefabComponent.Of(new Health { Current = 5, Max = 10 }),
+            ]),
+            new PrefabEntity(0, [PrefabComponent.Of(new Position(new Vector3(1, 0, 0)))]),
+        ]);
+        var world = new EcsWorld(EcsSide.Server);
+
+        var entities = PrefabSpawner.Spawn(world, prefab, new Vector3(10, 0, 0), Quaternion.Identity,
+            scale: new Vector3(2), overrides: [PrefabComponent.Of(new Health { Current = 1, Max = 1 })]);
+
+        // The first entity's own scale is not its child's.
+        Assert.Equal(new Vector3(6), world.Store<Scale>().Get(entities[0]).Value);
+        Assert.Equal(new Vector3(2), world.Store<Scale>().Get(entities[1]).Value);
+        Assert.Equal(new Vector3(12, 0, 0), world.Store<Position>().Get(entities[1]).Value);
+        Assert.Equal(1, world.Store<Health>().Get(entities[0]).Max);
+        Assert.False(world.Store<Health>().Has(entities[1]));
+    }
+
+    [Fact]
     public void Components_of_the_other_side_are_skipped()
     {
         var prefab = new PrefabData([

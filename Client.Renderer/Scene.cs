@@ -106,6 +106,12 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         Replace(newCollection, null);
     }
 
+    /// <summary>
+    /// Replaces the lights, probes, zones and environment, and keeps what is drawn. For editors, which draw a level's
+    /// geometry as entities.
+    /// </summary>
+    public void SetLevelData(LevelRenderData? data) => Volatile.Write(ref _levelData, data);
+
     public void UnloadLevel()
     {
         _level?.Cancel();

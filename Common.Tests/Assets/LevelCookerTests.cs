@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text;
+using System.Text.Json.Nodes;
 using Common.Assets;
 using Common.Ecs;
 using MemoryPack;
@@ -412,6 +413,39 @@ public sealed class LevelCookerTests
 
         var (_, okId) = kit.CookLevel("allowed-tag.level.json", levelJson, allowNewTags: true);
         Assert.Equal(AssetId.FromKey("allowed-tag/level"), okId);
+    }
+
+    [Fact]
+    public void What_editors_read_of_a_node_is_what_a_cook_makes_of_it()
+    {
+        const string node = """
+            {
+              "name": "Shrine", "position": [1, 2, 3], "rotation": [90, 0, 0], "scale": [2, 1, 1],
+              "light": { "color": [1, 0.5, 0.2], "motion": { "kind": "orbit", "radius": 2 } },
+              "probe": { "size": [4, 5, 6] },
+              "zone": { "size": [7, 8, 9], "fog": { "density": 0.1 } },
+              "trigger": { "wind": [1, 0, 0] }
+            }
+            """;
+        const string environment = """{ "sun": { "timeOfDay": 7 }, "sky": { "cubemap": "sky/texture" } }""";
+        using var kit = new ProjectKit();
+        var (session, id) = kit.CookLevel("shrine.level.json",
+            $$"""{ "environment": { "sun": { "timeOfDay": 7 } }, "nodes": [ {{node}} ] }""");
+        var entry = session.Entries.Single(e => e.Id == id);
+        var render = ReadBlob<LevelRenderData>(session, entry, AssetChannels.Render);
+        var collision = ReadBlob<LevelCollisionData>(session, entry, AssetChannels.Collision);
+
+        var features = LevelCooker.ReadFeatures(JsonNode.Parse(node)!.AsObject(), new Vector3(1, 2, 3),
+            Quaternion.Normalize(Quaternion.CreateFromYawPitchRoll(MathF.PI / 2, 0, 0)), new Vector3(2, 1, 1), AssetId.FromKey);
+
+        Assert.Equal(Assert.Single(render.Lights), features.Light);
+        Assert.Equal(Assert.Single(render.Probes), features.Probe);
+        Assert.Equal(Assert.Single(render.Zones), features.Zone);
+        Assert.Equal(Assert.Single(collision.Triggers), features.Trigger);
+        var read = LevelCooker.ReadEnvironment(JsonNode.Parse(environment)!.AsObject(), AssetId.FromKey);
+        Assert.Equal(render.Environment!.Sun, read.Sun);
+        Assert.Equal(AssetId.FromKey("sky/texture"), read.Sky?.Cubemap);
+        Assert.Throws<InvalidDataException>(() => LevelCooker.ReadEnvironment(JsonNode.Parse("""{ "sum": {} }""")!.AsObject(), AssetId.FromKey));
     }
 
     [Fact]

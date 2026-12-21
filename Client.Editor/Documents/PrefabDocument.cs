@@ -1,8 +1,11 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Common.Assets;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.Documents;
 
@@ -121,6 +124,18 @@ public sealed class PrefabDocument
         Dirty = false;
     }
 
+    /// <summary>What a cook makes of the document as it is now.</summary>
+    /// <exception cref="InvalidDataException">It wouldn't cook.</exception>
+    [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
+    [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
+    public PrefabData ToData(ComponentReader components)
+    {
+        var data = new PrefabData([.. Nodes.Select(node => new PrefabEntity(node.Parent,
+            components.Read(node.Components.Select(component => KeyValuePair.Create(component.Key, (JsonNode?)component.Value)), node.Name)))]);
+        PrefabSpawner.Validate(data);
+        return data;
+    }
+
     public i32 IndexOf(string nodeId)
     {
         for (var i = 0; i < Nodes.Count; i++)
@@ -210,6 +225,7 @@ public sealed class PrefabDocument
         Dirty = true;
     }
 
+    /// <summary>Where <see cref="PrefabSpawner"/> puts the entity: scale isn't inherited.</summary>
     public (Vector3 Position, Quaternion Rotation, Vector3 Scale) ComputeWorldTransform(i32 index)
     {
         var (pos, rot, scale) = GetLocalTransform(Nodes[index]);
@@ -217,10 +233,9 @@ public sealed class PrefabDocument
         var guard = 0;
         while (parent >= 0 && parent < Nodes.Count && guard++ < Nodes.Count)
         {
-            var (pp, pr, ps) = GetLocalTransform(Nodes[parent]);
-            pos = pp + Vector3.Transform(pos * ps, pr);
+            var (pp, pr, _) = GetLocalTransform(Nodes[parent]);
+            pos = pp + Vector3.Transform(pos, pr);
             rot = Quaternion.Normalize(pr * rot);
-            scale *= ps;
             parent = Nodes[parent].Parent;
         }
 

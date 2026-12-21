@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Common.Assets;
 using Common.Ecs;
@@ -128,7 +129,12 @@ public sealed class LevelCooker(
                 mat.BondStrength ?? 0f));
         }
 
-        var environment = ConvertEnvironment(source.Environment, key, directory, aliases, dependencies);
+        var environment = ConvertEnvironment(source.Environment, $"Level {key}", reference =>
+        {
+            var texture = ResolveAsset(reference, key, directory, aliases, out _);
+            AddDependency(dependencies, texture, AssetChannels.Render);
+            return texture;
+        });
 
         var staticInstances = new List<StaticMeshInstance>();
         var meshBounds = new Dictionary<AssetId, (Vector3 Min, Vector3 Max)>();
@@ -330,84 +336,18 @@ public sealed class LevelCooker(
                 spawnBody, node.Physics?.Material, anchor, validatedTags));
         }
 
-        // 5. Light
-        if (node.Light is { } light)
-        {
-            var channels = explicitChannels ?? LevelChannelPreset.Visual.ToChannels();
-            if ((channels & AssetChannels.Render) != 0)
+        // 5. to 8. Light, reflection probe, mood zone, trigger / physics volume
+        var features = FeaturesOf(node, name, nodeContext, worldPos, worldRot, worldScale, explicitChannels, validatedTags,
+            reference =>
             {
-                var color = ToVector3(light.Color, Vector3.One, $"{nodeContext}.light.color");
-                var direction = Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, worldRot));
-                var motion = light.Motion is { } m
-                    ? new LevelLightMotion(
-                        m.Kind,
-                        m.Radius ?? 0f,
-                        m.Speed ?? 1f,
-                        m.Phase ?? 0f,
-                        m.BobAmplitude ?? 0f,
-                        m.IntensityAmplitude ?? 0f)
-                    : null;
-                ctx.Lights.Add(new LevelLight(
-                    name,
-                    light.Type ?? LevelLightKind.Point,
-                    worldPos,
-                    direction,
-                    color,
-                    light.Intensity ?? 3f,
-                    light.Radius ?? 10f,
-                    light.CastShadows ?? true,
-                    motion,
-                    validatedTags));
-            }
-        }
-
-        // 6. Reflection / irradiance probe
-        if (node.Probe is { } probe)
-        {
-            var channels = explicitChannels ?? LevelChannelPreset.Visual.ToChannels();
-            if ((channels & AssetChannels.Render) != 0)
-            {
-                var size = ToVector3(probe.Size, new Vector3(10, 6, 10), $"{nodeContext}.probe.size");
-                AssetId cubemap = default;
-                if (probe.Cubemap is { Length: > 0 } cubemapRef)
-                {
-                    cubemap = ResolveAsset(cubemapRef, ctx.LevelKey, ctx.Directory, ctx.Aliases, out _);
-                    AddDependency(ctx.Dependencies, cubemap, AssetChannels.Render);
-                }
-
-                ctx.Probes.Add(new LevelProbe(
-                    name, worldPos, worldRot, size * worldScale,
-                    probe.BlendDistance ?? 1f, probe.Priority ?? 0, cubemap, validatedTags));
-            }
-        }
-
-        // 7. Mood / environment zone
-        if (node.Zone is { } zone)
-        {
-            var channels = explicitChannels ?? LevelChannelPreset.Visual.ToChannels();
-            if ((channels & AssetChannels.Render) != 0)
-            {
-                var size = ToVector3(zone.Size, new Vector3(10, 6, 10), $"{nodeContext}.zone.size");
-                var zoneEnv = ConvertEnvironment(zone.ToEnvironmentSource(), ctx.LevelKey, ctx.Directory, ctx.Aliases, ctx.Dependencies)
-                              ?? new LevelEnvironment();
-                ctx.Zones.Add(new LevelZone(
-                    name, worldPos, worldRot, size * worldScale,
-                    zone.BlendDistance ?? 2f, zone.Priority ?? 0, zoneEnv, validatedTags));
-            }
-        }
-
-        // 8. Trigger / physics volume
-        if (node.Trigger is { } trigger)
-        {
-            var channels = explicitChannels ?? LevelChannelPreset.Trigger.ToChannels();
-            if ((channels & (AssetChannels.Collision | AssetChannels.Logic)) != 0)
-            {
-                // A node with a mood zone and a trigger is one volume, unless the trigger has its own size.
-                var size = ToVector3(trigger.Size ?? node.Zone?.Size, new Vector3(4, 4, 4), $"{nodeContext}.trigger.size");
-                ctx.Triggers.Add(new LevelTriggerVolume(name, worldPos, worldRot, size * worldScale, validatedTags,
-                    EffectsOf(trigger, worldRot, nodeContext)));
-            }
-        }
+                var texture = ResolveAsset(reference, ctx.LevelKey, ctx.Directory, ctx.Aliases, out _);
+                AddDependency(ctx.Dependencies, texture, AssetChannels.Render);
+                return texture;
+            });
+        if (features.Light is { } light) ctx.Lights.Add(light);
+        if (features.Probe is { } probe) ctx.Probes.Add(probe);
+        if (features.Zone is { } zone) ctx.Zones.Add(zone);
+        if (features.Trigger is { } trigger) ctx.Triggers.Add(trigger);
 
         // 9. Named marker
         if (node.Marker is { Length: > 0 } markerRole)
@@ -799,29 +739,104 @@ public sealed class LevelCooker(
             ? bounds
             : (new Vector3(-0.5f), new Vector3(0.5f));
 
-    private LevelEnvironment? ConvertEnvironment(
-        LevelEnvironmentSource? env,
-        string levelKey,
-        string? directory,
-        Dictionary<string, string> aliases,
-        Dictionary<AssetId, AssetChannels> dependencies)
+    /// <summary>
+    /// What a node adds to its level besides geometry and entities, from its source and its place in the world. Editors
+    /// preview with this, so what they show is what a cook makes of it.
+    /// </summary>
+    /// <param name="node">A node as in the level source; its children are ignored.</param>
+    /// <param name="resolveTexture">The asset a cubemap reference names.</param>
+    /// <exception cref="InvalidDataException">The node would not cook.</exception>
+    public static LevelNodeFeatures ReadFeatures(JsonObject node, Vector3 position, Quaternion rotation, Vector3 scale,
+        Func<string, AssetId> resolveTexture)
+    {
+        var source = ReadSource<LevelNodeSource>(node, "Node");
+        var name = source.Name ?? "";
+        var context = $"Node '{name}'";
+        return FeaturesOf(source, name, context, position, rotation, scale, ParseChannels(source.Channels, context),
+            source.Tags, resolveTexture);
+    }
+
+    /// <summary>The level-wide environment a cook makes of a level source's <c>environment</c>.</summary>
+    /// <inheritdoc cref="ReadFeatures"/>
+    public static LevelEnvironment ReadEnvironment(JsonObject environment, Func<string, AssetId> resolveTexture) =>
+        ConvertEnvironment(ReadSource<LevelEnvironmentSource>(environment, "Environment"), "Level", resolveTexture)!;
+
+    private static T ReadSource<T>(JsonObject source, string context)
+    {
+        try
+        {
+            return source.Deserialize<T>(SourceOptions) ?? throw new InvalidDataException($"{context} is empty.");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidDataException($"{context}: {e.Message}", e);
+        }
+    }
+
+    private static LevelNodeFeatures FeaturesOf(LevelNodeSource node, string name, string context, Vector3 position,
+        Quaternion rotation, Vector3 scale, AssetChannels? channels, string[]? tags, Func<string, AssetId> resolveTexture)
+    {
+        var visual = ((channels ?? LevelChannelPreset.Visual.ToChannels()) & AssetChannels.Render) != 0;
+        LevelLight? light = null;
+        if (visual && node.Light is { } l)
+        {
+            light = new LevelLight(
+                name,
+                l.Type ?? LevelLightKind.Point,
+                position,
+                Vector3.Normalize(Vector3.Transform(-Vector3.UnitZ, rotation)),
+                ToVector3(l.Color, Vector3.One, $"{context}.light.color"),
+                l.Intensity ?? 3f,
+                l.Radius ?? 10f,
+                l.CastShadows ?? true,
+                l.Motion is { } m
+                    ? new LevelLightMotion(m.Kind, m.Radius ?? 0f, m.Speed ?? 1f, m.Phase ?? 0f, m.BobAmplitude ?? 0f,
+                        m.IntensityAmplitude ?? 0f)
+                    : null,
+                tags);
+        }
+
+        LevelProbe? probe = null;
+        if (visual && node.Probe is { } p)
+        {
+            var size = ToVector3(p.Size, new Vector3(10, 6, 10), $"{context}.probe.size");
+            probe = new LevelProbe(name, position, rotation, size * scale, p.BlendDistance ?? 1f, p.Priority ?? 0,
+                p.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default, tags);
+        }
+
+        LevelZone? zone = null;
+        if (visual && node.Zone is { } z)
+        {
+            var size = ToVector3(z.Size, new Vector3(10, 6, 10), $"{context}.zone.size");
+            zone = new LevelZone(name, position, rotation, size * scale, z.BlendDistance ?? 2f, z.Priority ?? 0,
+                ConvertEnvironment(z.ToEnvironmentSource(), $"{context}.zone", resolveTexture) ?? new LevelEnvironment(), tags);
+        }
+
+        LevelTriggerVolume? trigger = null;
+        if (node.Trigger is { } t &&
+            ((channels ?? LevelChannelPreset.Trigger.ToChannels()) & (AssetChannels.Collision | AssetChannels.Logic)) != 0)
+        {
+            // A node with a mood zone and a trigger is one volume, unless the trigger has its own size.
+            var size = ToVector3(t.Size ?? node.Zone?.Size, new Vector3(4, 4, 4), $"{context}.trigger.size");
+            trigger = new LevelTriggerVolume(name, position, rotation, size * scale, tags, EffectsOf(t, rotation, context));
+        }
+
+        return new LevelNodeFeatures(channels, light, probe, zone, trigger);
+    }
+
+    private static LevelEnvironment? ConvertEnvironment(
+        LevelEnvironmentSource? env, string context, Func<string, AssetId> resolveTexture)
     {
         if (env is null) return null;
 
-        AssetId skyCubemap = default;
-        if (env.Sky?.Cubemap is { Length: > 0 } cubemapRef)
-        {
-            skyCubemap = ResolveAsset(cubemapRef, levelKey, directory, aliases, out _);
-            AddDependency(dependencies, skyCubemap, AssetChannels.Render);
-        }
-
+        var skyCubemap = env.Sky?.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default;
         return new LevelEnvironment(
             Sun: env.Sun is { } s ? new LevelSun(s.TimeOfDay, s.SunriseHeading) : null,
             Sky: env.Sky is { } sk ? new LevelSky(sk.Enabled, sk.Brightness, skyCubemap) : null,
             Fog: env.Fog is { } f
                 ? new LevelFog(
                     f.Enabled, f.Density, f.Height, f.Falloff,
-                    f.Color is null ? null : ToVector3(f.Color, Vector3.One, $"Level {levelKey}.environment.fog.color"),
+                    f.Color is null ? null : ToVector3(f.Color, Vector3.One, $"{context}.environment.fog.color"),
                     f.Anisotropy, f.Distance, f.SunStrength, f.LampStrength, f.SkyStrength,
                     f.StartDistance, f.FadeDistance, f.TemporalBlend, f.BeamSaturation)
                 : null,
@@ -837,7 +852,7 @@ public sealed class LevelCooker(
                 : null,
             AmbientColor: env.AmbientColor is null
                 ? null
-                : ToVector3(env.AmbientColor, Vector3.Zero, $"Level {levelKey}.environment.ambientColor"));
+                : ToVector3(env.AmbientColor, Vector3.Zero, $"{context}.environment.ambientColor"));
     }
 
     private static AssetChannels? ParseChannels(JsonElement? element, string context)
@@ -1131,3 +1146,8 @@ public sealed class LevelCooker(
         bool? Anchor = null,
         string? Collider = null);
 }
+
+/// <summary>What a level node adds besides geometry and entities; see <see cref="LevelCooker.ReadFeatures"/>.</summary>
+/// <param name="Channels">What the node says about its channels; null if each part has its default.</param>
+public readonly record struct LevelNodeFeatures(
+    AssetChannels? Channels, LevelLight? Light, LevelProbe? Probe, LevelZone? Zone, LevelTriggerVolume? Trigger);

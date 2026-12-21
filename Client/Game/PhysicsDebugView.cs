@@ -70,20 +70,21 @@ public sealed class PhysicsDebugView(NClientEcsWorld world, ClientPhysicsSystem 
         }
     }
 
+    public static Vector4 ColorOf(LevelTriggerVolume trigger) => trigger.Effects switch
+    {
+        null => Trigger,
+        { Delete: true } => Deletes,
+        { Gravity: not null } => Gravity,
+        _ => Wind,
+    };
+
     public static void AddVolumes(DebugLines lines, LevelColliderSet? level, IReadOnlyList<LevelZone>? zones, Vector3 from)
     {
         const f32 reach = 100; // of a volume without end, such as below a level, only the part near the camera
         foreach (var trigger in level?.Triggers ?? [])
         {
-            var color = trigger.Effects switch
-            {
-                null => Trigger,
-                { Delete: true } => Deletes,
-                { Gravity: not null } => Gravity,
-                _ => Wind,
-            };
             lines.AddVolume(new RigidTransform(trigger.Position, Quaternion.Normalize(trigger.Rotation)),
-                Vector3.Abs(trigger.Size) / 2, from, reach, color);
+                Vector3.Abs(trigger.Size) / 2, from, reach, ColorOf(trigger));
         }
 
         foreach (var zone in zones ?? [])

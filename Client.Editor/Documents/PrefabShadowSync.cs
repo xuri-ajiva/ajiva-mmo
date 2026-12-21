@@ -1,139 +1,124 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text.Json.Nodes;
 using Client.Editor.Assets;
+using Client.Editor.Workspace;
+using Client.Game;
 using Client.Renderer;
 using Client.Renderer.PbrRenderer;
 using Common.Assets;
 using Common.Ecs;
 using Common.Physics;
 using Common.SpacialPartitioning;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.Documents;
 
 /// <summary>
-/// Projects a <see cref="PrefabDocument"/> one-way into an isolated Shadow <see cref="RenderWorld"/>'s ECS so edits
-/// appear immediately at full rendering quality without cooking or touching the live server, and draws live collider
-/// wireframes for any <see cref="RigidBody"/> components.
+/// Projects a <see cref="PrefabDocument"/> one-way into an isolated shadow <see cref="RenderWorld"/>, one entity per
+/// node with the components a cook would give it, and shows its colliders and lights as lines.
 /// </summary>
-public sealed class PrefabShadowSync : IDebugLineSource
+[RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
+[RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
+public sealed class PrefabShadowSync(RenderWorld shadow) : IDebugLineSource, IDocumentPreview
 {
-    private static readonly Vector4 StaticColor = new(0.35f, 0.70f, 1.0f, 0.9f);
-    private static readonly Vector4 DynamicColor = new(1.0f, 0.85f, 0.25f, 0.9f);
-    private static readonly Vector4 KinematicColor = new(1.0f, 0.55f, 0.15f, 0.9f);
-
-    private readonly Dictionary<string, EntityId> _nodeToEntity = [];
-    private readonly Dictionary<EntityId, string> _entityToNode = [];
+    private readonly PreviewEntities _entities = new(shadow.World);
     private readonly List<(Shape Shape, RigidTransform Transform, Vector4 Color)> _colliders = [];
+    private readonly List<PreviewShape> _shapes = [];
+    private readonly Dictionary<string, string> _problems = [];
 
-    public string? TryGetNodeId(EntityId entity) => _entityToNode.GetValueOrDefault(entity);
+    /// <summary>What each node showed last, for while its components can't be read.</summary>
+    private readonly Dictionary<string, List<PrefabComponent>> _components = [];
 
-    public void Sync(PrefabDocument doc, RenderWorld shadow, Func<AssetId, bool>? catalogContains = null)
+    private string? _path;
+    private Func<AssetId, bool>? _catalogContains;
+    private ComponentReader? _reader;
+
+    public string? SelectedNode { get; set; }
+    public IReadOnlyList<PreviewShape> Shapes => _shapes;
+    public string? NodeOf(EntityId entity) => _entities.NodeOf(entity);
+    public IReadOnlyList<EntityId> EntitiesOf(string node) => _entities.Of(node);
+    public string? ProblemOf(string node) => _problems.GetValueOrDefault(node);
+
+    /// <summary>Removes every entity, so that the next <see cref="Sync"/> puts all of them where the document says.</summary>
+    public void Clear()
     {
-        var ecs = shadow.World;
-        using var sync = ecs.Sync.EnterScope();
+        using var sync = shadow.World.Sync.EnterScope();
+        _entities.Clear();
+    }
 
-        if (ecs.Grid is null)
-            ecs.InitGrid(new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)));
+    public void Sync(PrefabDocument doc, Func<AssetId, bool>? catalogContains = null)
+    {
+        _path = doc.FilePath ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Props", "unsaved.prefab.json");
+        _catalogContains = catalogContains;
+        _reader ??= new ComponentReader(reference => AssetPreviewResolver.Resolve(reference, _path, catalogContains: _catalogContains));
+
+        var world = shadow.World;
+        using var sync = world.Sync.EnterScope();
+        if (world.Grid is null) world.InitGrid(new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)));
 
         _colliders.Clear();
-        var aliveIds = new HashSet<string>();
+        _shapes.Clear();
+        _problems.Clear();
+        _entities.Begin();
         for (var i = 0; i < doc.Nodes.Count; i++)
         {
             var node = doc.Nodes[i];
-            aliveIds.Add(node.Id);
-            if (!_nodeToEntity.TryGetValue(node.Id, out var entity) || !ecs.IsAlive(entity))
-            {
-                entity = ecs.CreateEntity();
-                _nodeToEntity[node.Id] = entity;
-                _entityToNode[entity] = node.Id;
-            }
+            var (position, rotation, scale) = doc.ComputeWorldTransform(i);
+            var entity = _entities.Take(node.Id, Read(node, _reader));
+            world.Position.Set(entity, new Position(position));
+            world.Rotation.Set(entity, new Rotation(rotation));
+            world.Scale.Set(entity, new Scale { Value = scale });
 
-            var (pos, rot, scale) = doc.ComputeWorldTransform(i);
-            ecs.Position.Set(entity, new Position(pos));
-            ecs.Rotation.Set(entity, new Rotation(rot));
-            ecs.Scale.Set(entity, new Scale { Value = scale });
-
-            if (node.Components.TryGetValue("Renderable", out var rendObj))
-            {
-                var meshRef = rendObj["Mesh"]?.GetValue<string>() ?? "";
-                var matRef = rendObj["Material"]?.GetValue<string>() ?? "";
-                var docPath = doc.FilePath ?? Path.Combine(Client.Editor.Workspace.EditorPaths.FindResourcesRoot(), "Props", "unsaved.prefab.json");
-                ecs.Renderable.Set(entity, new Renderable
-                {
-                    Mesh = AssetPreviewResolver.Resolve(meshRef, docPath, catalogContains: catalogContains),
-                    Material = AssetPreviewResolver.Resolve(matRef, docPath, catalogContains: catalogContains),
-                });
-            }
-            else if (ecs.Renderable.Has(entity))
-            {
-                ecs.Renderable.Remove(entity);
-            }
-
-            if (node.Components.TryGetValue("PointLight", out var lightObj))
-            {
-                var color = PrefabDocument.ReadVec3(lightObj["Color"], Vector3.One);
-                var intensity = lightObj["Intensity"]?.GetValue<f32>() ?? 10f;
-                var radius = lightObj["Radius"]?.GetValue<f32>() ?? 8f;
-                ecs.PointLight.Set(entity, new PointLight
-                {
-                    Color = color,
-                    Intensity = intensity,
-                    Radius = radius,
-                });
-            }
-            else if (ecs.PointLight.Has(entity))
-            {
-                ecs.PointLight.Remove(entity);
-            }
-
-            if (node.Components.TryGetValue("RigidBody", out var rbObj))
-                AddColliderPreview(rbObj, pos, rot, scale);
+            if (world.Store<RigidBody>().TryGet(entity, out var body)) AddCollider(body, position, rotation, scale);
+            if (world.PointLight.TryGet(entity, out var light))
+                _shapes.Add(PreviewShape.Light(node.Id, position + Vector3.Transform(light.Offset, rotation), light.Color,
+                    light.Intensity, light.Radius));
+            else if (!world.Renderable.TryGet(entity, out var look) || look.Mesh.IsEmpty)
+                _shapes.Add(PreviewShape.Place(node.Id, position, rotation));
         }
 
-        // Remove deleted nodes.
-        var stale = _nodeToEntity.Keys.Where(id => !aliveIds.Contains(id)).ToList();
-        foreach (var id in stale)
-        {
-            var entity = _nodeToEntity[id];
-            _nodeToEntity.Remove(id);
-            _entityToNode.Remove(entity);
-            if (ecs.IsAlive(entity)) ecs.DeleteEntity(entity);
-        }
-
-        shadow.RenderBuilder.RequestReBuild();
+        _entities.End();
     }
 
-    private void AddColliderPreview(JsonObject rbObj, Vector3 pos, Quaternion rot, Vector3 scale)
+    private List<PrefabComponent> Read(PrefabNode node, ComponentReader reader)
     {
-        var typeName = rbObj["Type"]?.GetValue<string>() ?? "Dynamic";
-        var shapeName = rbObj["Shape"]?.GetValue<string>() ?? "Box";
-        var size = PrefabDocument.ReadVec3(rbObj["Size"], new Vector3(0.5f));
-        var absScale = Vector3.Abs(scale);
-
-        Shape? shape = shapeName.ToLowerInvariant() switch
+        try
         {
-            "sphere" => new SphereShape(MathF.Max(0.05f, MathF.Abs(size.X) * MathF.Max(absScale.X, MathF.Max(absScale.Y, absScale.Z)))),
-            "capsule" => new CapsuleShape(MathF.Max(0.01f, MathF.Abs(size.Y) * absScale.Y),
-                MathF.Max(0.05f, MathF.Abs(size.X) * MathF.Max(absScale.X, absScale.Z))),
-            "box" => ConvexHull.Box(Vector3.Max(new Vector3(0.05f), Vector3.Abs(size) * absScale)),
+            return _components[node.Id] = reader.Read(
+                node.Components.Select(component => KeyValuePair.Create(component.Key, (JsonNode?)component.Value)), node.Name);
+        }
+        catch (InvalidDataException e)
+        {
+            _problems[node.Id] = e.Message;
+            return _components.GetValueOrDefault(node.Id) ?? [];
+        }
+    }
+
+    private void AddCollider(in RigidBody body, Vector3 position, Quaternion rotation, Vector3 scale)
+    {
+        var size = body.Size * scale;
+        Shape? shape = body.Shape switch
+        {
+            ColliderShape.Box when size is { X: > 0, Y: > 0, Z: > 0 } => ConvexHull.Box(size),
+            ColliderShape.Sphere when size.X > 0 => new SphereShape(size.X),
+            ColliderShape.Capsule when size is { X: > 0, Y: >= 0 } => new CapsuleShape(size.Y, size.X),
             _ => null,
         };
         if (shape is null) return;
-
-        var color = typeName.ToLowerInvariant() switch
+        _colliders.Add((shape, new RigidTransform(position, rotation), body.Type switch
         {
-            "static" => StaticColor,
-            "kinematic" => KinematicColor,
-            _ => DynamicColor,
-        };
-        _colliders.Add((shape, new RigidTransform(pos, rot), color));
+            BodyType.Static => PhysicsDebugView.Resting,
+            BodyType.Kinematic => PhysicsDebugView.Kinematic,
+            _ => PhysicsDebugView.Moving,
+        }));
     }
 
     public void AddLines(DebugLines lines, in CameraViews camera)
     {
         var around = camera.Shown.Position;
-        var near = new Aabb(around - new Vector3(200), around + new Vector3(200));
-        foreach (var (shape, xf, color) in _colliders)
-            lines.Add(shape, xf, near, color);
+        var near = Aabb.Around(around, new Vector3(200));
+        foreach (var (shape, transform, color) in _colliders) lines.Add(shape, transform, near, color);
+        foreach (var shape in _shapes) shape.AddLines(lines, around, shape.Node == SelectedNode);
     }
 }

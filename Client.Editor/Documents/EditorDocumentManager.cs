@@ -31,6 +31,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private readonly Dictionary<RenderWorld, (PrefabDocument Doc, PrefabShadowSync Sync)> _prefabs = [];
     private readonly Dictionary<RenderWorld, (LevelDocument Doc, LevelShadowSync Sync)> _levels = [];
     private u64 _lastCatalogRevision;
+    private i32? _previewVersion;
     private string _dragMergeKey = "";
     private Vector3 _dragStartPos;
     private Quaternion _dragStartRot;
@@ -64,17 +65,16 @@ internal sealed class EditorDocumentManager : IEditorWidget
         inspector.RenderDocumentInspector = RenderDocumentInspector;
         workspace.TryGetDocumentTransform = TryGetDocumentTransform;
         workspace.ApplyDocumentTransform = ApplyDocumentTransform;
-        workspace.TryPickDocumentNode = TryPickDocumentNode;
+        workspace.PreviewOf = PreviewOf;
         workspace.OnViewportAssetDropped = OnViewportAssetDropped;
         workspace.WorldClosed += OnWorldClosed;
-        workspace.ActiveWorldChanged += OnActiveWorldChanged;
     }
 
     private void SyncPrefab(PrefabDocument doc, PrefabShadowSync sync, RenderWorld world) =>
-        sync.Sync(doc, world, _browser.ContainsAsset);
+        sync.Sync(doc, _browser.ContainsAsset);
 
     private void SyncLevel(LevelDocument doc, LevelShadowSync sync, RenderWorld world) =>
-        sync.Sync(doc, world, _workspace.Renderer, _browser.ContainsAsset);
+        sync.Sync(doc, _browser.ContainsAsset);
 
     private void OnWorldClosed(RenderWorld world)
     {
@@ -82,17 +82,10 @@ internal sealed class EditorDocumentManager : IEditorWidget
         _levels.Remove(world);
     }
 
-    private void OnActiveWorldChanged(RenderWorld world)
+    private IDocumentPreview? PreviewOf(RenderWorld world)
     {
-        if (_levels.TryGetValue(world, out var lvl))
-            LevelShadowSync.ApplyEnvironment(lvl.Doc, _workspace.Renderer);
-    }
-
-    private string? TryPickDocumentNode(RenderWorld world, EntityId entity)
-    {
-        if (_prefabs.TryGetValue(world, out var p)) return p.Sync.TryGetNodeId(entity);
-        if (_levels.TryGetValue(world, out var l)) return l.Sync.TryGetNodeId(entity);
-        return null;
+        if (_prefabs.TryGetValue(world, out var prefab)) return prefab.Sync;
+        return _levels.TryGetValue(world, out var level) ? level.Sync : null;
     }
 
     public void OpenPrefab(string filePath)
@@ -164,8 +157,9 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     private void AttachLevel(LevelDocument doc)
     {
-        var sync = new LevelShadowSync();
-        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, showStudioGrid: true, debugLineSources: [sync]);
+        LevelShadowSync sync = null!;
+        var shadow = _workspace.CreateShadowWorld(doc.DisplayName,
+            preview: world => sync = new LevelShadowSync(world, _workspace.Assets));
         SyncLevel(doc, sync, shadow);
         _levels[shadow] = (doc, sync);
         if (doc.Nodes.Count > 0)
@@ -174,8 +168,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     private void AttachPrefab(PrefabDocument doc)
     {
-        var sync = new PrefabShadowSync();
-        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, showStudioGrid: true, debugLineSources: [sync]);
+        PrefabShadowSync sync = null!;
+        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, preview: world => sync = new PrefabShadowSync(world));
         SyncPrefab(doc, sync, shadow);
         _prefabs[shadow] = (doc, sync);
         if (doc.Nodes.Count > 0)
@@ -241,7 +235,16 @@ internal sealed class EditorDocumentManager : IEditorWidget
         if (_browser.CatalogRevision != _lastCatalogRevision)
         {
             _lastCatalogRevision = _browser.CatalogRevision;
+            _workspace.Assets?.Refresh();
             foreach (var (w, (doc, sync)) in _prefabs) SyncPrefab(doc, sync, w);
+            foreach (var (_, sync) in _levels.Values) sync.ForgetPrefabs();
+            _previewVersion = null;
+        }
+
+        // Models arrive in the background, and a level shows what is there.
+        if (_workspace.Assets is { } assets && _previewVersion != assets.Version)
+        {
+            _previewVersion = assets.Version;
             foreach (var (w, (doc, sync)) in _levels) SyncLevel(doc, sync, w);
         }
 
@@ -689,24 +692,15 @@ internal sealed class EditorDocumentManager : IEditorWidget
             (_dragStartPos, _dragStartRot, _dragStartScale) = PrefabDocument.GetLocalTransform(node);
         }
 
-        // Convert world transform back to local when parented.
+        // Convert world transform back to local when parented; scale isn't inherited.
         var localPos = pos;
         var localRot = rot;
-        var localScale = scale;
         if (node.Parent >= 0 && node.Parent < doc.Nodes.Count)
         {
-            var (pp, pr, ps) = doc.ComputeWorldTransform(node.Parent);
+            var (pp, pr, _) = doc.ComputeWorldTransform(node.Parent);
             var invPr = Quaternion.Inverse(pr);
             localPos = Vector3.Transform(pos - pp, invPr);
-            localPos = new Vector3(
-                MathF.Abs(ps.X) > 1e-5f ? localPos.X / ps.X : localPos.X,
-                MathF.Abs(ps.Y) > 1e-5f ? localPos.Y / ps.Y : localPos.Y,
-                MathF.Abs(ps.Z) > 1e-5f ? localPos.Z / ps.Z : localPos.Z);
             localRot = Quaternion.Normalize(invPr * rot);
-            localScale = new Vector3(
-                MathF.Abs(ps.X) > 1e-5f ? scale.X / ps.X : scale.X,
-                MathF.Abs(ps.Y) > 1e-5f ? scale.Y / ps.Y : scale.Y,
-                MathF.Abs(ps.Z) > 1e-5f ? scale.Z / ps.Z : scale.Z);
         }
 
         var startP = _dragStartPos;
@@ -714,7 +708,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         var startS = _dragStartScale;
         _workspace.Undo.Push(new DelegateCommand(
             $"Move {node.Name}",
-            () => { doc.SetLocalTransform(node, localPos, localRot, localScale); SyncPrefab(doc, sync, world); },
+            () => { doc.SetLocalTransform(node, localPos, localRot, scale); SyncPrefab(doc, sync, world); },
             () => { doc.SetLocalTransform(node, startP, startR, startS); SyncPrefab(doc, sync, world); },
             mergeKey: _dragMergeKey));
         world.Name = doc.DisplayName + "*";
@@ -773,7 +767,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
             {
                 doc.Dirty = true;
                 world.Name = doc.DisplayName + "*";
-                LevelShadowSync.ApplyEnvironment(doc, _workspace.Renderer);
+                SyncLevel(doc, sync, world);
             }
         }
 

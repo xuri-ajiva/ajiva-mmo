@@ -1,6 +1,7 @@
 using System.Numerics;
 using Client.Desktop.Platform;
 using Client.Editor.Assets;
+using Client.Editor.Documents;
 using Client.Renderer;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
@@ -50,8 +51,11 @@ public sealed class EditorWorkspace(
     /// <summary>Optional hook called while/after dragging the gizmo on a document node.</summary>
     public Action<RenderWorld, string, Vector3, Quaternion, Vector3, bool>? ApplyDocumentTransform { get; set; }
 
-    /// <summary>Optional hook to resolve a picked shadow ECS <see cref="EntityId"/> back to its document node ID.</summary>
-    public Func<RenderWorld, EntityId, string?>? TryPickDocumentNode { get; set; }
+    /// <summary>What each part of the picture belongs to, for shadow worlds that show a document.</summary>
+    public Func<RenderWorld, IDocumentPreview?>? PreviewOf { get; set; }
+
+    /// <summary>What previews read from cooked assets; null without an asset source.</summary>
+    public PreviewAssets? Assets { get; } = sharedAssets is null ? null : new PreviewAssets(sharedAssets, loader.Logger);
 
     /// <summary>Optional hook invoked when an asset is dropped onto the 3D viewport.</summary>
     public Action<RenderWorld, AssetType, string, Vector3>? OnViewportAssetDropped { get; set; }
@@ -72,18 +76,17 @@ public sealed class EditorWorkspace(
     /// Creates a new isolated <see cref="RenderWorld"/> sharing the global <see cref="AssetResources"/> GPU cache,
     /// switches to it, and returns it.
     /// </summary>
-    public RenderWorld CreateShadowWorld(string? name = null, bool showStudioGrid = true,
-        IReadOnlyList<IDebugLineSource>? debugLineSources = null)
+    /// <param name="preview">Makes what else is drawn in the world as lines.</param>
+    public RenderWorld CreateShadowWorld(string? name = null, Func<RenderWorld, IDebugLineSource>? preview = null)
     {
         var label = string.IsNullOrWhiteSpace(name) ? $"Shadow {_nextUntitled++}" : name;
         var ecs = new NClientEcsWorld();
         var scene = new Scene(loader, uploads, assetSource, sharedAssets);
         var camera = new FreeCamera();
         var builder = new UnifiedRenderableInstanceCollectionBuilder(ecs, loader, scene, camera);
-        var lines = new List<IDebugLineSource>();
-        if (showStudioGrid) lines.Add(StudioGridLines.Instance);
-        if (debugLineSources is not null) lines.AddRange(debugLineSources);
+        List<IDebugLineSource> lines = [StudioGridLines.Instance];
         var world = new RenderWorld(label, isLive: false, ecs, scene, builder, camera, debugLineSources: lines);
+        if (preview is not null) lines.Add(preview(world));
         _shadowWorlds.Add(world);
         SelectWorld(world);
         return world;
@@ -248,7 +251,7 @@ public sealed class EditorWorkspace(
             {
                 if (ActiveWorld.IsLive)
                     selection.SelectLiveEntity(picked);
-                else if (TryPickDocumentNode?.Invoke(ActiveWorld, picked) is { } pickedNode)
+                else if (PreviewOf?.Invoke(ActiveWorld)?.NodeOf(picked) is { } pickedNode)
                     selection.SelectDocumentNode(ActiveWorld, pickedNode);
             }
         }

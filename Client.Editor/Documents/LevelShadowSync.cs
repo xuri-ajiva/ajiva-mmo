@@ -1,243 +1,346 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Client.Editor.Assets;
+using Client.Editor.Workspace;
+using Client.Game;
 using Client.Renderer;
 using Client.Renderer.PbrRenderer;
-using Client.Renderer.Renderers;
 using Common.Assets;
 using Common.Ecs;
-using Common.Physics;
 using Common.SpacialPartitioning;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.Documents;
 
 /// <summary>
-/// Projects a <see cref="LevelDocument"/> one-way into a Shadow <see cref="RenderWorld"/>: loads referenced multi-mesh
-/// models into <see cref="Scene"/>, expands referenced <c>*.prefab.json</c> hierarchies into shadow ECS entities,
-/// applies live <c>environment</c> settings to the renderer, and draws debug wireframes for triggers, mood zones,
-/// probes, and lights.
+/// Projects a <see cref="LevelDocument"/> one-way into a shadow <see cref="RenderWorld"/>. Every mesh of a model, a
+/// prefab or a node is an entity of its node, so nodes can be moved and picked; lights, probes, mood zones and the
+/// environment go to the <see cref="Scene"/> as the cooker reads them, so the renderer treats them like a cooked level's.
 /// </summary>
-public sealed class LevelShadowSync : IDebugLineSource
+/// <param name="assets">Null without an asset source: models can't be shown then.</param>
+[RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
+[RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
+public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets) : IDebugLineSource, IDocumentPreview
 {
-    private readonly Dictionary<string, List<EntityId>> _nodeToEntities = [];
-    private readonly Dictionary<EntityId, string> _entityToNode = [];
-    private readonly Dictionary<string, (DateTime WriteUtc, PrefabDocument Doc)> _prefabCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<(RigidTransform Transform, Vector3 HalfExtents, Vector4 Color)> _overlays = [];
-    private string? _loadedModelPrefix;
+    private static readonly StaticScene NoGeometry = new([], []);
 
-    public string? TryGetNodeId(EntityId entity) => _entityToNode.GetValueOrDefault(entity);
+    /// <summary>What <see cref="LevelCooker.ReadFeatures"/> looks at.</summary>
+    private static readonly string[] FeatureKeys = ["light", "probe", "zone", "trigger"];
 
-    public void Sync(LevelDocument doc, RenderWorld shadow, Instanced3dDeferredRenderer? renderer = null,
-        Func<AssetId, bool>? catalogContains = null)
+    private readonly PreviewEntities _entities = new(shadow.World);
+    private readonly Dictionary<(AssetId Mesh, AssetId Material), PrefabComponent[]> _looks = [];
+    private readonly Dictionary<string, PrefabSource> _prefabs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _problems = [];
+    private readonly List<PreviewShape> _shapes = [];
+    private readonly List<PreviewCollider> _colliders = [];
+    private readonly List<LevelTriggerVolume> _triggers = [];
+    private readonly List<LevelLight> _lights = [];
+    private readonly List<LevelProbe> _probes = [];
+    private readonly List<LevelZone> _zones = [];
+
+    /// <summary>Whether mood zones change the picture when the camera is in them.</summary>
+    public bool ZonesApply { get; set; } = true;
+
+    public string? SelectedNode { get; set; }
+    public IReadOnlyList<PreviewShape> Shapes => _shapes;
+
+    /// <summary>The mood zones, also while they don't apply.</summary>
+    public IReadOnlyList<LevelZone> Zones => _zones;
+
+    /// <summary>The level's fixed geometry and its triggers, as a cook would make them collide.</summary>
+    public (IReadOnlyList<PreviewCollider> Colliders, IReadOnlyList<LevelTriggerVolume> Triggers) Collision => (_colliders, _triggers);
+
+    public string? NodeOf(EntityId entity) => _entities.NodeOf(entity);
+    public IReadOnlyList<EntityId> EntitiesOf(string node) => _entities.Of(node);
+
+    /// <summary>Why a node can't be shown or wouldn't cook, or null.</summary>
+    public string? ProblemOf(string node) => _problems.GetValueOrDefault(node);
+
+    /// <summary>Why the environment wouldn't cook, or null.</summary>
+    public string? EnvironmentProblem { get; private set; }
+
+    /// <summary>Reads prefabs again on the next <see cref="Sync"/>, such as when the catalog has new parts for them.</summary>
+    public void ForgetPrefabs() => _prefabs.Clear();
+
+    /// <summary>Removes every entity, so that the next <see cref="Sync"/> puts all of them where the document says.</summary>
+    public void Clear()
     {
-        var ecs = shadow.World;
-        using var sync = ecs.Sync.EnterScope();
-
-        if (ecs.Grid is null)
-            ecs.InitGrid(new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)));
-
-        // Rebuild shadow ECS entities cleanly so expanded prefab children always match current aliases & transforms.
-        foreach (var list in _nodeToEntities.Values)
-            foreach (var e in list)
-                if (ecs.IsAlive(e)) ecs.DeleteEntity(e);
-        _nodeToEntities.Clear();
-        _entityToNode.Clear();
-        _overlays.Clear();
-
-        string? primaryModelPrefix = null;
-        SyncList(doc, doc.Nodes, Vector3.Zero, Quaternion.Identity, Vector3.One, ecs, ref primaryModelPrefix, catalogContains);
-
-        if (!string.Equals(primaryModelPrefix, _loadedModelPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            _loadedModelPrefix = primaryModelPrefix;
-            if (primaryModelPrefix is not null)
-                shadow.Scene.LoadLevel(primaryModelPrefix);
-            else
-                shadow.Scene.UnloadLevel();
-        }
-
-        if (renderer is not null && ReferenceEquals(renderer.ActiveWorld, shadow))
-            ApplyEnvironment(doc, renderer);
-
-        shadow.RenderBuilder.RequestReBuild();
+        using var sync = shadow.World.Sync.EnterScope();
+        _entities.Clear();
     }
 
-    /// <summary>Applies <see cref="LevelDocument.Environment"/> live to the renderer's Sun, SkyLight, and Fog.</summary>
-    public static void ApplyEnvironment(LevelDocument doc, Instanced3dDeferredRenderer renderer)
+    public void Sync(LevelDocument doc, Func<AssetId, bool>? catalogContains = null)
     {
-        var env = doc.Environment;
-        if (env is null) return;
+        var context = new Context(doc,
+            doc.FilePath ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Levels", "unsaved.level.json"), catalogContains);
+        _problems.Clear();
+        _shapes.Clear();
+        _colliders.Clear();
+        _triggers.Clear();
+        _lights.Clear();
+        _probes.Clear();
+        _zones.Clear();
 
-        if (env["sun"] is JsonObject sunObj)
+        var world = shadow.World;
+        using (world.Sync.EnterScope())
         {
-            var tod = sunObj["timeOfDay"]?.GetValue<f32>() ?? renderer.Sun.TimeOfDay;
-            var heading = sunObj["sunriseHeading"]?.GetValue<f32>() ?? renderer.Sun.SunriseHeading;
-            renderer.Sun = renderer.Sun with { TimeOfDay = tod, SunriseHeading = heading };
+            if (world.Grid is null) world.InitGrid(new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)));
+            _entities.Begin();
+            foreach (var node in doc.Nodes) Walk(node, Placement.Identity, context);
+            _entities.End();
         }
 
-        if (env["sky"] is JsonObject skyObj)
-        {
-            var en = skyObj["enabled"]?.GetValue<bool>() ?? renderer.SkyLight.Enabled;
-            var br = skyObj["brightness"]?.GetValue<f32>() ?? renderer.SkyLight.Brightness;
-            renderer.SkyLight = renderer.SkyLight with { Enabled = en, Brightness = br };
-        }
-
-        if (env["fog"] is JsonObject fogObj)
-        {
-            var en = fogObj["enabled"]?.GetValue<bool>() ?? renderer.Fog.Enabled;
-            var dens = fogObj["density"]?.GetValue<f32>() ?? renderer.Fog.Density;
-            var col = PrefabDocument.ReadVec3(fogObj["color"], renderer.Fog.Color ?? new Vector3(0.7f, 0.8f, 0.9f));
-            renderer.Fog = renderer.Fog with { Enabled = en, Density = dens, Color = col };
-        }
+        Publish(new LevelRenderData(NoGeometry, ReadEnvironment(doc, context), [.. _lights], [.. _probes],
+            ZonesApply ? [.. _zones] : [], []));
     }
 
-    private void SyncList(LevelDocument doc, List<LevelNode> nodes, Vector3 parentPos, Quaternion parentRot, Vector3 parentScale,
-        NClientEcsWorld ecs, ref string? primaryModelPrefix, Func<AssetId, bool>? catalogContains)
+    /// <summary>Hands the scene new data only when something in it changed: the renderer captures all probes again then.</summary>
+    private void Publish(LevelRenderData data)
     {
-        var docPath = doc.FilePath ?? Path.Combine(Client.Editor.Workspace.EditorPaths.FindResourcesRoot(), "Levels", "unsaved.level.json");
-        foreach (var node in nodes)
+        if (shadow.Scene.CurrentLevelData is { } shown && shown.Environment == data.Environment &&
+            shown.Lights.SequenceEqual(data.Lights) && shown.Probes.SequenceEqual(data.Probes) &&
+            shown.Zones.SequenceEqual(data.Zones)) return;
+        shadow.Scene.SetLevelData(data);
+    }
+
+    private LevelEnvironment ReadEnvironment(LevelDocument doc, Context context)
+    {
+        EnvironmentProblem = null;
+        try
         {
-            var worldPos = parentPos + Vector3.Transform(node.Position * parentScale, parentRot);
-            var worldRot = Quaternion.Normalize(parentRot * node.Rotation);
-            var worldScale = parentScale * node.Scale;
-
-            var hasMesh = !string.IsNullOrEmpty(node.Mesh);
-            var hasModel = !string.IsNullOrEmpty(node.Model);
-            var hasPrefab = !string.IsNullOrEmpty(node.Prefab);
-            var hasLight = node.Extras.TryGetValue("light", out var lightNode) && lightNode is JsonObject;
-
-            if (hasModel)
-            {
-                var prefix = AssetPreviewResolver.ResolveModelKeyPrefix(node.Model, docPath, doc.Assets, catalogContains);
-                if (prefix is not null && primaryModelPrefix is null)
-                    primaryModelPrefix = prefix;
-            }
-
-            if (hasPrefab)
-                ExpandPrefabNode(doc, docPath, node, worldPos, worldRot, worldScale, ecs, catalogContains);
-
-            if (hasMesh || hasLight)
-            {
-                var entity = SpawnTracked(node.Id, ecs);
-                ecs.Position.Set(entity, new Position(worldPos));
-                ecs.Rotation.Set(entity, new Rotation(worldRot));
-                ecs.Scale.Set(entity, new Scale { Value = worldScale });
-
-                if (hasMesh)
-                {
-                    ecs.Renderable.Set(entity, new Renderable
-                    {
-                        Mesh = AssetPreviewResolver.Resolve(node.Mesh, docPath, doc.Assets, catalogContains),
-                        Material = AssetPreviewResolver.Resolve(node.Material, docPath, doc.Assets, catalogContains),
-                    });
-                }
-
-                if (hasLight && lightNode is JsonObject lObj)
-                {
-                    ecs.PointLight.Set(entity, new PointLight
-                    {
-                        Color = PrefabDocument.ReadVec3(lObj["color"], Vector3.One),
-                        Intensity = lObj["intensity"]?.GetValue<f32>() ?? 10f,
-                        Radius = lObj["radius"]?.GetValue<f32>() ?? 8f,
-                    });
-                    _overlays.Add((new RigidTransform(worldPos, worldRot), new Vector3(0.4f), new Vector4(1f, 0.9f, 0.2f, 0.9f)));
-                }
-            }
-
-            if (node.Extras.TryGetValue("trigger", out var trigNode) && trigNode is JsonObject trigObj)
-            {
-                var size = PrefabDocument.ReadVec3(trigObj["size"], Vector3.One) * 0.5f;
-                var isDelete = trigObj["delete"]?.GetValue<bool>() == true;
-                var color = isDelete ? new Vector4(1f, 0.25f, 0.25f, 0.85f) : new Vector4(0.25f, 0.9f, 1f, 0.85f);
-                _overlays.Add((new RigidTransform(worldPos, worldRot), size, color));
-            }
-
-            if (node.Extras.TryGetValue("zone", out var zoneNode) && zoneNode is JsonObject zoneObj)
-            {
-                var size = PrefabDocument.ReadVec3(zoneObj["size"], Vector3.One) * 0.5f;
-                _overlays.Add((new RigidTransform(worldPos, worldRot), size, new Vector4(1f, 0.6f, 0.15f, 0.85f)));
-            }
-
-            if (node.Extras.TryGetValue("probe", out var probeNode) && probeNode is JsonObject probeObj)
-            {
-                var size = PrefabDocument.ReadVec3(probeObj["size"] ?? probeObj["boxSize"], new Vector3(4)) * 0.5f;
-                _overlays.Add((new RigidTransform(worldPos, worldRot), size, new Vector4(0.75f, 0.35f, 1f, 0.85f)));
-            }
-
-            SyncList(doc, node.Children, worldPos, worldRot, worldScale, ecs, ref primaryModelPrefix, catalogContains);
+            return doc.Environment is { } environment
+                ? LevelCooker.ReadEnvironment(environment, context.Resolve)
+                : new LevelEnvironment();
+        }
+        catch (InvalidDataException e)
+        {
+            EnvironmentProblem = e.Message;
+            return shadow.Scene.CurrentLevelData?.Environment ?? new LevelEnvironment();
         }
     }
 
-    private void ExpandPrefabNode(LevelDocument doc, string docPath, LevelNode node, Vector3 worldPos, Quaternion worldRot,
-        Vector3 worldScale, NClientEcsWorld ecs, Func<AssetId, bool>? catalogContains)
+    private void Walk(LevelNode node, in Placement parent, Context context)
     {
-        var path = AssetPreviewResolver.ResolveFilePath(node.Prefab, docPath, doc.Assets);
-        if (path is null || !File.Exists(path)) return;
-
-        var writeUtc = File.GetLastWriteTimeUtc(path);
-        if (!_prefabCache.TryGetValue(path, out var cached) || cached.WriteUtc != writeUtc)
+        var at = parent.Child(node.Position, node.Rotation, node.Scale);
+        var shapesBefore = _shapes.Count;
+        try
         {
-            try
-            {
-                var loaded = PrefabDocument.Load(path);
-                _prefabCache[path] = cached = (writeUtc, loaded);
-            }
-            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException)
-            {
-                _ = ex;
-                return;
-            }
+            Show(node, at, context);
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or JsonException)
+        {
+            _problems[node.Id] = e.Message;
         }
 
-        var prefab = cached.Doc;
-        for (var i = 0; i < prefab.Nodes.Count; i++)
+        if (_shapes.Count == shapesBefore && _entities.Of(node.Id).Count == 0)
+            _shapes.Add(PreviewShape.Place(node.Id, at.Position, at.Rotation));
+        foreach (var child in node.Children) Walk(child, at, context);
+    }
+
+    private void Show(LevelNode node, in Placement at, Context context)
+    {
+        // First what can't fail, so a mistake in a node's features doesn't hide its mesh.
+        var features = default(LevelNodeFeatures);
+        InvalidDataException? broken = null;
+        try
         {
-            var pNode = prefab.Nodes[i];
-            var (lp, lr, ls) = prefab.ComputeWorldTransform(i);
-            var ep = worldPos + Vector3.Transform(lp * worldScale, worldRot);
-            var er = Quaternion.Normalize(worldRot * lr);
-            var es = worldScale * ls;
+            features = LevelCooker.ReadFeatures(FeatureSource(node), at.Position, at.Rotation, at.Scale, context.Resolve);
+        }
+        catch (InvalidDataException e)
+        {
+            broken = e;
+        }
 
-            var entity = SpawnTracked(node.Id, ecs);
-            ecs.Position.Set(entity, new Position(ep));
-            ecs.Rotation.Set(entity, new Rotation(er));
-            ecs.Scale.Set(entity, new Scale { Value = es });
+        var solid = features.Channels ?? AssetChannels.Render | AssetChannels.Collision;
+        var body = BodyOf(node);
+        if (!string.IsNullOrEmpty(node.Model)) ShowModel(node, at, solid, body, context);
+        if (!string.IsNullOrEmpty(node.Mesh))
+            ShowMesh(node, context.Resolve(node.Mesh), context.Resolve(node.Material ?? ""), at.Matrix, solid, body);
 
-            if (pNode.Components.TryGetValue("Renderable", out var rendObj))
+        if (!string.IsNullOrEmpty(node.Prefab)) ShowPrefab(node, at, features.Channels, body, context);
+        else if (node.Extras.GetValueOrDefault("components") is JsonObject { Count: > 0 } components)
+            Place(_entities.Take(node.Id, context.Components.Read(components, node.Name)), at);
+
+        ShowFeatures(node, features);
+        if (broken is not null) throw broken;
+        if (!string.IsNullOrEmpty(node.Mesh) && string.IsNullOrEmpty(node.Material) && (solid & AssetChannels.Render) != 0)
+            throw new InvalidDataException("A mesh needs a material to be drawn.");
+    }
+
+    private void ShowModel(LevelNode node, in Placement at, AssetChannels channels, PhysicsBodyKind body, Context context)
+    {
+        var key = AssetPreviewResolver.ResolveModelKeyPrefix(node.Model, context.Path, context.Doc.Assets, context.CatalogContains)
+                  ?? throw new InvalidDataException($"There is no model {node.Model}.");
+        string? problem = null;
+        var model = assets?.Model(AssetId.FromKey($"{key}/level"), out problem);
+        if (model is not null)
+            foreach (var part in model.Instances)
+                ShowMesh(node, part.Mesh, part.Material, part.Transform * at.Matrix, channels, body);
+        if (problem is not null) throw new InvalidDataException($"{node.Model} can't be shown until it is cooked: {problem}");
+    }
+
+    private void ShowMesh(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, AssetChannels channels,
+        PhysicsBodyKind body)
+    {
+        if ((channels & AssetChannels.Collision) != 0) _colliders.Add(new PreviewCollider(mesh, transform, body));
+        if ((channels & AssetChannels.Render) == 0) return;
+        if (!_looks.TryGetValue((mesh, material), out var look))
+            _looks[(mesh, material)] = look = [PrefabComponent.Of(new Renderable { Mesh = mesh, Material = material })];
+        // Entities can't be sheared, so a turned part of an unevenly scaled node only comes close.
+        if (!Matrix4x4.Decompose(transform, out var scale, out var rotation, out var position))
+            (scale, rotation, position) = (Vector3.One, Quaternion.Identity, transform.Translation);
+        Place(_entities.Take(node.Id, look), new Placement(transform, position, rotation, scale));
+    }
+
+    private void ShowPrefab(LevelNode node, in Placement at, AssetChannels? channels, PhysicsBodyKind body, Context context)
+    {
+        var path = AssetPreviewResolver.ResolveFilePath(node.Prefab, context.Path, context.Doc.Assets);
+        if (path is null || !File.Exists(path))
+            throw new InvalidDataException($"Only prefab files can be shown, and {node.Prefab} isn't one.");
+        var prefab = Prefab(path, context);
+
+        // The server makes entities of it, unless its channels bake it into the level.
+        var spawned = channels is not { } set || (set & AssetChannels.Logic) != 0;
+        if (!spawned)
+        {
+            foreach (var (look, local) in prefab.Baked)
+                ShowMesh(node, look.Mesh, look.Material, local * at.Matrix, channels!.Value, body);
+            return;
+        }
+
+        var overrides = (node.Extras.GetValueOrDefault("overrides") ?? node.Extras.GetValueOrDefault("components")) as JsonObject;
+        var entities = new EntityId[prefab.Data.Entities.Count];
+        for (var i = 0; i < entities.Length; i++)
+        {
+            var components = prefab.Data.Entities[i].Components;
+            if (i == 0 && overrides is { Count: > 0 })
             {
-                ecs.Renderable.Set(entity, new Renderable
-                {
-                    Mesh = AssetPreviewResolver.Resolve(rendObj["Mesh"]?.GetValue<string>(), prefab.FilePath, catalogContains: catalogContains),
-                    Material = AssetPreviewResolver.Resolve(rendObj["Material"]?.GetValue<string>(), prefab.FilePath, catalogContains: catalogContains),
-                });
+                var replaced = context.Components.Read(overrides, node.Name);
+                components = [.. components.Where(old => replaced.All(component => component.Type != old.Type)), .. replaced];
             }
 
-            if (pNode.Components.TryGetValue("PointLight", out var lightObj))
-            {
-                ecs.PointLight.Set(entity, new PointLight
-                {
-                    Color = PrefabDocument.ReadVec3(lightObj["Color"], Vector3.One),
-                    Intensity = lightObj["Intensity"]?.GetValue<f32>() ?? 10f,
-                    Radius = lightObj["Radius"]?.GetValue<f32>() ?? 8f,
-                });
-            }
+            entities[i] = _entities.Take(node.Id, components);
+        }
+
+        PrefabSpawner.Place(shadow.World, prefab.Data, entities, at.Position, at.Rotation, at.Scale);
+    }
+
+    /// <summary>What a cook bakes of a prefab into the level: its meshes, relative to the node.</summary>
+    private static List<(Renderable Look, Matrix4x4 Transform)> Bake(PrefabData prefab)
+    {
+        List<(Renderable, Matrix4x4)> baked = [];
+        var scratch = new EcsWorld(EcsSide.Client);
+        var entities = PrefabSpawner.Spawn(scratch, prefab, Vector3.Zero, Quaternion.Identity);
+        for (var i = 0; i < entities.Length; i++)
+        {
+            if (!scratch.Store<Renderable>().TryGet(entities[i], out var look) || look.Mesh.IsEmpty) continue;
+            baked.Add((look, Matrix4x4.CreateScale(scratch.Store<Scale>().Get(entities[i]).Value) *
+                             Matrix4x4.CreateFromQuaternion(scratch.Store<Rotation>().Get(entities[i]).Value) *
+                             Matrix4x4.CreateTranslation(scratch.Store<Position>().Get(entities[i]).Value)));
+        }
+
+        return baked;
+    }
+
+    private PrefabSource Prefab(string path, Context context)
+    {
+        var written = File.GetLastWriteTimeUtc(path);
+        if (_prefabs.TryGetValue(path, out var known) && known.Written == written) return known;
+        var components = known?.Components ??
+                         new ComponentReader(reference => AssetPreviewResolver.Resolve(reference, path, catalogContains: context.CatalogContains));
+        var data = PrefabDocument.Load(path).ToData(components);
+        return _prefabs[path] = new PrefabSource(written, data, Bake(data), components);
+    }
+
+    private void ShowFeatures(LevelNode node, in LevelNodeFeatures features)
+    {
+        if (features.Light is { } light)
+        {
+            _lights.Add(light);
+            _shapes.Add(PreviewShape.Light(node.Id, light.Position, light.Color, light.Intensity, light.Radius));
+        }
+
+        if (features.Probe is { } probe)
+        {
+            _probes.Add(probe);
+            _shapes.Add(PreviewShape.Box(node.Id, PreviewShapeKind.Probe, probe.Position, probe.Rotation, probe.Size,
+                new Vector4(0.35f, 0.6f, 1, 1)));
+        }
+
+        if (features.Zone is { } zone)
+        {
+            _zones.Add(zone);
+            _shapes.Add(PreviewShape.Box(node.Id, PreviewShapeKind.Zone, zone.Position, zone.Rotation, zone.Size, PhysicsDebugView.Mood));
+        }
+
+        if (features.Trigger is { } trigger)
+        {
+            _triggers.Add(trigger);
+            _shapes.Add(PreviewShape.Box(node.Id, PreviewShapeKind.Trigger, trigger.Position, trigger.Rotation, trigger.Size,
+                PhysicsDebugView.ColorOf(trigger)));
         }
     }
 
-    private EntityId SpawnTracked(string nodeId, NClientEcsWorld ecs)
+    private void Place(EntityId entity, in Placement at)
     {
-        var entity = ecs.CreateEntity();
-        if (!_nodeToEntities.TryGetValue(nodeId, out var list))
-            _nodeToEntities[nodeId] = list = [];
-        list.Add(entity);
-        _entityToNode[entity] = nodeId;
-        return entity;
+        var world = shadow.World;
+        world.Position.Set(entity, new Position(at.Position));
+        world.Rotation.Set(entity, new Rotation(at.Rotation));
+        world.Scale.Set(entity, new Scale { Value = at.Scale });
     }
+
+    /// <summary>Tags are left out: they don't show, and a fresh list of them would make every light look changed.</summary>
+    private static JsonObject FeatureSource(LevelNode node)
+    {
+        var source = new JsonObject { ["name"] = node.Name };
+        if (node.Extras.GetValueOrDefault("channels") is { } channels) source["channels"] = channels.DeepClone();
+        else if (!string.IsNullOrEmpty(node.Channels)) source["channels"] = node.Channels;
+        foreach (var key in FeatureKeys)
+            if (node.Extras.GetValueOrDefault(key) is { } feature) source[key] = feature.DeepClone();
+        return source;
+    }
+
+    private static PhysicsBodyKind BodyOf(LevelNode node) =>
+        node.Extras.GetValueOrDefault("physics") is JsonObject physics && physics["body"] is JsonValue body &&
+        body.TryGetValue<string>(out var name) && Enum.TryParse<PhysicsBodyKind>(name, ignoreCase: true, out var kind)
+            ? kind
+            : PhysicsBodyKind.Static;
 
     public void AddLines(DebugLines lines, in CameraViews camera)
     {
         var around = camera.Shown.Position;
-        foreach (var (xf, half, color) in _overlays)
-            lines.AddVolume(xf, half, around, 200f, color);
+        foreach (var shape in _shapes) shape.AddLines(lines, around, shape.Node == SelectedNode);
+    }
+
+    private sealed record PrefabSource(DateTime Written, PrefabData Data,
+        List<(Renderable Look, Matrix4x4 Transform)> Baked, ComponentReader Components);
+
+    /// <summary>A sync's document and what its references mean.</summary>
+    private sealed class Context(LevelDocument doc, string path, Func<AssetId, bool>? catalogContains)
+    {
+        private ComponentReader? _components;
+
+        public LevelDocument Doc => doc;
+        public string Path => path;
+        public Func<AssetId, bool>? CatalogContains => catalogContains;
+        public ComponentReader Components => _components ??= new ComponentReader(Resolve);
+
+        public AssetId Resolve(string reference) =>
+            AssetPreviewResolver.Resolve(reference, path, doc.Assets, catalogContains);
+    }
+
+    /// <summary>Where a node is, the way <see cref="LevelCooker"/> works it out.</summary>
+    private readonly record struct Placement(Matrix4x4 Matrix, Vector3 Position, Quaternion Rotation, Vector3 Scale)
+    {
+        public static readonly Placement Identity = new(Matrix4x4.Identity, Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+        public Placement Child(Vector3 position, Quaternion rotation, Vector3 scale) => new(
+            Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(position) * Matrix,
+            Vector3.Transform(position, Matrix), Quaternion.Normalize(Rotation * rotation), Scale * scale);
     }
 }
+
+/// <summary>Fixed geometry of a previewed level: a mesh and where it is.</summary>
+public readonly record struct PreviewCollider(AssetId Mesh, Matrix4x4 Transform, PhysicsBodyKind Body);
