@@ -14,6 +14,7 @@ public class NClientEcsWorld : EcsWorld
         Scale = Dense<Scale>();
         Renderable = Dense<Renderable>();
         PointLight = Sparse<PointLight>();
+        Animator = Sparse<Animator>();
     }
 
     public DenseStore<NetState> NetState { get; }
@@ -22,6 +23,7 @@ public class NClientEcsWorld : EcsWorld
     public DenseStore<Scale> Scale { get; }
     public DenseStore<Renderable> Renderable { get; }
     public SparseStore<PointLight> PointLight { get; }
+    public SparseStore<Animator> Animator { get; }
     public SpacialGrid? Grid { get; private set; }
 
     /// <summary>
