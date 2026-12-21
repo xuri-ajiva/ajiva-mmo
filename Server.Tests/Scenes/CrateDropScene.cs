@@ -95,6 +95,61 @@ public sealed class CrateDropScene(ITestOutputHelper output)
         Assert.Equal((0, 0, 0, 0), last);
     }
 
+    /// <summary>
+    /// The editor's drop on flat ground over four workers that meet at the origin, as in the cluster. Accounts for every
+    /// crate: on the client, or not sent because it left its worker's region, and over which border. Nothing else may
+    /// go missing.
+    /// </summary>
+    [Fact(Explicit = true)]
+    public void Every_crate_over_four_workers_is_accounted_for()
+    {
+        const f32 chunk = 32, height = 5 * chunk;
+        var grid = new SpacialGridInfo(new ChunkCoord((i32)chunk, (i32)chunk, (i32)chunk, 1));
+        var level = new LevelColliderSet([new StaticCollider(MeshBox(new Vector3(80, 1, 80)),
+            new RigidTransform(new Vector3(0, -1, 0), Quaternion.Identity), SurfaceMaterials.Get(SurfaceMaterial.Stone), "ground")], 0, 0);
+        SceneWorker[] workers = [.. new[] { (0, 0), (-100, 0), (-100, -100), (0, -100) }.Select((corner, i) => new SceneWorker(i,
+            new HyperAreaCoord(new ChunkCoord(corner.Item1, -100, corner.Item2, 0), new ChunkExtent(100, 200, 100, 1)), grid, level))];
+        var spawned = new Dictionary<(i32, EntityId), Vector3>();
+        foreach (var worker in workers)
+            for (f32 x = -64; x < 64; x += 2)
+            for (f32 z = -64; z < 64; z += 2)
+                if (worker.Owns(At(new Vector3(x, height, z))))
+                    spawned[(worker.Index, worker.SpawnRotatingBox(new Vector3(x, height, z)))] = new Vector3(x, height, z);
+
+        var client = new SceneClient(grid, level);
+        for (var tick = 1; tick <= 550; tick++)
+        {
+            foreach (var worker in workers) client.Receive(worker, worker.World.UpdateGrid());
+            foreach (var worker in workers) worker.Physics.Step(Dt);
+            client.Physics.StepAll(Dt);
+            client.Corrections.Clear();
+        }
+
+        i32 shown = 0, overX = 0, overZ = 0, off = 0, unexplained = 0;
+        f32 drift = 0;
+        foreach (var ((index, id), start) in spawned)
+        {
+            var worker = workers[index];
+            var at = worker.World.Position.Get(id).Value;
+            drift += at.X - start.X;
+            if (at.Y < -1) off++;
+            else if (worker.Owns(At(at)))
+            {
+                if (client.Ids.TryGetValue((index, id), out var local) && client.Visible(local)) shown++;
+                else unexplained++;
+            }
+            else if (at.X < 0 != start.X < 0) overX++;
+            else overZ++;
+        }
+
+        output.WriteLine($"{spawned.Count} crates, moved {drift / spawned.Count:F1} m along x on average: {shown} shown, {overX} lost over " +
+                         $"x = 0, {overZ} over z = 0, {off} fell off the ground, {unexplained} missing for no known reason; " +
+                         $"{client.Unreadable} unreadable updates");
+        Assert.Equal((0, 0), (unexplained, client.Unreadable));
+
+        static ChunkCoord At(Vector3 p) => new((i32)MathF.Floor(p.X / chunk), (i32)MathF.Floor(p.Y / chunk), (i32)MathF.Floor(p.Z / chunk), 0);
+    }
+
     private static LevelColliderSet BuildLevel()
     {
         var stone = SurfaceMaterials.Get(SurfaceMaterial.Stone);
@@ -121,15 +176,15 @@ public sealed class CrateDropScene(ITestOutputHelper output)
 
             return new TriangleMeshShape(vertices.ToArray(), indices.ToArray());
         }
+    }
 
-        static TriangleMeshShape MeshBox(Vector3 half)
-        {
-            var vertices = new Vector3[8];
-            for (var i = 0; i < 8; i++)
-                vertices[i] = new Vector3((i & 1) != 0 ? half.X : -half.X, (i & 2) != 0 ? half.Y : -half.Y, (i & 4) != 0 ? half.Z : -half.Z);
-            return new TriangleMeshShape(vertices,
-                [1, 3, 7, 1, 7, 5, 0, 4, 6, 0, 6, 2, 2, 6, 7, 2, 7, 3, 0, 1, 5, 0, 5, 4, 4, 5, 7, 4, 7, 6, 0, 2, 3, 0, 3, 1]);
-        }
+    private static TriangleMeshShape MeshBox(Vector3 half)
+    {
+        var vertices = new Vector3[8];
+        for (var i = 0; i < 8; i++)
+            vertices[i] = new Vector3((i & 1) != 0 ? half.X : -half.X, (i & 2) != 0 ? half.Y : -half.Y, (i & 4) != 0 ? half.Z : -half.Z);
+        return new TriangleMeshShape(vertices,
+            [1, 3, 7, 1, 7, 5, 0, 4, 6, 0, 6, 2, 2, 6, 7, 2, 7, 3, 0, 1, 5, 0, 5, 4, 4, 5, 7, 4, 7, 6, 0, 2, 3, 0, 3, 1]);
     }
 
     private static ChunkCoord ChunkOf(Vector3 position) => new((i32)MathF.Floor(position.X / ChunkSize),

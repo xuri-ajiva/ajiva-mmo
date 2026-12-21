@@ -45,7 +45,7 @@ internal sealed class SceneWorker
         chunk.Z >= Area.Min.Z && chunk.Z < Area.Max.Z;
 
     /// <summary>The components the rotating-box prefab spawns with.</summary>
-    public void SpawnRotatingBox(Vector3 at)
+    public EntityId SpawnRotatingBox(Vector3 at)
     {
         var id = World.CreateEntity(World.GroupAt(at));
         World.Position.Set(id, new Position(at));
@@ -58,6 +58,7 @@ internal sealed class SceneWorker
             Material = SurfaceMaterial.Wood,
         });
         World.Place(id);
+        return id;
     }
 }
 
