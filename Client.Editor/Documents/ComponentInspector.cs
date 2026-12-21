@@ -20,7 +20,7 @@ public static class ComponentInspector
     /// Draws editable fields for all components on <paramref name="node"/> plus an Add Component dropdown.
     /// Returns true if any component was added, removed, or modified.
     /// </summary>
-    public static bool Draw(PrefabNode node)
+    public static bool Draw(PrefabNode node, string? documentFilePath = null, Action? onAsyncChange = null)
     {
         var changed = false;
         string? toRemove = null;
@@ -51,7 +51,7 @@ public static class ComponentInspector
             }
 
             ImGui.PushID(compName);
-            changed |= DrawStructFields(type.ClrType, compObj);
+            changed |= DrawStructFields(type.ClrType, compObj, documentFilePath, onAsyncChange);
             ImGui.PopID();
         }
 
@@ -84,21 +84,21 @@ public static class ComponentInspector
         return changed;
     }
 
-    private static bool DrawStructFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj)
+    private static bool DrawStructFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj, string? documentFilePath, Action? onAsyncChange)
     {
         var changed = false;
         foreach (var field in clrType.GetFields(BindingFlags.Public | BindingFlags.Instance))
-            changed |= DrawMember(field.Name, field.FieldType, obj);
+            changed |= DrawMember(field.Name, field.FieldType, obj, documentFilePath, onAsyncChange);
         foreach (var prop in clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0)
-                changed |= DrawMember(prop.Name, prop.PropertyType, obj);
+                changed |= DrawMember(prop.Name, prop.PropertyType, obj, documentFilePath, onAsyncChange);
         }
 
         return changed;
     }
 
-    private static bool DrawMember(string name, Type type, JsonObject obj)
+    private static bool DrawMember(string name, Type type, JsonObject obj, string? documentFilePath, Action? onAsyncChange)
     {
         if (type == typeof(f32))
         {
@@ -165,8 +165,19 @@ public static class ComponentInspector
             var edited = ImGui.InputText(name, ref val, 256);
             if (EditorDragDrop.TryAccept(expected, out var dropped))
             {
-                val = dropped;
-                edited = true;
+                if (expected is AssetType.Mesh or AssetType.Material && ModelPartPicker.IsRawModelReference(dropped))
+                {
+                    EditorDragDrop.PendingModelPick = new(dropped, expected, documentFilePath, picked =>
+                    {
+                        obj[name] = picked;
+                        onAsyncChange?.Invoke();
+                    });
+                }
+                else
+                {
+                    val = dropped;
+                    edited = true;
+                }
             }
 
             ImGui.SameLine();

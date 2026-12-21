@@ -129,7 +129,10 @@ internal sealed class SourceBrowserView(
 
             var rel = Path.GetRelativePath(_rootDir, file).Replace('\\', '/');
             var dragType = AssetTypeForFile(fileName);
-            EditorDragDrop.BeginSource(dragType, rel, fileName);
+            if (dragType == AssetType.Mesh)
+                EditorDragDrop.BeginModelSource(rel, fileName);
+            else
+                EditorDragDrop.BeginSource(dragType, rel, fileName);
 
             if (ImGui.BeginPopupContextItem($"fctx_{fileName}"))
             {
@@ -148,9 +151,11 @@ internal sealed class SourceBrowserView(
                 if (ImGui.MenuItem("Cook & Publish...", string.Empty, false, publisher.CanPublish))
                 {
                     _cookModalFile = file;
-                    _cookKey = Path.GetFileNameWithoutExtension(fileName)
-                        .Replace(".prefab", "", StringComparison.OrdinalIgnoreCase)
-                        .Replace(".level", "", StringComparison.OrdinalIgnoreCase);
+                    _cookKey = dragType == AssetType.Mesh
+                        ? ModelPartPicker.ComputeCookKey(file)
+                        : Path.GetFileNameWithoutExtension(fileName)
+                            .Replace(".prefab", "", StringComparison.OrdinalIgnoreCase)
+                            .Replace(".level", "", StringComparison.OrdinalIgnoreCase);
                     _cookScale = 1f;
                     _cookBc7Quality = 1;
                     _openCookModal = true;

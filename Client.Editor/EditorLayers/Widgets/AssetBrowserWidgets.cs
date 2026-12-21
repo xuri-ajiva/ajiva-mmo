@@ -46,6 +46,8 @@ public sealed class AssetBrowserWidgets(
     private AssetType _type = AssetType.None;
     private string _filter = "";
     private Task<AssetListing>? _listing;
+    private HashSet<AssetId> _catalogIds = [];
+    private u64 _catalogRevision;
 
     /// <summary>The listing that replaces <see cref="_listing"/> once it arrived; the old one is shown until then.</summary>
     private Task<AssetListing>? _refresh;
@@ -91,6 +93,20 @@ public sealed class AssetBrowserWidgets(
 
     internal void ClearPreview() => _preview.Clear();
 
+    /// <summary>Whether <paramref name="id"/> is present in the most recently fetched asset catalog listing.</summary>
+    internal bool ContainsAsset(AssetId id) => _catalogIds.Contains(id);
+
+    /// <summary>Revision number of the most recently fetched catalog listing, or 0 before the first fetch completes.</summary>
+    internal u64 CatalogRevision => _catalogRevision;
+
+    /// <summary>Keeps the cached catalog ID set up to date even when the Catalog tab is not open.</summary>
+    internal void PollCatalogBackground()
+    {
+        if (_listing is null && _refresh is null && client.Stats.Connected)
+            Refresh();
+        FollowCatalog();
+    }
+
     internal void RenderContent()
     {
         FollowCatalog();
@@ -124,6 +140,8 @@ public sealed class AssetBrowserWidgets(
         _listing = _refresh;
         _refresh = null;
         if (!_listing.IsCompletedSuccessfully) return;
+        _catalogIds = _listing.Result.Assets.Select(a => a.Id).ToHashSet();
+        _catalogRevision = _listing.Result.Revision;
         _inventory.Show(_listing.Result);
         if (_root.Id.IsEmpty) return;
         var selected = _selected;

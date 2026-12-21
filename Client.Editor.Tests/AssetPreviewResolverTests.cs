@@ -34,4 +34,30 @@ public sealed class AssetPreviewResolverTests
         Assert.Equal(AssetId.FromKey("props/shapes/material/Stone"),
             AssetPreviewResolver.Resolve("@shapes#material/Stone", levelPath, aliases));
     }
+
+    [Fact]
+    public void Probes_catalog_for_multimesh_indices_and_project_root_prefixes()
+    {
+        var resourcesRoot = EditorPaths.FindResourcesRoot();
+        var levelPath = Path.Combine(resourcesRoot, "Levels", "temple-courtyard.level.json");
+        var aliases = new Dictionary<string, string>
+        {
+            ["temple"] = "../Temple/TempleModel.glb",
+            ["shapes"] = "../Props/shapes.obj",
+            ["lamp"] = "../Props/lamp-post.prefab.json",
+        };
+
+        // Simulate a catalog cooked from Client/resources (ModelSources prefix "resources/...").
+        var pillarId = AssetId.FromKey("resources/props/shapes/mesh/2/Pillar");
+        var templeLevelId = AssetId.FromKey("resources/temple/templemodel/level");
+        HashSet<AssetId> catalog = [pillarId, templeLevelId];
+
+        Assert.Equal(pillarId,
+            AssetPreviewResolver.Resolve("@shapes#mesh/Pillar", levelPath, aliases, catalog.Contains));
+        Assert.Equal("resources/temple/templemodel",
+            AssetPreviewResolver.ResolveModelKeyPrefix("@temple", levelPath, aliases, catalog.Contains));
+
+        var lampPath = AssetPreviewResolver.ResolveFilePath("@lamp", levelPath, aliases);
+        Assert.Equal(Path.GetFullPath(Path.Combine(resourcesRoot, "Props", "lamp-post.prefab.json")), lampPath);
+    }
 }

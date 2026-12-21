@@ -6,13 +6,13 @@ namespace Client.Editor.Assets;
 
 /// <summary>
 /// Resolves editor asset reference strings (<c>32-hex AssetId</c>, <c>@alias#mesh/Name</c>,
-/// <c>relative.obj#material/Name</c>, or direct catalog keys) to their cooked <see cref="AssetId"/> for live
-/// Shadow World previews.
+/// <c>relative.obj#material/Name</c>, or direct catalog keys) to their cooked <see cref="AssetId"/> or source file
+/// path for live Shadow World previews.
 /// </summary>
 public static class AssetPreviewResolver
 {
     public static AssetId Resolve(string? reference, string? documentFilePath = null,
-        IReadOnlyDictionary<string, string>? levelAliases = null)
+        IReadOnlyDictionary<string, string>? levelAliases = null, Func<AssetId, bool>? catalogContains = null)
     {
         if (string.IsNullOrWhiteSpace(reference)) return default;
         var trimmed = reference.Trim();
@@ -23,38 +23,64 @@ public static class AssetPreviewResolver
             return new AssetId(raw);
 
         // 2. Expand @alias prefix using LevelDocument.Assets if present.
-        var expanded = trimmed;
-        if (expanded.StartsWith('@') && levelAliases is not null)
-        {
-            var hashIdx = expanded.IndexOf('#');
-            var alias = hashIdx > 1 ? expanded[1..hashIdx] : expanded[1..];
-            if (levelAliases.TryGetValue(alias, out var target))
-                expanded = hashIdx > 1 ? target + expanded[hashIdx..] : target;
-        }
+        var expanded = ExpandAlias(trimmed, levelAliases);
 
-        // 3. Model-part reference: <relativeModelPath>#mesh/<Name> or #material/<Name>
+        // 3. Model-part reference: <relativeModelPath>#mesh/<Name>, #mesh/<idx>/<Name>, or #material/<Name>
         var split = expanded.IndexOf('#');
         if (split > 0)
         {
             var filePart = expanded[..split];
             var subPart = expanded[(split + 1)..];
-            var keyPrefix = ModelKeyPrefix(filePart, documentFilePath);
-            if (keyPrefix is not null)
+            var prefixes = CandidateModelPrefixes(filePart, documentFilePath);
+            if (prefixes.Count > 0)
             {
                 if (subPart.StartsWith("mesh/", StringComparison.OrdinalIgnoreCase))
                 {
                     var rest = subPart["mesh/".Length..];
-                    // If already indexed (mesh/0/Cube), use as-is; otherwise default to index 0 (mesh/0/Cube).
                     var slash = rest.IndexOf('/');
-                    if (slash > 0 && i32.TryParse(rest[..slash], NumberStyles.Integer, CultureInfo.InvariantCulture, out _))
-                        return AssetId.FromKey($"{keyPrefix}/mesh/{rest}");
-                    return AssetId.FromKey($"{keyPrefix}/mesh/0/{rest}");
+                    var hasExplicitIndex = slash > 0 &&
+                        i32.TryParse(rest[..slash], NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+
+                    if (catalogContains is not null)
+                    {
+                        foreach (var prefix in prefixes)
+                        {
+                            if (hasExplicitIndex)
+                            {
+                                var candidate = AssetId.FromKey($"{prefix}/mesh/{rest}");
+                                if (catalogContains(candidate)) return candidate;
+                            }
+                            else
+                            {
+                                for (var idx = 0; idx < 32; idx++)
+                                {
+                                    var candidate = AssetId.FromKey($"{prefix}/mesh/{idx}/{rest}");
+                                    if (catalogContains(candidate)) return candidate;
+                                }
+                            }
+                        }
+                    }
+
+                    // Fallback when catalog is unavailable or asset is not yet cooked.
+                    var primary = prefixes[0];
+                    return hasExplicitIndex
+                        ? AssetId.FromKey($"{primary}/mesh/{rest}")
+                        : AssetId.FromKey($"{primary}/mesh/0/{rest}");
                 }
 
                 if (subPart.StartsWith("material/", StringComparison.OrdinalIgnoreCase))
                 {
                     var matName = subPart["material/".Length..];
-                    return AssetId.FromKey($"{keyPrefix}/material/{matName}");
+                    if (catalogContains is not null)
+                    {
+                        foreach (var prefix in prefixes)
+                        {
+                            var candidate = AssetId.FromKey($"{prefix}/material/{matName}");
+                            if (catalogContains(candidate)) return candidate;
+                        }
+                    }
+
+                    return AssetId.FromKey($"{prefixes[0]}/material/{matName}");
                 }
             }
         }
@@ -63,27 +89,96 @@ public static class AssetPreviewResolver
         return AssetId.FromKey(expanded);
     }
 
-    private static string? ModelKeyPrefix(string filePart, string? documentFilePath)
+    /// <summary>Resolves an <c>@alias</c> or relative file reference to a full path on disk, or null if not a file path.</summary>
+    public static string? ResolveFilePath(string? reference, string? documentFilePath,
+        IReadOnlyDictionary<string, string>? levelAliases = null)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return null;
+        var expanded = ExpandAlias(reference.Trim(), levelAliases);
+        var split = expanded.IndexOf('#');
+        var filePart = split > 0 ? expanded[..split] : expanded;
+        if (string.IsNullOrWhiteSpace(filePart)) return null;
+
+        if (Path.IsPathRooted(filePart))
+            return Path.GetFullPath(filePart);
+
+        var baseDir = documentFilePath is not null && Path.GetDirectoryName(documentFilePath) is { } docDir
+            ? docDir
+            : EditorPaths.FindResourcesRoot();
+        return Path.GetFullPath(Path.Combine(baseDir, filePart));
+    }
+
+    /// <summary>
+    /// Returns the cooked <c>ModelCooker</c> key prefix (e.g. <c>resources/temple/templemodel</c> or
+    /// <c>temple/templemodel</c>) for a model reference, preferring whichever prefix exists in the catalog.
+    /// </summary>
+    public static string? ResolveModelKeyPrefix(string? reference, string? documentFilePath,
+        IReadOnlyDictionary<string, string>? levelAliases = null, Func<AssetId, bool>? catalogContains = null)
+    {
+        if (string.IsNullOrWhiteSpace(reference)) return null;
+        var expanded = ExpandAlias(reference.Trim(), levelAliases);
+        var split = expanded.IndexOf('#');
+        var filePart = split > 0 ? expanded[..split] : expanded;
+        var prefixes = CandidateModelPrefixes(filePart, documentFilePath);
+        if (prefixes.Count == 0) return null;
+
+        if (catalogContains is not null)
+        {
+            foreach (var prefix in prefixes)
+            {
+                if (catalogContains(AssetId.FromKey($"{prefix}/level")))
+                    return prefix;
+            }
+        }
+
+        return prefixes[0];
+    }
+
+    /// <summary>
+    /// Returns candidate <c>ModelCooker</c> key prefixes:
+    /// <c>&lt;rel&gt;</c> (from subfolder prefab cook), <c>resources/&lt;rel&gt;</c> (from
+    /// <see cref="Server.Common.Assets.Cooking.ModelSources"/> rooted at <c>Client/resources</c>), and bare file name
+    /// (direct single-model cook).
+    /// </summary>
+    public static IReadOnlyList<string> CandidateModelPrefixes(string filePart, string? documentFilePath)
     {
         var resourcesRoot = EditorPaths.FindResourcesRoot();
         string fullModelPath;
         if (Path.IsPathRooted(filePart))
-        {
             fullModelPath = Path.GetFullPath(filePart);
-        }
         else if (documentFilePath is not null && Path.GetDirectoryName(documentFilePath) is { } docDir)
         {
-            fullModelPath = Path.GetFullPath(Path.Combine(docDir, filePart));
+            var fromDoc = Path.GetFullPath(Path.Combine(docDir, filePart));
+            var fromRoot = Path.GetFullPath(Path.Combine(resourcesRoot, filePart));
+            fullModelPath = !File.Exists(fromDoc) && File.Exists(fromRoot) ? fromRoot : fromDoc;
         }
         else
-        {
             fullModelPath = Path.GetFullPath(Path.Combine(resourcesRoot, filePart));
-        }
 
         var rel = Path.GetRelativePath(resourcesRoot, fullModelPath).Replace('\\', '/');
-        if (rel.StartsWith("..", StringComparison.Ordinal)) return null;
+        if (rel.StartsWith("..", StringComparison.Ordinal)) return [];
         var dot = rel.LastIndexOf('.');
         if (dot > 0) rel = rel[..dot];
-        return rel.ToLowerInvariant();
+        var lowerRel = rel.ToLowerInvariant();
+        var rootName = Path.GetFileName(resourcesRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+            .ToLowerInvariant();
+        var fileNameOnly = Path.GetFileNameWithoutExtension(fullModelPath).ToLowerInvariant();
+
+        List<string> result = [lowerRel];
+        if (!string.IsNullOrEmpty(rootName))
+            result.Add($"{rootName}/{lowerRel}");
+        if (!string.IsNullOrEmpty(fileNameOnly) && !result.Contains(fileNameOnly, StringComparer.Ordinal))
+            result.Add(fileNameOnly);
+        return result;
+    }
+
+    private static string ExpandAlias(string text, IReadOnlyDictionary<string, string>? levelAliases)
+    {
+        if (!text.StartsWith('@') || levelAliases is null) return text;
+        var hashIdx = text.IndexOf('#');
+        var alias = hashIdx > 1 ? text[1..hashIdx] : text[1..];
+        if (levelAliases.TryGetValue(alias, out var target))
+            return hashIdx > 1 ? target + text[hashIdx..] : target;
+        return text;
     }
 }

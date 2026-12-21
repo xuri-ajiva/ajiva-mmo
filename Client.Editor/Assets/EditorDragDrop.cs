@@ -12,6 +12,7 @@ namespace Client.Editor.Assets;
 public static class EditorDragDrop
 {
     public const string PayloadMesh = "AJIVA_MESH";
+    public const string PayloadModel = "AJIVA_MODEL";
     public const string PayloadMaterial = "AJIVA_MATERIAL";
     public const string PayloadTexture = "AJIVA_TEXTURE";
     public const string PayloadPrefab = "AJIVA_PREFAB";
@@ -21,8 +22,23 @@ public static class EditorDragDrop
     /// <summary>Asset type currently being dragged, or <see cref="AssetType.None"/> when no drag is active.</summary>
     public static AssetType ActiveDragType { get; private set; } = AssetType.None;
 
+    /// <summary>True when dragging a raw 3D model container (<c>.obj</c>, <c>.glb</c>, <c>.gltf</c>, <c>.fbx</c>) that holds meshes and materials.</summary>
+    public static bool ActiveDragIsModel { get; private set; }
+
     /// <summary>Set when an Inspector browse (<c>...</c>) button asks the Asset Browser to switch to Catalog and filter by type.</summary>
     public static AssetType? PendingCatalogFilter { get; set; }
+
+    /// <summary>
+    /// Set when a raw model file (<c>.obj</c>, <c>.glb</c>, <c>.gltf</c>, <c>.fbx</c>) is dropped onto a Mesh or
+    /// Material field so <see cref="Documents.ModelPartPicker"/> can prompt the user to choose a sub-mesh or material.
+    /// </summary>
+    public static ModelPickRequest? PendingModelPick { get; set; }
+
+    public sealed record ModelPickRequest(
+        string ModelReference,
+        AssetType TargetType,
+        string? DocumentFilePath,
+        Action<string> OnSelected);
 
     public static string PayloadFor(AssetType type) => type switch
     {
@@ -40,6 +56,7 @@ public static class EditorDragDrop
     {
         if (!ImGui.BeginDragDropSource()) return false;
         ActiveDragType = type;
+        ActiveDragIsModel = false;
         var payloadType = PayloadFor(type);
         var bytes = Encoding.UTF8.GetBytes(reference);
         unsafe
@@ -53,21 +70,45 @@ public static class EditorDragDrop
         return true;
     }
 
+    /// <summary>Starts a drag-and-drop source for a raw 3D model file that can supply meshes or materials.</summary>
+    public static bool BeginModelSource(string reference, string displayLabel)
+    {
+        if (!ImGui.BeginDragDropSource()) return false;
+        ActiveDragType = AssetType.Mesh;
+        ActiveDragIsModel = true;
+        var bytes = Encoding.UTF8.GetBytes(reference);
+        unsafe
+        {
+            fixed (byte* ptr = bytes)
+                ImGui.SetDragDropPayload(PayloadModel, ptr, (nuint)bytes.Length);
+        }
+
+        ImGui.Text($"[3D Model] {displayLabel}");
+        ImGui.EndDragDropSource();
+        return true;
+    }
+
     /// <summary>Clears <see cref="ActiveDragType"/> once ImGui is no longer dragging a payload.</summary>
     public static void UpdateFrame()
     {
         if (!ImGui.IsMouseDragging(ImGuiMouseButton.Left) && !ImGui.IsMouseDown(ImGuiMouseButton.Left))
+        {
             ActiveDragType = AssetType.None;
+            ActiveDragIsModel = false;
+        }
     }
 
     /// <summary>
     /// Draws a green highlight border around the previous item if the user is dragging an asset of
-    /// <paramref name="expected"/>, and returns true with <paramref name="droppedRef"/> when dropped.
+    /// <paramref name="expected"/> (or a raw 3D model for Mesh/Material fields), and returns true with
+    /// <paramref name="droppedRef"/> when dropped.
     /// </summary>
     public static bool TryAccept(AssetType expected, out string droppedRef)
     {
         droppedRef = "";
-        if (ActiveDragType == expected && expected != AssetType.None)
+        var acceptsModel = expected is AssetType.Mesh or AssetType.Material;
+        var matchesDrag = (ActiveDragType == expected && expected != AssetType.None) || (acceptsModel && ActiveDragIsModel);
+        if (matchesDrag)
         {
             var min = ImGui.GetItemRectMin();
             var max = ImGui.GetItemRectMax();
@@ -80,6 +121,8 @@ public static class EditorDragDrop
         unsafe
         {
             var payload = ImGui.AcceptDragDropPayload(PayloadFor(expected));
+            if (payload.IsNull && acceptsModel)
+                payload = ImGui.AcceptDragDropPayload(PayloadModel);
             if (!payload.IsNull && payload.Data != null && payload.DataSize > 0)
             {
                 droppedRef = Encoding.UTF8.GetString((byte*)payload.Data, payload.DataSize);

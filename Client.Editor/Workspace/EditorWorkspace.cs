@@ -42,6 +42,7 @@ public sealed class EditorWorkspace(
     public EditorSelection Selection => selection;
     public UndoStack Undo { get; } = new();
     public TransformGizmo Gizmo { get; } = new();
+    public Instanced3dDeferredRenderer Renderer => renderer;
 
     /// <summary>Optional hook for Shadow World document editors (E3/E4) to supply and edit the selected node's transform.</summary>
     public Func<RenderWorld, string, (Vector3 Position, Quaternion Rotation, Vector3 Scale)?>? TryGetDocumentTransform { get; set; }
@@ -56,6 +57,7 @@ public sealed class EditorWorkspace(
     public Action<RenderWorld, AssetType, string, Vector3>? OnViewportAssetDropped { get; set; }
 
     public event Action<RenderWorld>? ActiveWorldChanged;
+    public event Action<RenderWorld>? WorldClosed;
 
     /// <summary>Switches the viewport to <paramref name="world"/>.</summary>
     public void SelectWorld(RenderWorld world, bool fromTabClick = false)
@@ -117,6 +119,7 @@ public sealed class EditorWorkspace(
         if (world.IsLive || !_shadowWorlds.Remove(world)) return;
         if (ReferenceEquals(ActiveWorld, world))
             SelectWorld(LiveWorld);
+        WorldClosed?.Invoke(world);
         world.Dispose();
         sharedAssets?.Trim();
     }

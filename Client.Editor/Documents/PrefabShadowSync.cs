@@ -27,7 +27,7 @@ public sealed class PrefabShadowSync : IDebugLineSource
 
     public string? TryGetNodeId(EntityId entity) => _entityToNode.GetValueOrDefault(entity);
 
-    public void Sync(PrefabDocument doc, RenderWorld shadow)
+    public void Sync(PrefabDocument doc, RenderWorld shadow, Func<AssetId, bool>? catalogContains = null)
     {
         var ecs = shadow.World;
         using var sync = ecs.Sync.EnterScope();
@@ -59,8 +59,8 @@ public sealed class PrefabShadowSync : IDebugLineSource
                 var matRef = rendObj["Material"]?.GetValue<string>() ?? "";
                 ecs.Renderable.Set(entity, new Renderable
                 {
-                    Mesh = AssetPreviewResolver.Resolve(meshRef, doc.FilePath),
-                    Material = AssetPreviewResolver.Resolve(matRef, doc.FilePath),
+                    Mesh = AssetPreviewResolver.Resolve(meshRef, doc.FilePath, catalogContains: catalogContains),
+                    Material = AssetPreviewResolver.Resolve(matRef, doc.FilePath, catalogContains: catalogContains),
                 });
             }
             else if (ecs.Renderable.Has(entity))
