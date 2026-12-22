@@ -43,4 +43,31 @@ public sealed class ModelImporterTests : IDisposable
             Assert.True(Vector3.Distance(Vector3.UnitY, bitangent) < 1e-4f, $"The bitangent is {bitangent}.");
         }
     }
+
+    /// <summary>A mesh used alone is where its entity is, and the whole model still looks the same.</summary>
+    [Fact]
+    public void A_mesh_far_from_its_origin_moves_there_and_its_instance_moves_back()
+    {
+        var path = Path.Combine(_folder, "hall.obj");
+        File.WriteAllText(path, """
+                                o Far
+                                v 100 50 10
+                                v 102 50 10
+                                v 102 54 10
+                                f 1 2 3
+                                o Foot
+                                v 0 0.01 0
+                                v 2 0.01 0
+                                v 0 4 0
+                                f 4 5 6
+                                """);
+
+        var model = ModelImporter.Import(path, 0.5f);
+
+        var far = model.Meshes[0].Positions;
+        Assert.Contains(new Vector3(-1, -2, 0), far);
+        var placed = far.Select(position => Vector3.Transform(position, model.Instances.Single(instance => instance.Mesh == 0).Transform));
+        Assert.Contains(new Vector3(50, 25, 5), placed);
+        Assert.Contains(new Vector3(0, 0.01f, 0), model.Meshes[1].Positions);
+    }
 }

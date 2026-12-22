@@ -81,6 +81,7 @@ public static unsafe class ModelImporter
 
             List<ImportedInstance> instances = [];
             CollectInstances(scene->MRootNode, Matrix4x4.CreateScale(scale), meshIndex, instances);
+            MoveToOrigins(meshes, instances);
             var animations = ReadAnimations(scene);
             return new ImportedModel(meshes, meshMaterials, materials, instances, animations);
         }
@@ -88,6 +89,29 @@ public static unsafe class ModelImporter
         {
             assimp.ReleaseImport(scene);
         }
+    }
+
+    /// <summary>
+    /// Puts the middle of a mesh at its origin if it is somewhere else entirely, and its instances where they looked the
+    /// same before. OBJ files have no transforms, so all of their meshes are where they are in the whole model, and one
+    /// used alone would be far from its entity. An origin in or at a mesh is left alone: it may be a hinge or a foot.
+    /// </summary>
+    internal static void MoveToOrigins(List<MeshSource> meshes, List<ImportedInstance> instances)
+    {
+        var middles = new Vector3[meshes.Count];
+        for (var i = 0; i < meshes.Count; i++)
+        {
+            var mesh = meshes[i];
+            if (mesh.Skin is not null || mesh.Positions.Length == 0) continue; // its bones say where it is
+            var (min, max) = MeshCooker.Bounds(mesh.Positions);
+            var tolerance = Vector3.Distance(min, max) * 0.1f;
+            if (Vector3.Clamp(Vector3.Zero, min, max).Length() <= tolerance) continue;
+            var middle = middles[i] = (min + max) / 2;
+            foreach (ref var position in mesh.Positions.AsSpan()) position -= middle;
+        }
+
+        foreach (ref var instance in CollectionsMarshal.AsSpan(instances))
+            instance = instance with { Transform = Matrix4x4.CreateTranslation(middles[instance.Mesh]) * instance.Transform };
     }
 
     private static MeshSource ReadMesh(Mesh* mesh, Node* rootNode, Matrix4x4 meshGlobal)
