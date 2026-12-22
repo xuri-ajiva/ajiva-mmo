@@ -15,6 +15,9 @@ public abstract class StreamedAsset(AssetEntry entry, u64 firstBytes, params Det
     /// </summary>
     internal f32 ErrorBefore { get; set; }
 
+    /// <summary>What becomes <see cref="ErrorBefore"/> when looking begins again.</summary>
+    internal f32 ErrorUntilNow { get; set; }
+
     /// <summary>Nothing uses it any more, not even the cache.</summary>
     protected internal abstract bool IsGone { get; }
 
@@ -42,7 +45,8 @@ public sealed class DetailStreamer(ResourceManager loader, u64? budget = null)
     private readonly ConcurrentQueue<StreamedAsset> _added = new();
     private readonly List<StreamedAsset> _assets = [];
     private readonly List<DetailItem> _changed = [];
-    private bool _arrived;
+    private i32 _firstLoading;
+    private bool _arrived, _arrivedBefore; // Since, and before, the last BeginLook.
 
     /// <summary>
     /// The most memory for meshes and textures of assets, in bytes. WebGPU doesn't say how much a GPU has.
@@ -53,27 +57,49 @@ public sealed class DetailStreamer(ResourceManager loader, u64? budget = null)
     public DetailState State { get; private set; }
 
     /// <summary>Whether something that shows is still to come. What doesn't fit isn't.</summary>
-    public bool IsLoading => State.Waiting > 0 || _arrived || !_added.IsEmpty;
+    public bool IsLoading => State.Waiting > 0 || _arrived || _arrivedBefore || !_added.IsEmpty;
 
     public IReadOnlyList<StreamedAsset> Assets => _assets;
 
     /// <summary>Any thread.</summary>
     internal void Add(StreamedAsset asset) => _added.Enqueue(asset);
 
+    /// <summary>
+    /// Lets finer parts wait for <paramref name="load"/>, which gets an asset's first blobs: all of a scene should show
+    /// before some of it gets sharp. Any thread.
+    /// </summary>
+    internal async Task<T> FirstAsync<T>(Func<Task<T>> load)
+    {
+        Interlocked.Increment(ref _firstLoading);
+        try
+        {
+            return await load();
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _firstLoading);
+        }
+    }
+
     /// <summary>Takes note of what came and went, and forgets who looked at what.</summary>
     internal void BeginLook()
     {
         while (_added.TryDequeue(out var asset)) _assets.Add(asset);
         _assets.RemoveAll(static asset => asset.IsGone);
-        foreach (var asset in _assets) asset.Sight = 0;
+        foreach (var asset in _assets)
+        {
+            asset.Sight = 0;
+            (asset.ErrorBefore, asset.ErrorUntilNow) = (asset.ErrorUntilNow, 0);
+        }
+
+        (_arrivedBefore, _arrived) = (_arrived, false);
     }
 
     /// <summary>Loads and drops what the plan says.</summary>
     public void Update()
     {
-        _arrived = false;
-        foreach (var asset in _assets) asset.ErrorBefore = 0;
-        State = _plan.Decide(_assets, Budget, MostLoading, _changed);
+        _arrivedBefore = false;
+        State = _plan.Decide(_assets, Budget, Volatile.Read(ref _firstLoading) > 0 ? 0 : MostLoading, _changed);
         foreach (var item in _changed)
         {
             var asset = (StreamedAsset)item;
@@ -90,7 +116,7 @@ public sealed class DetailStreamer(ResourceManager loader, u64? budget = null)
             loader.AfterFrame(() =>
             {
                 show();
-                if (target > asset.Loaded && asset.ErrorBefore == 0) asset.ErrorBefore = asset.Steps[asset.Loaded].Error;
+                if (target > asset.Loaded && asset.ErrorUntilNow == 0) asset.ErrorUntilNow = asset.Steps[asset.Loaded].Error;
                 asset.Complete();
                 handle.Dispose();
                 _arrived = true;

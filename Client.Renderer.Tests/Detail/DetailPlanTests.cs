@@ -43,6 +43,17 @@ public class DetailPlanTests
     }
 
     [Fact]
+    public void While_nothing_may_load_all_that_is_wanted_waits()
+    {
+        var near = Texture(sight: 3);
+
+        var state = _plan.Decide([near], NoLimit, 0, _changed);
+
+        Assert.Empty(_changed);
+        Assert.Equal((0, 3, 0), (near.Target, state.Waiting, state.Refused));
+    }
+
+    [Fact]
     public void Below_the_budget_nothing_is_dropped()
     {
         var left = Texture(sight: 5);

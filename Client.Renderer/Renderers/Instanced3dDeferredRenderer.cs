@@ -175,13 +175,16 @@ public class Instanced3dDeferredRenderer(
     public SurfaceView SurfaceView { get; set; }
 
     /// <summary>
-    /// How often to look for meshes and textures that should be loaded in more detail, or in less. Zero for every frame.
+    /// How often to look for meshes and textures that should be loaded in more detail, or in less. In large scenes that
+    /// takes several frames. Zero looks at everything in every frame.
     /// </summary>
     public TimeSpan DetailInterval { get; set; } = TimeSpan.FromMilliseconds(100);
 
     private readonly DetailWalk _detailWalk = new();
     private readonly List<(ShadowLight Light, u32 FaceSize)> _lightMaps = [];
     private i64 _detailsLookedAt;
+    private bool _looking;
+    private i32 _firstCascade, _firstLight; // Among the views of _detailWalk.
 
     /// <summary>Light shadow maps drawn in the last frame, and those still waiting for their turn.</summary>
     public (i32 Drawn, i32 Waiting) LightShadowMaps =>
@@ -473,7 +476,7 @@ public class Instanced3dDeferredRenderer(
         ActiveWorld.Emitters.Update(info.DeltaTime);
 
         UpdateScene(target.Queue, DynamicInstances);
-        UpdateDetails(sceneViewport);
+        UpdateDetails(sceneViewport, info.DeltaTime);
         _renderBuilder.EvaluateAnimations(info, _skinningPipeline!);
         UpdateLights(info, target.Queue, sceneViewport);
 
@@ -601,33 +604,48 @@ public class Instanced3dDeferredRenderer(
     /// Has the parts of meshes and textures loaded that show in the picture, in shadow maps or in the probes to be captured,
     /// and shadow maps drawn again that would show those that have arrived.
     /// </summary>
-    private void UpdateDetails(Extent3D sceneViewport)
+    private void UpdateDetails(Extent3D sceneViewport, f32 deltaTime)
     {
-        if (_scene.Assets?.Details is not { } details || Stopwatch.GetElapsedTime(_detailsLookedAt) < DetailInterval) return;
-        _detailsLookedAt = Stopwatch.GetTimestamp();
-        var (sun, lights, texelError) = (_sunShadowPipeline!, _lightShadowPipeline!, MeshDetail.ShadowTexelError);
-        _detailWalk.Clear();
-        _detailWalk.Add(DetailView.Camera(_cullView, PixelsPerRadian(_cullView, sceneViewport), MeshDetail.PixelError), DetailViewKind.Picture);
-        foreach (ref readonly var probe in _probePipeline!.Uncaptured)
-            _detailWalk.Add(DetailView.Cube(probe.Position, ProbePipeline.CaptureFar, ProbePipeline.CaptureSize, texelError), DetailViewKind.Picture);
-        var firstCascade = 1 + _probePipeline.Uncaptured.Length;
-        foreach (ref readonly var cascade in sun.Cascades)
-            _detailWalk.Add(DetailView.Sun(cascade, texelError), SunShadows.ColoredGlass ? DetailViewKind.TintedShadow : DetailViewKind.Shadow);
-        var firstLight = firstCascade + sun.Cascades.Length;
-        lights.ListDrawn(_lightMaps);
-        foreach (var (light, faceSize) in _lightMaps)
-            _detailWalk.Add(DetailView.Cube(light.Position, light.Radius, faceSize, texelError), DetailViewKind.Shadow);
+        if (_scene.Assets?.Details is not { } details) return;
+        var (sun, lights) = (_sunShadowPipeline!, _lightShadowPipeline!);
+        if (!_looking)
+        {
+            if (Stopwatch.GetElapsedTime(_detailsLookedAt) < DetailInterval) return;
+            _detailsLookedAt = Stopwatch.GetTimestamp();
+            AddDetailViews(sceneViewport);
+            details.BeginLook();
+            _looking = true;
+        }
 
-        details.BeginLook();
-        _detailWalk.Look(_sceneRenderCollection!.Meshes, moving: false);
+        // About a millisecond at 60 frames per second.
+        var most = DetailInterval == TimeSpan.Zero ? TimeSpan.MaxValue : TimeSpan.FromSeconds(Math.Clamp(deltaTime / 16, 0.0005, 0.02));
+        if (!_detailWalk.LookOn(_sceneRenderCollection!.Meshes, most)) return;
+        _looking = false;
         _detailWalk.Look(DynamicInstances.Meshes, moving: true);
-        for (var i = 0; i < sun.Cascades.Length; i++) sun.Invalidate(i, _detailWalk.ChangesFor(firstCascade + i));
+        for (var i = 0; i < Math.Min(sun.Cascades.Length, _firstLight - _firstCascade); i++)
+            sun.Invalidate(i, _detailWalk.ChangesFor(_firstCascade + i));
         for (var i = 0; i < _lightMaps.Count; i++)
-            if (_detailWalk.ChangesFor(firstLight + i) != DetailChanges.None) lights.Invalidate(_lightMaps[i].Light.Id);
+            if (_detailWalk.ChangesFor(_firstLight + i) != DetailChanges.None) lights.Invalidate(_lightMaps[i].Light.Id);
         details.Update();
         if (SurfaceView != SurfaceView.Loaded) return;
         _detailWalk.Mark(_sceneRenderCollection.Meshes);
         _detailWalk.Mark(DynamicInstances.Meshes);
+    }
+
+    private void AddDetailViews(Extent3D sceneViewport)
+    {
+        var texelError = MeshDetail.ShadowTexelError;
+        _detailWalk.Clear();
+        _detailWalk.Add(DetailView.Camera(_cullView, PixelsPerRadian(_cullView, sceneViewport), MeshDetail.PixelError), DetailViewKind.Picture);
+        foreach (ref readonly var probe in _probePipeline!.Uncaptured)
+            _detailWalk.Add(DetailView.Cube(probe.Position, ProbePipeline.CaptureFar, ProbePipeline.CaptureSize, texelError), DetailViewKind.Picture);
+        _firstCascade = 1 + _probePipeline.Uncaptured.Length;
+        foreach (ref readonly var cascade in _sunShadowPipeline!.Cascades)
+            _detailWalk.Add(DetailView.Sun(cascade, texelError), SunShadows.ColoredGlass ? DetailViewKind.TintedShadow : DetailViewKind.Shadow);
+        _firstLight = _firstCascade + _sunShadowPipeline.Cascades.Length;
+        _lightShadowPipeline!.ListDrawn(_lightMaps);
+        foreach (var (light, faceSize) in _lightMaps)
+            _detailWalk.Add(DetailView.Cube(light.Position, light.Radius, faceSize, texelError), DetailViewKind.Shadow);
     }
 
     /// <summary>Applies the loaded level's lights, probes, and base environment once whenever <see cref="Scene.CurrentLevelData"/> changes.</summary>

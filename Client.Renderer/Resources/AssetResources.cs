@@ -160,7 +160,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             Task<Cached<TCached>>? load;
             lock (_lock)
             {
-                if (!cache.TryGetValue(blob, out load)) cache[blob] = load = Task.Run(upload, CancellationToken.None);
+                if (!cache.TryGetValue(blob, out load)) cache[blob] = load = Task.Run(() => Details.FirstAsync(upload), CancellationToken.None);
             }
 
             Cached<TCached> cached;

@@ -77,6 +77,27 @@ public sealed class DetailWalkTests
     }
 
     [Fact]
+    public async Task A_walk_can_take_several_frames()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        using var near = Draw(gpu, AlphaMode.Opaque, At(11));
+        using var far = Draw(gpu, AlphaMode.Opaque, At(20));
+        var draws = Enumerable.Repeat(far, 39).Append(near).ToArray();
+        var walk = Walk(Lamp(DetailViewKind.Picture), far);
+        var seen = _mesh.Sight;
+
+        Assert.False(walk.LookOn(draws, TimeSpan.Zero));
+        Assert.False(walk.LookOn(draws, TimeSpan.Zero));
+        Assert.Equal(seen, _mesh.Sight);
+        Assert.True(walk.LookOn(draws, TimeSpan.Zero));
+        Assert.True(_mesh.Sight > seen);
+
+        walk.Clear();
+        Assert.False(walk.LookOn(draws, TimeSpan.Zero));
+        Assert.True(walk.LookOn(draws, TimeSpan.MaxValue));
+    }
+
+    [Fact]
     public async Task Materials_say_what_is_missing_and_shadows_dont_care()
     {
         await using var gpu = await TestGpu.StartAsync();

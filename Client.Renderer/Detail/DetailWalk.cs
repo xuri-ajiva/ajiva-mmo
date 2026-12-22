@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Client.Renderer.PbrRenderer;
@@ -54,6 +55,8 @@ public sealed class DetailWalk
     private readonly List<i32> _near = []; // Those that see the draw.
     private readonly List<(StreamedAsset Texture, f32 PerUnit)> _textures = [];
 
+    private i32 _next;
+
     private struct Looker
     {
         public DetailView View;
@@ -61,8 +64,12 @@ public sealed class DetailWalk
         public DetailChanges Changes;
     }
 
-    /// <summary>Forgets the views of the last walk.</summary>
-    public void Clear() => _views.Clear();
+    /// <summary>Forgets the views, and starts over.</summary>
+    public void Clear()
+    {
+        _views.Clear();
+        _next = 0;
+    }
 
     /// <returns>Its number, for <see cref="ChangesFor"/>.</returns>
     public i32 Add(in DetailView view, DetailViewKind kind)
@@ -79,6 +86,24 @@ public sealed class DetailWalk
     public void Look(IReadOnlyList<PbrInstancedMeshBuffer> draws, bool moving)
     {
         foreach (var draw in draws) Look(draw, moving);
+    }
+
+    /// <summary>
+    /// Like <see cref="Look(IReadOnlyList{PbrInstancedMeshBuffer}, bool)"/> for draws that don't move, going on where the
+    /// last call stopped.
+    /// </summary>
+    /// <param name="most">Stops after about this long.</param>
+    /// <returns>Whether that was all of them.</returns>
+    public bool LookOn(IReadOnlyList<PbrInstancedMeshBuffer> draws, TimeSpan most)
+    {
+        var start = Stopwatch.GetTimestamp();
+        while (_next < draws.Count)
+        {
+            Look(draws[_next++], moving: false);
+            if (_next % 16 == 0 && Stopwatch.GetElapsedTime(start) >= most) break;
+        }
+
+        return _next >= draws.Count;
     }
 
     private void Look(PbrInstancedMeshBuffer draw, bool moving)

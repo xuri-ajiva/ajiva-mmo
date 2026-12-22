@@ -90,7 +90,7 @@ public sealed class DetailPlan
     /// and calls <see cref="DetailItem.Complete"/>; until then they are left alone.
     /// </summary>
     /// <param name="budget">In bytes, for all items together. First parts are kept even if they alone take more.</param>
-    /// <param name="mostLoading">The most bytes to load at a time, unless a single step has more.</param>
+    /// <param name="mostLoading">The most bytes to load at a time, unless a single step has more. 0 only drops.</param>
     /// <param name="changed">Filled with the items to change, those missed most first.</param>
     public DetailState Decide(IReadOnlyList<DetailItem> items, u64 budget, u64 mostLoading, List<DetailItem> changed)
     {
@@ -128,7 +128,7 @@ public sealed class DetailPlan
         foreach (var (error, step, item) in _wanted)
         {
             var bytes = item.Steps[step].Bytes;
-            if (loading > 0 && loading + bytes > mostLoading)
+            if (mostLoading == 0 || loading > 0 && loading + bytes > mostLoading)
             {
                 loading = mostLoading; // Nothing smaller goes first either.
                 Wait(item, step);
