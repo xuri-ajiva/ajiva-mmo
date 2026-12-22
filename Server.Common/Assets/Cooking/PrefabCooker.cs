@@ -47,6 +47,7 @@ public sealed class PrefabCooker(
     private readonly Dictionary<string, Content> _read = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _reading = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, AssetId> _cooked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<AssetId, Content> _contents = [];
 
     private static readonly JsonSerializerOptions SourceOptions = new()
     {
@@ -67,19 +68,44 @@ public sealed class PrefabCooker(
     {
         var full = Path.GetFullPath(path);
         if (_cooked.TryGetValue(full, out var before)) return before;
-        return _cooked[full] = Add(ReadFile(full), key);
+        var content = ReadFile(full);
+        var id = IdOf(key);
+        _contents[id] = content;
+        return _cooked[full] = session.Keeps(id) ? id : Add(content, key);
     }
+
+    public static AssetId IdOf(string key) => AssetId.FromKey($"{key}/prefab");
+
+    /// <summary>The prefab files that a cook of this one copies into it, directly.</summary>
+    /// <exception cref="InvalidDataException">The source is malformed.</exception>
+    public IReadOnlyList<string> FilesCopiedInto(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        return
+        [
+            .. (Parse(stream, path).Entities ?? []).Select(entity => entity.Prefab)
+                .Where(reference => reference?.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase) == true)
+                .Select(reference => FileOf(reference!, directory)),
+        ];
+    }
+
+    private string FileOf(string reference, string directory) =>
+        Path.GetFullPath(models?.Find(reference, directory) ?? Path.Combine(directory, reference));
 
     /// <inheritdoc cref="Cook(string, string)"/>
     /// <param name="directory">Where model files the prefab names are looked up.</param>
     public AssetId Cook(Stream json, string key, string? directory = null) => Add(Read(json, key, directory), key);
 
-    /// <summary>What is in a prefab that was cooked in this session.</summary>
-    internal PrefabData DataOf(AssetId prefab) => Load(prefab, prefab.ToString()).Data;
+    /// <summary>Whether <see cref="DataOf"/> knows the prefab: it was cooked in this session, or read from its file and kept.</summary>
+    internal bool HasDataOf(AssetId prefab) => _contents.ContainsKey(prefab) || session.Contains(prefab);
+
+    internal PrefabData DataOf(AssetId prefab) =>
+        (_contents.TryGetValue(prefab, out var content) ? content : Load(prefab, prefab.ToString())).Data;
 
     private AssetId Add(Content content, string key)
     {
-        var id = AssetId.FromKey($"{key}/prefab");
+        var id = IdOf(key);
         session.Add(new AssetEntry(id, AssetType.Prefab, key,
             [session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(content.Data))],
             [.. content.Dependencies.Select(dependency => new AssetDependency(dependency.Key, dependency.Value))]));
@@ -127,15 +153,28 @@ public sealed class PrefabCooker(
         {
             if (directory is null)
                 throw new InvalidDataException($"Prefab {key} contains the file {reference}, but no source folder was given.");
-            var full = Path.GetFullPath(models?.Find(reference, directory) ?? Path.Combine(directory, reference));
+            var full = FileOf(reference, directory);
             return File.Exists(full)
                 ? ReadFile(full)
                 : throw new InvalidDataException($"Prefab {key} contains {reference}, which does not exist.");
         }
 
         var id = Resolve(key, directory, reference);
-        if (id == AssetId.FromKey($"{key}/prefab")) throw new InvalidDataException($"The prefab {key} contains itself.");
+        if (id == IdOf(key)) throw new InvalidDataException($"The prefab {key} contains itself.");
         return Load(id, reference);
+    }
+
+    private static Source Parse(Stream json, string key)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Source>(json, SourceOptions)
+                   ?? throw new InvalidDataException("The prefab source is empty.");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidDataException($"Prefab {key}: {e.Message}", e);
+        }
     }
 
     private Content Read(Stream json, string key, string? directory)
@@ -144,18 +183,7 @@ public sealed class PrefabCooker(
         var references = new Dictionary<AssetId, string>();
         var componentOptions = CreateComponentOptions(references, reference => Resolve(key, directory, reference));
 
-        Source source;
-        try
-        {
-            source = JsonSerializer.Deserialize<Source>(json, SourceOptions)
-                     ?? throw new InvalidDataException("The prefab source is empty.");
-        }
-        catch (JsonException e)
-        {
-            throw new InvalidDataException($"Prefab {key}: {e.Message}", e);
-        }
-
-        var sourceEntities = source.Entities ?? [];
+        var sourceEntities = Parse(json, key).Entities ?? [];
         var parts = new PrefabPart[sourceEntities.Length];
         for (var i = 0; i < parts.Length; i++)
         {

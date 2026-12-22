@@ -68,7 +68,12 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
 
     /// <summary>Cooks the file once per session.</summary>
     /// <exception cref="InvalidDataException">It is malformed, or refers to something that doesn't exist.</exception>
-    public AssetId Cook(string path) => CookFile(Path.GetFullPath(path)).Id;
+    public AssetId Cook(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var id = IdOf(_prefix, files.Relative(full));
+        return session.Keeps(id) ? id : CookFile(full).Id;
+    }
 
     private (AssetId Id, MaterialData Data) CookFile(string path)
     {
@@ -84,9 +89,10 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
             var source = Parse(File.ReadAllText(path), relative);
             var data = Apply(source, BaseOf(source.Base, directory), (texture, kind) => models.CookTexture(texture, directory, kind), relative);
             var id = IdOf(_prefix, relative);
-            session.Add(new AssetEntry(id, AssetType.Material, Path.GetFileName(path)[..^Suffix.Length],
-                [session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(data))],
-                [.. data.Textures.Select(texture => new AssetDependency(texture, AssetChannels.Render))]));
+            if (!session.Keeps(id))
+                session.Add(new AssetEntry(id, AssetType.Material, Path.GetFileName(path)[..^Suffix.Length],
+                    [session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(data))],
+                    [.. data.Textures.Select(texture => new AssetDependency(texture, AssetChannels.Render))]));
             return _cooked[path] = (id, data);
         }
         finally
@@ -103,7 +109,8 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         if (hash < 0 || !ModelSources.IsModel(reference[..hash]))
             throw new InvalidDataException($"The base '{reference}' is neither a model's material (model.obj#material/Name) nor a material file.");
         var id = models.ResolveRelative(reference[..hash], directory, reference[(hash + 1)..]);
-        var entry = session.Entries.First(entry => entry.Id == id);
+        var entry = session.Entries.FirstOrDefault(entry => entry.Id == id)
+                    ?? throw new InvalidDataException($"The base '{reference}' isn't cooked along with this; cook the material by itself first.");
         if (entry.Type != AssetType.Material) throw new InvalidDataException($"The base '{reference}' is a {entry.Type}.");
         return MemoryPackSerializer.Deserialize<MaterialData>(BlobContent.Read(session.Store, entry.Blobs[0]))!;
     }

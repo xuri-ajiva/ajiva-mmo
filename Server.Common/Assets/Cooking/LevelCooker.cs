@@ -102,14 +102,16 @@ public sealed class LevelCooker(
             AddDependency(context.Dependencies, refId, DefaultChannelsForType(refType));
         }
 
+        var id = IdOf(key);
+        if (BoundsOf(context) is { } bounds) _levelBounds[id] = bounds;
+        if (session.Keeps(id)) return id;
+
         var staticScene = new StaticScene(context.StaticInstances,
             [.. context.MeshBounds.Select(pair => new StaticMeshBounds(pair.Key, pair.Value.Min, pair.Value.Max))]);
         var renderData = new LevelRenderData(staticScene, environment, context.Lights, context.Probes, context.Zones, context.SubLevels);
         var collisionData = new LevelCollisionData(context.PhysicsMaterials, context.Colliders, context.Triggers, context.SubLevels);
         var logicData = new LevelLogicData(context.Spawns, context.Markers, context.Scripts, context.Preload, context.SubLevels);
 
-        var id = AssetId.FromKey($"{key}/level");
-        if (BoundsOf(context) is { } bounds) _levelBounds[id] = bounds;
         session.Add(new AssetEntry(id, AssetType.Level, key,
             [
                 session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(renderData)),
@@ -118,6 +120,51 @@ public sealed class LevelCooker(
             ],
             [.. context.Dependencies.Select(pair => new AssetDependency(pair.Key, pair.Value))]));
         return id;
+    }
+
+    public static AssetId IdOf(string key) => AssetId.FromKey($"{key}/level");
+
+    /// <summary>
+    /// The files that a cook of a level copies into it, directly: levels embedded in it, and prefabs that are part of its
+    /// geometry. Not what it only refers to: levels it streams, and prefabs that become entities.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The source is malformed.</exception>
+    public static IReadOnlyList<string> FilesCopiedInto(string path)
+    {
+        using var stream = File.OpenRead(path);
+        var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        var source = Parse(stream, path);
+        var aliases = new Dictionary<string, string>(source.Assets ?? [], StringComparer.OrdinalIgnoreCase);
+        foreach (var (alias, target) in source.Preload ?? []) aliases.TryAdd(alias, target);
+        List<string> files = [];
+        AddAll(source.Nodes);
+        return files;
+
+        void AddAll(LevelNodeSource[]? nodes)
+        {
+            foreach (var node in nodes ?? [])
+            {
+                if (node.Sublevel is { Embedded: true, Level: { Length: > 0 } level }) Add(level);
+                if (node.Prefab is { Length: > 0 } prefab && ParseChannels(node.Channels, path) is { } channels &&
+                    (channels & AssetChannels.Logic) == 0) Add(prefab);
+                AddAll(node.Children);
+            }
+        }
+
+        void Add(string reference) => files.Add(Path.GetFullPath(Path.Combine(directory, ExpandAlias(reference, aliases, path))));
+    }
+
+    private static LevelSource Parse(Stream json, string key)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<LevelSource>(json, SourceOptions)
+                   ?? throw new InvalidDataException($"Level {key} is empty.");
+        }
+        catch (JsonException e)
+        {
+            throw new InvalidDataException($"Level {key}: {e.Message}", e);
+        }
     }
 
     /// <summary>Around all a level shows, collides with, starts with and streams; null if that is nothing.</summary>
@@ -148,17 +195,7 @@ public sealed class LevelCooker(
         Matrix4x4 matrix, Vector3 position, Quaternion rotation, Vector3 scale)
     {
         var key = context.LevelKey;
-        LevelSource source;
-        try
-        {
-            source = JsonSerializer.Deserialize<LevelSource>(json, SourceOptions)
-                     ?? throw new InvalidDataException($"Level {key} is empty.");
-        }
-        catch (JsonException e)
-        {
-            throw new InvalidDataException($"Level {key}: {e.Message}", e);
-        }
-
+        var source = Parse(json, key);
         var aliases = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (alias, target) in source.Assets ?? [])
         {
@@ -376,7 +413,7 @@ public sealed class LevelCooker(
             }
             else
             {
-                if (!session.Contains(prefabId))
+                if (!_prefabCooker.HasDataOf(prefabId))
                     throw new InvalidDataException(
                         $"{nodeContext}: prefab '{prefabRef}' cannot be baked statically because it is not cooked in this session; name its file.");
                 BakePrefabStatic(_prefabCooker.DataOf(prefabId), worldMatrix, channels, bodyKind, materialIndex, anchor, castShadows, validatedTags, ctx);
@@ -653,7 +690,7 @@ public sealed class LevelCooker(
 
         if (physics?.DynamicMeshes is not { Count: > 0 } wanted) return [];
         var meshes = model.Scene.Meshes.Select(mesh => mesh.Mesh).ToHashSet();
-        var named = session.Entries.Where(entry => meshes.Contains(entry.Id)).ToLookup(entry => entry.Name, entry => entry.Id);
+        var named = model.Meshes.Where(mesh => meshes.Contains(mesh.Id)).ToLookup(mesh => mesh.Name, mesh => mesh.Id);
         Dictionary<AssetId, SurfaceMaterial> dynamic = [];
         foreach (var (name, surface) in wanted)
         {

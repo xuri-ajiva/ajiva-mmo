@@ -87,16 +87,17 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
 
         var collisionData = new LevelCollisionData([], colliders, []);
         var logicData = new LevelLogicData([], [], [], new Dictionary<string, AssetId>(), []);
-        session.Add(new AssetEntry(level, AssetType.Level, options.KeyPrefix,
-            [
-                session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(renderData)),
-                session.WriteBlob(AssetChannels.Collision, 0, MemoryPackSerializer.Serialize(collisionData)),
-                session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(logicData)),
-            ],
-            [
-                .. meshes.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render | AssetChannels.Collision)),
-                .. materials.Values.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render)),
-            ]));
+        if (!session.Keeps(level))
+            session.Add(new AssetEntry(level, AssetType.Level, options.KeyPrefix,
+                [
+                    session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(renderData)),
+                    session.WriteBlob(AssetChannels.Collision, 0, MemoryPackSerializer.Serialize(collisionData)),
+                    session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(logicData)),
+                ],
+                [
+                    .. meshes.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render | AssetChannels.Collision)),
+                    .. materials.Values.Distinct().Select(m => new AssetDependency(m, AssetChannels.Render)),
+                ]));
         Dictionary<string, AssetId> materialsByName = [];
         foreach (var (index, id) in materials) materialsByName[model.Materials[index].Name] = id;
         return new CookedModel(level, staticScene, [.. model.Meshes.Select((mesh, i) => (mesh.Name, meshes[i]))],
@@ -128,6 +129,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     private AssetId CookMesh(MeshSource mesh, i32 index, ModelCookOptions options)
     {
         var id = MeshId(options.KeyPrefix, index, mesh.Name);
+        if (session.Keeps(id)) return id;
         var (coarse, detail) = MeshCooker.CookRender(mesh, options.Layout);
         List<AssetBlob> blobs =
         [
@@ -147,6 +149,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     private AssetId CookAnimation(AnimationClipData clip, i32 index, ModelCookOptions options)
     {
         var id = AssetId.FromKey($"{options.KeyPrefix}/animation/{index}/{clip.Name}");
+        if (session.Keeps(id)) return id;
         session.Add(new AssetEntry(id, AssetType.SkeletalAnimation, clip.Name,
             [session.WriteBlob(AssetChannels.Render | AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(clip))],
             []));
@@ -156,6 +159,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     private AssetId CookMaterial(ImportedMaterial imported, string modelDirectory, ModelCookOptions options)
     {
         var id = MaterialId(options.KeyPrefix, imported.Name);
+        if (session.Keeps(id)) return id;
         var data = unity?.Find(imported.Name) is { } hdrp
             ? FromUnity(hdrp, options)
             : FromModel(imported, modelDirectory, options);
@@ -303,6 +307,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         var (rgba, width, height) = TextureCooker.Decode(file);
         transform(rgba);
         if (kind == TextureKind.Color && TextureCooker.HasCutout(rgba)) _cutoutTextures.Add(id);
+        if (session.Keeps(id)) return id;
         var texture = TextureCooker.Cook(rgba, width, height, kind, options.Textures);
         session.Add(new AssetEntry(id, AssetType.Texture, files.Relative(file), texture.Write(session), []));
         logger.LogInformation("Texture {File} ({Kind}, {Width}x{Height}): {Bytes} bytes", files.Relative(file), kind,

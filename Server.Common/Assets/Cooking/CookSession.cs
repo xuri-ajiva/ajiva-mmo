@@ -16,6 +16,17 @@ public sealed class CookSession(IBlobStore store)
 
     public bool Contains(AssetId id) => _entries.ContainsKey(id);
 
+    private IReadOnlySet<AssetId>? _kept;
+
+    /// <summary>
+    /// From now on cookers only refer to assets that are in <paramref name="published"/> or in this session already, and
+    /// don't make them again, which for textures is most of the work of a cook.
+    /// </summary>
+    public void Keep(IReadOnlySet<AssetId> published) => _kept = published;
+
+    /// <summary>Whether the asset is to stay as it is, see <see cref="Keep"/>.</summary>
+    internal bool Keeps(AssetId id) => _kept is not null && (_kept.Contains(id) || _entries.ContainsKey(id));
+
     public AssetBlob WriteBlob(AssetChannels channel, u64 variant, ReadOnlySpan<u8> content)
     {
         var packed = BlobContent.Pack(content);

@@ -86,6 +86,58 @@ public sealed class LevelDocumentTests
         Assert.Equal(["a", "b", "house", "room"], session.Entries.Select(entry => entry.Name).Order());
     }
 
+    [Fact]
+    public void What_has_a_copy_of_a_part_is_cooked_again_with_it()
+    {
+        using var folder = new TemporaryFolder();
+        void Write(string file, string json) => File.WriteAllText(Path.Combine(folder.Path, file), json);
+        void WriteRoom(i32 at) => Write("room.level.json", $$"""{ "nodes": [ { "name": "Door", "position": [{{at}}, 0, 0], "marker": "door" } ] }""");
+        WriteRoom(1);
+        Write("house.level.json", """{ "nodes": [ { "sublevel": { "level": "room.level.json", "embedded": true } } ] }""");
+        Write("town.level.json", """{ "assets": { "house": "house.level.json" }, "nodes": [ { "children": [ { "sublevel": { "level": "@house", "embedded": true } } ] } ] }""");
+        Write("broken.level.json", """{ "nodes": [ { "sublevel": { "level": "room.level.json", "embedded": true } } ] }""");
+        Write("streams.level.json", """{ "nodes": [ { "sublevel": { "level": "room.level.json" } } ] }""");
+        Write("other.level.json", """{ "nodes": [ { "marker": "door" } ] }""");
+        var before = Cook("", []);
+
+        Write("unpublished.level.json", """{ "nodes": [ { "sublevel": { "level": "room.level.json", "embedded": true } } ] }""");
+        Write("broken.level.json", """{ "nodes": [ { "sublevel": { "level": "room.level.json", "embedded": true } }, { "prefab": "gone.prefab.json" } ] }""");
+        WriteRoom(2);
+        var after = Cook("room.level.json", before);
+
+        Assert.Equal(["house", "room", "town"], after.Select(entry => entry.Name).Order());
+        Assert.All(after, entry => Assert.False(entry.HasSameContent(before.Single(old => old.Id == entry.Id))));
+
+        IReadOnlyCollection<AssetEntry> Cook(string file, IReadOnlyCollection<AssetEntry> published) =>
+            CookIn(Path.Combine(folder.Path, file), published);
+    }
+
+    [Fact]
+    public void What_has_a_copy_of_a_prefab_is_cooked_again_with_it()
+    {
+        using var folder = new TemporaryFolder();
+        void Write(string file, string json) => File.WriteAllText(Path.Combine(folder.Path, file), json);
+        Write("a.prefab.json", """{ "entities": [ { "components": { "Health": { "Current": 1, "Max": 1 } } } ] }""");
+        Write("b.prefab.json", """{ "entities": [ { "prefab": "a.prefab.json" } ] }""");
+        Write("copies.level.json", """{ "nodes": [ { "prefab": "b.prefab.json", "channels": "solid" } ] }""");
+        Write("spawns.level.json", """{ "nodes": [ { "prefab": "b.prefab.json" } ] }""");
+        var before = CookIn(folder.Path, []);
+
+        Write("a.prefab.json", """{ "entities": [ { "components": { "Health": { "Current": 2, "Max": 2 } } } ] }""");
+        var after = CookIn(Path.Combine(folder.Path, "a.prefab.json"), before);
+
+        Assert.Equal(["a", "b", "copies"], after.Select(entry => entry.Name).Order());
+        Assert.False(after.Single(entry => entry.Name == "b").HasSameContent(before.Single(entry => entry.Name == "b")));
+    }
+
+    private static IReadOnlyCollection<AssetEntry> CookIn(string path, IReadOnlyCollection<AssetEntry> published)
+    {
+        var session = new CookSession(new MemoryBlobStore());
+        SourceCook.Cook(session, new SourceCookInput(path), published.ToDictionary(entry => entry.Id, entry => entry.Type),
+            _ => throw new InvalidOperationException("Everything is read from its file."), NullLogger.Instance);
+        return session.Entries;
+    }
+
     [Theory]
     [InlineData("Props/crate-stack.prefab.json")]
     [InlineData("Levels/lantern-hall.level.json")]

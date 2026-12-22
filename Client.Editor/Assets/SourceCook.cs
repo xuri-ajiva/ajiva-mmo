@@ -105,6 +105,7 @@ internal static class SourceCook
             var cooker = new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger, prefabCooker);
             var id = cooker.Cook(input.Path, key);
             logger.LogInformation("Level {Key}: {Id}", key, id);
+            CookCopies(session, input.Path, source, known, prefabCooker, cooker, logger);
             return $"{id} ({key})";
         }
 
@@ -155,6 +156,13 @@ internal static class SourceCook
             }
         }
 
+        if (!folder)
+        {
+            var tagRegistry = ResolveTags(Path.GetDirectoryName(Path.GetFullPath(input.Path))!, source, logger);
+            CookCopies(session, input.Path, source, known, prefabCooker,
+                new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger, prefabCooker), logger);
+        }
+
         return (prefabs.Count, levels.Count) switch
         {
             (1, 0) => prefabs[0].Key,
@@ -163,6 +171,53 @@ internal static class SourceCook
             (0, > 0) => $"{levels.Count} levels",
             _ => $"{prefabs.Count} prefabs, {levels.Count} levels",
         };
+    }
+
+    /// <summary>
+    /// Cooks the published levels and prefabs again that have a copy of <paramref name="changed"/> in them, also through
+    /// others, and nothing else of what they refer to. One that doesn't cook keeps its old copy.
+    /// </summary>
+    private static void CookCopies(CookSession session, string changed, string source, IReadOnlyDictionary<AssetId, AssetType> known,
+        PrefabCooker prefabs, LevelCooker levels, ILogger logger)
+    {
+        List<(string Path, AssetId Id, IReadOnlyList<string> Copied)> files = [];
+        foreach (var path in Directory.EnumerateFiles(source, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+        {
+            if (!IsLevelFile(path) && !IsPrefabFile(path)) continue;
+            var id = IsLevelFile(path) ? LevelCooker.IdOf(LevelKey(path)) : PrefabCooker.IdOf(PrefabKey(path));
+            if (!known.ContainsKey(id)) continue;
+            try
+            {
+                var full = Path.GetFullPath(path);
+                files.Add((full, id, IsLevelFile(path) ? LevelCooker.FilesCopiedInto(full) : prefabs.FilesCopiedInto(full)));
+            }
+            catch (InvalidDataException e)
+            {
+                logger.LogWarning("{Path} can't be read, so it isn't cooked again if it contains {Changed}: {Reason}", path, changed, e.Message);
+            }
+        }
+
+        HashSet<string> outdated = new([Path.GetFullPath(changed)], StringComparer.OrdinalIgnoreCase);
+        while (files.Where(file => !outdated.Contains(file.Path) && file.Copied.Any(outdated.Contains)).ToList() is { Count: > 0 } more)
+            outdated.UnionWith(more.Select(file => file.Path));
+        outdated.Remove(Path.GetFullPath(changed));
+        if (outdated.Count == 0) return;
+
+        var copies = files.Where(file => outdated.Contains(file.Path)).ToList();
+        session.Keep(known.Keys.Except(copies.Select(copy => copy.Id)).ToHashSet());
+        foreach (var (path, _, _) in copies)
+        {
+            try
+            {
+                if (IsLevelFile(path)) levels.Cook(path, LevelKey(path));
+                else prefabs.Cook(path, PrefabKey(path));
+                logger.LogInformation("{Path} contains {Changed} and is cooked again too", path, changed);
+            }
+            catch (InvalidDataException e)
+            {
+                logger.LogError("{Path} contains {Changed}, but keeps what it was before: {Reason}", path, changed, e.Message);
+            }
+        }
     }
 
     /// <summary>
