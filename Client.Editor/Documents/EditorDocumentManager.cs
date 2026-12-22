@@ -46,6 +46,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     private bool _openSaveAsModal;
     private string _saveAsName = "";
     private bool _openLiveSpawnModal;
+    private bool _openLevelInPrefab;
     private string _liveSpawnRef = "";
     private Vector3 _liveSpawnPos;
     private string? _liveSpawnProblem;
@@ -477,6 +478,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
 
         DrawSaveAsModal();
         DrawLiveSpawnModal();
+        DrawLevelInPrefabPopup();
         _unsaved.Render();
         _modelPicker.Render(_browser.ContainsAsset);
     }
@@ -598,6 +600,12 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
 
         if (_prefabs.TryGetValue(world, out var p))
         {
+            if (type == AssetType.Level)
+            {
+                _openLevelInPrefab = true;
+                return;
+            }
+
             if (type == AssetType.Prefab)
             {
                 var part = p.Doc.AddNode(-1, DroppedAsset.NameOf(reference, _browser.NameOf));
@@ -639,6 +647,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
                 assetRef = assets.Listed(assetRef);
                 node.Position = worldPos;
                 if (type == AssetType.Prefab) node.Prefab = assetRef;
+                else if (type == AssetType.Level) node.Extras[LevelNode.SubLevelKey] = SubLevel(assetRef, l.Doc);
                 else
                 {
                     node.Mesh = assetRef;
@@ -657,8 +666,28 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
                     PlaceLevelNode, matRef => pickedAutoMat = matRef);
             }
             else
-                PlaceLevelNode(DroppedAsset.ReferenceFrom(l.Doc.FilePath, "Levels", reference));
+            {
+                var file = type == AssetType.Level ? DroppedAsset.FileOf(reference, type, _browser.NameOf) : reference;
+                PlaceLevelNode(DroppedAsset.ReferenceFrom(l.Doc.FilePath, "Levels", file));
+            }
         }
+    }
+
+    /// <summary>A level put into another: for good if it can be, as one of the catalog without a file can only be streamed.</summary>
+    private static JsonObject SubLevel(string reference, LevelDocument into)
+    {
+        var level = new JsonObject { ["level"] = reference };
+        if (SourceFileOf(reference, into.FilePath, "Levels", into.Assets) is not null) level["embedded"] = true;
+        return level;
+    }
+
+    private void DrawLevelInPrefabPopup()
+    {
+        if (_openLevelInPrefab) ImGui.OpenPopup("Level in a prefab");
+        _openLevelInPrefab = false;
+        if (!ImGui.BeginPopup("Level in a prefab")) return;
+        ImGui.Text("A prefab can't contain a level. Put both into a level instead.");
+        ImGui.EndPopup();
     }
 
     /// <summary>Writes the document of a world to its file; false if it has none yet.</summary>
@@ -1040,7 +1069,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     /// <summary>Takes what is dropped on the field drawn last, a project file or an asset of the catalog, as the level would name it.</summary>
     private static bool AcceptAliasTarget(LevelDocument doc, ref string target)
     {
-        foreach (var type in (ReadOnlySpan<AssetType>)[AssetType.Mesh, AssetType.Prefab, AssetType.Material, AssetType.Texture])
+        foreach (var type in (ReadOnlySpan<AssetType>)[AssetType.Mesh, AssetType.Prefab, AssetType.Level, AssetType.Material, AssetType.Texture])
         {
             if (!EditorDragDrop.TryAccept(type, out var dropped)) continue;
             target = DroppedAsset.ReferenceFrom(doc.FilePath, "Levels", dropped);
@@ -1272,7 +1301,14 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     }
 
     private AssetFields AssetsOf(LevelDocument doc, Action changed) =>
-        new(doc.FilePath, "Levels", _browser, changed) { Level = doc, OpenMaterial = OpenSelectedMaterial };
+        new(doc.FilePath, "Levels", _browser, changed) 
+        {
+            Level = doc, OpenMaterial = OpenSelectedMaterial,
+            OpenLevel = node =>
+            {
+                if (SourceFileOf(node.SubLevelReference, doc.FilePath, "Levels", doc.Assets) is { } file) OpenLevel(file);
+            },
+        };
 
     private static string? NullIfEmpty(string text) => string.IsNullOrWhiteSpace(text) ? null : text;
 

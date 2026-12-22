@@ -302,6 +302,8 @@ public sealed class EditorWorkspace(
                 OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Mesh, droppedMesh, RaycastGround(screen));
             else if (EditorDragDrop.TryAccept(AssetType.Prefab, out var droppedPrefab))
                 OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Prefab, droppedPrefab, RaycastGround(screen));
+            else if (EditorDragDrop.TryAccept(AssetType.Level, out var droppedLevel))
+                OnViewportAssetDropped?.Invoke(ActiveWorld, AssetType.Level, droppedLevel, RaycastGround(screen));
         }
     }
 

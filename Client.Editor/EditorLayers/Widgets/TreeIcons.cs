@@ -71,11 +71,11 @@ public static class TreeIcons
     {
         if (!string.IsNullOrEmpty(node.Prefab)) return TreeIcon.Prefab;
         if (!string.IsNullOrEmpty(node.Model)) return TreeIcon.Model;
+        if (node.SubLevel is not null) return TreeIcon.Level;
         if (node.Extras.ContainsKey("light")) return TreeIcon.Light;
         if (node.Extras.ContainsKey("zone")) return TreeIcon.Zone;
         if (node.Extras.ContainsKey("trigger")) return TreeIcon.Trigger;
         if (node.Extras.ContainsKey("probe")) return TreeIcon.Probe;
-        if (node.Extras.ContainsKey("subLevel")) return TreeIcon.Level;
         if (node.Extras.GetValueOrDefault("components") is System.Text.Json.Nodes.JsonObject components &&
             OfComponents(components.Select(component => component.Key)) is { } icon) return icon;
         if (!string.IsNullOrEmpty(node.Mesh)) return TreeIcon.Mesh;

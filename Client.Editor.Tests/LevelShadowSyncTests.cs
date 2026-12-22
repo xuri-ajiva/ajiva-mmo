@@ -74,6 +74,85 @@ public sealed class LevelShadowSyncTests : IDisposable
         Assert.Equal(renderables, _kit.World.World.Renderable.Revision);
     }
 
+    private const string Room = """
+        {
+          "physicsMaterials": { "floor": { "friction": 0.9 } },
+          "environment": { "fog": { "density": 0.9 } },
+          "nodes": [
+            { "name": "Lamp", "position": [0, 0, 2], "light": { "radius": 4 } },
+            { "name": "Table", "position": [1, 0, 0], "components": { "Health": { "Current": 1, "Max": 1 } }, "physics": { "material": "floor" } },
+            { "name": "Spot", "marker": "spot" }
+          ]
+        }
+        """;
+
+    private (LevelDocument House, LevelNode[] Rooms) House(TemporaryFolder folder, string room, string settings)
+    {
+        File.WriteAllText(Path.Combine(folder.Path, "room.level.json"), room);
+        var house = LevelDocument.Parse($$"""
+            {
+              "assets": { "room": "room.level.json" },
+              "nodes": [
+                { "name": "A", "position": [10, 0, 0], "sublevel": { "level": "@room"{{settings}} } },
+                { "name": "B", "position": [20, 0, 0], "rotation": [90, 0, 0], "scale": [2, 2, 2], "sublevel": { "level": "room.level.json"{{settings}} } }
+              ]
+            }
+            """, Path.Combine(folder.Path, "house.level.json"));
+        return (house, [.. house.Nodes]);
+    }
+
+    [Fact]
+    public void What_is_in_a_level_put_into_this_one_shows_at_its_node_and_belongs_to_it()
+    {
+        using var folder = new TemporaryFolder();
+        var (house, rooms) = House(folder, Room, """, "embedded": true""");
+        _preview.Sync(house, _kit.Contains);
+
+        Assert.All(rooms, room => Assert.Null(_preview.ProblemOf(room.Id)));
+        Assert.Equal(new Vector3(11, 0, 0), PositionOf(Assert.Single(_preview.EntitiesOf(rooms[0].Id))));
+        Assert.True(Vector3.Distance(new Vector3(20, 0, -2), PositionOf(Assert.Single(_preview.EntitiesOf(rooms[1].Id)))) < 1e-4f);
+        var lamps = _preview.Shapes.Where(shape => shape.Kind == PreviewShapeKind.Light).ToArray();
+        Assert.Equal(rooms.Select(room => room.Id), lamps.Select(lamp => lamp.Node));
+        Assert.True(Vector3.Distance(new Vector3(24, 0, 0), lamps[1].Transform.Position) < 1e-4f);
+        // As in a cook: a level in another has no environment of its own.
+        Assert.Null(_kit.World.Scene.CurrentLevelData!.Environment!.Fog);
+        Assert.DoesNotContain(_preview.Shapes, shape => shape.Kind is PreviewShapeKind.Level or PreviewShapeKind.Place);
+    }
+
+    [Fact]
+    public void A_changed_file_of_a_level_shows_on_the_next_sync()
+    {
+        using var folder = new TemporaryFolder();
+        var (house, rooms) = House(folder, Room, "");
+        _preview.Sync(house, _kit.Contains);
+        Assert.Single(_preview.EntitiesOf(rooms[0].Id));
+        var reach = _preview.Shapes.First(shape => shape.Kind == PreviewShapeKind.Level);
+        Assert.Equal((new Vector3(10, 4, 0), new Vector3(16, 12, 16)), (reach.Transform.Position, reach.HalfExtents));
+
+        var file = Path.Combine(folder.Path, "room.level.json");
+        File.WriteAllText(file, """{ "nodes": [] }""");
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
+        _preview.Sync(house, _kit.Contains);
+        Assert.Empty(_preview.EntitiesOf(rooms[0].Id));
+    }
+
+    [Fact]
+    public void A_level_that_contains_the_document_or_a_mistake_is_a_problem_of_its_node()
+    {
+        using var folder = new TemporaryFolder();
+        var (house, rooms) = House(folder, """
+            { "nodes": [ { "name": "Back", "sublevel": { "level": "house.level.json", "embedded": true } } ] }
+            """, """, "embedded": true""");
+        house.Save();
+        _preview.Sync(house, _kit.Contains);
+        Assert.Contains("contains itself", _preview.ProblemOf(rooms[0].Id));
+        Assert.Contains("Back", _preview.ProblemOf(rooms[0].Id));
+
+        house.Nodes[0].Extras["sublevel"] = new JsonObject { ["level"] = "missing.level.json" };
+        _preview.Sync(house, _kit.Contains);
+        Assert.Contains("missing", _preview.ProblemOf(rooms[0].Id));
+    }
+
     [Fact]
     public async Task Deleting_a_node_deletes_its_entities()
     {

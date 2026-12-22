@@ -12,6 +12,9 @@ public enum PreviewShapeKind : u8
     Zone,
     Trigger,
 
+    /// <summary>How far another level reaches that is loaded when someone comes near.</summary>
+    Level,
+
     /// <summary>A place without a size: a marker, a script, or a node with nothing in it.</summary>
     Place,
 }

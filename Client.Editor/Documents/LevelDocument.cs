@@ -22,7 +22,18 @@ public sealed class LevelNode
     /// <summary>False turns off the shadows of all that the node's mesh, model or prefab draws.</summary>
     public bool CastShadows { get; set; } = true;
 
-    /// <summary>Additional JSON properties preserved verbatim on save (physics, light, probe, zone, trigger, marker, script, subLevel, etc.).</summary>
+    /// <summary>The key of the level that a node puts into its own, in <see cref="Extras"/>.</summary>
+    public const string SubLevelKey = "sublevel";
+
+    /// <summary>Another level that the node puts into this one, or null: which one, and whether it is always there.</summary>
+    public JsonObject? SubLevel => Extras.GetValueOrDefault(SubLevelKey) as JsonObject;
+
+    /// <summary>The level that <see cref="SubLevel"/> names, as the document writes it.</summary>
+    public string? SubLevelReference => SubLevel?["level"] is JsonValue value && value.TryGetValue<string>(out var level) ? NullIfBlank(level) : null;
+
+    private static string? NullIfBlank(string text) => string.IsNullOrWhiteSpace(text) ? null : text;
+
+    /// <summary>Additional JSON properties preserved verbatim on save (physics, light, probe, zone, trigger, marker, script, sublevel, etc.).</summary>
     public Dictionary<string, JsonNode?> Extras { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public List<LevelNode> Children { get; } = [];

@@ -5,16 +5,19 @@ using Client.Editor.EditorLayers.Widgets;
 using Common.Assets;
 using Common.Physics;
 using Hexa.NET.ImGui;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.Documents;
 
 /// <summary>
 /// Edits what a level node has besides its transform and references: light, volumes, physics, and components, which
-/// make an entity of it. The defaults shown are those of <see cref="Server.Common.Assets.Cooking.LevelCooker"/>.
+/// make an entity of it. The defaults shown are those of <see cref="LevelCooker"/>.
 /// </summary>
 [RequiresUnreferencedCode("Reflects over registered ECS component structs for editor UI.")]
 internal static class LevelNodeInspector
 {
+    private static readonly Vector4 UnfinishedText = new(1f, 0.78f, 0.25f, 1f);
+
     private sealed record Feature(string Key, TreeIcon Icon, string Label, Func<JsonObject> Create, Func<LevelDocument, LevelNode, JsonObject, bool> Draw);
 
     private static readonly Feature[] Features =
@@ -52,6 +55,7 @@ internal static class LevelNodeInspector
             if (remove) changed |= node.Extras.Remove(feature.Key);
         }
 
+        changed |= DrawLevel(node, assets);
         changed |= DrawMarker(node);
         changed |= DrawComponents(node, assets);
         if (!ImGui.BeginCombo("##add_level_feature", "+ Add Feature")) return changed;
@@ -59,6 +63,12 @@ internal static class LevelNodeInspector
         {
             if (node.Extras.ContainsKey(feature.Key) || !TreeIcons.Selectable(feature.Icon, feature.Label)) continue;
             node.Extras[feature.Key] = feature.Create();
+            changed = true;
+        }
+
+        if (!node.Extras.ContainsKey(LevelNode.SubLevelKey) && TreeIcons.Selectable(TreeIcon.Level, "Level"))
+        {
+            node.Extras[LevelNode.SubLevelKey] = new JsonObject { ["level"] = "", ["embedded"] = true };
             changed = true;
         }
 
@@ -188,6 +198,55 @@ internal static class LevelNodeInspector
         JsonFields.Vector(probe, "size", "Size", new Vector3(10, 6, 10), 0.1f, 0.5f, 500) |
         JsonFields.Drag(probe, "blendDistance", "Blend distance", 1, 0.05f, 0, 100) |
         JsonFields.Integer(probe, "priority", "Priority", 0, -100, 100);
+
+    /// <summary>Another level that the node puts into this one.</summary>
+    private static bool DrawLevel(LevelNode node, AssetFields assets)
+    {
+        if (node.SubLevel is not { } level) return false;
+        ImGui.PushID(LevelNode.SubLevelKey);
+        var changed = false;
+        if (JsonFields.RemovableHeader(TreeIcon.Level, "Level", LevelNode.SubLevelKey, out var remove))
+        {
+            var embedded = level["embedded"] is JsonValue value && value.TryGetValue<bool>(out var always) && always;
+            var generated = level.ContainsKey("generator");
+            var reference = node.SubLevelReference ?? "";
+            if (AssetField.Draw("Level", ref reference, AssetType.Level, generated ? null : "Drop a level here.", assets,
+                    picked => level["level"] = picked))
+            {
+                level["level"] = reference;
+                changed = true;
+            }
+
+            if (assets.OpenLevel is { } open && node.SubLevelReference is not null)
+            {
+                if (ImGui.SmallButton("Open level")) open(node);
+                ImGui.SetItemTooltip("Edit the level in a tab of its own");
+            }
+
+            if (ImGui.Checkbox("Always there", ref embedded))
+            {
+                if (embedded) level["embedded"] = true;
+                else level.Remove("embedded");
+                changed = true;
+            }
+
+            ImGui.SetItemTooltip("On: a part of this level, such as a room of a house.\nOff: loaded when someone comes near, such as a city.");
+            if (!embedded)
+            {
+                ImGui.PushStyleColor(ImGuiCol.Text, UnfinishedText);
+                ImGui.TextWrapped("The game doesn't load these levels yet; only the editor shows them.");
+                ImGui.PopStyleColor();
+                changed |= JsonFields.Vector(level, "boundsMin", "From", LevelCooker.DefaultSubLevelMin, 0.5f) |
+                           JsonFields.Vector(level, "boundsMax", "To", LevelCooker.DefaultSubLevelMax, 0.5f) |
+                           JsonFields.Drag(level, "loadDistance", "Load within", LevelCooker.DefaultLoadDistance, 1, 1, 10000);
+                var loads = JsonFields.Number(level["loadDistance"], LevelCooker.DefaultLoadDistance);
+                changed |= JsonFields.Drag(level, "unloadDistance", "Unload beyond", loads * 1.2f, 1, loads, 12000);
+            }
+        }
+
+        ImGui.PopID();
+        return changed | (remove && node.Extras.Remove(LevelNode.SubLevelKey));
+    }
 
     private static bool DrawMarker(LevelNode node)
     {

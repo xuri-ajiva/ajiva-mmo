@@ -63,30 +63,33 @@ public sealed class LevelDocumentTests
         Assert.Contains(session.Entries, entry => entry.Id == AssetId.FromKey("new/level"));
     }
 
+    [Fact]
+    public void A_folder_cooks_with_levels_and_prefabs_that_are_in_others()
+    {
+        using var folder = new TemporaryFolder();
+        void Write(string file, string json) => File.WriteAllText(Path.Combine(folder.Path, file), json);
+        Write("a.prefab.json", """{ "entities": [ { "prefab": "b.prefab.json" } ] }""");
+        Write("b.prefab.json", """{ "entities": [ {} ] }""");
+        Write("house.level.json", """
+            {
+              "nodes": [
+                { "sublevel": { "level": "room.level.json", "embedded": true } },
+                { "sublevel": { "level": "room.level.json" } }
+              ]
+            }
+            """);
+        Write("room.level.json", """{ "nodes": [ { "prefab": "a.prefab.json" } ] }""");
+
+        var session = new CookSession(new MemoryBlobStore());
+        SourceCook.Cook(session, new SourceCookInput(folder.Path), new Dictionary<AssetId, AssetType>(),
+            _ => throw new InvalidOperationException("Nothing is published."), NullLogger.Instance);
+        Assert.Equal(["a", "b", "house", "room"], session.Entries.Select(entry => entry.Name).Order());
+    }
+
     [Theory]
     [InlineData("Props/crate-stack.prefab.json")]
     [InlineData("Levels/lantern-hall.level.json")]
     public void Prefabs_and_levels_cook_from_the_project_they_are_in(string file) =>
         Assert.Equal(Path.GetFullPath(EditorPaths.FindResourcesRoot()),
             SourceCook.SourceFolder(new SourceCookInput(Path.Combine(EditorPaths.FindResourcesRoot(), file))));
-
-    private sealed class TemporaryFolder : IDisposable
-    {
-        private readonly string _path = Directory.CreateTempSubdirectory("ajiva-level-").FullName;
-
-        /// <summary>Copies files to the same places under this folder, and returns it.</summary>
-        public string Copy(string root, params string[] files)
-        {
-            foreach (var file in files)
-            {
-                var target = Path.Combine(_path, file);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(Path.Combine(root, file), target);
-            }
-
-            return _path;
-        }
-
-        public void Dispose() => Directory.Delete(_path, recursive: true);
-    }
 }

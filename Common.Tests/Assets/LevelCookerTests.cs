@@ -398,6 +398,73 @@ public sealed class LevelCookerTests
     }
 
     [Fact]
+    public void Embedded_levels_bring_all_they_have_and_their_own_names()
+    {
+        using var kit = new ProjectKit();
+        File.WriteAllText(Path.Combine(kit.LevelsDir, "closet.level.json"), """
+            { "nodes": [ { "name": "Hook", "marker": "hook", "position": [0, 1, 0] } ] }
+            """);
+        File.WriteAllText(Path.Combine(kit.LevelsDir, "room.level.json"), """
+            {
+              "assets": { "thing": "../Props/box.obj", "closet": "closet.level.json" },
+              "preload": { "extra": "@thing#material/Red" },
+              "physicsMaterials": { "floor": { "friction": 0.9 } },
+              "environment": { "sun": { "timeOfDay": 3 } },
+              "nodes": [
+                { "name": "Floor", "mesh": "@thing#mesh/Box", "material": "@thing#material/Red", "physics": { "material": "floor" } },
+                { "name": "Mood", "zone": { "size": [4, 4, 4], "fog": { "density": 0.5 } } },
+                { "name": "Door", "trigger": { "size": [1, 2, 1] }, "script": { "type": "Door", "slots": { "opens": "#Floor" } } },
+                { "name": "Closet", "position": [0, 0, 3], "sublevel": { "level": "@closet", "embedded": true } },
+                { "name": "Garden", "position": [0, 0, 9], "sublevel": { "level": "garden/level" } }
+              ]
+            }
+            """);
+
+        var (session, id) = kit.CookLevel("house.level.json", """
+            {
+              "assets": { "room": "room.level.json" },
+              "physicsMaterials": { "floor": { "friction": 0.1 } },
+              "environment": { "sun": { "timeOfDay": 15 } },
+              "nodes": [
+                { "name": "A", "sublevel": { "level": "@room", "embedded": true } },
+                { "name": "B", "position": [10, 0, 0], "rotation": [180, 0, 0], "scale": [2, 2, 2], "sublevel": { "level": "@room", "embedded": true } }
+              ]
+            }
+            """);
+
+        var entry = session.Entries.Single(e => e.Id == id);
+        var render = ReadBlob<LevelRenderData>(session, entry, AssetChannels.Render);
+        var collision = ReadBlob<LevelCollisionData>(session, entry, AssetChannels.Collision);
+        var logic = ReadBlob<LevelLogicData>(session, entry, AssetChannels.Logic);
+
+        Assert.Equal(15, render.Environment!.Sun!.TimeOfDay);
+        Assert.Equal(["A/Mood", "B/Mood"], render.Zones.Select(zone => zone.Name));
+        Assert.Equal([new Vector3(4), new Vector3(8)], render.Zones.Select(zone => zone.Size));
+        Assert.Equal(["A/Door", "B/Door"], collision.Triggers.Select(trigger => trigger.Name));
+        Assert.Equal(["A/Floor", "B/Floor"], logic.Scripts.Select(script => script.Slots["opens"].Text));
+        Assert.Equal(["A/extra", "B/extra"], logic.Preload.Keys.Order());
+        Assert.All(collision.Instances, floor => Assert.Equal(0.9f, collision.Materials[floor.MaterialIndex].Friction));
+        Assert.Equal(["A/Closet/Hook", "B/Closet/Hook"], logic.Markers.Select(marker => marker.Name));
+        Assert.True(Vector3.Distance(new Vector3(10, 2, -6), logic.Markers[1].Position) < 1e-4f);
+        var garden = render.SubLevels[1];
+        Assert.Equal(("B/Garden", new Vector3(2)), (garden.Name, garden.Scale));
+        Assert.True(Vector3.Distance(new Vector3(10, 0, -18), garden.Position) < 1e-4f);
+        // Only what is asked for becomes an asset: an embedded level is part of its parent.
+        Assert.DoesNotContain(session.Entries, e => e.Id == AssetId.FromKey("room/level"));
+    }
+
+    [Fact]
+    public void A_level_that_contains_itself_does_not_cook()
+    {
+        using var kit = new ProjectKit();
+        File.WriteAllText(Path.Combine(kit.LevelsDir, "a.level.json"),
+            """{ "nodes": [ { "sublevel": { "level": "b.level.json", "embedded": true } } ] }""");
+        var error = Assert.Throws<InvalidDataException>(() => kit.CookLevel("b.level.json",
+            """{ "nodes": [ { "sublevel": { "level": "a.level.json" } } ] }"""));
+        Assert.Contains("cyclic", error.Message);
+    }
+
+    [Fact]
     public void Unknown_tags_fail_by_default_and_succeed_when_allowNewTags_is_set()
     {
         using var kit = new ProjectKit();

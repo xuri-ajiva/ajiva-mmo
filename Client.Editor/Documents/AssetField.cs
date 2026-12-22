@@ -19,6 +19,9 @@ internal sealed record AssetFields(string? DocumentPath, string UnsavedFolder, A
     /// <summary>Shows the material in the material panel; without it there is no button for that.</summary>
     public Action? OpenMaterial { get; init; }
 
+    /// <summary>Opens the level that a node puts into its own; without it there is no button for that.</summary>
+    public Action<LevelNode>? OpenLevel { get; init; }
+
     /// <summary>What the document writes down for something dropped on it.</summary>
     public string Dropped(string dropped) =>
         Listed(DroppedAsset.ReferenceFrom(DocumentPath, UnsavedFolder, dropped));

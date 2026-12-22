@@ -31,6 +31,11 @@ public sealed class LevelCooker(
     public const string LevelSuffix = ".level.json";
     private const string PrefabSuffix = ".prefab.json";
 
+    /// <summary>How far a streamed sub-level reaches, in its own space, and when it loads, unless its node says so.</summary>
+    public static readonly Vector3 DefaultSubLevelMin = new(-16, -8, -16), DefaultSubLevelMax = new(16, 16, 16);
+
+    public const f32 DefaultLoadDistance = 150;
+
     private static readonly JsonSerializerOptions SourceOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -47,35 +52,78 @@ public sealed class LevelCooker(
         },
     };
 
-    private readonly Dictionary<string, CookedLevel> _cookedSubLevels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, AssetId> _cookedLevels = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _activeLevels = new(StringComparer.OrdinalIgnoreCase);
     private readonly PrefabCooker _prefabCooker = prefabs ?? new PrefabCooker(session, known, models);
     private readonly TagRegistry _tags = tags ?? TagRegistry.Empty;
 
-    private sealed record CookedLevel(AssetId Id, LevelRenderData Render, LevelCollisionData Collision, LevelLogicData Logic);
-
     /// <param name="key">The level's key; its id is <c>AssetId.FromKey($"{key}/level")</c>.</param>
+    /// <remarks>A file is cooked once per session; asking for it again gives what it was the first time.</remarks>
     public AssetId Cook(string path, string key)
     {
-        var fullPath = Path.GetFullPath(path);
-        if (!_activeLevels.Add(fullPath))
-            throw new InvalidDataException($"Level {key}: cyclic sub-level reference through {fullPath}.");
+        var full = Path.GetFullPath(path);
+        if (_cookedLevels.TryGetValue(full, out var before)) return before;
+        return _cookedLevels[full] = InLevel(full, key, () =>
+        {
+            using var stream = File.OpenRead(full);
+            return Cook(stream, key, Path.GetDirectoryName(full));
+        });
+    }
+
+    /// <summary>Runs <paramref name="cook"/>, during which nothing may put the level into itself.</summary>
+    private T InLevel<T>(string full, string context, Func<T> cook)
+    {
+        if (!_activeLevels.Add(full)) throw new InvalidDataException($"Level {context}: cyclic sub-level reference through {full}.");
         try
         {
-            using var stream = File.OpenRead(fullPath);
-            return CookCore(stream, key, Path.GetDirectoryName(fullPath)).Id;
+            return cook();
         }
         finally
         {
-            _activeLevels.Remove(fullPath);
+            _activeLevels.Remove(full);
         }
     }
 
-    public AssetId Cook(Stream json, string key, string? directory = null) =>
-        CookCore(json, key, directory).Id;
-
-    private CookedLevel CookCore(Stream json, string key, string? directory)
+    public AssetId Cook(Stream json, string key, string? directory = null)
     {
+        var context = new WalkContext(key);
+        var environment = Walk(json, context, directory, Matrix4x4.Identity, Vector3.Zero, Quaternion.Identity, Vector3.One);
+
+        // Add any asset references discovered inside inline/override components.
+        foreach (var (refId, refText) in context.ComponentReferences)
+        {
+            var refType = FindAssetType(refId)
+                          ?? throw new InvalidDataException(
+                              $"Level {key} refers to {refText} ({refId}), which is not in the catalog.");
+            AddDependency(context.Dependencies, refId, DefaultChannelsForType(refType));
+        }
+
+        var staticScene = new StaticScene(context.StaticInstances,
+            [.. context.MeshBounds.Select(pair => new StaticMeshBounds(pair.Key, pair.Value.Min, pair.Value.Max))]);
+        var renderData = new LevelRenderData(staticScene, environment, context.Lights, context.Probes, context.Zones, context.SubLevels);
+        var collisionData = new LevelCollisionData(context.PhysicsMaterials, context.Colliders, context.Triggers);
+        var logicData = new LevelLogicData(context.Spawns, context.Markers, context.Scripts, context.Preload, context.SubLevels);
+
+        var id = AssetId.FromKey($"{key}/level");
+        session.Add(new AssetEntry(id, AssetType.Level, key,
+            [
+                session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(renderData)),
+                session.WriteBlob(AssetChannels.Collision, 0, MemoryPackSerializer.Serialize(collisionData)),
+                session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(logicData)),
+            ],
+            [.. context.Dependencies.Select(pair => new AssetDependency(pair.Key, pair.Value))]));
+        return id;
+    }
+
+    /// <summary>
+    /// Adds a level source to the level that <paramref name="context"/> collects, at a place: the level itself, or one
+    /// that is embedded in it.
+    /// </summary>
+    /// <returns>The source's environment. One of an embedded level is left out: a place in a level gets its mood from a zone.</returns>
+    private LevelEnvironment? Walk(Stream json, WalkContext context, string? directory,
+        Matrix4x4 matrix, Vector3 position, Quaternion rotation, Vector3 scale)
+    {
+        var key = context.LevelKey;
         LevelSource source;
         try
         {
@@ -102,101 +150,74 @@ public sealed class LevelCooker(
             aliases.TryAdd(alias, target);
         }
 
-        var dependencies = new Dictionary<AssetId, AssetChannels>();
-        var componentReferences = new Dictionary<AssetId, string>();
-        var componentOptions = PrefabCooker.CreateComponentOptions(componentReferences,
+        var dependencies = context.Dependencies;
+        var componentOptions = PrefabCooker.CreateComponentOptions(context.ComponentReferences,
             reference => ResolveAsset(reference, key, directory, aliases, out _));
 
         // Cook preload assets and add them to the level closure so clients and workers preload them.
-        var preloadMap = new Dictionary<string, AssetId>(StringComparer.OrdinalIgnoreCase);
         foreach (var (alias, target) in preloadTargets)
         {
             var preloadId = ResolveAsset(target, key, directory, aliases, out var type);
-            preloadMap[alias] = preloadId;
+            context.Preload[context.Prefix + alias] = preloadId;
             AddDependency(dependencies, preloadId, DefaultChannelsForType(type));
         }
 
-        // Build physics material table.
-        var physicsMaterials = ConvertPhysicsMaterials(source.PhysicsMaterials, $"Level {key}");
+        // Levels that are put together share a table, and may each mean something else by a name.
         var physicsMaterialIndices = new Dictionary<string, i32>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < physicsMaterials.Count; i++) physicsMaterialIndices[physicsMaterials[i].Name] = i;
+        foreach (var material in ConvertPhysicsMaterials(source.PhysicsMaterials, $"Level {key}"))
+        {
+            var index = context.PhysicsMaterials.IndexOf(material);
+            if (index < 0)
+            {
+                index = context.PhysicsMaterials.Count;
+                context.PhysicsMaterials.Add(material);
+            }
 
-        var environment = ConvertEnvironment(source.Environment, $"Level {key}", reference =>
+            physicsMaterialIndices[material.Name] = index;
+        }
+
+        var environment = ConvertEnvironment(context.Prefix.Length == 0 ? source.Environment : null, $"Level {key}", reference =>
         {
             var texture = ResolveAsset(reference, key, directory, aliases, out _);
             AddDependency(dependencies, texture, AssetChannels.Render);
             return texture;
         });
 
-        var staticInstances = new List<StaticMeshInstance>();
-        var meshBounds = new Dictionary<AssetId, (Vector3 Min, Vector3 Max)>();
-        var lights = new List<LevelLight>();
-        var probes = new List<LevelProbe>();
-        var zones = new List<LevelZone>();
-        var subLevels = new List<LevelSubLevel>();
-        var colliders = new List<LevelColliderInstance>();
-        var triggers = new List<LevelTriggerVolume>();
-        var spawns = new List<LevelSpawn>();
-        var markers = new List<LevelMarker>();
-        var scripts = new List<LevelScriptBinding>();
-
-        var context = new WalkContext(
-            key, directory, aliases, dependencies, componentReferences, componentOptions,
-            physicsMaterialIndices, staticInstances, meshBounds, lights, probes, zones, subLevels,
-            colliders, triggers, spawns, markers, scripts);
-
+        var level = context with
+        {
+            Directory = directory, Aliases = aliases, ComponentOptions = componentOptions, PhysicsMaterialIndices = physicsMaterialIndices,
+        };
         var rootNodes = source.Nodes ?? [];
         for (var i = 0; i < rootNodes.Length; i++)
-        {
-            WalkNode(rootNodes[i], $"node[{i}]", Matrix4x4.Identity, Vector3.Zero, Quaternion.Identity, Vector3.One, context);
-        }
-
-        // Add any asset references discovered inside inline/override components.
-        foreach (var (refId, refText) in componentReferences)
-        {
-            var refType = FindAssetType(refId)
-                          ?? throw new InvalidDataException(
-                              $"Level {key} refers to {refText} ({refId}), which is not in the catalog.");
-            AddDependency(dependencies, refId, DefaultChannelsForType(refType));
-        }
-
-        var staticScene = new StaticScene(staticInstances,
-            [.. meshBounds.Select(pair => new StaticMeshBounds(pair.Key, pair.Value.Min, pair.Value.Max))]);
-        var renderData = new LevelRenderData(staticScene, environment, lights, probes, zones, subLevels);
-        var collisionData = new LevelCollisionData(physicsMaterials, colliders, triggers);
-        var logicData = new LevelLogicData(spawns, markers, scripts, preloadMap, subLevels);
-
-        var id = AssetId.FromKey($"{key}/level");
-        session.Add(new AssetEntry(id, AssetType.Level, key,
-            [
-                session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(renderData)),
-                session.WriteBlob(AssetChannels.Collision, 0, MemoryPackSerializer.Serialize(collisionData)),
-                session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(logicData)),
-            ],
-            [.. dependencies.Select(pair => new AssetDependency(pair.Key, pair.Value))]));
-
-        return new CookedLevel(id, renderData, collisionData, logicData);
+            WalkNode(rootNodes[i], $"{level.Prefix}node[{i}]", matrix, position, rotation, scale, level);
+        return environment;
     }
 
-    private sealed record WalkContext(
-        string LevelKey,
-        string? Directory,
-        Dictionary<string, string> Aliases,
-        Dictionary<AssetId, AssetChannels> Dependencies,
-        Dictionary<AssetId, string> ComponentReferences,
-        JsonSerializerOptions ComponentOptions,
-        Dictionary<string, i32> PhysicsMaterialIndices,
-        List<StaticMeshInstance> StaticInstances,
-        Dictionary<AssetId, (Vector3 Min, Vector3 Max)> MeshBounds,
-        List<LevelLight> Lights,
-        List<LevelProbe> Probes,
-        List<LevelZone> Zones,
-        List<LevelSubLevel> SubLevels,
-        List<LevelColliderInstance> Colliders,
-        List<LevelTriggerVolume> Triggers,
-        List<LevelSpawn> Spawns,
-        List<LevelMarker> Markers,
-        List<LevelScriptBinding> Scripts);
+    /// <summary>What a level collects, and how to read the source that is being added to it.</summary>
+    /// <param name="Prefix">Goes before the names of the nodes of an embedded level.</param>
+    private sealed record WalkContext(string LevelKey, string Prefix = "")
+    {
+        public string? Directory { get; init; }
+        public Dictionary<string, string> Aliases { get; init; } = [];
+        public JsonSerializerOptions ComponentOptions { get; init; } = JsonSerializerOptions.Default;
+        public Dictionary<string, i32> PhysicsMaterialIndices { get; init; } = [];
+
+        public Dictionary<AssetId, AssetChannels> Dependencies { get; } = [];
+        public Dictionary<AssetId, string> ComponentReferences { get; } = [];
+        public List<PhysicsMaterialData> PhysicsMaterials { get; } = [];
+        public List<StaticMeshInstance> StaticInstances { get; } = [];
+        public Dictionary<AssetId, (Vector3 Min, Vector3 Max)> MeshBounds { get; } = [];
+        public List<LevelLight> Lights { get; } = [];
+        public List<LevelProbe> Probes { get; } = [];
+        public List<LevelZone> Zones { get; } = [];
+        public List<LevelSubLevel> SubLevels { get; } = [];
+        public List<LevelColliderInstance> Colliders { get; } = [];
+        public List<LevelTriggerVolume> Triggers { get; } = [];
+        public List<LevelSpawn> Spawns { get; } = [];
+        public List<LevelMarker> Markers { get; } = [];
+        public List<LevelScriptBinding> Scripts { get; } = [];
+        public Dictionary<string, AssetId> Preload { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
 
     private void WalkNode(
         LevelNodeSource node,
@@ -207,7 +228,7 @@ public sealed class LevelCooker(
         Vector3 parentScale,
         WalkContext ctx)
     {
-        var name = string.IsNullOrWhiteSpace(node.Name) ? fallbackName : node.Name;
+        var name = string.IsNullOrWhiteSpace(node.Name) ? fallbackName : ctx.Prefix + node.Name;
         var nodeContext = $"Level {ctx.LevelKey}, node '{name}'";
 
         var localPos = ToVector3(node.Position, Vector3.Zero, $"{nodeContext}.position");
@@ -400,7 +421,7 @@ public sealed class LevelCooker(
         // 11. Sub-level (embedded = flattened into parent; streamed/procedural = soft reference)
         if (node.Sublevel is { } sub)
         {
-            HandleSubLevel(sub, name, nodeContext, worldMatrix, worldPos, worldRot, validatedTags, ctx);
+            HandleSubLevel(sub, name, nodeContext, worldMatrix, worldPos, worldRot, worldScale, validatedTags, ctx);
         }
 
         // Recurse into children
@@ -418,6 +439,7 @@ public sealed class LevelCooker(
         Matrix4x4 worldMatrix,
         Vector3 worldPos,
         Quaternion worldRot,
+        Vector3 worldScale,
         string[]? tags,
         WalkContext ctx)
     {
@@ -430,67 +452,13 @@ public sealed class LevelCooker(
         {
             if (!hasLevel)
                 throw new InvalidDataException($"{nodeContext}.sublevel: procedural sub-levels cannot be embedded.");
-            var embedded = CookSubLevelFile(sub.Level!, ctx.LevelKey, ctx.Directory, ctx.Aliases, nodeContext);
-            var subBounds = embedded.Render.Geometry.Meshes.ToDictionary(b => b.Mesh, b => (b.Min, b.Max));
-            foreach (var inst in embedded.Render.Geometry.Instances)
+            var full = LevelFile(sub.Level!, ctx, nodeContext);
+            InLevel(full, ctx.LevelKey, () =>
             {
-                ctx.StaticInstances.Add(inst with { Transform = inst.Transform * worldMatrix });
-                ctx.MeshBounds[inst.Mesh] = subBounds[inst.Mesh];
-                AddDependency(ctx.Dependencies, inst.Mesh, AssetChannels.Render);
-                AddDependency(ctx.Dependencies, inst.Material, AssetChannels.Render);
-            }
-
-            foreach (var col in embedded.Collision.Instances)
-            {
-                var transformed = col.Transform * worldMatrix;
-                var localBounds = subBounds.TryGetValue(col.Mesh, out var mb) ? mb : (col.BoundsMin, col.BoundsMax);
-                var (wMin, wMax) = ModelCooker.TransformBounds(localBounds, transformed);
-                ctx.Colliders.Add(col with { Transform = transformed, BoundsMin = wMin, BoundsMax = wMax });
-                AddDependency(ctx.Dependencies, col.Mesh, AssetChannels.Collision);
-            }
-
-            foreach (var light in embedded.Render.Lights)
-            {
-                ctx.Lights.Add(light with
-                {
-                    Name = $"{name}/{light.Name}",
-                    Position = Vector3.Transform(light.Position, worldMatrix),
-                    Direction = Vector3.Normalize(Vector3.Transform(light.Direction, worldRot)),
-                });
-            }
-
-            foreach (var probe in embedded.Render.Probes)
-            {
-                ctx.Probes.Add(probe with
-                {
-                    Name = $"{name}/{probe.Name}",
-                    Position = Vector3.Transform(probe.Position, worldMatrix),
-                    Rotation = Quaternion.Normalize(worldRot * probe.Rotation),
-                });
-            }
-
-            foreach (var spawn in embedded.Logic.Spawns)
-            {
-                ctx.Spawns.Add(spawn with
-                {
-                    Name = $"{name}/{spawn.Name}",
-                    Position = Vector3.Transform(spawn.Position, worldMatrix),
-                    Rotation = Quaternion.Normalize(worldRot * spawn.Rotation),
-                });
-                if (!spawn.Prefab.IsEmpty)
-                    AddDependency(ctx.Dependencies, spawn.Prefab, AssetChannels.Render | AssetChannels.Collision | AssetChannels.Logic);
-            }
-
-            foreach (var marker in embedded.Logic.Markers)
-            {
-                ctx.Markers.Add(marker with
-                {
-                    Name = $"{name}/{marker.Name}",
-                    Position = Vector3.Transform(marker.Position, worldMatrix),
-                    Rotation = Quaternion.Normalize(worldRot * marker.Rotation),
-                });
-            }
-
+                using var stream = File.OpenRead(full);
+                return Walk(stream, ctx with { LevelKey = AssetKey(full), Prefix = $"{name}/" }, Path.GetDirectoryName(full),
+                    worldMatrix, worldPos, worldRot, worldScale);
+            });
             return;
         }
 
@@ -499,10 +467,7 @@ public sealed class LevelCooker(
         if (hasLevel)
         {
             var expanded = ExpandAlias(sub.Level!, ctx.Aliases, nodeContext);
-            if (TryResolveLevelFile(expanded, ctx.Directory) is { } filePath)
-                subId = CookSubLevelFile(sub.Level!, ctx.LevelKey, ctx.Directory, ctx.Aliases, nodeContext).Id;
-            else
-                subId = ResolveSoftAssetId(expanded);
+            subId = SoftLevel(expanded, ctx.Directory);
         }
 
         var lods = new List<LevelSubLevelLod>();
@@ -511,19 +476,16 @@ public sealed class LevelCooker(
             if (string.IsNullOrWhiteSpace(lod.Level))
                 throw new InvalidDataException($"{nodeContext}.sublevel.lods: each LOD requires a \"level\".");
             var expanded = ExpandAlias(lod.Level, ctx.Aliases, nodeContext);
-            var lodId = TryResolveLevelFile(expanded, ctx.Directory) is not null
-                ? CookSubLevelFile(lod.Level, ctx.LevelKey, ctx.Directory, ctx.Aliases, nodeContext).Id
-                : ResolveSoftAssetId(expanded);
-            lods.Add(new LevelSubLevelLod(lod.Distance, lodId));
+            lods.Add(new LevelSubLevelLod(lod.Distance, SoftLevel(expanded, ctx.Directory)));
         }
 
-        var boundsMin = ToVector3(sub.BoundsMin, new Vector3(-16, -8, -16), $"{nodeContext}.sublevel.boundsMin");
-        var boundsMax = ToVector3(sub.BoundsMax, new Vector3(16, 16, 16), $"{nodeContext}.sublevel.boundsMax");
-        var loadDistance = sub.LoadDistance ?? 150f;
+        var boundsMin = ToVector3(sub.BoundsMin, DefaultSubLevelMin, $"{nodeContext}.sublevel.boundsMin");
+        var boundsMax = ToVector3(sub.BoundsMax, DefaultSubLevelMax, $"{nodeContext}.sublevel.boundsMax");
+        var loadDistance = sub.LoadDistance ?? DefaultLoadDistance;
         var unloadDistance = sub.UnloadDistance ?? loadDistance * 1.2f;
         ctx.SubLevels.Add(new LevelSubLevel(
             name, subId, sub.Generator, sub.Seed ?? 0, worldPos, worldRot,
-            boundsMin, boundsMax, loadDistance, unloadDistance, lods, tags));
+            boundsMin, boundsMax, loadDistance, unloadDistance, lods, tags, worldScale));
     }
 
     private void BakePrefabStatic(
@@ -608,7 +570,7 @@ public sealed class LevelCooker(
         }
 
         if (text.StartsWith('#'))
-            return new LevelSlotValue(LevelSlotKind.Node, Text: text[1..]);
+            return new LevelSlotValue(LevelSlotKind.Node, Text: ctx.Prefix + text[1..]);
 
         return new LevelSlotValue(LevelSlotKind.String, Text: text);
     }
@@ -707,26 +669,18 @@ public sealed class LevelCooker(
         return existingId;
     }
 
-    private CookedLevel CookSubLevelFile(
-        string reference, string levelKey, string? directory, Dictionary<string, string> aliases, string context)
+    /// <summary>The level a streamed sub-level names: a file, which is cooked too, or one of the catalog, which needn't exist yet.</summary>
+    private AssetId SoftLevel(string expanded, string? directory) => TryResolveLevelFile(expanded, directory) is { } full
+        ? Cook(full, AssetKey(full))
+        : ResolveSoftAssetId(expanded);
+
+    private static string AssetKey(string levelFile) => Path.GetFileName(levelFile)[..^LevelSuffix.Length].ToLowerInvariant();
+
+    private static string LevelFile(string reference, WalkContext ctx, string context)
     {
-        var expanded = ExpandAlias(reference, aliases, context);
-        var full = TryResolveLevelFile(expanded, directory)
-                   ?? throw new InvalidDataException($"{context}: sub-level file '{expanded}' does not exist.");
-        if (_cookedSubLevels.TryGetValue(full, out var cached)) return cached;
-        if (!_activeLevels.Add(full))
-            throw new InvalidDataException($"Level {levelKey}: cyclic sub-level reference through {full}.");
-        try
-        {
-            var subKey = Path.GetFileName(full)[..^LevelSuffix.Length].ToLowerInvariant();
-            using var stream = File.OpenRead(full);
-            var cooked = CookCore(stream, subKey, Path.GetDirectoryName(full));
-            return _cookedSubLevels[full] = cooked;
-        }
-        finally
-        {
-            _activeLevels.Remove(full);
-        }
+        var expanded = ExpandAlias(reference, ctx.Aliases, context);
+        return TryResolveLevelFile(expanded, ctx.Directory)
+               ?? throw new InvalidDataException($"{context}: sub-level file '{expanded}' does not exist.");
     }
 
     private static string? TryResolveLevelFile(string expanded, string? directory)
@@ -778,9 +732,10 @@ public sealed class LevelCooker(
         // Sub-level file: "room.level.json"
         if (expanded.EndsWith(LevelSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            var cooked = CookSubLevelFile(expanded, levelKey, directory, aliases, $"Level {levelKey}");
+            var full = TryResolveLevelFile(expanded, directory)
+                       ?? throw new InvalidDataException($"Level {levelKey}: sub-level file '{expanded}' does not exist.");
             type = AssetType.Level;
-            return cooked.Id;
+            return Cook(full, AssetKey(full));
         }
 
         // Published catalog key or raw 32-hex AssetId

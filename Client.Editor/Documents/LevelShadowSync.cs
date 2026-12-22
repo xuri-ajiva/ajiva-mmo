@@ -19,6 +19,7 @@ namespace Client.Editor.Documents;
 /// Projects a <see cref="LevelDocument"/> one-way into a shadow <see cref="RenderWorld"/>. Every mesh of a model, a
 /// prefab or a node is an entity of its node, so nodes can be moved and picked; lights, probes, mood zones and the
 /// environment go to the <see cref="Scene"/> as the cooker reads them, so the renderer treats them like a cooked level's.
+/// What another level brings along belongs to the node that puts it there.
 /// </summary>
 /// <param name="assets">Null without an asset source: models can't be shown then.</param>
 /// <param name="materials">Shows the material files the level names; null to show only what the catalog has.</param>
@@ -27,6 +28,7 @@ namespace Client.Editor.Documents;
 public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, MaterialLibrary? materials = null) : IDebugLineSource, IDocumentPreview
 {
     private static readonly StaticScene NoGeometry = new([], []);
+    private static readonly Vector4 LevelColor = new(0.95f, 0.75f, 0.3f, 1);
 
     /// <summary>What <see cref="LevelCooker.ReadFeatures"/> looks at.</summary>
     private static readonly string[] FeatureKeys = ["light", "probe", "zone", "trigger"];
@@ -34,6 +36,10 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     private readonly PreviewEntities _entities = new(shadow.World);
     private readonly Dictionary<(AssetId Mesh, AssetId Material, ShadowCasting Shadows), PrefabComponent[]> _looks = [];
     private readonly PreviewPrefabs _prefabs = new(assets);
+    private readonly Dictionary<string, (DateTime Written, LevelDocument Level)> _levels = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The files of the levels being walked, from the document to the innermost one.</summary>
+    private readonly HashSet<string> _walking = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _problems = [];
     private readonly List<PreviewShape> _shapes = [];
     private readonly List<LevelColliderInstance> _colliders = [];
@@ -110,7 +116,17 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         _zones.Clear();
 
         LevelProblem = null;
-        ReadPhysicsMaterials(doc);
+        try
+        {
+            ReadPhysicsMaterials(context);
+        }
+        catch (InvalidDataException e)
+        {
+            LevelProblem = e.Message;
+        }
+
+        _walking.Clear();
+        _walking.Add(Path.GetFullPath(context.Path));
 
         var world = shadow.World;
         using (world.Sync.EnterScope())
@@ -134,16 +150,14 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         shadow.Scene.SetLevelData(data);
     }
 
-    private void ReadPhysicsMaterials(LevelDocument doc)
+    /// <exception cref="InvalidDataException">They wouldn't cook.</exception>
+    private void ReadPhysicsMaterials(Context context)
     {
-        if (doc.PhysicsMaterials is not { } materials) return;
-        try
+        if (context.Doc.PhysicsMaterials is not { } source) return;
+        foreach (var material in LevelCooker.ReadPhysicsMaterials(source))
         {
-            _physicsMaterials.AddRange(LevelCooker.ReadPhysicsMaterials(materials));
-        }
-        catch (InvalidDataException e)
-        {
-            LevelProblem = e.Message;
+            context.PhysicsMaterials[material.Name] = _physicsMaterials.Count;
+            _physicsMaterials.Add(material);
         }
     }
 
@@ -165,6 +179,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     private void Walk(LevelNode node, in Placement parent, Context context)
     {
         var at = parent.Child(node.Position, node.Rotation, node.Scale);
+        var owner = context.OwnerOf(node);
         var shapesBefore = _shapes.Count;
         try
         {
@@ -172,11 +187,11 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         }
         catch (Exception e) when (e is InvalidDataException or IOException or JsonException)
         {
-            _problems[node.Id] = e.Message;
+            _problems.TryAdd(owner, context.IsNested ? $"{Path.GetFileName(context.Path)}, {node.Name}: {e.Message}" : e.Message);
         }
 
-        if (_shapes.Count == shapesBefore && _entities.Of(node.Id).Count == 0)
-            _shapes.Add(PreviewShape.Place(node.Id, at.Position, at.Rotation));
+        if (!context.IsNested && _shapes.Count == shapesBefore && _entities.Of(owner).Count == 0)
+            _shapes.Add(PreviewShape.Place(owner, at.Position, at.Rotation));
         foreach (var child in node.Children) Walk(child, at, context);
     }
 
@@ -188,7 +203,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         InvalidDataException? broken = null;
         try
         {
-            body = BodyOf(node);
+            body = BodyOf(node, context);
             features = LevelCooker.ReadFeatures(FeatureSource(node), at.Position, at.Rotation, at.Scale, context.Resolve);
         }
         catch (InvalidDataException e)
@@ -199,13 +214,14 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         var solid = features.Channels ?? AssetChannels.Render | AssetChannels.Collision;
         if (!string.IsNullOrEmpty(node.Model)) ShowModel(node, at, solid, body, context);
         if (!string.IsNullOrEmpty(node.Mesh))
-            ShowMesh(node, context.Resolve(node.Mesh), context.Resolve(node.Material ?? ""), at.Matrix, solid, body);
+            ShowMesh(node, context.Resolve(node.Mesh), context.Resolve(node.Material ?? ""), at.Matrix, solid, body, context);
 
         if (!string.IsNullOrEmpty(node.Prefab)) ShowPrefab(node, at, features.Channels, body, context);
         else if (node.Extras.GetValueOrDefault("components") is JsonObject { Count: > 0 } components)
-            Place(_entities.Take(node.Id, WithShadowsOf(node, context.Components.Read(components, node.Name))), at);
+            Place(_entities.Take(context.OwnerOf(node), WithShadowsOf(node, context.Components.Read(components, node.Name))), at);
 
-        ShowFeatures(node, features);
+        ShowFeatures(context.OwnerOf(node), features);
+        if (node.SubLevel is { } level) ShowLevel(node, level, at, context);
         if (broken is not null) throw broken;
         if (!string.IsNullOrEmpty(node.Mesh) && string.IsNullOrEmpty(node.Material) && (solid & AssetChannels.Render) != 0)
             throw new InvalidDataException("A mesh needs a material to be drawn.");
@@ -239,12 +255,71 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
                 var material = materials.GetValueOrDefault(part.Material, part.Material);
                 var transform = part.Transform * at.Matrix;
                 if (dynamic is not null && assets!.Bounds(part.Mesh)?.Name is { } name && dynamic[name] is { } surface)
-                    ShowBody(node, part.Mesh, material, transform, surface.ToString());
-                else ShowMesh(node, part.Mesh, material, transform, channels, body);
+                    ShowBody(node, part.Mesh, material, transform, surface.ToString(), context);
+                else ShowMesh(node, part.Mesh, material, transform, channels, body, context);
             }
         }
 
         if (problem is not null) throw new InvalidDataException($"{node.Model} can't be shown until it is cooked: {problem}");
+    }
+
+    /// <summary>
+    /// Shows a level that a node puts into this one: a file as it is on disk, without its environment as in a cook, or
+    /// the fixed geometry of one that is only in the catalog.
+    /// </summary>
+    private void ShowLevel(LevelNode node, JsonObject source, in Placement at, Context context)
+    {
+        var embedded = source["embedded"] is JsonValue value && value.TryGetValue<bool>(out var always) && always;
+        var generated = source["generator"] is JsonValue named && named.TryGetValue<string>(out var generator) && generator.Length > 0;
+        if (!embedded)
+        {
+            var (min, max) = (PrefabDocument.ReadVec3(source["boundsMin"], LevelCooker.DefaultSubLevelMin),
+                PrefabDocument.ReadVec3(source["boundsMax"], LevelCooker.DefaultSubLevelMax));
+            _shapes.Add(PreviewShape.Box(context.OwnerOf(node), PreviewShapeKind.Level, Vector3.Transform((min + max) / 2, at.Matrix),
+                at.Rotation, (max - min) * at.Scale, LevelColor));
+        }
+
+        if (node.SubLevelReference is not { } reference)
+        {
+            if (!generated || embedded) throw new InvalidDataException("It has to say which level it puts here.");
+            return;
+        }
+
+        var name = AssetPreviewResolver.ExpandAlias(reference.Trim(), context.Doc.Assets);
+        if (!name.EndsWith(LevelCooker.LevelSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            if (embedded) throw new InvalidDataException("Only the file of a level can be put into this one for good.");
+            string? problem = null;
+            var geometry = assets?.Model(context.Resolve(reference), out problem);
+            foreach (var part in geometry?.Instances ?? [])
+                ShowMesh(node, part.Mesh, part.Material, part.Transform * at.Matrix, AssetChannels.Render | AssetChannels.Collision,
+                    (PhysicsBodyKind.Static, -1), context, part.Shadows);
+            if (problem is not null) throw new InvalidDataException($"The level {reference} can't be shown: {problem}");
+            return;
+        }
+
+        var path = AssetPreviewResolver.ResolveFilePath(name, context.Path)!;
+        if (!File.Exists(path)) throw new InvalidDataException($"There is no level file {path}.");
+        if (!_walking.Add(path)) throw new InvalidDataException($"The level {path} contains itself.");
+        try
+        {
+            var nested = context.Into(Level(path), path, node);
+            ReadPhysicsMaterials(nested);
+            foreach (var inner in nested.Doc.Nodes) Walk(inner, at, nested);
+        }
+        finally
+        {
+            _walking.Remove(path);
+        }
+    }
+
+    private LevelDocument Level(string path)
+    {
+        var written = File.GetLastWriteTimeUtc(path);
+        if (_levels.TryGetValue(path, out var known) && known.Written == written) return known.Level;
+        var level = LevelDocument.Load(path);
+        _levels[path] = (written, level);
+        return level;
     }
 
     /// <summary>The node's <c>materials</c>: which of the model's are drawn as another.</summary>
@@ -259,11 +334,11 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     }
 
     private void ShowMesh(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, AssetChannels channels,
-        (PhysicsBodyKind Kind, i32 Material) body, ShadowCasting shadows = ShadowCasting.On)
+        (PhysicsBodyKind Kind, i32 Material) body, Context context, ShadowCasting shadows = ShadowCasting.On)
     {
         if (body.Kind == PhysicsBodyKind.Dynamic)
         {
-            ShowBody(node, mesh, material, transform, body.Material < 0 ? null : _physicsMaterials[body.Material].Name);
+            ShowBody(node, mesh, material, transform, body.Material < 0 ? null : _physicsMaterials[body.Material].Name, context);
             return;
         }
 
@@ -277,16 +352,16 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         // Entities can't be sheared, so a turned part of an unevenly scaled node only comes close.
         if (!Matrix4x4.Decompose(transform, out var scale, out var rotation, out var position))
             (scale, rotation, position) = (Vector3.One, Quaternion.Identity, transform.Translation);
-        Place(_entities.Take(node.Id, look), new Placement(transform, position, rotation, scale));
+        Place(_entities.Take(context.OwnerOf(node), look), new Placement(transform, position, rotation, scale));
     }
 
     /// <summary>A part that the servers make a dynamic body of; it needs its size, so it comes once that is known.</summary>
-    private void ShowBody(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, string? surface)
+    private void ShowBody(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, string? surface, Context context)
     {
         if (assets?.Bounds(mesh) is not { } bounds) return;
         var (components, position, rotation, scale) = LevelCooker.DynamicPart(mesh, material, bounds.Min, bounds.Max, transform,
             LevelCooker.SurfaceOf(surface, node.Name), node.Name);
-        Place(_entities.Take(node.Id, WithShadowsOf(node, components)), new Placement(transform, position, rotation, scale));
+        Place(_entities.Take(context.OwnerOf(node), WithShadowsOf(node, components)), new Placement(transform, position, rotation, scale));
     }
 
     private static IReadOnlyList<PrefabComponent> WithShadowsOf(LevelNode node, IReadOnlyList<PrefabComponent> components) =>
@@ -306,40 +381,40 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         if (!spawned)
         {
             foreach (var (look, local) in prefab.Baked)
-                ShowMesh(node, look.Mesh, look.Material, local * at.Matrix, channels!.Value, body, look.Shadows);
+                ShowMesh(node, look.Mesh, look.Material, local * at.Matrix, channels!.Value, body, context, look.Shadows);
             return;
         }
 
         var overrides = (node.Extras.GetValueOrDefault("overrides") ?? node.Extras.GetValueOrDefault("components")) as JsonObject;
-        _entities.Take(node.Id, prefab.Data, overrides is { Count: > 0 } ? context.Components.Read(overrides, node.Name) : [],
+        _entities.Take(context.OwnerOf(node), prefab.Data, overrides is { Count: > 0 } ? context.Components.Read(overrides, node.Name) : [],
             at.Position, at.Rotation, at.Scale, components => WithShadowsOf(node, components));
     }
 
-    private void ShowFeatures(LevelNode node, in LevelNodeFeatures features)
+    private void ShowFeatures(string node, in LevelNodeFeatures features)
     {
         if (features.Light is { } light)
         {
             _lights.Add(light);
-            _shapes.Add(PreviewShape.Light(node.Id, light.Position, light.Color, light.Intensity, light.Radius));
+            _shapes.Add(PreviewShape.Light(node, light.Position, light.Color, light.Intensity, light.Radius));
         }
 
         if (features.Probe is { } probe)
         {
             _probes.Add(probe);
-            _shapes.Add(PreviewShape.Box(node.Id, PreviewShapeKind.Probe, probe.Position, probe.Rotation, probe.Size,
+            _shapes.Add(PreviewShape.Box(node, PreviewShapeKind.Probe, probe.Position, probe.Rotation, probe.Size,
                 new Vector4(0.35f, 0.6f, 1, 1)));
         }
 
         if (features.Zone is { } zone)
         {
             _zones.Add(zone);
-            _shapes.Add(PreviewShape.Box(node.Id, PreviewShapeKind.Zone, zone.Position, zone.Rotation, zone.Size, PhysicsDebugView.Mood));
+            _shapes.Add(PreviewShape.Box(node, PreviewShapeKind.Zone, zone.Position, zone.Rotation, zone.Size, PhysicsDebugView.Mood));
         }
 
         if (features.Trigger is { } trigger)
         {
             _triggers.Add(trigger);
-            _shapes.Add(PreviewShape.Box(node.Id, PreviewShapeKind.Trigger, trigger.Position, trigger.Rotation, trigger.Size,
+            _shapes.Add(PreviewShape.Box(node, PreviewShapeKind.Trigger, trigger.Position, trigger.Rotation, trigger.Size,
                 PhysicsDebugView.ColorOf(trigger)));
         }
     }
@@ -364,13 +439,12 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     }
 
     /// <exception cref="InvalidDataException">The level doesn't declare the physics material.</exception>
-    private (PhysicsBodyKind Kind, i32 Material) BodyOf(LevelNode node)
+    private static (PhysicsBodyKind Kind, i32 Material) BodyOf(LevelNode node, Context context)
     {
         if (node.Extras.GetValueOrDefault("physics") is not JsonObject physics) return (PhysicsBodyKind.Static, -1);
         var kind = Enum.TryParse<PhysicsBodyKind>(Text("body"), ignoreCase: true, out var read) ? read : PhysicsBodyKind.Static;
         if (Text("material") is not { Length: > 0 } name) return (kind, -1);
-        var material = _physicsMaterials.FindIndex(known => known.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
-        return material >= 0
+        return context.PhysicsMaterials.TryGetValue(name, out var material)
             ? (kind, material)
             : throw new InvalidDataException($"Unknown physics material '{name}'; the level has to declare it.");
 
@@ -383,13 +457,25 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         foreach (var shape in _shapes) shape.AddLines(lines, around, shape.Node == SelectedNode);
     }
 
-    /// <summary>A sync's document and what its references mean.</summary>
-    private sealed class Context(LevelDocument doc, string path, MaterialLibrary? materials, Func<AssetId, bool>? catalogContains)
+    /// <summary>A sync's document, or a level in it, and what its references mean.</summary>
+    /// <param name="owner">The document's node that brought the level along; null for the document itself.</param>
+    private sealed class Context(LevelDocument doc, string path, MaterialLibrary? materials, Func<AssetId, bool>? catalogContains,
+        string? owner = null)
     {
         private ComponentReader? _components;
 
         public LevelDocument Doc => doc;
         public string Path => path;
+        public bool IsNested => owner is not null;
+
+        /// <summary>Where the materials that the level declares are in those of the whole.</summary>
+        public Dictionary<string, i32> PhysicsMaterials { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The document's node that what <paramref name="node"/> shows belongs to.</summary>
+        public string OwnerOf(LevelNode node) => owner ?? node.Id;
+
+        public Context Into(LevelDocument level, string file, LevelNode by) => new(level, file, materials, catalogContains, OwnerOf(by));
+
         public Func<AssetId, bool>? CatalogContains => catalogContains;
         public ComponentReader Components => _components ??= new ComponentReader(Resolve);
 
