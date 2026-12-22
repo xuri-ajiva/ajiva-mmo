@@ -47,6 +47,9 @@ public sealed class DiskBlobStore : IBlobStore
         return true;
     }
 
+    /// <summary>The size of a blob the store has.</summary>
+    public u64 SizeOf(BlobHash hash) => (u64)new FileInfo(PathOf(hash)).Length;
+
     public IEnumerable<BlobHash> Enumerate()
     {
         foreach (var folder in Directory.EnumerateDirectories(_root))
