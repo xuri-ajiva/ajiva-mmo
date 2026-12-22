@@ -110,7 +110,9 @@ public class EntityWidgets(
         if (showControls && ImGui.Begin("Controls", ref _controlsEnabled))
         {
             ImGui.InputFloat("SmoothingFrames", ref renderBuilder.SmoothingFrames, 0.1f, 1f);
-            ImGui.Checkbox("Chunk colors", ref renderBuilder.ChunkColors);
+            var draws = renderer.ActiveWorld.EntityDraws;
+            var chunkColors = draws.ChunkColors;
+            if (ImGui.Checkbox("Chunk colors", ref chunkColors)) draws.ChunkColors = chunkColors;
             //ImGui.Text($"SFrame: {1f - MathF.Pow(0.01f, info.DeltaTime * renderBuilder.SmoothingFrames)}");
             var dynamicInstances = renderer.DynamicInstances;
             ImGui.Text("Rendering Stats:");
@@ -151,7 +153,7 @@ public class EntityWidgets(
             {
                 _selectedObjectId = pos.ObjectId;
                 _selectedInstanceId = pos.InstanceId;
-                _selectedEntityId = renderBuilder.GetEntityId(_selectedObjectId, _selectedInstanceId);
+                _selectedEntityId = draws.At(_selectedObjectId, _selectedInstanceId);
             }
 
             if (renderer.PixelReadResult is { } selected)
@@ -159,7 +161,7 @@ public class EntityWidgets(
                 ImGui.Text($"Object ID: {selected.ObjectId}");
                 ImGui.Text($"Instance ID: {selected.InstanceId}");
                 ImGui.Text($"Depth: {selected.Depth}");
-                var selRenderEnt = renderBuilder.GetEntityId(_selectedObjectId, _selectedInstanceId);
+                var selRenderEnt = draws.At(_selectedObjectId, _selectedInstanceId);
                 ImGui.Text($"Entity ID: {selRenderEnt}");
             }
             else

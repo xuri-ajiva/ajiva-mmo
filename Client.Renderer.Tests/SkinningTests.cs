@@ -72,7 +72,7 @@ public sealed class SkinningTests
 
             var meshlets = MeshletBuilder.Build(restVerts, indices);
             var template = new MeshletMesh([.. meshlets.Meshlets], [.. meshlets.Vertices], [.. meshlets.Triangles],
-                meshlets.Center, meshlets.Radius);
+                meshlets.Center, meshlets.Radius, meshlets.HalfExtents);
             var skinRange = loader.SceneBuffers.UploadSkinVertices(skinVerts);
             using var restMesh = loader.CreatePbrMesh("TestRest", restVerts, meshlets,
                 new SkinnedMeshInfo(skeleton, skinRange, template));

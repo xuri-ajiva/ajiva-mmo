@@ -15,9 +15,10 @@ namespace Client.Renderer.Resources;
 /// always its vertex n: a fragment shader learns from a flat-interpolated index which triangle it draws.
 /// </param>
 /// <param name="Triangles">Per triangle its three corners, each an 8-bit index into its meshlet's vertices.</param>
-/// <param name="Center">Centre of a sphere around the mesh, in object space.</param>
+/// <param name="Center">Centre of a sphere and of a box around the mesh, in object space.</param>
+/// <param name="HalfExtents">Of the box.</param>
 public sealed record MeshletMesh(Meshlet[] Meshlets, u32[] Vertices, u32[] Triangles, Vector3 Center,
-    f32 Radius);
+    f32 Radius, Vector3 HalfExtents);
 
 /// <summary>
 /// Cuts a triangle list into meshlets: compact patches of up to <see cref="MaxTriangles"/> triangles that the GPU culls
@@ -52,8 +53,9 @@ public static class MeshletBuilder
         var builder = new Patches(vertices, indices);
         while (builder.Next() is var triangle and >= 0) builder.Add(triangle);
         builder.Close();
-        var (center, radius) = Sphere(vertices, indices);
-        return new MeshletMesh([.. builder.Meshlets], [.. builder.MeshletVertices], builder.Triangles, center, radius);
+        var (center, radius, halfExtents) = Bounds(vertices, indices);
+        return new MeshletMesh([.. builder.Meshlets], [.. builder.MeshletVertices], builder.Triangles, center, radius,
+            halfExtents);
     }
 
     /// <summary>The state of one build: the meshlet being grown and the triangles not yet taken.</summary>
@@ -261,7 +263,7 @@ public static class MeshletBuilder
     private static Meshlet Describe(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<u32> indices,
         u32 firstVertex, u32 firstTriangle)
     {
-        var (center, radius) = Sphere(vertices, indices);
+        var (center, radius, halfExtents) = Bounds(vertices, indices);
         var (axis, cutoff) = NormalCone(vertices, indices);
         return new Meshlet
         {
@@ -275,8 +277,8 @@ public static class MeshletBuilder
         };
     }
 
-    /// <summary>A sphere around the vertices used, centred on their box.</summary>
-    private static (Vector3 Center, f32 Radius) Sphere(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<u32> indices)
+    /// <summary>A sphere around the vertices used, centred on their box, and that box.</summary>
+    private static (Vector3 Center, f32 Radius, Vector3 HalfExtents) Bounds(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<u32> indices)
     {
         var (min, max) = (new Vector3(f32.PositiveInfinity), new Vector3(f32.NegativeInfinity));
         foreach (var index in indices)
@@ -289,7 +291,7 @@ public static class MeshletBuilder
         var radiusSquared = 0f;
         foreach (var index in indices)
             radiusSquared = MathF.Max(radiusSquared, Vector3.DistanceSquared(center, Position(vertices, index)));
-        return (center, MathF.Sqrt(radiusSquared));
+        return (center, MathF.Sqrt(radiusSquared), (max - min) / 2);
     }
 
     /// <summary>

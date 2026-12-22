@@ -61,7 +61,7 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddService<PlayerInputSystem>();
         services.AddService<ClientPhysicsSystem>();
         services.AddSingleton<ClientDestruction>();
-        services.AddSingleton<IExtraDrawSource, DestructionDrawSource>();
+        services.AddSingleton<IEntityDrawSource, DestructionDrawSource>();
 
         // UI/Rendering
         services.AddService<LayerStack>();

@@ -20,7 +20,7 @@ public sealed class RenderWorld(
     IRenderableInstanceCollectionBuilder renderBuilder,
     ICamera camera,
     ParticleSystem? particles = null,
-    IReadOnlyList<IExtraDrawSource>? extraDrawSources = null,
+    IReadOnlyList<IEntityDrawSource>? drawSources = null,
     IReadOnlyList<IDebugLineSource>? debugLineSources = null) : IDisposable
 {
     public string Name { get; set; } = name;
@@ -31,7 +31,13 @@ public sealed class RenderWorld(
     public ICamera Camera { get; } = camera;
     public ParticleSystem Particles { get; } = particles ?? new ParticleSystem();
     public RenderableInstanceCollection DynamicInstances { get; } = new();
-    public IReadOnlyList<IExtraDrawSource> ExtraDrawSources { get; } = extraDrawSources ?? [];
+
+    /// <summary>What draws entities besides <see cref="RenderBuilder"/>.</summary>
+    public IReadOnlyList<IEntityDrawSource> DrawSources { get; } = drawSources ?? [];
+
+    /// <summary>What is drawn of the entities, by whichever source, as of the last frame.</summary>
+    public EntityDraws EntityDraws { get; } = new(world);
+
     public IReadOnlyList<IDebugLineSource> DebugLineSources { get; } = debugLineSources ?? [];
 
     public void Dispose()

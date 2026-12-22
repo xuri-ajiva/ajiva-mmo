@@ -101,6 +101,7 @@ internal sealed class AssetHubPanel(
 /// Unified Rendering panel consolidating Render Settings, Shaders, and global Particle controls.
 /// </summary>
 internal sealed class RenderingPanel(
+    EditorWorkspace workspace,
     RenderSettingsWidgets renderSettings,
     ParticleWidgets particles,
     IRenderableInstanceCollectionBuilder renderBuilder,
@@ -140,7 +141,9 @@ internal sealed class RenderingPanel(
                         renderSettings.RenderContent(active: true);
                         ImGui.SeparatorText("Instance Smoothing");
                         ImGui.InputFloat("SmoothingFrames", ref renderBuilder.SmoothingFrames, 0.1f, 1f);
-                        ImGui.Checkbox("Chunk colors", ref renderBuilder.ChunkColors);
+                        var draws = workspace.ActiveWorld.EntityDraws;
+                        var chunkColors = draws.ChunkColors;
+                        if (ImGui.Checkbox("Chunk colors", ref chunkColors)) draws.ChunkColors = chunkColors;
                         if (ImGui.Button("ReInitialize Renderable Meshes"))
                             renderBuilder.RequestReBuild();
                     }

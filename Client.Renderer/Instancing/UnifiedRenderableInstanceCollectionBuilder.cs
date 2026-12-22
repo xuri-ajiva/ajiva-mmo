@@ -38,7 +38,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     private readonly List<SkinnedEntityDraw> _activeSkinned = [];
     private readonly HashSet<EntityId> _seenSkinned = [];
 
-    /// <summary>The batched draws in draw order; a draw's object id is its index plus one.</summary>
+    /// <summary>The batched draws in draw order.</summary>
     private readonly List<LookDraw> _groups = [];
 
     /// <summary>
@@ -196,12 +196,8 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     {
         using var sync = _world.Sync.EnterScope();
         f32 sFrame = 1f - MathF.Pow(0.01f, info.DeltaTime * _smoothingFrames);
-        var index = 0;
         foreach (var (draw, entities) in _groups)
         {
-            index++;
-            draw.Material.ObjectId = (u32)index;
-
             if (draw._instanceInfos.Count < entities.Count)
             {
                 draw._instanceInfos.AddRange(Enumerable.Repeat(new SceneInstance(),
@@ -217,9 +213,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
         foreach (var skinned in _activeSkinned)
         {
-            index++;
             var draw = skinned.Draw;
-            draw.Material.ObjectId = (u32)index;
             if (draw._instanceInfos.Count != 1)
             {
                 draw._instanceInfos.Clear();
@@ -228,6 +222,12 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
             UpdateSingleInstance(skinned.Entity, draw, _world, sFrame);
         }
+    }
+
+    public void CollectDraws(EntityDraws draws)
+    {
+        foreach (var (draw, entities) in _groups) draws.Add(draw, entities);
+        foreach (var skinned in _activeSkinned) draws.Add(skinned.Draw, skinned.Entity);
     }
 
     [ExcludeFromInterception]
@@ -329,9 +329,6 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
             ref var shown = ref _shown[entity.Index];
             if (_shownIds[entity.Index] != entity) (shown, _shownIds[entity.Index]) = (default, entity);
-            var cc = _world.Grid!.GetChunkCoord(transform.Position, 0);
-            const f32 max = 10.0f;
-            instance.HighlightColorRef = _chunkColors ? new Vector4(cc.X / max, cc.Y / max, cc.Z / max, 1f) : default;
             shown = SmoothStep(shown, transform.Scale, transform.Rotation, transform.Position, sFrame);
             instance.SetTransform(shown);
         }
@@ -343,9 +340,6 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
 
     private f32 _smoothingFrames = 10f;
     public ref f32 SmoothingFrames => ref _smoothingFrames;
-
-    private bool _chunkColors;
-    public ref bool ChunkColors => ref _chunkColors;
 
     [ExcludeFromInterception]
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
@@ -377,21 +371,6 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     public string Stats()
     {
         return $"Groups: {_groups.Count}, Skinned: {_activeSkinned.Count}, Meshes: {string.Join(", ", _groups.Select(group => group.Entities.Count))}";
-    }
-
-    public EntityId GetEntityId(u32 selectedObjectId, u32 selectedInstanceId)
-    {
-        var idx = (i32)selectedObjectId - 1;
-        if (idx < 0) return EntityId.Invalid;
-        if (idx < _groups.Count)
-            return selectedInstanceId < _groups[idx].Entities.Count
-                ? _groups[idx].Entities[(i32)selectedInstanceId]
-                : EntityId.Invalid;
-
-        var skinnedIdx = idx - _groups.Count;
-        return skinnedIdx < _activeSkinned.Count && selectedInstanceId == 0
-            ? _activeSkinned[skinnedIdx].Entity
-            : EntityId.Invalid;
     }
 
     /// <summary>The draws belong to the <see cref="RenderableInstanceCollection"/> they were handed to.</summary>

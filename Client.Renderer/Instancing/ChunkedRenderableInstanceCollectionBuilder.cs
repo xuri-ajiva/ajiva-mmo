@@ -22,6 +22,9 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     private u64 _renderableMeshVersion;
     private readonly Dictionary<(ChunkCoord chunk, AssetId mesh), i32> _chunkToInstance = [];
     private Queue<i32> _freeList = [];
+
+    /// <summary>The entities that the draws show, by the draws' place in the collection.</summary>
+    private readonly Dictionary<i32, (PbrInstancedMeshBuffer Draw, List<EntityId> Entities)> _shown = [];
     private Lock _lock = new();
 
     public void PrepareDrawEntities(RenderableInstanceCollection target)
@@ -120,23 +123,18 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         //var dirtyChunks = _gameLogic.Grid.Chunks.Where(x => x.Value.IsDirty).ToDictionary();
         //if (dirtyChunks.Count == 0) return;
         _renderingCount = 0;
-        List<EntityId> tmpEntities = [];
+        _shown.Clear();
         foreach (var ((chunk, meshId), instanceIndex) in _chunkToInstance)
         {
-            const f32 maxSize = 10;
-            var chunkColor = new Vector4(chunk.X / maxSize, chunk.Y / maxSize, chunk.Z / 3.0f, 1.0f);
-            //ColorPallet[Math.Abs(chunk.GetHashCode()) % ColorPallet.Length];
             //if (!dirtyChunks.TryGetValue(chunk, out var chunkData)) continue;
             if (!_world.Grid.Chunks.TryGetValue(chunk, out var chunkData)) continue;
 
-            using (var _ = chunkData.UseLock())
-            {
-                tmpEntities.Clear();
-                tmpEntities.AddRange(chunkData.Entities);
-            }
+            List<EntityId> entities;
+            using (var _ = chunkData.UseLock()) entities = [.. chunkData.Entities];
 
-            var entitiesCount = tmpEntities.Count;
+            var entitiesCount = entities.Count;
             var meshBuffer = target.Meshes[instanceIndex];
+            _shown[instanceIndex] = (meshBuffer, entities);
             var instances = meshBuffer._instanceInfos;
             if (entitiesCount == 0)
             {
@@ -157,18 +155,23 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 nonSlide = true;
             }
 
-            CoreLoop(tmpEntities, meshBuffer, _world, nonSlide, sFrame, chunkColor);
+            CoreLoop(entities, meshBuffer, _world, nonSlide, sFrame);
         }
     }
 
+    public void CollectDraws(EntityDraws draws)
+    {
+        foreach (var (draw, entities) in _shown.Values) draws.Add(draw, entities);
+    }
+
     public void CoreLoop(List<EntityId> tmpEntities, PbrInstancedMeshBuffer meshBuffer, NClientEcsWorld ecs,
-        bool nonSlide, f32 sFrame, Vector4 chunkColor) =>
-        CoreLoop2(tmpEntities, meshBuffer, ecs, nonSlide, sFrame, chunkColor);
+        bool nonSlide, f32 sFrame) =>
+        CoreLoop2(tmpEntities, meshBuffer, ecs, nonSlide, sFrame);
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     [ExcludeFromInterception]
     private void CoreLoop2(List<EntityId> tmpEntities, PbrInstancedMeshBuffer meshBuffer, NClientEcsWorld ecs,
-        bool nonSlide, f32 sFrame, Vector4 chunkColor)
+        bool nonSlide, f32 sFrame)
     {
         var i = 0;
         foreach (var entity in tmpEntities)
@@ -198,7 +201,6 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 instance.SetTransform(default);
             }
 
-            instance.HighlightColorRef = _chunkColors ? chunkColor : default;
             i++;
         }
     }
@@ -206,8 +208,6 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     private f32 _smoothingFrames = 10f;
     public ref f32 SmoothingFrames => ref _smoothingFrames;
 
-    private bool _chunkColors;
-    public ref bool ChunkColors => ref _chunkColors;
     private i32 _renderingCount = 0;
 
     [ExcludeFromInterception]
@@ -246,10 +246,5 @@ public class ChunkedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     public string Stats()
     {
         return $"Groups: {_chunkToInstance.Count}, Free: {_freeList.Count}, Rendering {_renderingCount}";
-    }
-
-    public EntityId GetEntityId(u32 selectedObjectId, u32 selectedInstanceId)
-    {
-        return EntityId.Invalid;
     }
 }

@@ -54,11 +54,11 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
 
             var meshletRange = new GeometryRange(Meshlets.Allocate(mesh.Meshlets), (u32)mesh.Meshlets.Length);
             return new MeshGeometry(vertexRange, dataRange, meshletRange, (u32)mesh.Triangles.Length, mesh.Center,
-                mesh.Radius);
+                mesh.Radius, mesh.HalfExtents);
         }
         catch
         {
-            Free(new MeshGeometry(vertexRange, dataRange, default, 0, default, 0));
+            Free(new MeshGeometry(vertexRange, dataRange, default, 0, default, 0, default));
             throw;
         }
     }
@@ -95,11 +95,11 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
 
             var meshletRange = new GeometryRange(Meshlets.Allocate(meshlets), (u32)meshlets.Length);
             return new MeshGeometry(vertexRange, dataRange, meshletRange, (u32)template.Triangles.Length,
-                template.Center, template.Radius);
+                template.Center, template.Radius, template.HalfExtents);
         }
         catch
         {
-            Free(new MeshGeometry(vertexRange, dataRange, default, 0, default, 0));
+            Free(new MeshGeometry(vertexRange, dataRange, default, 0, default, 0, default));
             throw;
         }
     }

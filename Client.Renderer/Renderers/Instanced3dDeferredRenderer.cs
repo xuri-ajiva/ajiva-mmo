@@ -28,7 +28,7 @@ public class Instanced3dDeferredRenderer(
     Scene scene,
     IRenderableInstanceCollectionBuilder renderBuilder,
     NClientEcsWorld world,
-    IEnumerable<IExtraDrawSource>? extraDrawSources = null,
+    IEnumerable<IEntityDrawSource>? drawSources = null,
     IEnumerable<IDebugLineSource>? debugLineSources = null)
 {
     private readonly DebugLines _debugLines = new();
@@ -39,13 +39,12 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>The world currently rendered. Switch via <see cref="SetWorld"/>.</summary>
     public RenderWorld ActiveWorld { get; private set; } = new("Live", isLive: true, world, scene, renderBuilder, camera,
-        extraDrawSources: extraDrawSources?.ToArray() ?? [], debugLineSources: debugLineSources?.ToArray() ?? []);
+        drawSources: drawSources?.ToArray() ?? [], debugLineSources: debugLineSources?.ToArray() ?? []);
 
     private Scene _scene => ActiveWorld.Scene;
     private IRenderableInstanceCollectionBuilder _renderBuilder => ActiveWorld.RenderBuilder;
     private NClientEcsWorld _world => ActiveWorld.World;
     private ICamera _camera => ActiveWorld.Camera;
-    private IReadOnlyList<IExtraDrawSource> _extraDrawSources => ActiveWorld.ExtraDrawSources;
     private IReadOnlyList<IDebugLineSource> _debugLineSources => ActiveWorld.DebugLineSources;
     internal RenderableInstanceCollection DynamicInstances => ActiveWorld.DynamicInstances;
 
@@ -88,10 +87,7 @@ public class Instanced3dDeferredRenderer(
         next.RenderBuilder.RequestReBuild();
     }
 
-    /// <summary>This frame's draws from <see cref="IExtraDrawSource"/>s.</summary>
-    private readonly List<PbrInstancedMeshBuffer> _extraDraws = [];
-
-    /// <summary>How many of those were put at the end of the dynamic draws last frame.</summary>
+    /// <summary>How many draws of <see cref="RenderWorld.DrawSources"/> were put at the end of the dynamic draws last frame.</summary>
     private i32 _extrasDrawn;
     private RenderableInstanceCollection? _sceneRenderCollection;
     private LevelRenderData? _appliedLevelData;
@@ -447,10 +443,14 @@ public class Instanced3dDeferredRenderer(
         _renderBuilder.PrepareDrawEntities(DynamicInstances);
 
         _renderBuilder.UpdateDrawEntities(info, DynamicInstances);
-        _extraDraws.Clear();
-        foreach (var source in _extraDrawSources) source.CollectDraws(_extraDraws);
-        DynamicInstances.Meshes.AddRange(_extraDraws);
-        _extrasDrawn = _extraDraws.Count;
+        var draws = ActiveWorld.EntityDraws;
+        draws.Begin();
+        _renderBuilder.CollectDraws(draws);
+        var built = draws.Count;
+        foreach (var source in ActiveWorld.DrawSources) source.CollectDraws(draws);
+        draws.CopyTo(DynamicInstances.Meshes, built);
+        _extrasDrawn = draws.Count - built;
+        draws.Tint();
 
         UpdateScene(target.Queue, DynamicInstances);
         _renderBuilder.EvaluateAnimations(info, _skinningPipeline!);

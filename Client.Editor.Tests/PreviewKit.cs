@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using Client.Editor.Assets;
 using Client.Editor.Workspace;
 using Client.Renderer;
@@ -19,6 +20,7 @@ namespace Client.Editor.Tests;
 internal sealed class PreviewKit : IDisposable
 {
     private readonly Source _source = new();
+    private readonly ResourceManager _loader;
 
     public PreviewKit()
     {
@@ -30,7 +32,7 @@ internal sealed class PreviewKit : IDisposable
         _source.Catalog = session.BuildCatalog(null);
 
         var uploads = new GpuUploadQueue();
-        var loader = new ResourceManager(null!, new GpuRetireQueue(NullLogger<GpuRetireQueue>.Instance),
+        var loader = _loader = new ResourceManager(null!, new GpuRetireQueue(NullLogger<GpuRetireQueue>.Instance),
             NullLogger<ResourceManager>.Instance);
         var shared = new AssetResources(loader, _source, uploads);
         Assets = new PreviewAssets(shared, NullLogger.Instance);
@@ -52,6 +54,16 @@ internal sealed class PreviewKit : IDisposable
 
     /// <summary>A place for a level document whose references are relative to the repository's levels.</summary>
     public static string LevelPath => Path.Combine(EditorPaths.FindResourcesRoot(), "Levels", "test.level.json");
+
+    /// <summary>A draw of a box, which can't reach a GPU.</summary>
+    public PbrInstancedMeshBuffer Draw(Vector3 halfExtents, params IEnumerable<Matrix4x4> instances) =>
+        new(new PbrMesh(new PbrMeshData(_loader, "Box", new MeshGeometry(default, default, default, 0, Vector3.Zero,
+            halfExtents.Length(), halfExtents))), default, instances.Select(at =>
+        {
+            var instance = new SceneInstance();
+            instance.SetTransform(at);
+            return instance;
+        }));
 
     /// <summary>Waits until a load finished after <paramref name="version"/>.</summary>
     public async Task LoadedAsync(i32 version)

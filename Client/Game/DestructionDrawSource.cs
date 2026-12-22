@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Numerics;
 using Client.Networking;
+using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
-using Client.Renderer.Renderers;
 using Client.Renderer.Resources;
 using Client.Wgsl;
 using Common.Ecs;
@@ -19,7 +19,7 @@ namespace Client.Game;
 /// </summary>
 [ExcludeFromInterception]
 public sealed class DestructionDrawSource(ClientDestruction destruction, ResourceManager loader, ClientNetworkManager network)
-    : IExtraDrawSource, IDisposable
+    : IEntityDrawSource, IDisposable
 {
     private static readonly vec4 StandingColor = new(0.82f, 0.8f, 0.74f, 1);
     private static readonly vec4 LooseColor = new(0.86f, 0.62f, 0.4f, 1);
@@ -33,7 +33,7 @@ public sealed class DestructionDrawSource(ClientDestruction destruction, Resourc
     /// <summary>Groups being drawn.</summary>
     public i32 Count => _meshes.Count;
 
-    public void CollectDraws(List<PbrInstancedMeshBuffer> draws)
+    public void CollectDraws(EntityDraws draws)
     {
         var latest = destruction.Draws;
         if (latest.Length == 0 && _meshes.Count == 0) return;
@@ -59,7 +59,7 @@ public sealed class DestructionDrawSource(ClientDestruction destruction, Resourc
                     Quaternion.Slerp(before.Rotation, at.Rotation, t));
             buffer.InstanceInfos[0].SetTransform(Matrix4x4.CreateFromQuaternion(at.Rotation) *
                                                  Matrix4x4.CreateTranslation(at.Position));
-            draws.Add(buffer);
+            draws.Add(buffer, draw.Key);
         }
 
         foreach (var (pieces, buffer) in _meshes.ToArray())

@@ -1,12 +1,11 @@
 ﻿using System.Numerics;
 using Client.Renderer.Pipelines;
-using Common.Ecs;
 using Common.Systems;
 using Interception;
 
 namespace Client.Renderer.Instancing;
 
-public interface IRenderableInstanceCollectionBuilder
+public interface IRenderableInstanceCollectionBuilder : IEntityDrawSource
 {
     public static readonly Vector4[] ColorPallet =
     [
@@ -56,10 +55,7 @@ public interface IRenderableInstanceCollectionBuilder
 
     ref f32 SmoothingFrames { get; }
 
-    /// <summary>Tints entities by their chunk coordinate, drawn as emission over the material.</summary>
-    ref bool ChunkColors { get; }
     void RequestReBuild();
 
     string Stats();
-    EntityId GetEntityId(u32 selectedObjectId, u32 selectedInstanceId);
 }

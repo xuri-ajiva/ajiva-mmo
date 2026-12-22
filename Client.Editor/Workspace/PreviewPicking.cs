@@ -1,6 +1,6 @@
 using System.Numerics;
-using Client.Editor.Assets;
 using Client.Editor.Documents;
+using Client.Renderer.Instancing;
 using Common.Ecs;
 
 namespace Client.Editor.Workspace;
@@ -38,26 +38,18 @@ public static class PreviewPicking
     }
 
     /// <summary>
-    /// The box around entities: along the axes of a single one, along the world's for several. Null while nothing of
-    /// them has a known size.
+    /// The box around what is drawn of some entities: along the axes of a single one, along the world's for several. Null
+    /// if nothing is.
     /// </summary>
-    public static BoxOutline? Around(NClientEcsWorld world, IReadOnlyList<EntityId> entities, PreviewAssets assets)
+    public static BoxOutline? Around(EntityDraws draws, IReadOnlySet<EntityId> entities)
     {
-        BoxOutline? single = null;
+        var boxes = draws.BoxesOf(entities);
+        if (boxes is [var (from, to, transform)]) return new BoxOutline(from, to, transform);
+        if (boxes.Count == 0) return null;
         var (min, max) = (new Vector3(f32.PositiveInfinity), new Vector3(f32.NegativeInfinity));
-        using (world.Sync.EnterScope())
-        {
-            foreach (var entity in entities)
-            {
-                if (!world.Renderable.TryGet(entity, out var look) || assets.Bounds(look.Mesh) is not { } bounds ||
-                    !world.TryGetPlacement(entity, out var at)) continue;
-                var box = new BoxOutline(bounds.Min, bounds.Max, Matrix4x4.CreateScale(at.Scale) *
-                    Matrix4x4.CreateFromQuaternion(at.Rotation) * Matrix4x4.CreateTranslation(at.Position));
-                if (entities.Count == 1) single = box;
-                foreach (var corner in box.Corners) (min, max) = (Vector3.Min(min, corner), Vector3.Max(max, corner));
-            }
-        }
-
-        return single ?? (min.X <= max.X ? new BoxOutline(min, max, Matrix4x4.Identity) : null);
+        foreach (var box in boxes)
+            foreach (var corner in new BoxOutline(box.Min, box.Max, box.Transform).Corners)
+                (min, max) = (Vector3.Min(min, corner), Vector3.Max(max, corner));
+        return new BoxOutline(min, max, Matrix4x4.Identity);
     }
 }

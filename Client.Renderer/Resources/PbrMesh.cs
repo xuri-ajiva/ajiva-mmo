@@ -3,9 +3,9 @@ using Common.Assets;
 
 namespace Client.Renderer.Resources;
 
-/// <summary>Where a mesh lies in <see cref="SceneBuffers"/>, and a sphere around it in object space.</summary>
+/// <summary>Where a mesh lies in <see cref="SceneBuffers"/>, and a sphere and a box around it, both with the same centre, in object space.</summary>
 public readonly record struct MeshGeometry(GeometryRange Vertices, GeometryRange MeshletData, GeometryRange Meshlets,
-    u32 TriangleCount, Vector3 Center, f32 Radius);
+    u32 TriangleCount, Vector3 Center, f32 Radius, Vector3 HalfExtents);
 
 /// <summary>A run of elements in one of the <see cref="SceneBuffers"/>.</summary>
 public readonly record struct GeometryRange(u32 First, u32 Count);

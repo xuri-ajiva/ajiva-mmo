@@ -32,6 +32,8 @@ public sealed class EditorWorkspace(
     private static readonly u32 SelectionColor = ImGui.ColorConvertFloat4ToU32(new Vector4(1, 0.6f, 0.1f, 1));
     private static readonly u32 ShapeOutlineColor = ImGui.ColorConvertFloat4ToU32(new Vector4(0, 0, 0, 0.7f));
 
+    private readonly EntityMarkers _markers = new();
+    private readonly HashSet<EntityId> _outlined = [];
     private i32 _nextUntitled = 1;
     private RenderWorld? _pendingTabSelect;
 
@@ -235,6 +237,7 @@ public sealed class EditorWorkspace(
         var preview = PreviewOf?.Invoke(ActiveWorld);
         ImGui.GetWindowDrawList().PushClipRect(imageMin, imageMin + imageSize, true);
         if (preview is not null) DrawShapeMiddles(preview, screen);
+        if (ActiveWorld.IsLive) _markers.Draw(ActiveWorld, screen);
         DrawSelectionBox(preview, screen);
         ImGui.GetWindowDrawList().PopClipRect();
         if (ActiveWorld.IsLive)
@@ -295,8 +298,14 @@ public sealed class EditorWorkspace(
             return;
         }
 
+        if (ActiveWorld.IsLive && _markers.At(ActiveWorld, screen, mouse) is var marked && marked != EntityId.Invalid)
+        {
+            selection.SelectLiveEntity(marked);
+            return;
+        }
+
         if (renderer.PixelReadResult is not { ObjectId: > 0 } pick) return;
-        var picked = ActiveWorld.RenderBuilder.GetEntityId(pick.ObjectId, pick.InstanceId);
+        var picked = ActiveWorld.EntityDraws.At(pick.ObjectId, pick.InstanceId);
         if (picked == EntityId.Invalid) return;
         if (ActiveWorld.IsLive) selection.SelectLiveEntity(picked);
         else if (preview?.NodeOf(picked) is { } node) selection.SelectDocumentNode(ActiveWorld, node);
@@ -316,14 +325,16 @@ public sealed class EditorWorkspace(
 
     private void DrawSelectionBox(IDocumentPreview? preview, ViewportProjection screen)
     {
-        IReadOnlyList<EntityId> entities = selection switch
+        IEnumerable<EntityId> entities = selection switch
         {
             { Kind: SelectionKind.LiveEntity } when ActiveWorld.IsLive => [selection.LiveEntity],
             { Kind: SelectionKind.DocumentNode, DocumentNodeId: { } node } when ReferenceEquals(selection.DocumentWorld, ActiveWorld) =>
                 preview?.EntitiesOf(node) ?? [],
             _ => [],
         };
-        if (entities.Count == 0 || Assets is null || PreviewPicking.Around(ActiveWorld.World, entities, Assets) is not { } box) return;
+        _outlined.Clear();
+        _outlined.UnionWith(entities);
+        if (_outlined.Count == 0 || PreviewPicking.Around(ActiveWorld.EntityDraws, _outlined) is not { } box) return;
         var draw = ImGui.GetWindowDrawList();
         foreach (var (from, to) in box.On(screen)) draw.AddLine(from, to, SelectionColor, 2);
     }

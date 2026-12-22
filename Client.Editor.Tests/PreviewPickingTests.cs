@@ -67,23 +67,31 @@ public sealed class PreviewPickingTests
     {
         using var kit = new PreviewKit();
         var world = kit.World.World;
-        world.InitGrid(new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1)));
-        var (a, b) = (Cube(new Vector3(0), 1), Cube(new Vector3(10, 0, 0), 2));
+        var draws = kit.World.EntityDraws;
+        var (a, b, undrawn) = (world.CreateEntity(), world.CreateEntity(), world.CreateEntity());
+        draws.Add(kit.Draw(new Vector3(1), Matrix4x4.Identity), [a]);
+        draws.Add(kit.Draw(new Vector3(1), Matrix4x4.CreateScale(2) * Matrix4x4.CreateTranslation(10, 0, 0)), b);
 
-        var one = PreviewPicking.Around(world, [b], kit.Assets)!.Value;
+        var one = PreviewPicking.Around(draws, new HashSet<EntityId> { b })!.Value;
         Assert.Equal(new Vector3(8, -2, -2), one.Corners[0]);
-        var both = PreviewPicking.Around(world, [a, b], kit.Assets)!.Value;
+        var both = PreviewPicking.Around(draws, new HashSet<EntityId> { a, b })!.Value;
         Assert.Equal((new Vector3(-1, -2, -2), new Vector3(12, 2, 2)), (both.Corners[0], both.Corners[7]));
-        Assert.Null(PreviewPicking.Around(world, [world.CreateEntity()], kit.Assets));
+        Assert.Null(PreviewPicking.Around(draws, new HashSet<EntityId> { undrawn }));
+    }
 
-        EntityId Cube(Vector3 position, f32 scale)
-        {
-            var entity = world.CreateEntity();
-            world.Position.Set(entity, new Position(position));
-            world.Rotation.Set(entity, new Rotation(Quaternion.Identity));
-            world.Scale.Set(entity, new Scale { Value = new Vector3(scale) });
-            world.Renderable.Set(entity, new Renderable { Mesh = default });
-            return entity;
-        }
+    [Fact]
+    public void An_entity_that_is_not_drawn_has_a_marker_to_click()
+    {
+        using var kit = new PreviewKit();
+        var world = kit.World.World;
+        var (drawn, lamp) = (world.CreateEntity(), world.CreateEntity());
+        world.Position.Set(drawn, new Position(new Vector3(0, 0, -5)));
+        world.Position.Set(lamp, new Position(new Vector3(0, 0, -10)));
+        kit.World.EntityDraws.Add(kit.Draw(new Vector3(1), Matrix4x4.Identity), drawn);
+
+        var markers = new EntityMarkers();
+        markers.Refresh(kit.World);
+        Assert.Equal(lamp, markers.At(kit.World, Screen, new Vector2(600, 550)));
+        Assert.Equal(EntityId.Invalid, markers.At(kit.World, Screen, new Vector2(640, 550)));
     }
 }
