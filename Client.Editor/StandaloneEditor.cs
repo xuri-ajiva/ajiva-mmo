@@ -27,6 +27,8 @@ using WebGpuSharp;
 // command-line library (System.CommandLine) instead of growing this list.
 if (args is ["cook", .. var cookArgs])
     return await CookCommand.RunAsync(cookArgs);
+if (args is ["cleanup", .. var cleanupArgs])
+    return CleanupCommand.Run(cleanupArgs);
 if (args is ["shot", .. var shotArgs])
     return await ShotCommand.RunAsync(shotArgs);
 

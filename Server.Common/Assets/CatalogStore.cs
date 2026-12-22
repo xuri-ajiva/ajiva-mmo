@@ -5,9 +5,10 @@ using MemoryPack;
 namespace Server.Common.Assets;
 
 /// <summary>
-/// Every catalog revision of a blob store. Catalogs are stored as blobs themselves; the file <c>revisions</c> in
+/// The catalog revisions of a blob store. Catalogs are stored as blobs themselves; the file <c>revisions</c> in
 /// <see cref="Folder"/> lists them as <c>{revision} {hash}</c> lines, oldest first, like a git reflog. A publish
-/// appends one line and flushes it to disk; a torn last line after a crash is ignored. Thread-safe.
+/// appends one line and flushes it to disk; a torn last line after a crash is ignored. The oldest may be gone, see
+/// <see cref="StoreCleanup"/>. Thread-safe.
 /// </summary>
 public sealed class CatalogStore
 {
@@ -32,8 +33,9 @@ public sealed class CatalogStore
             var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 2 && u64.TryParse(parts[0], CultureInfo.InvariantCulture, out var revision)
                                   && BlobHash.TryParse(parts[1], out var hash)
-                                  && revision == LatestRevision + 1)
+                                  && (LatestRevision == 0 || revision == LatestRevision + 1))
             {
+                if (LatestRevision == 0) FirstRevision = revision;
                 _hashes[revision] = hash;
                 LatestRevision = revision;
             }
@@ -41,6 +43,9 @@ public sealed class CatalogStore
     }
 
     public string Folder { get; }
+
+    /// <summary>The oldest that is still there; 1 while nothing has been published.</summary>
+    public u64 FirstRevision { get; private set; } = 1;
 
     /// <summary>0 while nothing has been published.</summary>
     public u64 LatestRevision { get; private set; }
@@ -65,6 +70,29 @@ public sealed class CatalogStore
             if (catalog.Revision != revision)
                 throw new InvalidDataException($"Catalog blob {hash} holds revision {catalog.Revision}, not {revision}.");
             return _loaded[revision] = catalog;
+        }
+    }
+
+    /// <summary>The blob that holds the catalog of <paramref name="revision"/>, which must exist.</summary>
+    public BlobHash HashOf(u64 revision)
+    {
+        lock (_lock) return _hashes[revision];
+    }
+
+    /// <summary>Drops the revisions before <paramref name="first"/> from the list. Their blobs stay.</summary>
+    internal void ForgetBefore(u64 first)
+    {
+        lock (_lock)
+        {
+            var temp = _log + ".new";
+            File.WriteAllLines(temp, _hashes.Where(entry => entry.Key >= first).OrderBy(entry => entry.Key)
+                .Select(entry => FormattableString.Invariant($"{entry.Key} {entry.Value}")));
+            File.Move(temp, _log, overwrite: true);
+            for (; FirstRevision < first; FirstRevision++)
+            {
+                _hashes.Remove(FirstRevision);
+                _loaded.Remove(FirstRevision);
+            }
         }
     }
 
