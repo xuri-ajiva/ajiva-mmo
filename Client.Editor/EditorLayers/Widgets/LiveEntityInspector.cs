@@ -188,8 +188,7 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
     }
 
     /// <summary>
-    /// An asset that a change brings in although servers and clients can't load it, as the fields call it. A material
-    /// file is fine: it shows here without a publish.
+    /// An asset that a change brings in although servers and clients can't load it, as the fields call it.
     /// </summary>
     private string? Missing(object component, object? before, JsonObject fields)
     {
@@ -197,8 +196,7 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
         {
             if (read(component) is not AssetId id || id == default || catalog.ContainsAsset(id)) continue;
             if (before is not null && read(before) is AssetId had && had == id) continue;
-            var reference = fields[name]!.GetValue<string>();
-            if (AssetPreviewResolver.MaterialFile(reference, null) is not { } file || !File.Exists(file)) return reference;
+            return fields[name]!.GetValue<string>();
         }
 
         return null;
@@ -231,6 +229,6 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
                 if (!ecs.NetState.TryGet(entity, out net)) return;
             if (!management.SetComponent(net.Id, ComponentTypes.Get<Renderable>(), changed))
                 logger.LogWarning("Can't change the material of {Entity}: there is no management connection to its server", net.Id);
-        });
+        }) { IsLive = true };
     }
 }

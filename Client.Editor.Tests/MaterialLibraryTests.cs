@@ -42,6 +42,20 @@ public sealed class MaterialLibraryTests : IDisposable
     }
 
     [Fact]
+    public void SaveChanged_writes_the_edits_a_cook_would_miss()
+    {
+        var path = Path.Combine(_folder, "glow.material.json");
+        var document = _materials.Create(path, null);
+        document.Change("Strength", new JsonObject { ["emissiveStrength"] = 4 }, "emissiveStrength");
+        Assert.DoesNotContain("emissiveStrength", File.ReadAllText(path));
+
+        _materials.SaveChanged();
+
+        Assert.False(document.Dirty);
+        Assert.Contains("emissiveStrength", File.ReadAllText(path));
+    }
+
+    [Fact]
     public async Task A_mistake_keeps_the_last_good_material_and_is_reported()
     {
         await CookedAsync("Brass");

@@ -414,6 +414,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     private void SaveOrSaveAsActive()
     {
+        _workspace.Materials?.SaveChanged();
         if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var p))
         {
             if (p.Doc.FilePath is null) RequestSaveAs();
@@ -459,6 +460,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_saveAsName));
         if (ImGui.Button("Save"))
         {
+            _workspace.Materials?.SaveChanged();
             var path = Path.Combine(folder, _saveAsName.Trim() + ext);
             if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var p))
             {
@@ -600,6 +602,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
     private void CookAndPublishActive()
     {
+        _workspace.Materials?.SaveChanged();
         if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var active) && active.Doc.FilePath is not null)
         {
             active.Doc.Save();

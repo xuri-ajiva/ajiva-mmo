@@ -5,7 +5,7 @@ using Common.Assets;
 
 namespace Client.Editor.Documents;
 
-/// <summary>A place in a document that names a material.</summary>
+/// <summary>A place in a document, or on a live entity, that names a material.</summary>
 /// <param name="Name">What the material is called in the document, such as the model's name for it.</param>
 /// <param name="Reference">The material as the document names it.</param>
 /// <param name="DocumentPath">What <paramref name="Reference"/> is relative to.</param>
@@ -13,6 +13,9 @@ namespace Client.Editor.Documents;
 public sealed record MaterialSlot(string Name, string Reference, string DocumentPath, IReadOnlyDictionary<string, string>? Aliases,
     Action<string> Assign)
 {
+    /// <summary>Whether it is on a server, where only what is in the catalog can be used.</summary>
+    public bool IsLive { get; init; }
+
     /// <summary>The material file it uses, or null for a material of a model or of the catalog.</summary>
     public string? File => AssetPreviewResolver.MaterialFile(Reference, DocumentPath, Aliases);
 

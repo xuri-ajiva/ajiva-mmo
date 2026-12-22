@@ -54,6 +54,13 @@ public sealed class MaterialLibrary(PreviewAssets assets, MaterialPreviews previ
         return _documents[document.FilePath] = document;
     }
 
+    /// <summary>Writes every material file with changes. A cook reads the files, so it misses what isn't written.</summary>
+    public void SaveChanged()
+    {
+        foreach (var document in _documents.Values)
+            if (document.Dirty) document.Save();
+    }
+
     /// <summary><see cref="AssetPreviewResolver.Resolve"/>, showing the material files it comes across.</summary>
     /// <exception cref="InvalidDataException">The reference is a material file that can't be read.</exception>
     public AssetId Resolve(string reference, string? documentPath, IReadOnlyDictionary<string, string>? aliases) =>

@@ -89,10 +89,19 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
             materials.Active = null;
 
         if (materials.Active is not null) _recent = materials.Active;
-        if (_recent is not null && !SameFile(_recent.FilePath, file) && ImGui.Button($"Use {_recent.Name} here"))
-            selected.AssignFile(_recent.FilePath);
+        if (_recent is not null && !SameFile(_recent.FilePath, file))
+        {
+            var published = !selected.IsLive || catalog.ContainsAsset(_recent.Id);
+            ImGui.BeginDisabled(!published);
+            if (ImGui.Button($"Use {_recent.Name} here")) selected.AssignFile(_recent.FilePath);
+            ImGui.EndDisabled();
+            if (!published && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip("Its server can only use it once it is published");
+        }
 
-        if (selected.Reference.Length > 0) RenderNew(materials, selected);
+        if (selected.IsLive && file is not null)
+            ImGui.TextDisabled("Changes show only in this editor until they are published.");
+        if (selected.Reference.Length > 0 && !selected.IsLive) RenderNew(materials, selected);
         return selected;
 
         static bool SameFile(string path, string? other) => string.Equals(path, other, StringComparison.OrdinalIgnoreCase);
@@ -118,11 +127,14 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
             return;
         }
 
-        var editable = origin is not null || slot.Reference.Length == 0;
+        var editable = !slot.IsLive && (origin is not null || slot.Reference.Length == 0);
         var name = FreeName(slot, origin);
-        ImGui.TextWrapped(editable
-            ? $"The first change makes Materials/{name}{MaterialCooker.Suffix} from it, which this node then uses."
-            : "The project has no source of this material, so it can only be looked at.");
+        ImGui.TextWrapped(slot.IsLive
+            ? "Locked: this entity is on a server, which only knows published materials, and this one has no file to change. " +
+              "Give its prefab or level another material and publish that."
+            : editable
+                ? $"The first change makes Materials/{name}{MaterialCooker.Suffix} from it, which this node then uses."
+                : "The project has no source of this material, so it can only be looked at.");
 
         JsonObject source = origin is null ? [] : new JsonObject { ["base"] = origin };
         ImGui.BeginDisabled(!editable);
@@ -192,7 +204,7 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         if (ImGui.Button("Cook & Publish"))
             Try(() =>
             {
-                document.Save();
+                materials.SaveChanged();
                 publisher.Publish(new SourceCookInput(document.FilePath));
             });
         ImGui.EndDisabled();
