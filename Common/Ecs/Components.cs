@@ -159,12 +159,23 @@ public partial struct PlayerInput
     public bool JumpPressed;
 }
 
+/// <summary>Whether something keeps light off what is behind it.</summary>
+public enum ShadowCasting : u8
+{
+    On,
+
+    /// <summary>Light passes, such as that of a lamp through its own shade.</summary>
+    Off,
+}
+
 /// <summary>What an entity looks like: the client draws Mesh with Material, or the built-in placeholder cube without both.</summary>
 [EcsComponent(Storage = ComponentStorage.Dense, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+[GrewFrom(32)] // Shadows
 public partial struct Renderable
 {
     public AssetId Mesh;
     public AssetId Material;
+    public ShadowCasting Shadows;
 }
 
 [EcsComponent(Sync = ComponentSync.Clients | ComponentSync.Workers)]

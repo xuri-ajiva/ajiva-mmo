@@ -13,7 +13,7 @@ using Interception;
 namespace Client.Renderer.Instancing;
 
 /// <summary>
-/// One instanced draw per (mesh, material) pair of the entities' <see cref="Renderable"/>, plus one dedicated
+/// One instanced draw per different <see cref="Renderable"/> of the entities, plus one dedicated
 /// deformable draw per animated entity with a rigged mesh so GPU skinning can write its private vertices.
 /// </summary>
 public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, ResourceManager loader, Scene scene,
@@ -30,7 +30,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     private u64 _appearanceVersion;
 
     /// <summary>A draw per look; kept while entities look like that, so its GPU buffers aren't made again.</summary>
-    private readonly Dictionary<(AssetId Mesh, AssetId Material), LookDraw> _looks = [];
+    private readonly Dictionary<(AssetId Mesh, AssetId Material, ShadowCasting Shadows), LookDraw> _looks = [];
     private readonly HashSet<(AssetId Mesh, AssetId Material)> _activeKeys = [];
 
     /// <summary>Dedicated draws for entities with <see cref="Animator"/> and a rigged mesh.</summary>
@@ -113,7 +113,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 continue;
             }
 
-            _activeKeys.Add(key);
+            _activeKeys.Add((key.Mesh, key.Material));
             _groups.Add(look);
             target.Meshes.Add(look.Draw);
         }
@@ -127,7 +127,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 continue;
             }
 
-            _activeKeys.Add(skinned.Key);
+            _activeKeys.Add((skinned.Key.Mesh, skinned.Key.Material));
             _activeSkinned.Add(skinned);
             target.Meshes.Add(skinned.Draw);
         }
@@ -160,7 +160,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         foreach (var entity in ecs.Query(ecs.Renderable))
         {
             ref readonly var renderable = ref ecs.Renderable.Get(entity);
-            var key = (renderable.Mesh, renderable.Material);
+            var key = (renderable.Mesh, renderable.Material, renderable.Shadows);
 
             if (ecs.Animator.Has(entity))
             {
@@ -176,7 +176,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                     _skinnedDraws.Remove(entity);
                 }
 
-                if (_appearances.TryCreateSkinnedDraw(key, $"Skinned::{entity}", out var restMesh) is { } draw)
+                if (_appearances.TryCreateSkinnedDraw((key.Mesh, key.Material), key.Shadows, $"Skinned::{entity}", out var restMesh) is { } draw)
                 {
                     _skinnedDraws[entity] = new SkinnedEntityDraw(entity, key, restMesh!, draw);
                     _seenSkinned.Add(entity);
@@ -185,7 +185,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             }
 
             if (!_looks.TryGetValue(key, out var look))
-                _looks[key] = look = new LookDraw(_appearances.CreateDraw(key));
+                _looks[key] = look = new LookDraw(_appearances.CreateDraw((key.Mesh, key.Material), key.Shadows));
 
             look.Entities.Add(entity);
         }
@@ -396,7 +396,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     [ExcludeFromInterception]
     internal sealed record SkinnedEntityDraw(
         EntityId Entity,
-        (AssetId Mesh, AssetId Material) Key,
+        (AssetId Mesh, AssetId Material, ShadowCasting Shadows) Key,
         PbrMesh RestMesh,
         PbrInstancedMeshBuffer Draw) : IDisposable
     {

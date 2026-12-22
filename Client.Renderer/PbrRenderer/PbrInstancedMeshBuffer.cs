@@ -38,6 +38,9 @@ public sealed class PbrInstancedMeshBuffer(
     /// <summary>Drawn over the opaque meshes, letting them through. It tints sunlight instead of casting a shadow.</summary>
     public bool Transparent => _material.AlphaMode == (u32)AlphaMode.Blend;
 
+    /// <summary>Whether it is drawn into shadow maps.</summary>
+    public bool CastsShadows { get; init; } = true;
+
     /// <summary>
     /// Drawn without back-face culling, with back faces lit from their own side. For thin sheets: a closed transparent
     /// mesh would count twice, once for each wall that light or the view passes.

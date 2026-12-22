@@ -218,6 +218,7 @@ public sealed class SunShadowPipeline : IDisposable
             hash.Add(mesh.Mesh.Data);
             hash.Add(mesh.Mesh.Geometry.Meshlets); // Another range once the finer levels are there.
             hash.Add(mesh.MeshPending);
+            hash.Add(mesh.CastsShadows);
             hash.Add(mesh.DoubleSided);
             hash.Add(mesh.Textures);
             hash.Add(mesh.MaterialIndex);
@@ -340,7 +341,7 @@ public sealed class SunShadowPipeline : IDisposable
             {
                 foreach (var caster in casters)
                 {
-                    if (!caster.Transparent || (caster.MeshPending && !drawPending)) continue;
+                    if (!caster.CastsShadows || !caster.Transparent || (caster.MeshPending && !drawPending)) continue;
                     if (caster.WorldBounds is var (min, max) && !ShadowCascades.Overlaps(_cascades[i], min, max)) continue;
                     draws.Add(caster, opaqueTextures: true);
                 }
@@ -449,7 +450,7 @@ public sealed class SunShadowPipeline : IDisposable
         var (draws, culled) = (0, 0);
         foreach (var caster in casters)
         {
-            if (caster.Transparent || (caster.MeshPending && !drawPending)) continue;
+            if (!caster.CastsShadows || caster.Transparent || (caster.MeshPending && !drawPending)) continue;
             if (caster.WorldBounds is var (min, max) && !ShadowCascades.Overlaps(_cascades[cascade], min, max))
             {
                 culled++;

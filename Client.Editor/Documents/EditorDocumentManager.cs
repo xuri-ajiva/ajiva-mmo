@@ -1122,6 +1122,18 @@ internal sealed class EditorDocumentManager : IEditorWidget
             ImGui.SetItemTooltip("Edit the prefab, also what it looks like, in a tab of its own");
         }
 
+        if (drawn || !string.IsNullOrEmpty(node.Model) || !string.IsNullOrEmpty(node.Prefab))
+        {
+            var castShadows = node.CastShadows;
+            if (ImGui.Checkbox("Casts shadows", ref castShadows))
+            {
+                node.CastShadows = castShadows;
+                Changed();
+            }
+
+            ImGui.SetItemTooltip("Turn it off for what has a lamp inside, so the light gets out.\nA prefab decides for each of its meshes unless it is off here.");
+        }
+
         ImGui.SeparatorText("Tags");
         string? removeTag = null;
         foreach (var tag in node.Tags)

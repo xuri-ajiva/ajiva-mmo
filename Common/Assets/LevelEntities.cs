@@ -38,7 +38,7 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
                 {
                     var single = new PrefabData([new PrefabEntity(-1, spawn.Components)]);
                     PrefabSpawner.Validate(single);
-                    spawns.Add((spawn with { Components = [] }, single));
+                    Add(spawn with { Components = [] }, single);
                     continue;
                 }
 
@@ -50,7 +50,7 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
                     prefabs[entry.Id] = prefab = loaded;
                 }
 
-                spawns.Add((spawn, prefab));
+                Add(spawn, prefab);
             }
             catch (Exception e) when (e is AssetLoadException or InvalidDataException)
             {
@@ -59,5 +59,9 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
         }
 
         return new LevelEntities(spawns, content, read, problems);
+
+        void Add(LevelSpawn spawn, PrefabData prefab) => spawns.Add(spawn.CastShadows
+            ? (spawn, prefab)
+            : (spawn with { Components = PrefabComponent.WithoutShadows(spawn.Components) }, prefab.WithoutShadows()));
     }
 }

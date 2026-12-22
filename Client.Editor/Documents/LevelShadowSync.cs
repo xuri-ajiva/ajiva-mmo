@@ -34,7 +34,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     private static readonly string[] FeatureKeys = ["light", "probe", "zone", "trigger"];
 
     private readonly PreviewEntities _entities = new(shadow.World);
-    private readonly Dictionary<(AssetId Mesh, AssetId Material), PrefabComponent[]> _looks = [];
+    private readonly Dictionary<(AssetId Mesh, AssetId Material, ShadowCasting Shadows), PrefabComponent[]> _looks = [];
     private readonly Dictionary<string, PrefabSource> _prefabs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<AssetId, PrefabSource> _catalogPrefabs = [];
     private readonly Dictionary<string, string> _problems = [];
@@ -206,7 +206,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
 
         if (!string.IsNullOrEmpty(node.Prefab)) ShowPrefab(node, at, features.Channels, body, context);
         else if (node.Extras.GetValueOrDefault("components") is JsonObject { Count: > 0 } components)
-            Place(_entities.Take(node.Id, context.Components.Read(components, node.Name)), at);
+            Place(_entities.Take(node.Id, WithShadowsOf(node, context.Components.Read(components, node.Name))), at);
 
         ShowFeatures(node, features);
         if (broken is not null) throw broken;
@@ -262,7 +262,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     }
 
     private void ShowMesh(LevelNode node, AssetId mesh, AssetId material, in Matrix4x4 transform, AssetChannels channels,
-        (PhysicsBodyKind Kind, i32 Material) body)
+        (PhysicsBodyKind Kind, i32 Material) body, ShadowCasting shadows = ShadowCasting.On)
     {
         if (body.Kind == PhysicsBodyKind.Dynamic)
         {
@@ -273,8 +273,10 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         if ((channels & AssetChannels.Collision) != 0)
             _colliders.Add(new LevelColliderInstance(mesh, transform, default, default, body.Kind, body.Material));
         if ((channels & AssetChannels.Render) == 0) return;
-        if (!_looks.TryGetValue((mesh, material), out var look))
-            _looks[(mesh, material)] = look = [PrefabComponent.Of(new Renderable { Mesh = mesh, Material = material })];
+        if (!node.CastShadows) shadows = ShadowCasting.Off;
+        if (!_looks.TryGetValue((mesh, material, shadows), out var look))
+            _looks[(mesh, material, shadows)] = look =
+                [PrefabComponent.Of(new Renderable { Mesh = mesh, Material = material, Shadows = shadows })];
         // Entities can't be sheared, so a turned part of an unevenly scaled node only comes close.
         if (!Matrix4x4.Decompose(transform, out var scale, out var rotation, out var position))
             (scale, rotation, position) = (Vector3.One, Quaternion.Identity, transform.Translation);
@@ -287,8 +289,11 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         if (assets?.Bounds(mesh) is not { } bounds) return;
         var (components, position, rotation, scale) = LevelCooker.DynamicPart(mesh, material, bounds.Min, bounds.Max, transform,
             LevelCooker.SurfaceOf(surface, node.Name), node.Name);
-        Place(_entities.Take(node.Id, components), new Placement(transform, position, rotation, scale));
+        Place(_entities.Take(node.Id, WithShadowsOf(node, components)), new Placement(transform, position, rotation, scale));
     }
+
+    private static IReadOnlyList<PrefabComponent> WithShadowsOf(LevelNode node, IReadOnlyList<PrefabComponent> components) =>
+        node.CastShadows ? components : PrefabComponent.WithoutShadows(components);
 
     /// <summary>The names of the model's meshes that are bodies, with their surfaces.</summary>
     private static JsonObject? DynamicMeshes(LevelNode node) =>
@@ -303,7 +308,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         if (!spawned)
         {
             foreach (var (look, local) in prefab.Baked)
-                ShowMesh(node, look.Mesh, look.Material, local * at.Matrix, channels!.Value, body);
+                ShowMesh(node, look.Mesh, look.Material, local * at.Matrix, channels!.Value, body, look.Shadows);
             return;
         }
 
@@ -318,7 +323,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
                 components = [.. components.Where(old => replaced.All(component => component.Type != old.Type)), .. replaced];
             }
 
-            entities[i] = _entities.Take(node.Id, components);
+            entities[i] = _entities.Take(node.Id, WithShadowsOf(node, components));
         }
 
         PrefabSpawner.Place(shadow.World, prefab.Data, entities, at.Position, at.Rotation, at.Scale);

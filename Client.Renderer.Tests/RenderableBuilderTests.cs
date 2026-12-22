@@ -73,6 +73,20 @@ public sealed class RenderableBuilderTests : IAsyncLifetime
         Assert.Empty(_target.Meshes);
     }
 
+    [Fact]
+    public void Entities_that_cast_no_shadow_get_a_draw_of_their_own()
+    {
+        Spawn(Vector3.Zero);
+        var lamp = Spawn(Vector3.One);
+        _world.Renderable.Set(lamp, new Renderable { Shadows = ShadowCasting.Off });
+        Frame();
+        Assert.Equal([false, true], _target.Meshes.Select(draw => draw.CastsShadows).Order());
+
+        _world.Renderable.Set(lamp, new Renderable());
+        Frame();
+        Assert.True(Assert.Single(_target.Meshes).CastsShadows);
+    }
+
     /// <summary>When an entity before it goes, an entity moves to another instance but must go on from where it was drawn.</summary>
     [Fact]
     public void Smoothing_follows_the_entity_not_its_instance()

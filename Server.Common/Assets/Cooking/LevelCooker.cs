@@ -227,6 +227,8 @@ public sealed class LevelCooker(
         var bodyKind = node.Physics?.Body ?? PhysicsBodyKind.Static;
         var anchor = node.Physics?.Anchor ?? false;
         var materialIndex = ResolvePhysicsMaterial(node.Physics?.Material, ctx.PhysicsMaterialIndices, nodeContext);
+        var castShadows = node.CastShadows ?? true;
+        var shadows = castShadows ? ShadowCasting.On : ShadowCasting.Off;
 
         // 1. Model placement
         if (node.Model is { Length: > 0 } modelRef)
@@ -253,7 +255,7 @@ public sealed class LevelCooker(
 
                 if ((channels & AssetChannels.Render) != 0)
                 {
-                    ctx.StaticInstances.Add(new StaticMeshInstance(inst.Mesh, material, instTransform));
+                    ctx.StaticInstances.Add(new StaticMeshInstance(inst.Mesh, material, instTransform, shadows));
                     ctx.MeshBounds[inst.Mesh] = localBounds;
                     AddDependency(ctx.Dependencies, inst.Mesh, AssetChannels.Render);
                     AddDependency(ctx.Dependencies, material, AssetChannels.Render);
@@ -292,7 +294,7 @@ public sealed class LevelCooker(
                 if (node.Material is not { Length: > 0 } matRef)
                     throw new InvalidDataException($"{nodeContext}: mesh '{meshRef}' needs a material when rendered.");
                 var matId = ResolveMaterial(matRef, ctx, nodeContext);
-                ctx.StaticInstances.Add(new StaticMeshInstance(meshId, matId, worldMatrix));
+                ctx.StaticInstances.Add(new StaticMeshInstance(meshId, matId, worldMatrix, shadows));
                 ctx.MeshBounds[meshId] = localBounds;
                 AddDependency(ctx.Dependencies, meshId, AssetChannels.Render);
                 AddDependency(ctx.Dependencies, matId, AssetChannels.Render);
@@ -323,7 +325,7 @@ public sealed class LevelCooker(
                 var spawnBody = node.Physics?.Body ?? PhysicsBodyKind.Dynamic;
                 ctx.Spawns.Add(new LevelSpawn(
                     name, prefabId, worldPos, worldRot, worldScale, overrides,
-                    spawnBody, node.Physics?.Material, anchor, validatedTags));
+                    spawnBody, node.Physics?.Material, anchor, validatedTags, castShadows));
                 AddDependency(ctx.Dependencies, prefabId, channels);
             }
             else
@@ -331,7 +333,7 @@ public sealed class LevelCooker(
                 if (prefabData is null)
                     throw new InvalidDataException(
                         $"{nodeContext}: prefab '{prefabRef}' cannot be baked statically because its PrefabData is not in this cook session.");
-                BakePrefabStatic(prefabData, worldMatrix, channels, bodyKind, materialIndex, anchor, validatedTags, ctx);
+                BakePrefabStatic(prefabData, worldMatrix, channels, bodyKind, materialIndex, anchor, castShadows, validatedTags, ctx);
             }
         }
         else if (node.Components is { Count: > 0 })
@@ -342,7 +344,7 @@ public sealed class LevelCooker(
             var spawnBody = node.Physics?.Body ?? PhysicsBodyKind.Dynamic;
             ctx.Spawns.Add(new LevelSpawn(
                 name, default, worldPos, worldRot, worldScale, components,
-                spawnBody, node.Physics?.Material, anchor, validatedTags));
+                spawnBody, node.Physics?.Material, anchor, validatedTags, castShadows));
         }
 
         // 5. to 8. Light, reflection probe, mood zone, trigger / physics volume
@@ -361,7 +363,7 @@ public sealed class LevelCooker(
         void SpawnBody(AssetId mesh, AssetId material, (Vector3 Min, Vector3 Max) bounds, in Matrix4x4 transform, SurfaceMaterial surface)
         {
             var (components, at, turned, scaled) = DynamicPart(mesh, material, bounds.Min, bounds.Max, transform, surface, nodeContext);
-            ctx.Spawns.Add(new LevelSpawn(name, default, at, turned, scaled, components, Tags: validatedTags));
+            ctx.Spawns.Add(new LevelSpawn(name, default, at, turned, scaled, components, Tags: validatedTags, CastShadows: castShadows));
             AddDependency(ctx.Dependencies, mesh, AssetChannels.Render);
             AddDependency(ctx.Dependencies, material, AssetChannels.Render);
         }
@@ -530,6 +532,7 @@ public sealed class LevelCooker(
         PhysicsBodyKind bodyKind,
         i32 materialIndex,
         bool anchor,
+        bool castShadows,
         string[]? tags,
         WalkContext ctx)
     {
@@ -568,7 +571,7 @@ public sealed class LevelCooker(
             var localBounds = GetMeshBounds(r.Mesh);
             if ((channels & AssetChannels.Render) != 0 && !r.Material.IsEmpty)
             {
-                ctx.StaticInstances.Add(new StaticMeshInstance(r.Mesh, r.Material, entityMatrix));
+                ctx.StaticInstances.Add(new StaticMeshInstance(r.Mesh, r.Material, entityMatrix, castShadows ? r.Shadows : ShadowCasting.Off));
                 ctx.MeshBounds[r.Mesh] = localBounds;
                 AddDependency(ctx.Dependencies, r.Mesh, AssetChannels.Render);
                 AddDependency(ctx.Dependencies, r.Material, AssetChannels.Render);
@@ -1167,6 +1170,7 @@ public sealed class LevelCooker(
         LevelScriptSource? Script = null,
         LevelSubLevelSource? Sublevel = null,
         LevelPhysicsSource? Physics = null,
+        bool? CastShadows = null,
         LevelNodeSource[]? Children = null);
 
     private sealed record LevelLightMotionSource(

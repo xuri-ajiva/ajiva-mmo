@@ -1,11 +1,13 @@
 using System.Numerics;
+using Common.Ecs;
 using MemoryPack;
 
 namespace Common.Assets;
 
 /// <param name="Transform">Model to world, row vectors (System.Numerics convention), in metres.</param>
 [MemoryPackable]
-public readonly partial record struct StaticMeshInstance(AssetId Mesh, AssetId Material, Matrix4x4 Transform);
+public readonly partial record struct StaticMeshInstance(AssetId Mesh, AssetId Material, Matrix4x4 Transform,
+    ShadowCasting Shadows = ShadowCasting.On);
 
 /// <summary>The model-space box of a mesh the level uses, so a placeholder can stand in until the mesh is loaded.</summary>
 [MemoryPackable]

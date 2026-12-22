@@ -130,7 +130,7 @@ internal sealed class LightShadowPipeline : IDisposable
     {
         foreach (var draw in draws)
         {
-            if (draw.Transparent || (draw.MeshPending && !drawPending)) continue;
+            if (!draw.CastsShadows || draw.Transparent || (draw.MeshPending && !drawPending)) continue;
             if (draw.WorldBounds is var (from, to) && !Overlap(min, max, from, to)) continue;
             // Opaque casters need no fragment shader, so no textures either.
             list.Add(draw, opaqueTextures: false);

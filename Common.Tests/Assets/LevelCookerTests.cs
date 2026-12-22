@@ -480,6 +480,27 @@ public sealed class LevelCookerTests
     }
 
     [Fact]
+    public void A_node_can_turn_off_the_shadows_of_what_it_draws()
+    {
+        using var kit = new ProjectKit();
+        var (session, id) = kit.CookLevel("lamps.level.json", """
+            {
+              "nodes": [
+                { "name": "Wall", "mesh": "../Props/box.obj#mesh/Box", "material": "../Props/box.obj#material/Red" },
+                { "name": "Shade", "mesh": "../Props/box.obj#mesh/Box", "material": "../Props/box.obj#material/Red", "castShadows": false },
+                { "name": "Baked", "prefab": "../Props/crate.prefab.json", "channels": "visual", "castShadows": false },
+                { "name": "Spawned", "prefab": "../Props/crate.prefab.json", "castShadows": false }
+              ]
+            }
+            """);
+
+        var level = session.Entries.Single(entry => entry.Id == id);
+        var instances = ReadBlob<LevelRenderData>(session, level, AssetChannels.Render).Geometry.Instances;
+        Assert.Equal([ShadowCasting.On, ShadowCasting.Off, ShadowCasting.Off, ShadowCasting.Off], instances.Select(part => part.Shadows));
+        Assert.False(Assert.Single(ReadBlob<LevelLogicData>(session, level, AssetChannels.Logic).Spawns).CastShadows);
+    }
+
+    [Fact]
     public void Dynamic_parts_of_a_model_are_spawned_at_rest_instead_of_being_level_geometry()
     {
         using var kit = new ProjectKit();

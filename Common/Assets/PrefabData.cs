@@ -8,7 +8,12 @@ namespace Common.Assets;
 /// (meshes, materials) are the prefab's dependencies in the catalog.
 /// </summary>
 [MemoryPackable]
-public sealed partial record PrefabData(IReadOnlyList<PrefabEntity> Entities);
+public sealed partial record PrefabData(IReadOnlyList<PrefabEntity> Entities)
+{
+    /// <summary>The prefab with nothing in it that casts a shadow.</summary>
+    public PrefabData WithoutShadows() =>
+        new([.. Entities.Select(entity => entity with { Components = PrefabComponent.WithoutShadows(entity.Components) })]);
+}
 
 /// <param name="Parent">
 /// Index of the parent entity, lower than this entity's own, or -1 for a root, which is placed at the spawn point.
@@ -23,4 +28,12 @@ public readonly partial record struct PrefabComponent(ComponentTypeId Type, u8[]
 {
     public static PrefabComponent Of<T>(in T component) where T : struct, IEcsComponent<T> =>
         new(T.ComponentTypeId, ComponentTypes.Get<T>().ToData(component));
+
+    /// <summary>The components with <see cref="Renderable.Shadows"/> off.</summary>
+    public static IReadOnlyList<PrefabComponent> WithoutShadows(IReadOnlyList<PrefabComponent> components) =>
+    [
+        .. components.Select(component => component.Type == Renderable.ComponentTypeId
+            ? Of(ComponentTypes.Get<Renderable>().Read(component.Data) with { Shadows = ShadowCasting.Off })
+            : component),
+    ];
 }

@@ -19,6 +19,9 @@ public sealed class LevelNode
     public string? Model { get; set; }
     public string? Prefab { get; set; }
 
+    /// <summary>False turns off the shadows of all that the node's mesh, model or prefab draws.</summary>
+    public bool CastShadows { get; set; } = true;
+
     /// <summary>Additional JSON properties preserved verbatim on save (physics, light, probe, zone, trigger, marker, script, subLevel, etc.).</summary>
     public Dictionary<string, JsonNode?> Extras { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -47,7 +50,7 @@ public sealed class LevelDocument
     private static readonly HashSet<string> KnownNodeKeys = new(StringComparer.OrdinalIgnoreCase)
     {
         "name", "position", "rotation", "scale", "channels", "tags",
-        "mesh", "material", "model", "prefab", "children",
+        "mesh", "material", "model", "prefab", "castShadows", "children",
     };
 
     /// <summary>The file as last read or written.</summary>
@@ -136,6 +139,7 @@ public sealed class LevelDocument
             Material = obj["material"]?.GetValue<string>(),
             Model = obj["model"]?.GetValue<string>(),
             Prefab = obj["prefab"]?.GetValue<string>(),
+            CastShadows = obj["castShadows"]?.GetValue<bool>() ?? true,
         };
 
         if (obj["rotation"] is { } rotation) node.WrittenRotation = (rotation.DeepClone(), node.Rotation);
@@ -204,6 +208,7 @@ public sealed class LevelDocument
         if (!string.IsNullOrEmpty(node.Material)) obj["material"] = node.Material;
         if (!string.IsNullOrEmpty(node.Model)) obj["model"] = node.Model;
         if (!string.IsNullOrEmpty(node.Prefab)) obj["prefab"] = node.Prefab;
+        if (!node.CastShadows || node.Written.Contains("castShadows")) obj["castShadows"] = node.CastShadows;
 
         if (node.Extras.TryGetValue("channels", out var rawChannels) && rawChannels is not null)
             obj["channels"] = rawChannels.DeepClone();

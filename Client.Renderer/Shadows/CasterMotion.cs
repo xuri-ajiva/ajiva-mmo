@@ -27,7 +27,7 @@ internal sealed class CasterMotion
         _moved.Clear();
         foreach (var draw in draws)
         {
-            if (draw.Transparent) continue;
+            if (!draw.CastsShadows || draw.Transparent) continue;
             if (!_known.TryGetValue(draw, out var known)) _known.Add(draw, known = new Known());
             known.SeenAt = _frame;
             Compare(draw, known);

@@ -149,6 +149,25 @@ public sealed class LevelShadowSyncTests : IDisposable
     }
 
     [Fact]
+    public void Turning_shadows_off_reaches_a_placed_prefab_and_turning_them_on_too()
+    {
+        var node = LevelDocument.Parse("""{ "nodes": [ { "name": "Lamp", "castShadows": false } ] }""", PreviewKit.LevelPath);
+        Assert.False(node.Nodes[0].CastShadows);
+        Assert.Contains("\"castShadows\": false", node.ToJson());
+
+        Child("Crates").CastShadows = false;
+        _preview.Sync(_level, _kit.Contains);
+        Assert.All(Shadows(), shadows => Assert.Equal(ShadowCasting.Off, shadows));
+
+        Child("Crates").CastShadows = true;
+        _preview.Sync(_level, _kit.Contains);
+        Assert.All(Shadows(), shadows => Assert.Equal(ShadowCasting.On, shadows));
+
+        ShadowCasting[] Shadows() =>
+            [.. _preview.EntitiesOf(Child("Crates").Id).Select(crate => _kit.World.World.Renderable.Get(crate).Shadows)];
+    }
+
+    [Fact]
     public async Task A_prefab_of_the_catalog_shows_like_its_file()
     {
         _level.Assets["published"] = _kit.Crates.ToString();

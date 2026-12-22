@@ -1,3 +1,4 @@
+using Common.Assets;
 using Common.Ecs;
 using Xunit;
 
@@ -127,5 +128,18 @@ public sealed class ComponentStoreTests
         Assert.Equal(new Velocity { Linear = new(1, 2, 3), Angular = new(4, 5, 6) }, type.Read(stored.AsSpan(..24)));
         Assert.True(type.Read(stored).Resting);
         Assert.Throws<InvalidDataException>(() => type.Read(stored.AsSpan(..20)));
+    }
+
+    [Fact]
+    public void A_prefab_without_shadows_only_differs_in_that()
+    {
+        var health = PrefabComponent.Of(new Health { Current = 1, Max = 2 });
+        var look = new Renderable { Mesh = new(1), Material = new(2) };
+        var prefab = new PrefabData([new(-1, [health]), new(0, [PrefabComponent.Of(look), health])]).WithoutShadows();
+
+        Assert.Equal([health], prefab.Entities[0].Components);
+        Assert.Equal((0, health), (prefab.Entities[1].Parent, prefab.Entities[1].Components[1]));
+        Assert.Equal(look with { Shadows = ShadowCasting.Off },
+            ComponentTypes.Get<Renderable>().Read(prefab.Entities[1].Components[0].Data));
     }
 }

@@ -1,6 +1,7 @@
 ﻿using System.Numerics;
 using System.Threading.Channels;
 using Common.Assets;
+using Common.Ecs;
 using Client.Renderer.Instancing;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Resources;
@@ -399,7 +400,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     }
 
     /// <summary>
-    /// One instanced draw per (mesh, material) pair of the level, with a placeholder mesh and no textures yet. The
+    /// One instanced draw per (mesh, material, shadows) of the level, with a placeholder mesh and no textures yet. The
     /// placeholder is the built-in cube stretched to the mesh's bounds, so its instances get box transforms until the
     /// mesh swaps in. The material uniform keeps its texture bits cleared until the texture arrives, so the shader
     /// uses the factors.
@@ -416,9 +417,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
         List<PbrInstancedMeshBuffer> buffers = [];
         try
         {
-            foreach (var group in level.Instances.GroupBy(instance => (instance.Mesh, instance.Material)))
+            foreach (var group in level.Instances.GroupBy(instance => (instance.Mesh, instance.Material, instance.Shadows)))
             {
-                var (meshId, materialId) = group.Key;
+                var (meshId, materialId, shadows) = group.Key;
                 if (!materials.TryGetValue(materialId, out var material))
                 {
                     materials[materialId] = material = assets.Material(entries[materialId]);
@@ -429,7 +430,10 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                 var uniform = PbrMaterials.ToUniform(material, materialIndex[materialId],
                     PbrMaterials.LevelObject | (u32)buffers.Count + 1);
                 uniform.TextureFlags &= ~TextureBits;
-                var buffer = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Clone(label), uniform);
+                var buffer = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Clone(label), uniform)
+                {
+                    CastsShadows = shadows == ShadowCasting.On,
+                };
                 buffers.Add(buffer);
                 buffer.DoubleSided = material.DoubleSided;
                 buffer.MeshPending = true;

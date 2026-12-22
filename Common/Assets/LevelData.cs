@@ -288,6 +288,7 @@ public sealed partial record LevelCollisionData(
     IReadOnlyList<LevelTriggerVolume> Triggers);
 
 /// <summary>A placed prefab or inline ECS entity spawned by the worker owning its region.</summary>
+/// <param name="CastShadows">False turns off the shadows of all its entities, whatever the prefab says.</param>
 [MemoryPackable]
 public sealed partial record LevelSpawn(
     string Name,
@@ -299,7 +300,8 @@ public sealed partial record LevelSpawn(
     PhysicsBodyKind BodyKind = PhysicsBodyKind.Dynamic,
     string? PhysicsMaterial = null,
     bool Anchor = false,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    bool CastShadows = true);
 
 /// <summary>A named world-space transform used by scripts and spawn logic (player spawns, boss arenas, patrols).</summary>
 [MemoryPackable]

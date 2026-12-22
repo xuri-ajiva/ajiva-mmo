@@ -59,7 +59,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     }
 
     /// <summary>A draw for entities that look like <paramref name="key"/>; the caller owns it.</summary>
-    public PbrInstancedMeshBuffer CreateDraw((AssetId Mesh, AssetId Material) key)
+    public PbrInstancedMeshBuffer CreateDraw((AssetId Mesh, AssetId Material) key, ShadowCasting shadows = ShadowCasting.On)
     {
         if (key.Mesh == BuiltInAssets.CapsuleMesh)
         {
@@ -75,12 +75,18 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
                 textureFlags: 0,
                 alphaCutoff: 0.5f,
                 alphaMode: 0);
-            return new PbrInstancedMeshBuffer(_loader.DefaultPbrCapsuleMesh.Reference(), playerMat);
+            return new PbrInstancedMeshBuffer(_loader.DefaultPbrCapsuleMesh.Reference(), playerMat)
+            {
+                CastsShadows = shadows == ShadowCasting.On,
+            };
         }
 
         var look = Get(key).Look;
         var draw = new PbrInstancedMeshBuffer(look?.Mesh.Reference() ?? _loader.DefaultPbrCubeMesh.Reference(),
-            look is null ? PbrMaterials.Placeholder() : default);
+            look is null ? PbrMaterials.Placeholder() : default)
+        {
+            CastsShadows = shadows == ShadowCasting.On,
+        };
         if (look is null) return draw;
 
         ApplyLookMaterial(draw, look, PreviewOf(key));
@@ -91,7 +97,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     /// Creates a dedicated deformable draw for one animated entity when its look has finished loading and carries skin
     /// data; returns null while loading or for non-rigged meshes.
     /// </summary>
-    public PbrInstancedMeshBuffer? TryCreateSkinnedDraw((AssetId Mesh, AssetId Material) key, string label,
+    public PbrInstancedMeshBuffer? TryCreateSkinnedDraw((AssetId Mesh, AssetId Material) key, ShadowCasting shadows, string label,
         out PbrMesh? restMesh)
     {
         var look = Get(key).Look;
@@ -102,7 +108,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         }
 
         var skinnedMesh = _loader.CreateSkinnedMeshInstance(label, look.Mesh);
-        var draw = new PbrInstancedMeshBuffer(skinnedMesh, default);
+        var draw = new PbrInstancedMeshBuffer(skinnedMesh, default) { CastsShadows = shadows == ShadowCasting.On };
         ApplyLookMaterial(draw, look, PreviewOf(key));
         restMesh = look.Mesh.Reference();
         return draw;
