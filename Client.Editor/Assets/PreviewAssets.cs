@@ -83,11 +83,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         var blob = closure.Assets.First(asset => asset.Id == mesh).Blobs.FirstOrDefault(blob => blob.Channel == AssetChannels.Collision);
         if (blob.Hash == default) return null;
         await assets.Source.FetchAsync([blob.Hash], token);
-        await using var stream = assets.Source.Blobs.OpenRead(blob.Hash)
-                                 ?? throw new AssetLoadException($"Blob {blob.Hash} of {mesh} is not in the cache.");
-        var bytes = new u8[blob.Size];
-        await stream.ReadExactlyAsync(bytes, token);
-        return bytes;
+        return BlobContent.Read(assets.Source.Blobs, blob);
     }
 
     /// <summary>Waits until nothing is loading, for tools without frames.</summary>
@@ -161,11 +157,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         var entry = await ResolveAsync(id, AssetType.Mesh);
         var blob = entry.Blobs.First(blob => (blob.Channel & AssetChannels.Render) != 0 && blob.Variant == SceneVertex.Layout.Hash);
         await assets.Source.FetchAsync([blob.Hash]);
-        await using var stream = assets.Source.Blobs.OpenRead(blob.Hash)
-                                 ?? throw new AssetLoadException($"Blob {blob.Hash} of {entry.Name} is not in the cache.");
-        var header = new u8[MeshBlobHeader.Size];
-        await stream.ReadExactlyAsync(header);
-        var mesh = MeshBlobHeader.Read(header, blob.Size);
+        var mesh = MeshBlobHeader.Read(BlobContent.Read(assets.Source.Blobs, blob), blob.ContentSize);
         return new MeshBounds(entry.Name, mesh.BoundsMin, mesh.BoundsMax);
     }
 

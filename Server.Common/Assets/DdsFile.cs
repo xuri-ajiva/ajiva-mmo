@@ -14,22 +14,15 @@ public static class DdsFile
 
     /// <param name="blobs">Those of the texture; the first has the header.</param>
     /// <exception cref="InvalidDataException">They are not a texture, or not all of it.</exception>
-    public static void Write(IReadOnlyList<AssetBlob> blobs, Func<AssetBlob, Stream> open, Stream destination)
+    public static void Write(IReadOnlyList<AssetBlob> blobs, Func<AssetBlob, u8[]> read, Stream destination)
     {
-        using var first = open(blobs[0]);
-        Span<u8> source = stackalloc u8[TextureBlobHeader.Size];
-        first.ReadExactly(source);
-        var texture = TextureBlobHeader.Read(source, blobs[0].Size);
+        var first = read(blobs[0]);
+        var texture = TextureBlobHeader.Read(first, (u64)first.Length);
         Span<u8> header = stackalloc u8[HeaderSize];
         WriteHeader(texture, header);
         destination.Write(header);
-        for (var level = 0u; level < texture.LargeMips; level++)
-        {
-            using var mip = open(texture.LargeMip(blobs, level));
-            mip.CopyTo(destination);
-        }
-
-        first.CopyTo(destination);
+        for (var level = 0u; level < texture.LargeMips; level++) destination.Write(read(texture.LargeMip(blobs, level)));
+        destination.Write(first.AsSpan(TextureBlobHeader.Size));
     }
 
     private static void WriteHeader(TextureBlobHeader texture, Span<u8> destination)

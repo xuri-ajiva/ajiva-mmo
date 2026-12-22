@@ -54,7 +54,7 @@ public readonly record struct TextureBlobHeader(TextureBlobFormat Format, u32 Wi
     public AssetBlob LargeMip(IReadOnlyList<AssetBlob> blobs, u32 level)
     {
         foreach (var blob in blobs)
-            if (blob.Variant == MipVariant(level) && blob.Size == MipBytes(level)) return blob;
+            if (blob.Variant == MipVariant(level) && blob.ContentSize == MipBytes(level)) return blob;
         throw new InvalidDataException($"The texture has no blob of {MipBytes(level)} bytes for mip {level}.");
     }
 

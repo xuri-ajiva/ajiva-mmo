@@ -24,9 +24,7 @@ public sealed class ShaderCookerTests
             shaders.Select(entry => entry.Id).ToHashSet());
         foreach (var entry in shaders)
         {
-            using var stream = session.Store.OpenRead(Assert.Single(entry.Blobs).Hash)!;
-            var bytes = new u8[stream.Length];
-            stream.ReadExactly(bytes);
+            var bytes = BlobContent.Read(session.Store, Assert.Single(entry.Blobs));
             Assert.Contains(MemoryPackSerializer.Deserialize<ShaderData>(bytes), new[] { gizmo, imgui });
         }
     }

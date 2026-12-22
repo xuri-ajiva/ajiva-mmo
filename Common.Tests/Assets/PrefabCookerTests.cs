@@ -55,8 +55,7 @@ public sealed class PrefabCookerTests
             ],
             entry.Dependencies.OrderBy(d => d.Id == Material));
 
-        using var reader = session.Store.OpenRead(blob.Hash)!;
-        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(ReadAll(reader))!;
+        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))!;
         Assert.Equal(-1, prefab.Entities[0].Parent);
         Assert.Equal(0, prefab.Entities[1].Parent);
         var renderable = prefab.Entities[0].Components.Single(c => c.Type == Renderable.ComponentTypeId);
@@ -73,13 +72,6 @@ public sealed class PrefabCookerTests
         Assert.Equal(new Position(Vector3.UnitY) { Level = 2 }, ComponentTypes.Get<Position>().Read(position.Data));
         var rotation = prefab.Entities[1].Components.Single(c => c.Type == Rotation.ComponentTypeId);
         Assert.Equal(Quaternion.Identity, ComponentTypes.Get<Rotation>().Read(rotation.Data).Value);
-    }
-
-    private static u8[] ReadAll(Stream stream)
-    {
-        using var copy = new MemoryStream();
-        stream.CopyTo(copy);
-        return copy.ToArray();
     }
 
     private static readonly VertexLayout Layout = new(60,

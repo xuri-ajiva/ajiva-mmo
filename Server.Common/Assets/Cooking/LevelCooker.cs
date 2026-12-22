@@ -700,7 +700,7 @@ public sealed class LevelCooker(
             var id = _prefabCooker.Cook(full, prefabKey);
             var entry = session.Entries.Single(e => e.Id == id);
             var blob = entry.Blobs.Single(b => (b.Channel & AssetChannels.Logic) != 0);
-            var data = MemoryPackSerializer.Deserialize<PrefabData>(ReadBlob(session.Store, blob))
+            var data = MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))
                        ?? throw new InvalidDataException($"{context}: cooked prefab '{prefabKey}' is empty.");
             return _cookedPrefabs[full] = (id, data);
         }
@@ -1062,15 +1062,6 @@ public sealed class LevelCooker(
         [var x, var y, var z, var w] => Quaternion.Normalize(new Quaternion(x, y, z, w)),
         _ => throw new InvalidDataException($"{context}: expected 3 Euler degrees [yaw, pitch, roll] or 4 quaternion numbers."),
     };
-
-    private static u8[] ReadBlob(IBlobStore store, AssetBlob blob)
-    {
-        using var stream = store.OpenRead(blob.Hash)
-                           ?? throw new InvalidDataException($"Blob {blob.Hash} is missing from the store.");
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
-        return bytes;
-    }
 
     // --- JSON source DTOs ---
 

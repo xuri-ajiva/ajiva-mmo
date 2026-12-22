@@ -53,9 +53,7 @@ internal static class ShotCommand
     private static (Vector3 Min, Vector3 Max) WorldBounds(IBlobStore blobs, AssetEntry level)
     {
         var blob = level.Blobs.First(AssetResources.IsRenderBlob);
-        using var stream = blobs.OpenRead(blob.Hash)
-                           ?? throw new InvalidDataException($"The store has no blob for level {level.Name}.");
-        var levelData = MemoryPackSerializer.Deserialize<LevelRenderData>(ReadAll(stream))
+        var levelData = MemoryPackSerializer.Deserialize<LevelRenderData>(BlobContent.Read(blobs, blob))
                         ?? throw new InvalidDataException($"Level {level.Name} is empty.");
         var scene = levelData.Geometry;
         var meshes = scene.Meshes.ToDictionary(m => m.Mesh);
@@ -73,13 +71,6 @@ internal static class ShotCommand
         }
 
         return (min, max);
-
-        static byte[] ReadAll(Stream stream)
-        {
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            return memory.ToArray();
-        }
     }
 
     /// <summary>How long a level may take to load before the shot gives up.</summary>

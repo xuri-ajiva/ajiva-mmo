@@ -29,14 +29,14 @@ public static class LevelColliders
         if (!entries.TryGetValue(root, out var level) || level.Type != AssetType.Level)
             throw new InvalidDataException($"Asset {levelName} ({root}) is not a level.");
 
-        var data = MemoryPackSerializer.Deserialize<LevelCollisionData>(await ReadAsync(assets, level, token))
+        var data = MemoryPackSerializer.Deserialize<LevelCollisionData>(Read(assets, level))
                    ?? throw new InvalidDataException($"Level {levelName} has an empty collision blob.");
         var meshes = new Dictionary<AssetId, u8[]>();
         foreach (var instance in data.Instances)
         {
             if (meshes.ContainsKey(instance.Mesh) || !entries.TryGetValue(instance.Mesh, out var mesh)) continue;
             if (mesh.Blobs.Any(blob => blob.Channel == AssetChannels.Collision))
-                meshes[instance.Mesh] = await ReadAsync(assets, mesh, token);
+                meshes[instance.Mesh] = Read(assets, mesh);
         }
 
         var built = Build(data, id => meshes.GetValueOrDefault(id), wanted, closure.Revision);
@@ -147,15 +147,11 @@ public static class LevelColliders
         return new PhysicsMaterial(m.Friction, m.Restitution, m.Density);
     }
 
-    private static async Task<u8[]> ReadAsync(IAssetSource assets, AssetEntry entry, CancellationToken token)
+    private static u8[] Read(IAssetSource assets, AssetEntry entry)
     {
         var blob = entry.Blobs.FirstOrDefault(blob => blob.Channel == AssetChannels.Collision);
         if (blob.Hash == default) throw new InvalidDataException($"Asset {entry.Name} has no collision blob.");
-        await using var stream = assets.Blobs.OpenRead(blob.Hash)
-                                 ?? throw new AssetLoadException($"Blob {blob.Hash} of {entry.Name} is not in the cache.");
-        var bytes = new u8[blob.Size];
-        await stream.ReadExactlyAsync(bytes, token);
-        return bytes;
+        return BlobContent.Read(assets.Blobs, blob);
     }
 }
 

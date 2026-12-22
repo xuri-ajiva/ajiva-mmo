@@ -103,9 +103,7 @@ public sealed class MaterialCookerTests : IDisposable
     private static u8[] Blob(CookSession session, AssetId id, AssetChannels channel)
     {
         var blob = session.Entries.Single(entry => entry.Id == id).Blobs.First(blob => (blob.Channel & channel) != 0);
-        using var stream = session.Store.OpenRead(blob.Hash)!;
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
+        var bytes = BlobContent.Read(session.Store, blob);
         return bytes;
     }
 }

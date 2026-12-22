@@ -128,9 +128,6 @@ public sealed class LevelColliderTests
     private static u8[] Read(CookSession session, AssetEntry entry)
     {
         var blob = entry.Blobs.Single(b => b.Channel == AssetChannels.Collision);
-        using var stream = session.Store.OpenRead(blob.Hash)!;
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
-        return bytes;
+        return BlobContent.Read(session.Store, blob);
     }
 }

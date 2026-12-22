@@ -28,7 +28,7 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
         if (logic.Hash == default) return new LevelEntities(spawns, content, read, problems);
 
         content.Add(logic.Hash);
-        var data = await PrefabAssets.ReadAsync<LevelLogicData>(assets, level, logic, token);
+        var data = PrefabAssets.Read<LevelLogicData>(assets, level, logic);
         Dictionary<AssetId, PrefabData> prefabs = [];
         foreach (var spawn in data.Spawns)
         {

@@ -100,9 +100,7 @@ public sealed class ModelCookerTests : IDisposable
             ])));
 
         var blob = session.Entries.Single(entry => entry.Type == AssetType.Material).Blobs.Single();
-        using var stream = session.Store.OpenRead(blob.Hash)!;
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
+        var bytes = BlobContent.Read(session.Store, blob);
         return MemoryPackSerializer.Deserialize<MaterialData>(bytes)!;
     }
 

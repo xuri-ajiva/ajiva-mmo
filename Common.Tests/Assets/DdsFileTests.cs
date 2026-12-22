@@ -21,7 +21,7 @@ public sealed class DdsFileTests
         var store = new MemoryBlobStore();
         using var file = new MemoryStream();
 
-        DdsFile.Write(texture.Write(new CookSession(store)), blob => store.OpenRead(blob.Hash)!, file);
+        DdsFile.Write(texture.Write(new CookSession(store)), blob => BlobContent.Read(store, blob), file);
 
         var dds = file.ToArray();
         Assert.Equal("DDS "u8, dds.AsSpan(0, 4));
@@ -40,7 +40,7 @@ public sealed class DdsFileTests
         using var file = new MemoryStream();
 
         Assert.Throws<InvalidDataException>(() => DdsFile.Write([new AssetBlob(AssetChannels.Render, 0, default, 64)],
-            _ => new MemoryStream(new u8[64]), file));
+            _ => new u8[64], file));
 
         Assert.Equal(0, file.Length);
     }

@@ -16,8 +16,10 @@ public sealed class CookSession(IBlobStore store)
 
     public bool Contains(AssetId id) => _entries.ContainsKey(id);
 
-    public AssetBlob WriteBlob(AssetChannels channel, u64 variant, ReadOnlySpan<u8> bytes)
+    public AssetBlob WriteBlob(AssetChannels channel, u64 variant, ReadOnlySpan<u8> content)
     {
+        var packed = BlobContent.Pack(content);
+        var bytes = packed ?? content;
         var hash = BlobHash.Compute(bytes);
         if (!Store.Contains(hash))
         {
@@ -27,7 +29,7 @@ public sealed class CookSession(IBlobStore store)
             BytesWritten += (u64)bytes.Length;
         }
 
-        return new AssetBlob(channel, variant, hash, (u64)bytes.Length);
+        return new AssetBlob(channel, variant, hash, (u64)bytes.Length, packed is null ? 0 : (u64)content.Length);
     }
 
     public void Add(AssetEntry entry)

@@ -79,10 +79,7 @@ public sealed class ShaderPublisherTests : IAsyncDisposable
     private string PublishedText(string name)
     {
         Assert.True(_catalogs.Latest!.TryGet(AssetId.FromKey(ShaderAssets.Key(name)), out var entry));
-        using var stream = _serverBlobs.OpenRead(entry!.Blobs[0].Hash)!;
-        var bytes = new u8[stream.Length];
-        stream.ReadExactly(bytes);
-        return MemoryPackSerializer.Deserialize<ShaderData>(bytes)!.Wgsl;
+        return MemoryPackSerializer.Deserialize<ShaderData>(BlobContent.Read(_serverBlobs, entry!.Blobs[0]))!.Wgsl;
     }
 
     [Fact]

@@ -99,10 +99,7 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         var id = models.ResolveRelative(reference[..hash], directory, reference[(hash + 1)..]);
         var entry = session.Entries.First(entry => entry.Id == id);
         if (entry.Type != AssetType.Material) throw new InvalidDataException($"The base '{reference}' is a {entry.Type}.");
-        using var stream = session.Store.OpenRead(entry.Blobs[0].Hash)!;
-        var bytes = new u8[entry.Blobs[0].Size];
-        stream.ReadExactly(bytes);
-        return MemoryPackSerializer.Deserialize<MaterialData>(bytes)!;
+        return MemoryPackSerializer.Deserialize<MaterialData>(BlobContent.Read(session.Store, entry.Blobs[0]))!;
     }
 
     /// <summary>What a source makes of its base, so an editor can preview it with what a cook would.</summary>
