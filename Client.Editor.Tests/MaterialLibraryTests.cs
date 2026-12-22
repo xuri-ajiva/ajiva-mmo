@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Client.Editor.Assets;
 using Client.Editor.Documents;
 using Client.Editor.Workspace;
 using Common.Assets;
@@ -15,7 +16,7 @@ public sealed class MaterialLibraryTests : IDisposable
     private readonly PreviewKit _kit = new();
     private readonly MaterialLibrary _materials;
 
-    public MaterialLibraryTests() => _materials = new MaterialLibrary(_kit.Assets, _kit.Previews) { CatalogContains = _kit.Contains };
+    public MaterialLibraryTests() => _materials = new MaterialLibrary(_kit.Assets, _kit.Previews, _kit.Textures) { CatalogContains = _kit.Contains };
 
     public void Dispose()
     {
@@ -79,6 +80,49 @@ public sealed class MaterialLibraryTests : IDisposable
         Assert.Equal(file.FilePath, Slots().Single(slot => slot.Name == "Pearl").File);
 
         IReadOnlyList<MaterialSlot> Slots() => MaterialSlot.Of(level, level.Nodes[0], _kit.Assets, _kit.Contains, () => { });
+    }
+
+    [Fact]
+    public async Task A_picture_shows_without_a_publish_and_follows_its_file()
+    {
+        var picture = Path.Combine(_folder, "red.tga");
+        Save(255, 0, 0);
+        var document = _materials.Create(Path.Combine(_folder, "wall.material.json"), null);
+        document.Change("Texture", new JsonObject { ["baseColorTexture"] = "red.tga" }, "texture");
+        _materials.Update();
+        await _kit.Textures.IdleAsync();
+
+        var texture = Shown(document).BaseColorTexture.Texture;
+        var red = _kit.Previews.Texture(texture);
+        Assert.NotNull(red);
+        Assert.Null(_kit.Textures.StatusOf(texture));
+
+        Save(0, 0, 255);
+        File.SetLastWriteTimeUtc(picture, DateTime.UtcNow.AddMinutes(1));
+        await _kit.Textures.IdleAsync();
+        Assert.NotEqual(red.Blobs[0].Hash, _kit.Previews.Texture(texture)!.Blobs[0].Hash);
+
+        document.Change("Texture", new JsonObject { ["baseColorTexture"] = "gone.tga" }, "other");
+        _materials.Update();
+        await _kit.Textures.IdleAsync();
+        Assert.Null(_kit.Previews.Texture(texture));
+        Assert.Contains("does not exist", _kit.Textures.StatusOf(Shown(document).BaseColorTexture.Texture));
+
+        void Save(u8 red, u8 green, u8 blue)
+        {
+            // An uncompressed TGA of 4x4 pixels, 24 bits each.
+            u8[] header = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 4, 0, 24, 0];
+            File.WriteAllBytes(picture, [.. header, .. Enumerable.Repeat<u8[]>([blue, green, red], 16).SelectMany(pixel => pixel)]);
+        }
+    }
+
+    [Fact]
+    public async Task A_cooked_material_leads_back_to_the_model_it_came_from()
+    {
+        var brass = await CookedAsync("Brass");
+        var source = AssetPreviewResolver.MaterialSource(AssetId.FromKey("resources/props/shapes/material/Brass"), brass.Name);
+        Assert.Equal(Path.GetFullPath(Shapes) + "#material/Brass", source);
+        Assert.Null(AssetPreviewResolver.MaterialSource(AssetId.FromKey("elsewhere"), "Brass"));
     }
 
     private MaterialData Shown(MaterialDocument document)

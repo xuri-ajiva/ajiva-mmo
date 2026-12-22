@@ -148,7 +148,9 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         {
             appearance.UnusedSince = null;
             var (wanted, asked) = (PreviewOf(key), appearance.Preview);
-            if (wanted is null ? asked is not null : asked is null || !Slots(wanted).SequenceEqual(Slots(asked)))
+            if (wanted is null
+                    ? asked is not null
+                    : asked is null || !Slots(wanted).SequenceEqual(Slots(asked)) || !PreviewTextures(wanted).SequenceEqual(appearance.PreviewTextures))
             {
                 if (appearance.Loading) appearance.ReloadSince ??= Stopwatch.GetTimestamp();
                 else if (!key.Mesh.IsEmpty && !key.Material.IsEmpty) StartLoad(key, appearance, Stopwatch.GetTimestamp());
@@ -254,20 +256,25 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         appearance.Loading = true;
         var (current, preview) = (appearance.Look, PreviewOf(key));
         appearance.Preview = preview;
-        _ = Task.Run(() => LoadAsync(assets, key, preview, appearance, current, since, _disposed.Token), CancellationToken.None);
+        var textures = appearance.PreviewTextures = preview is null ? [] : PreviewTextures(preview);
+        _ = Task.Run(() => LoadAsync(assets, key, preview, textures, appearance, current, since, _disposed.Token), CancellationToken.None);
     }
+
+    /// <summary>The textures of a previewed material that a tool shows too, in the order of <see cref="Look.Textures"/>.</summary>
+    private AssetEntry?[] PreviewTextures(MaterialData material) =>
+        [.. Slots(material).Select(slot => slot.IsEmpty ? null : _assets?.Previews.Texture(slot.Texture))];
 
     /// <param name="current">What is drawn now; kept when the load fails or finds the same content.</param>
     /// <param name="since">When the look was first needed, or its change heard of.</param>
     private async Task LoadAsync(AssetResources assets, (AssetId Mesh, AssetId Material) key, MaterialData? preview,
-        Appearance appearance, Look? current, i64 since, CancellationToken token)
+        AssetEntry?[] previewTextures, Appearance appearance, Look? current, i64 since, CancellationToken token)
     {
         Look? look = null;
         try
         {
             look = preview is null
                 ? await LoadLookAsync(assets, key, current, token)
-                : await LoadPreviewAsync(assets, key.Mesh, preview, token);
+                : await LoadPreviewAsync(assets, key.Mesh, preview, previewTextures, token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -341,8 +348,9 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
             texture.IsEmpty ? null : await assets.TextureAsync(entries[texture.Texture], token);
     }
 
-    /// <summary>The mesh with a material that isn't in the catalog, and those of its textures that are.</summary>
-    private async Task<Look> LoadPreviewAsync(AssetResources assets, AssetId meshId, MaterialData material, CancellationToken token)
+    /// <summary>The mesh with a material that isn't in the catalog, and those of its textures that are or that a tool shows.</summary>
+    private async Task<Look> LoadPreviewAsync(AssetResources assets, AssetId meshId, MaterialData material,
+        AssetEntry?[] previewTextures, CancellationToken token)
     {
         var closure = await assets.Source.LoadAsync(meshId, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token);
         var entry = closure.Assets.First(asset => asset.Id == meshId);
@@ -350,11 +358,12 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         return await AssembleAsync(entry.Name, [closure], assets.MeshAsync(entry, token), material,
             [.. Slots(material).Select(TextureAsync)]);
 
-        async Task<AjivaTexture?> TextureAsync(TextureRef texture)
+        async Task<AjivaTexture?> TextureAsync(TextureRef texture, i32 slot)
         {
             if (texture.IsEmpty) return null;
             try
             {
+                if (previewTextures[slot] is { } shown) return await assets.TextureAsync(shown, token);
                 var loaded = await assets.Source.LoadAsync(texture.Texture, 0, AssetChannels.Render, AssetResources.IsRenderBlob, token);
                 return await assets.TextureAsync(loaded.Assets.First(asset => asset.Id == texture.Texture), token);
             }
@@ -402,6 +411,9 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
 
         /// <summary>What the latest load was for; null for the catalog's material.</summary>
         public MaterialData? Preview;
+
+        /// <summary>What a tool showed of <see cref="Preview"/>'s textures when the latest load began.</summary>
+        public AssetEntry?[] PreviewTextures = [];
 
         /// <summary>Set when a revision arrived during a load, which may have missed it: load again after.</summary>
         public i64? ReloadSince;

@@ -20,7 +20,9 @@ public static class ComponentInspector
     /// Draws editable fields for all <paramref name="components"/> by name, plus an Add Component dropdown.
     /// Returns true if any component was added, removed, or modified.
     /// </summary>
-    public static bool Draw(Dictionary<string, JsonObject> components, string? documentFilePath = null, Action? onAsyncChange = null)
+    /// <param name="openMaterial">Shows the material that the components name; without it there is no button for that.</param>
+    public static bool Draw(Dictionary<string, JsonObject> components, string? documentFilePath = null, Action? onAsyncChange = null,
+        Action? openMaterial = null)
     {
         var changed = false;
         string? toRemove = null;
@@ -49,7 +51,7 @@ public static class ComponentInspector
             }
 
             ImGui.PushID(compName);
-            changed |= DrawStructFields(type.ClrType, compObj, documentFilePath, onAsyncChange);
+            changed |= DrawStructFields(type.ClrType, compObj, documentFilePath, onAsyncChange, openMaterial);
             ImGui.PopID();
         }
 
@@ -82,21 +84,22 @@ public static class ComponentInspector
         return changed;
     }
 
-    private static bool DrawStructFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj, string? documentFilePath, Action? onAsyncChange)
+    private static bool DrawStructFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj, string? documentFilePath, Action? onAsyncChange, Action? openMaterial)
     {
         var changed = false;
         foreach (var field in clrType.GetFields(BindingFlags.Public | BindingFlags.Instance))
-            changed |= DrawMember(field.Name, field.FieldType, obj, documentFilePath, onAsyncChange);
+            changed |= DrawMember(field.Name, field.FieldType, obj, documentFilePath, onAsyncChange, openMaterial);
         foreach (var prop in clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0)
-                changed |= DrawMember(prop.Name, prop.PropertyType, obj, documentFilePath, onAsyncChange);
+                changed |= DrawMember(prop.Name, prop.PropertyType, obj, documentFilePath, onAsyncChange, openMaterial);
         }
 
         return changed;
     }
 
-    private static bool DrawMember(string name, Type type, JsonObject obj, string? documentFilePath, Action? onAsyncChange)
+    private static bool DrawMember(string name, Type type, JsonObject obj, string? documentFilePath, Action? onAsyncChange,
+        Action? openMaterial)
     {
         if (type == typeof(f32))
         {
@@ -159,7 +162,7 @@ public static class ComponentInspector
         {
             var expected = EditorDragDrop.InferTypeFromFieldName(name);
             var val = obj[name]?.GetValue<string>() ?? "";
-            ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
+            ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 150));
             var edited = ImGui.InputText(name, ref val, 256);
             if (EditorDragDrop.TryAccept(expected, out var dropped))
             {
@@ -189,6 +192,12 @@ public static class ComponentInspector
                 EditorDragDrop.PendingCatalogFilter = expected;
             if (ImGui.IsItemHovered())
                 ImGui.SetTooltip($"Browse {expected} assets in Catalog");
+            if (expected == AssetType.Material && openMaterial is not null)
+            {
+                ImGui.SameLine();
+                if (ImGui.SmallButton($"Open##{name}")) openMaterial();
+                ImGui.SetItemTooltip("Look at it and change it in the Material panel");
+            }
 
             if (edited)
             {

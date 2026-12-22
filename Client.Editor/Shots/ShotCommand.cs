@@ -477,7 +477,8 @@ internal static class ShotCommand
             }
 
             var previews = new PreviewAssets(scene.Assets!, logger);
-            var materials = new MaterialLibrary(previews, scene.Assets!.Previews)
+            var materials = new MaterialLibrary(previews, scene.Assets!.Previews,
+                new MaterialTextures(scene.Assets.Source.Blobs, scene.Assets.Previews, logger))
             {
                 CatalogContains = id => store.Latest?.TryGet(id, out _) == true,
             };
@@ -490,7 +491,7 @@ internal static class ShotCommand
                 version = previews.Version;
                 _document.Sync(document, materials.CatalogContains);
                 materials.Update();
-                await previews.IdleAsync();
+                await Task.WhenAll(previews.IdleAsync(), materials.Textures.IdleAsync());
             } while (version != previews.Version);
 
             foreach (var node in document.AllNodes())

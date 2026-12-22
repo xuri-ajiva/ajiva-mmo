@@ -113,9 +113,12 @@ public sealed class AssetBrowserWidgets(
     /// <summary>The key of a prefab or level that was dragged, or null if the listing doesn't have it any more.</summary>
     internal string? KeyOf(string reference) => !AssetPreviewResolver.TryParseDirectId(reference, out var id)
         ? AssetPreviewResolver.DefaultKey(reference)
-        : _listing is { IsCompletedSuccessfully: true } listing
-            ? listing.Result.Assets.Where(asset => asset.Id == id).Select(asset => asset.Name).FirstOrDefault()
-            : null;
+        : NameOf(id);
+
+    /// <summary>What the listing calls an asset, or null if it doesn't have it.</summary>
+    internal string? NameOf(AssetId id) => _listing is { IsCompletedSuccessfully: true } listing
+        ? listing.Result.Assets.Where(asset => asset.Id == id).Select(asset => asset.Name).FirstOrDefault()
+        : null;
 
     /// <summary>Revision number of the most recently fetched catalog listing, or 0 before the first fetch completes.</summary>
     internal u64 CatalogRevision => _catalogRevision;

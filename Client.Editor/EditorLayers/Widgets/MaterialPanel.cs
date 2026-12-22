@@ -10,14 +10,24 @@ using Server.Common.Assets.Cooking;
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
-/// Edits a material file next to the viewport, which shows every change at once. The materials of the selected node can
-/// be opened from here, or become the base of a new one that takes their place.
+/// Edits a material file next to the viewport, which shows every change at once. It shows the material of the selected
+/// node unless a file was opened. A material of a model has no file; the first change to it makes one that takes its place.
 /// </summary>
 internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentManager documents, SourcePublisher publisher,
-    ILogger<MaterialPanel> logger) : IEditorWidget
+    AssetBrowserWidgets catalog, ILogger<MaterialPanel> logger) : IEditorWidget
 {
     private static readonly Vector4 ProblemColor = new(1f, 0.45f, 0.35f, 1f);
     private static readonly string[] TextureExtensions = [".png", ".jpg", ".jpeg", ".tga"];
+
+    private static string NewFolder => Path.Combine(EditorPaths.FindResourcesRoot(), "Materials");
+
+    private readonly ProjectFilePicker _pictures = new(TextureExtensions), _materials = new(MaterialCooker.Suffix);
+
+    /// <summary>The material shown because its node is selected; one that was opened stays when the selection changes.</summary>
+    private MaterialDocument? _followed;
+
+    /// <summary>The last file worked on, to use it for other nodes too.</summary>
+    private MaterialDocument? _recent;
 
     private string _newName = "";
     private i32 _slot;
@@ -38,9 +48,10 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         ImGui.SetNextWindowSize(new Vector2(380, 560), ImGuiCond.FirstUseEver);
         if (ImGui.Begin("Material", ref open))
         {
-            RenderSelection(materials);
+            var slot = RenderSelection(materials);
             if (_failure is not null) Problem(_failure);
             if (materials.Active is { } document) RenderDocument(materials, document);
+            else if (slot is not null) RenderSlot(materials, slot);
             else
                 ImGui.TextWrapped("Select a node to change its materials, or open a .material.json file from Assets > Project Files.");
         }
@@ -49,10 +60,17 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         materials.PanelOpen = open;
     }
 
-    private void RenderSelection(MaterialLibrary materials)
+    /// <returns>The part of the selection whose material is shown, or null.</returns>
+    private MaterialSlot? RenderSelection(MaterialLibrary materials)
     {
+        if (documents.SelectedPrefabFile() is { } prefab)
+        {
+            ImGui.TextWrapped($"What the selected node looks like is up to {Path.GetFileName(prefab)}.");
+            if (ImGui.Button("Open the prefab")) documents.OpenPrefab(prefab);
+        }
+
         var slots = documents.SelectedMaterials();
-        if (slots.Count == 0) return;
+        if (slots.Count == 0) return null;
 
         ImGui.SeparatorText("Selected node");
         _slot = Math.Clamp(_slot, 0, slots.Count - 1);
@@ -64,30 +82,86 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
 
         var selected = slots[_slot];
         ImGui.TextWrapped(selected.Reference.Length == 0 ? "No material" : selected.Reference);
-        if (selected.File is { } file)
-        {
-            if (!string.Equals(materials.Active?.FilePath, Path.GetFullPath(file), StringComparison.OrdinalIgnoreCase) &&
-                ImGui.Button("Edit it")) Try(() => materials.Active = materials.Open(file));
-        }
-        else if (materials.Active is { } active && ImGui.Button($"Use {active.Name} here"))
-            selected.AssignFile(active.FilePath);
+        var file = selected.File is { } named ? Path.GetFullPath(named) : null;
+        if (materials.Active is null || materials.Active == _followed)
+            Try(() => materials.Active = _followed = file is null ? null : materials.Open(file));
+        else if (!SameFile(materials.Active.FilePath, file) && ImGui.Button("Show it"))
+            materials.Active = null;
 
-        RenderNew(materials, selected);
+        if (materials.Active is not null) _recent = materials.Active;
+        if (_recent is not null && !SameFile(_recent.FilePath, file) && ImGui.Button($"Use {_recent.Name} here"))
+            selected.AssignFile(_recent.FilePath);
+
+        if (selected.Reference.Length > 0) RenderNew(materials, selected);
+        return selected;
+
+        static bool SameFile(string path, string? other) => string.Equals(path, other, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A material without a file: it can be looked at, and becomes a file with the first change.</summary>
+    private void RenderSlot(MaterialLibrary materials, MaterialSlot slot)
+    {
+        MaterialData? start = MaterialCooker.Plain;
+        string? problem = null, origin = null;
+        if (slot.Reference.Length > 0)
+        {
+            var id = AssetPreviewResolver.Resolve(slot.Reference, slot.DocumentPath, slot.Aliases, materials.CatalogContains);
+            var cooked = materials.Assets.Material(id, out problem);
+            start = cooked?.Data;
+            origin = slot.ReferenceFrom(NewFolder) ?? (cooked is null ? null : materials.SourceFrom(NewFolder, id, cooked.Name));
+        }
+
+        ImGui.SeparatorText(slot.Reference.Length == 0 ? "No material" : "As the model has it");
+        if (start is null)
+        {
+            ImGui.TextWrapped(problem ?? "Loading...");
+            return;
+        }
+
+        var editable = origin is not null || slot.Reference.Length == 0;
+        var name = FreeName(slot, origin);
+        ImGui.TextWrapped(editable
+            ? $"The first change makes Materials/{name}{MaterialCooker.Suffix} from it, which this node then uses."
+            : "The project has no source of this material, so it can only be looked at.");
+
+        JsonObject source = origin is null ? [] : new JsonObject { ["base"] = origin };
+        ImGui.BeginDisabled(!editable);
+        var changed = RenderFields(NewFolder, source, start);
+        ImGui.EndDisabled();
+        if (changed is null || !editable) return;
+        Try(() =>
+        {
+            var document = materials.Create(Path.Combine(NewFolder, name + MaterialCooker.Suffix), origin);
+            document.Change($"{document.Name}: {changed}", source, changed);
+            slot.AssignFile(document.FilePath);
+            materials.Active = _followed = _recent = document;
+        });
+    }
+
+    /// <summary>A name for a new material file that says where it comes from, such as cube-crate.</summary>
+    private static string FreeName(MaterialSlot slot, string? origin)
+    {
+        const string part = "#material/";
+        var at = origin?.IndexOf(part, StringComparison.OrdinalIgnoreCase) ?? -1;
+        var name = at < 0 ? slot.Name : $"{Path.GetFileNameWithoutExtension(origin![..at])}-{origin[(at + part.Length)..].Trim()}";
+        name = string.Join('-', name.ToLowerInvariant().Split([.. Path.GetInvalidFileNameChars(), ' '], StringSplitOptions.RemoveEmptyEntries));
+        var free = name;
+        for (var i = 2; File.Exists(Path.Combine(NewFolder, free + MaterialCooker.Suffix)); i++) free = $"{name}-{i}";
+        return free;
     }
 
     private void RenderNew(MaterialLibrary materials, MaterialSlot slot)
     {
-        var folder = Path.Combine(EditorPaths.FindResourcesRoot(), "Materials");
         ImGui.SetNextItemWidth(160);
         ImGui.InputTextWithHint("##new_material", "new-material", ref _newName, 64);
         ImGui.SameLine();
         var name = _newName.Trim();
-        var path = Path.Combine(folder, name + MaterialCooker.Suffix);
+        var path = Path.Combine(NewFolder, name + MaterialCooker.Suffix);
         ImGui.BeginDisabled(name.Length == 0 || name.AsSpan().ContainsAny(Path.GetInvalidFileNameChars()) || File.Exists(path));
         if (ImGui.Button("New from this"))
             Try(() =>
             {
-                materials.Active = materials.Create(path, slot.ReferenceFrom(folder));
+                materials.Active = _followed = materials.Create(path, slot.ReferenceFrom(NewFolder));
                 slot.AssignFile(path);
                 _newName = "";
             });
@@ -128,15 +202,16 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         // A frame that only shows the material must not change it, so the fields work on a copy.
         var start = materials.BaseOf(document, out _) ?? MaterialCooker.Plain;
         var source = document.Source.DeepClone().AsObject();
-        if (RenderFields(document, source, start) is { } changed)
+        if (RenderFields(document.Directory, source, start) is { } changed)
             document.Change($"{document.Name}: {changed}", source, changed);
     }
 
     /// <returns>What was changed, or null.</returns>
-    private static string? RenderFields(MaterialDocument document, JsonObject source, MaterialData start)
+    /// <param name="folder">What files in the source are relative to.</param>
+    private string? RenderFields(string folder, JsonObject source, MaterialData start)
     {
         string? changed = null;
-        Check("base", FileField(document, source, "base", "Base", MaterialCooker.Suffix));
+        Check("base", FileField(folder, source, "base", "Base", _materials));
 
         ImGui.SeparatorText("Surface");
         Check("baseColor", JsonFields.ColorAlpha(source, "baseColor", "Color", start.BaseColorFactor));
@@ -155,12 +230,12 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         Check("doubleSided", JsonFields.Checkbox(source, "doubleSided", "Double sided", start.DoubleSided));
 
         ImGui.SeparatorText("Textures");
-        Texture("baseColorTexture", "Color", start.BaseColorTexture);
-        Texture("normalTexture", "Normal", start.NormalTexture);
-        Texture("metallicRoughnessTexture", "Metallic (B), roughness (G)", start.MetallicRoughnessTexture);
-        Texture("occlusionTexture", "Occlusion (R)", start.OcclusionTexture);
-        Texture("emissiveTexture", "Glow", start.EmissiveTexture);
-        ImGui.TextDisabled("A texture shows once it is published.");
+        Texture("baseColorTexture", "Color", start.BaseColorTexture, TextureKind.Color);
+        Texture("normalTexture", "Normal", start.NormalTexture, TextureKind.Normal);
+        Texture("metallicRoughnessTexture", "Metallic (B), roughness (G)", start.MetallicRoughnessTexture, TextureKind.Data);
+        Texture("occlusionTexture", "Occlusion (R)", start.OcclusionTexture, TextureKind.Data);
+        Texture("emissiveTexture", "Glow", start.EmissiveTexture, TextureKind.Color);
+        ImGui.TextDisabled("A model without UVs can't show textures.");
         return changed;
 
         void Check(string key, bool edited)
@@ -168,9 +243,12 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
             if (edited) changed = key;
         }
 
-        void Texture(string key, string label, TextureRef inherited)
+        void Texture(string key, string label, TextureRef inherited, TextureKind kind)
         {
-            Check(key, FileField(document, source, key, label, TextureExtensions));
+            Check(key, FileField(folder, source, key, label, _pictures));
+            if (source[key] is JsonValue value && value.TryGetValue<string>(out var file) && file.Length > 0 &&
+                workspace.Materials!.Textures.StatusOf(AssetPreviewResolver.TextureId(file, Path.Combine(folder, "_"), kind)) is { } status)
+                ImGui.TextDisabled(status);
             if (source.ContainsKey(key) || inherited.IsEmpty) return;
             ImGui.SameLine();
             if (!ImGui.SmallButton($"Take out##{key}")) return;
@@ -179,22 +257,26 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         }
     }
 
-    /// <summary>A file relative to the material, typed or dropped from the project's files.</summary>
-    private static bool FileField(MaterialDocument document, JsonObject source, string key, string label, params ReadOnlySpan<string> suffixes)
+    /// <summary>A file relative to the material: typed, picked, or dropped from the asset browser.</summary>
+    private bool FileField(string folder, JsonObject source, string key, string label, ProjectFilePicker picker)
     {
+        var type = key == "base" ? AssetType.Material : AssetType.Texture;
         var text = source[key] is JsonValue value && value.TryGetValue<string>(out var written) ? written : "";
         ImGui.SetNextItemWidth(180);
-        var changed = ImGui.InputTextWithHint($"{label}##{key}", source.ContainsKey(key) ? "none" : "from the base", ref text, 256);
-        if (EditorDragDrop.TryAccept(key == "base" ? AssetType.Material : AssetType.Texture, out var dropped))
+        var changed = ImGui.InputTextWithHint($"##{key}", source.ContainsKey(key) ? "none" : "from the base", ref text, 256);
+        if (EditorDragDrop.TryAccept(type, out var dropped))
         {
-            var known = false;
-            foreach (var suffix in suffixes) known |= dropped.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
-            if (known)
-            {
-                var file = Path.GetFullPath(Path.Combine(EditorPaths.FindResourcesRoot(), dropped));
-                (text, changed) = (Path.GetRelativePath(document.Directory, file).Replace('\\', '/'), true);
-            }
+            _failure = null;
+            if (SourceOf(folder, dropped, type) is { } file) (text, changed) = (file, true);
+            else _failure = "Only a material or picture of the project's files can go there; the dropped one isn't among them.";
         }
+
+        ImGui.SameLine();
+        if (picker.Button(key, out var picked, out var browse))
+            (text, changed) = (Path.GetRelativePath(folder, picked).Replace('\\', '/'), true);
+        if (browse) EditorDragDrop.PendingCatalogFilter = type;
+        ImGui.SameLine();
+        ImGui.TextUnformatted(label);
 
         if (source.ContainsKey(key))
         {
@@ -208,6 +290,24 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
 
         if (changed) source[key] = text;
         return changed;
+    }
+
+    /// <summary>A dropped asset as a material in <paramref name="folder"/> names it, or null if it has no source here.</summary>
+    private string? SourceOf(string folder, string dropped, AssetType type)
+    {
+        if (AssetPreviewResolver.TryParseDirectId(dropped, out var id))
+        {
+            if (catalog.NameOf(id) is not { } name) return null;
+            // The catalog calls a picture by its place in the folder it was cooked from.
+            return type == AssetType.Material ? workspace.Materials?.SourceFrom(folder, id, name) : Relative(AssetPreviewResolver.SourceFile(name, null));
+        }
+
+        var known = type == AssetType.Material
+            ? MaterialCooker.IsMaterial(dropped)
+            : TextureExtensions.Any(extension => dropped.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
+        return known ? Relative(Path.GetFullPath(Path.Combine(EditorPaths.FindResourcesRoot(), dropped))) : null;
+
+        string? Relative(string file) => File.Exists(file) ? Path.GetRelativePath(folder, file).Replace('\\', '/') : null;
     }
 
     private static void Problem(string text)

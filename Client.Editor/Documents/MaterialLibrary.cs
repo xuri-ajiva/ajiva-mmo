@@ -8,16 +8,21 @@ namespace Client.Editor.Documents;
 
 /// <summary>
 /// The material files that open documents use or the material panel edits, shown in every world as they are here: a new
-/// one needs no cook, and a change shows at once. Only textures have to be in the catalog. Use from the UI thread, and
+/// one needs no cook, and a change shows at once, also one of their pictures. Use from the UI thread, and
 /// <see cref="Update"/> every frame.
 /// </summary>
-public sealed class MaterialLibrary(PreviewAssets assets, MaterialPreviews previews)
+public sealed class MaterialLibrary(PreviewAssets assets, MaterialPreviews previews, MaterialTextures textures)
 {
     private readonly Dictionary<string, MaterialDocument> _documents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<MaterialDocument, string> _problems = [];
+    private readonly HashSet<MaterialTexture> _used = [];
+    private readonly Dictionary<AssetId, string?> _sources = [];
     private (i32 Assets, i32 Documents)? _shown;
 
-    /// <summary>The material in the panel.</summary>
+    public PreviewAssets Assets => assets;
+    public MaterialTextures Textures => textures;
+
+    /// <summary>The material in the panel; null for that of the selection.</summary>
     public MaterialDocument? Active { get; set; }
 
     public bool PanelOpen { get; set; }
@@ -53,19 +58,34 @@ public sealed class MaterialLibrary(PreviewAssets assets, MaterialPreviews previ
             ? Open(file).Id
             : AssetPreviewResolver.Resolve(reference, documentPath, aliases, CatalogContains);
 
+    /// <summary>What a material file in <paramref name="folder"/> would call a cooked one, or null if the project has no source of it.</summary>
+    public string? SourceFrom(string folder, AssetId material, string name)
+    {
+        if (!_sources.TryGetValue(material, out var source))
+            _sources[material] = source = AssetPreviewResolver.MaterialSource(material, name);
+        if (source is null) return null;
+        var part = source.IndexOf('#');
+        var file = part < 0 ? source : source[..part];
+        return Path.GetRelativePath(folder, file).Replace('\\', '/') + source[file.Length..];
+    }
+
     /// <summary>Shows what changed since the last call.</summary>
     public void Update()
     {
+        textures.Update();
         // Bases can be materials here too, and join the library while it is walked.
         var now = (assets.Version, _documents.Values.Sum(document => document.Revision + 1));
         if (_shown == now) return;
         _shown = now;
+        _used.Clear();
         foreach (var document in _documents.Values.ToArray())
         {
             if (TryMake(document, out var data, out var problem)) previews.Show(document.Id, data);
             if (problem is null) _problems.Remove(document);
             else _problems[document] = problem;
         }
+
+        textures.Follow(_used, CatalogContains);
     }
 
     /// <summary>What a document's base looks like, for the values it doesn't change.</summary>
@@ -113,6 +133,10 @@ public sealed class MaterialLibrary(PreviewAssets assets, MaterialPreviews previ
     }
 
     /// <exception cref="InvalidDataException">The material would not cook.</exception>
-    private static MaterialData Make(MaterialDocument document, MaterialData start) =>
-        MaterialCooker.Apply(document.Source, start, (file, kind) => AssetPreviewResolver.TextureId(file, document.FilePath, kind));
+    private MaterialData Make(MaterialDocument document, MaterialData start) => MaterialCooker.Apply(document.Source, start, (file, kind) =>
+    {
+        var id = AssetPreviewResolver.TextureId(file, document.FilePath, kind);
+        _used.Add(new MaterialTexture(AssetPreviewResolver.SourceFile(file, document.FilePath), kind, id));
+        return id;
+    });
 }

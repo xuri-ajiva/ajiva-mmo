@@ -37,6 +37,7 @@ internal sealed class PreviewKit : IDisposable
         var shared = new AssetResources(loader, _source, uploads);
         Assets = new PreviewAssets(shared, NullLogger.Instance);
         Previews = shared.Previews;
+        Textures = new MaterialTextures(_source.Blobs, Previews, NullLogger.Instance);
         var world = new NClientEcsWorld();
         var scene = new Scene(loader, uploads);
         World = new RenderWorld("Test", isLive: false, world, scene,
@@ -46,6 +47,7 @@ internal sealed class PreviewKit : IDisposable
     public RenderWorld World { get; }
     public PreviewAssets Assets { get; }
     public MaterialPreviews Previews { get; }
+    public MaterialTextures Textures { get; }
 
     /// <summary>What <c>shapes.obj</c> is made of.</summary>
     public StaticScene Shapes { get; }

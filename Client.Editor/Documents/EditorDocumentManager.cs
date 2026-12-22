@@ -142,6 +142,37 @@ internal sealed class EditorDocumentManager : IEditorWidget
         }
     }
 
+    /// <summary>Shows what the selected node looks like in the material panel.</summary>
+    private void OpenSelectedMaterial()
+    {
+        if (_workspace.Materials is { } materials) (materials.Active, materials.PanelOpen) = (null, true);
+    }
+
+    private void OpenMaterialButton(string id)
+    {
+        ImGui.SameLine();
+        if (ImGui.SmallButton($"Open##open_{id}")) OpenSelectedMaterial();
+        ImGui.SetItemTooltip("Look at the material and change it in the Material panel");
+    }
+
+    /// <summary>The file of the prefab that a level's selected node stands for, which decides what it looks like.</summary>
+    public string? SelectedPrefabFile()
+    {
+        var world = _workspace.ActiveWorld;
+        return ReferenceEquals(_workspace.Selection.DocumentWorld, world) && _workspace.Selection.DocumentNodeId is { } id &&
+               _levels.TryGetValue(world, out var level) && level.Doc.FindNode(id, out _) is { } node
+            ? PrefabFileOf(level.Doc, node)
+            : null;
+    }
+
+    private static string? PrefabFileOf(LevelDocument doc, LevelNode node)
+    {
+        if (string.IsNullOrEmpty(node.Prefab) || AssetPreviewResolver.TryParseDirectId(node.Prefab, out _)) return null;
+        var file = AssetPreviewResolver.SourceFile(node.Prefab,
+            doc.FilePath ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Levels", "unsaved.json"), doc.Assets);
+        return File.Exists(file) ? file : null;
+    }
+
     /// <summary>The materials that the node selected in the shown document uses, and may use another for.</summary>
     public IReadOnlyList<MaterialSlot> SelectedMaterials()
     {
@@ -755,7 +786,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
                 doc.Dirty = true;
                 world.Name = doc.DisplayName + "*";
                 SyncPrefab(doc, sync, world);
-            }))
+            }, OpenSelectedMaterial))
         {
             doc.Dirty = true;
             world.Name = doc.DisplayName + "*";
@@ -1081,6 +1112,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         ImGui.SameLine();
         if (ImGui.SmallButton("...##lvl_mat")) EditorDragDrop.PendingCatalogFilter = AssetType.Material;
+        OpenMaterialButton("mat");
 
         var model = node.Model ?? "";
         ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
@@ -1090,6 +1122,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
             doc.Dirty = true;
             SyncLevel(doc, sync, world);
         }
+
+        if (!string.IsNullOrEmpty(node.Model)) OpenMaterialButton("model");
 
         var prefab = node.Prefab ?? "";
         ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
@@ -1102,6 +1136,12 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         ImGui.SameLine();
         if (ImGui.SmallButton("...##lvl_pfb")) EditorDragDrop.PendingCatalogFilter = AssetType.Prefab;
+        if (PrefabFileOf(doc, node) is { } prefabFile)
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Open##lvl_pfb")) OpenPrefab(prefabFile);
+            ImGui.SetItemTooltip("Edit the prefab, also what it looks like, in a tab of its own");
+        }
 
         ImGui.SeparatorText("Tags");
         string? removeTag = null;

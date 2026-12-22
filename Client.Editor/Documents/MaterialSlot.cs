@@ -24,8 +24,8 @@ public sealed record MaterialSlot(string Name, string Reference, string Document
         var hash = Reference.IndexOf('#');
         var part = hash < 0 ? "" : Reference[hash..];
         if (part.Length == 0 && File is null) return null;
-        var file = File ?? AssetPreviewResolver.ResolveFilePath(Reference, DocumentPath, Aliases);
-        return file is null || !System.IO.File.Exists(file) ? null : RelativePath(folder, file) + part;
+        var file = File ?? AssetPreviewResolver.SourceFile(Reference, DocumentPath, Aliases);
+        return System.IO.File.Exists(file) ? RelativePath(folder, file) + part : null;
     }
 
     public void AssignFile(string file) => Assign(RelativePath(Path.GetDirectoryName(DocumentPath)!, file));

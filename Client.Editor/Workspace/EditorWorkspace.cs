@@ -68,7 +68,8 @@ public sealed class EditorWorkspace(
     public PreviewAssets? Assets { get; } = sharedAssets is null ? null : new PreviewAssets(sharedAssets, loader.Logger);
 
     /// <summary>The material files in use, shown as they are being edited; null without an asset source.</summary>
-    public MaterialLibrary? Materials => field ??= Assets is null ? null : new MaterialLibrary(Assets, sharedAssets!.Previews);
+    public MaterialLibrary? Materials => field ??= Assets is null ? null : new MaterialLibrary(Assets, sharedAssets!.Previews,
+        new MaterialTextures(sharedAssets.Source.Blobs, sharedAssets.Previews, loader.Logger));
 
     /// <summary>Adds to the toolbar above the viewport what goes with the document a shadow world shows.</summary>
     public Action<RenderWorld>? RenderDocumentToolbar { get; set; }

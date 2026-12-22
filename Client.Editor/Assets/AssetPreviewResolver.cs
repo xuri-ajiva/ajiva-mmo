@@ -133,10 +133,39 @@ public static class AssetPreviewResolver
     public static AssetId MaterialId(string fullPath) =>
         AssetId.FromKey($"{ProjectKey(fullPath)[..^MaterialCooker.Suffix.Length].ToLowerInvariant()}/material");
 
+    /// <summary>The full path of the file that a reference names, or of the model whose part it names.</summary>
+    /// <returns>Where it should be if there is no such file.</returns>
+    public static string SourceFile(string reference, string? documentFilePath, IReadOnlyDictionary<string, string>? levelAliases = null)
+    {
+        var expanded = ExpandAlias(reference.Trim(), levelAliases);
+        var part = expanded.IndexOf('#');
+        return FindSourceFile(part > 0 ? expanded[..part] : expanded, documentFilePath);
+    }
+
+    /// <summary>
+    /// The project's source of a cooked material: the full path of its file, or of its model followed by
+    /// <c>#material/Name</c>. Null if the project has none.
+    /// </summary>
+    /// <param name="name">What the catalog calls the material.</param>
+    public static string? MaterialSource(AssetId id, string name)
+    {
+        var root = EditorPaths.FindResourcesRoot();
+        if (!Directory.Exists(root)) return null;
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        {
+            if (MaterialCooker.IsMaterial(file) && MaterialId(file) == id) return file;
+            if (ModelSources.IsModel(file) &&
+                CandidateModelPrefixes(file, null).Any(prefix => AssetId.FromKey($"{prefix}/material/{name}") == id))
+                return $"{file}#material/{name}";
+        }
+
+        return null;
+    }
+
     /// <summary>What <see cref="MaterialCooker"/> calls a texture that a material file names.</summary>
     public static AssetId TextureId(string file, string materialPath, TextureKind kind)
     {
-        var full = FindSourceFile(file, materialPath);
+        var full = SourceFile(file, materialPath);
         var root = SourceCook.SourceFolder(new SourceCookInput(materialPath));
         return AssetId.FromKey($"{Path.GetFileName(root).ToLowerInvariant()}/texture/{Path.GetRelativePath(root, full).Replace('\\', '/')}#{kind}");
     }
