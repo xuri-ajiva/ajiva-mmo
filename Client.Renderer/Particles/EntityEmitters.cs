@@ -66,7 +66,8 @@ public sealed class EntityEmitters(NClientEcsWorld world, ParticleSystem particl
 
             if (definition.Mode == EmitterMode.Off || !world.TryGetPlacement(entity, out var placement)) continue;
             var at = placement.Position + Vector3.Transform(definition.Offset, placement.Rotation);
-            var up = Vector3.Transform(Vector3.UnitY, placement.Rotation);
+            var turned = definition.Rotation == default ? Vector3.UnitY : Vector3.Transform(Vector3.UnitY, definition.Rotation);
+            var up = Vector3.Transform(turned, placement.Rotation);
             if (!run.Started)
             {
                 run.Wait -= deltaTime;
@@ -103,5 +104,6 @@ public sealed class EntityEmitters(NClientEcsWorld world, ParticleSystem particl
     }
 
     private static bool Same(in Emitter a, in Emitter b) =>
-        a.Effect == b.Effect && a.Mode == b.Mode && a.Delay == b.Delay && a.Scale == b.Scale && a.Offset == b.Offset;
+        a.Effect == b.Effect && a.Mode == b.Mode && a.Delay == b.Delay && a.Scale == b.Scale && a.Offset == b.Offset &&
+        a.Rotation == b.Rotation;
 }

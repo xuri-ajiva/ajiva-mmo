@@ -57,6 +57,10 @@ public sealed class EntityEmittersTests
         Assert.Equal(7f, moved.Position.x);
         Assert.Equal(1f, moved.Direction.x, 3);
 
+        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2);
+        _world.Emitter.Set(_entity, new Emitter { Effect = ParticleEffectKind.Sparks, Rotation = turn });
+        Assert.Equal(1f, Assert.Single(Frame()).Direction.z, 3);
+
         _particles.Clear();
         Assert.NotEmpty(Frame());
         Assert.Equal(1, _particles.EmitterCount);

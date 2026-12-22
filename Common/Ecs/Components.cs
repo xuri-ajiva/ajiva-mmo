@@ -219,9 +219,10 @@ public enum EmitterMode : u8
 /// as an explosion, turn it off or delete the entity once it is over.
 /// </remarks>
 [EcsComponent(Storage = ComponentStorage.Sparse, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+[GrewFrom(24)] // Rotation
 public partial struct Emitter
 {
-    /// <summary>Sparks, laser beams and debris go along the entity's up axis; the others go where they do in nature.</summary>
+    /// <summary>Sparks, laser beams and debris go along the emitter's up axis; the others go where they do in nature.</summary>
     public ParticleEffectKind Effect;
 
     public EmitterMode Mode;
@@ -234,6 +235,9 @@ public partial struct Emitter
 
     /// <summary>From the entity's position, turned with it.</summary>
     public Vector3 Offset;
+
+    /// <summary>Turns the emitter on its entity; all zeros, as it is where nothing sets it, turn nothing.</summary>
+    public Quaternion Rotation;
 }
 
 /// <summary>Drives skeletal animation playback and optional cross-fade blending on an entity.</summary>
