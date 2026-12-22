@@ -8,7 +8,7 @@ namespace Client.Editor.Assets;
 
 /// <summary>
 /// What document previews read from cooked assets besides drawing them: the parts a model is made of, what a material
-/// is, and how big a mesh is. Loads in the background; <see cref="Version"/> changes when something arrived, and what was there stays
+/// is, what is in a prefab, and how big a mesh is. Loads in the background; <see cref="Version"/> changes when something arrived, and what was there stays
 /// until its replacement is. Use from the UI thread.
 /// </summary>
 public sealed class PreviewAssets(AssetResources assets, ILogger logger)
@@ -16,6 +16,8 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     private readonly ConcurrentDictionary<AssetId, Slot<StaticScene>> _models = [];
     private readonly ConcurrentDictionary<AssetId, Slot<MeshBounds>> _bounds = [];
     private readonly ConcurrentDictionary<AssetId, Slot<CookedMaterial>> _materials = [];
+    private readonly ConcurrentDictionary<AssetId, Slot<PrefabData>> _prefabs = [];
+
     /// <summary>Of the cube that stands in for a missing mesh; the capsule is no bigger.</summary>
     private static readonly MeshBounds BuiltIn = new("Cube", new Vector3(-1), new Vector3(1));
 
@@ -39,6 +41,15 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     public CookedMaterial? Material(AssetId material, out string? problem)
     {
         var slot = Get(_materials, material, LoadMaterialAsync);
+        problem = slot.Problem;
+        return slot.Value;
+    }
+
+    /// <summary>A cooked prefab, or null while it loads or if it can't be.</summary>
+    /// <param name="problem">Why it can't be loaded.</param>
+    public PrefabData? Prefab(AssetId prefab, out string? problem)
+    {
+        var slot = Get(_prefabs, prefab, LoadPrefabAsync);
         problem = slot.Problem;
         return slot.Value;
     }
@@ -81,7 +92,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
 
     /// <summary>Waits until nothing is loading, for tools without frames.</summary>
     public Task IdleAsync() => Task.WhenAll([.. _models.Values.Select(slot => slot.Load), .. _bounds.Values.Select(slot => slot.Load),
-        .. _materials.Values.Select(slot => slot.Load)]);
+        .. _materials.Values.Select(slot => slot.Load), .. _prefabs.Values.Select(slot => slot.Load)]);
 
     /// <summary>Loads everything asked for so far again, for a new catalog revision.</summary>
     public void Refresh()
@@ -89,6 +100,7 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         foreach (var (id, slot) in _models) Start(id, slot, LoadModelAsync);
         foreach (var (id, slot) in _bounds) Start(id, slot, LoadBoundsAsync);
         foreach (var (id, slot) in _materials) Start(id, slot, LoadMaterialAsync);
+        foreach (var (id, slot) in _prefabs) Start(id, slot, LoadPrefabAsync);
     }
 
     private Slot<T> Get<T>(ConcurrentDictionary<AssetId, Slot<T>> slots, AssetId id, Func<AssetId, Task<T>> load)
@@ -141,6 +153,8 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
         await assets.Source.FetchAsync(entry.Blobs.Where(AssetResources.IsRenderBlob).Select(blob => blob.Hash));
         return new CookedMaterial(entry.Name, assets.Material(entry));
     }
+
+    private async Task<PrefabData> LoadPrefabAsync(AssetId id) => (await PrefabAssets.LoadAsync(assets.Source, id, 0)).Prefab;
 
     private async Task<MeshBounds> LoadBoundsAsync(AssetId id)
     {

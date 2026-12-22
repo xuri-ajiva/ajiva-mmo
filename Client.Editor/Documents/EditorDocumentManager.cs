@@ -60,6 +60,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ManagementClient management,
         AssetBrowserWidgets browser,
         LiveGravityGunTarget liveBodies,
+        LiveEntityTools liveTools,
         ILogger<EditorDocumentManager> logger)
     {
         _logger = logger;
@@ -79,6 +80,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         workspace.PreviewOf = PreviewOf;
         workspace.RenderDocumentToolbar = RenderToolbar;
         workspace.GravityGunTargetOf = GravityGunTargetOf;
+        workspace.LiveTools = liveTools;
         workspace.OnViewportAssetDropped = OnViewportAssetDropped;
         workspace.WorldClosed += OnWorldClosed;
         if (workspace.Materials is { } materials) materials.CatalogContains = browser.ContainsAsset;
@@ -532,7 +534,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
             string? pickedAutoMat = null;
             void PlacePrefabMesh(string meshRef)
             {
-                var node = p.Doc.AddNode(-1, Path.GetFileNameWithoutExtension(reference));
+                var node = p.Doc.AddNode(-1, DroppedAsset.NameOf(reference, _browser.NameOf));
                 p.Doc.SetLocalTransform(node, worldPos, Quaternion.Identity, Vector3.One);
                 if (type == AssetType.Mesh)
                     node.Components["Renderable"] = new JsonObject { ["Mesh"] = meshRef, ["Material"] = pickedAutoMat ?? "" };
@@ -548,20 +550,22 @@ internal sealed class EditorDocumentManager : IEditorWidget
                     PlacePrefabMesh, matRef => pickedAutoMat = matRef);
             }
             else
-                PlacePrefabMesh(reference);
+                PlacePrefabMesh(DroppedAsset.ReferenceFrom(p.Doc.FilePath, "Props", reference));
         }
         else if (_levels.TryGetValue(world, out var l))
         {
             string? pickedAutoMat = null;
             void PlaceLevelNode(string assetRef)
             {
-                var node = l.Doc.AddNode(null, Path.GetFileNameWithoutExtension(reference));
+                var node = l.Doc.AddNode(null, DroppedAsset.NameOf(reference, _browser.NameOf));
+                var assets = AssetsOf(l.Doc, () => { });
+                assetRef = assets.Listed(assetRef);
                 node.Position = worldPos;
                 if (type == AssetType.Prefab) node.Prefab = assetRef;
                 else
                 {
                     node.Mesh = assetRef;
-                    if (!string.IsNullOrEmpty(pickedAutoMat)) node.Material = pickedAutoMat;
+                    if (!string.IsNullOrEmpty(pickedAutoMat)) node.Material = assets.Listed(pickedAutoMat);
                 }
 
                 SyncLevel(l.Doc, l.Sync, world);
@@ -576,7 +580,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
                     PlaceLevelNode, matRef => pickedAutoMat = matRef);
             }
             else
-                PlaceLevelNode(reference);
+                PlaceLevelNode(DroppedAsset.ReferenceFrom(l.Doc.FilePath, "Levels", reference));
         }
     }
 
@@ -787,12 +791,10 @@ internal sealed class EditorDocumentManager : IEditorWidget
         }
 
         ImGui.SeparatorText("Components");
-        if (ComponentInspector.Draw(node.Components, doc.FilePath, () =>
-            {
-                doc.Dirty = true;
-                world.Name = doc.DisplayName + "*";
-                SyncPrefab(doc, sync, world);
-            }, OpenSelectedMaterial))
+        var assets = new AssetFields(doc.FilePath, "Props", _browser, Changed) { OpenMaterial = OpenSelectedMaterial };
+        if (ComponentInspector.Draw(node.Components, assets)) Changed();
+
+        void Changed()
         {
             doc.Dirty = true;
             world.Name = doc.DisplayName + "*";
@@ -904,6 +906,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
                     aliasChanged = true;
                 }
 
+                if (AssetPreviewResolver.TryParseDirectId(val, out var listed)) ImGui.SetItemTooltip(_browser.NameOf(listed) ?? "Not in the catalog");
                 ImGui.SameLine();
                 if (ImGui.SmallButton($"x##rmal_{alias}")) removeAlias = alias;
             }
@@ -920,7 +923,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
             ImGui.SetNextItemWidth(MathF.Max(80, ImGui.GetContentRegionAvail().X - 55));
             ImGui.InputTextWithHint("##new_al_v", "../Props/... or drop a file", ref _newAliasPath, 256);
             if (AcceptAliasTarget(doc, ref _newAliasPath) && string.IsNullOrWhiteSpace(_newAliasKey))
-                _newAliasKey = AssetPreviewResolver.DefaultKey(_newAliasPath);
+                _newAliasKey = DroppedAsset.NameOf(_newAliasPath, _browser.NameOf);
             ImGui.SameLine();
             if (ImGui.SmallButton("+##add_al") && !string.IsNullOrWhiteSpace(_newAliasKey) && !string.IsNullOrWhiteSpace(_newAliasPath))
             {
@@ -943,13 +946,17 @@ internal sealed class EditorDocumentManager : IEditorWidget
             DrawLevelSubtree(world, doc, sync, node, filter);
     }
 
-    /// <summary>Takes a project file dropped on the field drawn last, as the level would name it.</summary>
+    /// <summary>Takes what is dropped on the field drawn last, a project file or an asset of the catalog, as the level would name it.</summary>
     private static bool AcceptAliasTarget(LevelDocument doc, ref string target)
     {
-        if (!EditorDragDrop.TryAcceptFile(out var file, AssetType.Mesh, AssetType.Prefab, AssetType.Material)) return false;
-        var folder = Path.GetDirectoryName(doc.FilePath) ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
-        target = Path.GetRelativePath(folder, file).Replace('\\', '/');
-        return true;
+        foreach (var type in (ReadOnlySpan<AssetType>)[AssetType.Mesh, AssetType.Prefab, AssetType.Material, AssetType.Texture])
+        {
+            if (!EditorDragDrop.TryAccept(type, out var dropped)) continue;
+            target = DroppedAsset.ReferenceFrom(doc.FilePath, "Levels", dropped);
+            return true;
+        }
+
+        return false;
     }
 
     private void DrawLevelSubtree(RenderWorld world, LevelDocument doc, LevelShadowSync sync, LevelNode node, string filter)
@@ -1064,88 +1071,51 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ImGui.SeparatorText("References & Channels");
         var channels = node.Channels ?? "";
         if (ImGui.InputText("Channels", ref channels, 64)) { node.Channels = string.IsNullOrWhiteSpace(channels) ? null : channels; doc.Dirty = true; }
+        var assets = AssetsOf(doc, Changed);
+        var drawn = !string.IsNullOrWhiteSpace(node.Mesh);
         var mesh = node.Mesh ?? "";
-        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
-        var meshTyped = ImGui.InputText("Mesh", ref mesh, 256);
-        var meshDropped = EditorDragDrop.TryAccept(AssetType.Mesh, out var droppedMesh);
-        if (meshDropped && ModelPartPicker.IsRawModelReference(droppedMesh))
+        if (AssetField.Draw("Mesh", ref mesh, AssetType.Mesh, null, assets, picked => node.Mesh = picked,
+                string.IsNullOrWhiteSpace(node.Material) ? material => node.Material = material : null))
         {
-            var levelsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
-            Action<string>? autoMat = string.IsNullOrWhiteSpace(node.Material)
-                ? matRef => node.Material = matRef
-                : null;
-            EditorDragDrop.PendingModelPick = new(droppedMesh, AssetType.Mesh, doc.FilePath, levelsDir, picked =>
-            {
-                node.Mesh = picked;
-                doc.Dirty = true;
-                world.Name = doc.DisplayName + "*";
-                SyncLevel(doc, sync, world);
-            }, autoMat);
+            node.Mesh = NullIfEmpty(mesh);
+            Changed();
         }
-        else if (meshTyped || meshDropped)
-        {
-            var next = meshDropped ? droppedMesh : mesh;
-            node.Mesh = string.IsNullOrWhiteSpace(next) ? null : next;
-            doc.Dirty = true;
-            SyncLevel(doc, sync, world);
-        }
-
-        ImGui.SameLine();
-        if (ImGui.SmallButton("...##lvl_mesh")) EditorDragDrop.PendingCatalogFilter = AssetType.Mesh;
 
         var mat = node.Material ?? "";
-        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
-        var matTyped = ImGui.InputText("Material", ref mat, 256);
-        var matDropped = EditorDragDrop.TryAccept(AssetType.Material, out var droppedMat);
-        if (matDropped && ModelPartPicker.IsRawModelReference(droppedMat))
+        if (AssetField.Draw("Material", ref mat, AssetType.Material, drawn ? "A mesh needs a material to be drawn." : null, assets,
+                picked => node.Material = picked))
         {
-            var levelsDir = Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
-            EditorDragDrop.PendingModelPick = new(droppedMat, AssetType.Material, doc.FilePath, levelsDir, picked =>
-            {
-                node.Material = picked;
-                doc.Dirty = true;
-                world.Name = doc.DisplayName + "*";
-                SyncLevel(doc, sync, world);
-            });
+            node.Material = NullIfEmpty(mat);
+            Changed();
         }
-        else if (matTyped || matDropped)
-        {
-            var next = matDropped ? droppedMat : mat;
-            node.Material = string.IsNullOrWhiteSpace(next) ? null : next;
-            doc.Dirty = true;
-            SyncLevel(doc, sync, world);
-        }
-
-        ImGui.SameLine();
-        if (ImGui.SmallButton("...##lvl_mat")) EditorDragDrop.PendingCatalogFilter = AssetType.Material;
-        OpenMaterialButton("mat");
 
         var model = node.Model ?? "";
-        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
-        if (ImGui.InputText("Model", ref model, 256) || EditorDragDrop.TryAccept(AssetType.Mesh, out model))
+        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 150));
+        var modelTyped = ImGui.InputText("Model", ref model, 256);
+        if (EditorDragDrop.TryAccept(AssetType.Mesh, out var droppedModel))
         {
-            node.Model = string.IsNullOrWhiteSpace(model) ? null : model;
-            doc.Dirty = true;
-            SyncLevel(doc, sync, world);
+            model = assets.Dropped(droppedModel);
+            modelTyped = true;
+        }
+
+        if (modelTyped)
+        {
+            node.Model = NullIfEmpty(model);
+            Changed();
         }
 
         if (!string.IsNullOrEmpty(node.Model)) OpenMaterialButton("model");
 
         var prefab = node.Prefab ?? "";
-        ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 110));
-        if (ImGui.InputText("Prefab", ref prefab, 256) || EditorDragDrop.TryAccept(AssetType.Prefab, out prefab))
+        if (AssetField.Draw("Prefab", ref prefab, AssetType.Prefab, null, assets, picked => node.Prefab = picked))
         {
-            node.Prefab = string.IsNullOrWhiteSpace(prefab) ? null : prefab;
-            doc.Dirty = true;
-            SyncLevel(doc, sync, world);
+            node.Prefab = NullIfEmpty(prefab);
+            Changed();
         }
 
-        ImGui.SameLine();
-        if (ImGui.SmallButton("...##lvl_pfb")) EditorDragDrop.PendingCatalogFilter = AssetType.Prefab;
         if (PrefabFileOf(doc, node) is { } prefabFile)
         {
-            ImGui.SameLine();
-            if (ImGui.SmallButton("Open##lvl_pfb")) OpenPrefab(prefabFile);
+            if (ImGui.SmallButton("Open prefab##lvl_pfb")) OpenPrefab(prefabFile);
             ImGui.SetItemTooltip("Edit the prefab, also what it looks like, in a tab of its own");
         }
 
@@ -1198,7 +1168,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ImGui.EndDisabled();
 
         ImGui.SeparatorText("Node Features");
-        if (LevelNodeInspector.Draw(doc, node, sync.MeshesOf(node, doc, _browser.ContainsAsset), Changed)) Changed();
+        if (LevelNodeInspector.Draw(doc, node, sync.MeshesOf(node, doc, _browser.ContainsAsset), assets)) Changed();
 
         void Changed()
         {
@@ -1207,6 +1177,11 @@ internal sealed class EditorDocumentManager : IEditorWidget
             SyncLevel(doc, sync, world);
         }
     }
+
+    private AssetFields AssetsOf(LevelDocument doc, Action changed) =>
+        new(doc.FilePath, "Levels", _browser, changed) { Level = doc, OpenMaterial = OpenSelectedMaterial };
+
+    private static string? NullIfEmpty(string text) => string.IsNullOrWhiteSpace(text) ? null : text;
 
     private void ApplyLevelTransform(RenderWorld world, LevelDocument doc, LevelShadowSync sync, string nodeId,
         Vector3 pos, Quaternion rot, Vector3 scale, bool dragEnded)

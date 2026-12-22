@@ -28,12 +28,15 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
 {
     private static readonly StaticScene NoGeometry = new([], []);
 
+    private const string PrefabSuffix = ".prefab.json";
+
     /// <summary>What <see cref="LevelCooker.ReadFeatures"/> looks at.</summary>
     private static readonly string[] FeatureKeys = ["light", "probe", "zone", "trigger"];
 
     private readonly PreviewEntities _entities = new(shadow.World);
     private readonly Dictionary<(AssetId Mesh, AssetId Material), PrefabComponent[]> _looks = [];
     private readonly Dictionary<string, PrefabSource> _prefabs = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<AssetId, PrefabSource> _catalogPrefabs = [];
     private readonly Dictionary<string, string> _problems = [];
     private readonly List<PreviewShape> _shapes = [];
     private readonly List<LevelColliderInstance> _colliders = [];
@@ -293,10 +296,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
 
     private void ShowPrefab(LevelNode node, in Placement at, AssetChannels? channels, (PhysicsBodyKind Kind, i32 Material) body, Context context)
     {
-        var path = AssetPreviewResolver.ResolveFilePath(node.Prefab, context.Path, context.Doc.Assets);
-        if (path is null || !File.Exists(path))
-            throw new InvalidDataException($"Only prefab files can be shown, and {node.Prefab} isn't one.");
-        var prefab = Prefab(path, context);
+        if (PrefabOf(node, context) is not { } prefab) return; // it is on its way
 
         // The server makes entities of it, unless its channels bake it into the level.
         var spawned = channels is not { } set || (set & AssetChannels.Logic) != 0;
@@ -339,6 +339,25 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         }
 
         return baked;
+    }
+
+    /// <summary>The prefab a node names, by its file or as the catalog has it, or null while that loads.</summary>
+    /// <exception cref="InvalidDataException">There is no such prefab.</exception>
+    private PrefabSource? PrefabOf(LevelNode node, Context context)
+    {
+        var name = AssetPreviewResolver.ExpandAlias(node.Prefab!.Trim(), context.Doc.Assets);
+        if (name.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            var path = AssetPreviewResolver.ResolveFilePath(name, context.Path)!;
+            return File.Exists(path) ? Prefab(path, context) : throw new InvalidDataException($"There is no prefab file {path}.");
+        }
+
+        var id = context.Resolve(name);
+        string? problem = null;
+        if (assets?.Prefab(id, out problem) is not { } data)
+            return problem is null ? null : throw new InvalidDataException($"The prefab {name} can't be shown: {problem}");
+        if (_catalogPrefabs.TryGetValue(id, out var known) && ReferenceEquals(known.Data, data)) return known;
+        return _catalogPrefabs[id] = new PrefabSource(default, data, Bake(data), null);
     }
 
     private PrefabSource Prefab(string path, Context context)
@@ -420,7 +439,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     }
 
     private sealed record PrefabSource(DateTime Written, PrefabData Data,
-        List<(Renderable Look, Matrix4x4 Transform)> Baked, ComponentReader Components);
+        List<(Renderable Look, Matrix4x4 Transform)> Baked, ComponentReader? Components);
 
     /// <summary>A sync's document and what its references mean.</summary>
     private sealed class Context(LevelDocument doc, string path, MaterialLibrary? materials, Func<AssetId, bool>? catalogContains)

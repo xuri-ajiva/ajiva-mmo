@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Text.Json.Nodes;
+using Client.Editor.EditorLayers.Widgets;
 using Common.Assets;
 using Common.Physics;
 using Hexa.NET.ImGui;
@@ -14,35 +15,34 @@ namespace Client.Editor.Documents;
 [RequiresUnreferencedCode("Reflects over registered ECS component structs for editor UI.")]
 internal static class LevelNodeInspector
 {
-    private sealed record Feature(string Key, string Label, Func<JsonObject> Create, Func<LevelDocument, LevelNode, JsonObject, bool> Draw);
+    private sealed record Feature(string Key, TreeIcon Icon, string Label, Func<JsonObject> Create, Func<LevelDocument, LevelNode, JsonObject, bool> Draw);
 
     private static readonly Feature[] Features =
     [
-        new("physics", "Physics", () => new JsonObject { ["body"] = "static" }, DrawPhysics),
-        new("light", "Point Light", () => new JsonObject
+        new("physics", TreeIcon.Body, "Physics", () => new JsonObject { ["body"] = "static" }, DrawPhysics),
+        new("light", TreeIcon.Light, "Point Light", () => new JsonObject
         {
             ["type"] = "point", ["color"] = PrefabDocument.WriteVec3(Vector3.One), ["intensity"] = 10f, ["radius"] = 10f,
         }, DrawLight),
-        new("trigger", "Trigger / Physics Volume", () => new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(4)) }, DrawTrigger),
-        new("zone", "Mood Zone", () => new JsonObject
+        new("trigger", TreeIcon.Trigger, "Trigger / Physics Volume", () => new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(4)) }, DrawTrigger),
+        new("zone", TreeIcon.Zone, "Mood Zone", () => new JsonObject
         {
             ["size"] = PrefabDocument.WriteVec3(new Vector3(10, 6, 10)), ["blendDistance"] = 2f,
             ["fog"] = new JsonObject { ["enabled"] = true, ["density"] = 0.1f },
         }, DrawZone),
-        new("probe", "Reflection Probe", () => new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(10, 6, 10)) }, DrawProbe),
+        new("probe", TreeIcon.Probe, "Reflection Probe", () => new JsonObject { ["size"] = PrefabDocument.WriteVec3(new Vector3(10, 6, 10)) }, DrawProbe),
     ];
 
     /// <summary>Draws every feature of the node and a list to add more. Returns whether anything changed.</summary>
     /// <param name="modelMeshes">What the node's model is made of, and how often each is in it.</param>
-    /// <param name="onAsyncChange">Called when a dialog changed something later.</param>
-    public static bool Draw(LevelDocument doc, LevelNode node, IReadOnlyList<(string Mesh, i32 Count)> modelMeshes, Action onAsyncChange)
+    public static bool Draw(LevelDocument doc, LevelNode node, IReadOnlyList<(string Mesh, i32 Count)> modelMeshes, AssetFields assets)
     {
         var changed = false;
         foreach (var feature in Features)
         {
             if (node.Extras.GetValueOrDefault(feature.Key) is not JsonObject source) continue;
             ImGui.PushID(feature.Key);
-            if (JsonFields.RemovableHeader(feature.Label, feature.Key, out var remove))
+            if (JsonFields.RemovableHeader(feature.Icon, feature.Label, feature.Key, out var remove))
             {
                 changed |= feature.Draw(doc, node, source);
                 if (feature.Key == "physics" && modelMeshes.Count > 0) changed |= DrawDynamicMeshes(source, modelMeshes);
@@ -53,16 +53,16 @@ internal static class LevelNodeInspector
         }
 
         changed |= DrawMarker(node);
-        changed |= DrawComponents(doc, node, onAsyncChange);
+        changed |= DrawComponents(node, assets);
         if (!ImGui.BeginCombo("##add_level_feature", "+ Add Feature")) return changed;
         foreach (var feature in Features)
         {
-            if (node.Extras.ContainsKey(feature.Key) || !ImGui.Selectable(feature.Label)) continue;
+            if (node.Extras.ContainsKey(feature.Key) || !TreeIcons.Selectable(feature.Icon, feature.Label)) continue;
             node.Extras[feature.Key] = feature.Create();
             changed = true;
         }
 
-        if (!node.Extras.ContainsKey("marker") && ImGui.Selectable("Marker"))
+        if (!node.Extras.ContainsKey("marker") && TreeIcons.Selectable(TreeIcon.Marker, "Marker"))
         {
             node.Extras["marker"] = "player_spawn";
             changed = true;
@@ -70,7 +70,7 @@ internal static class LevelNodeInspector
 
         var components = ComponentsKey(node);
         if (!node.Extras.ContainsKey(components) &&
-            ImGui.Selectable(components == "overrides" ? "Overrides of the prefab's components" : "Entity components"))
+            TreeIcons.Selectable(TreeIcon.Entity, components == "overrides" ? "Overrides of the prefab's components" : "Entity components"))
         {
             node.Extras[components] = new JsonObject();
             changed = true;
@@ -193,7 +193,7 @@ internal static class LevelNodeInspector
     {
         if (node.Extras.GetValueOrDefault("marker") is not JsonValue value || !value.TryGetValue<string>(out var role)) return false;
         var changed = false;
-        if (JsonFields.RemovableHeader("Marker", "marker", out var remove) && ImGui.InputText("Role", ref role, 64) && role.Length > 0)
+        if (JsonFields.RemovableHeader(TreeIcon.Marker, "Marker", "marker", out var remove) && ImGui.InputText("Role", ref role, 64) && role.Length > 0)
         {
             node.Extras["marker"] = role;
             changed = true;
@@ -206,19 +206,19 @@ internal static class LevelNodeInspector
     private static string ComponentsKey(LevelNode node) =>
         !string.IsNullOrEmpty(node.Prefab) && !node.Extras.ContainsKey("components") ? "overrides" : "components";
 
-    private static bool DrawComponents(LevelDocument doc, LevelNode node, Action onAsyncChange)
+    private static bool DrawComponents(LevelNode node, AssetFields assets)
     {
         var key = ComponentsKey(node);
         if (node.Extras.GetValueOrDefault(key) is not JsonObject source) return false;
         ImGui.PushID(key);
         var changed = false;
-        var open = JsonFields.RemovableHeader(key == "overrides" ? "Prefab overrides" : "Entity", key, out var remove);
+        var open = JsonFields.RemovableHeader(TreeIcon.Entity, key == "overrides" ? "Prefab overrides" : "Entity", key, out var remove);
         if (open)
         {
             ImGui.Indent();
             var components = source.Where(pair => pair.Value is JsonObject)
                 .ToDictionary(pair => pair.Key, pair => (JsonObject)pair.Value!, StringComparer.OrdinalIgnoreCase);
-            if (ComponentInspector.Draw(components, doc.FilePath, onAsyncChange))
+            if (ComponentInspector.Draw(components, assets))
             {
                 foreach (var name in source.Select(pair => pair.Key).ToArray())
                     if (!components.ContainsKey(name)) source.Remove(name);

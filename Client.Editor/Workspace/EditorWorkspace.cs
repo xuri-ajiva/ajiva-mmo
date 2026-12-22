@@ -64,6 +64,12 @@ public sealed class EditorWorkspace(
     /// <summary>The world's bodies while the gravity gun may move them.</summary>
     public Func<RenderWorld, IGravityGunTarget?>? GravityGunTargetOf { get; set; }
 
+    /// <summary>Moves and deletes live entities; null while nothing can.</summary>
+    public LiveEntityTools? LiveTools { get; set; }
+
+    /// <summary>Whether live entities are only looked at in the viewport, so that a slip doesn't move or delete one.</summary>
+    public bool LiveReadOnly { get; set; } = true;
+
     /// <summary>What previews read from cooked assets; null without an asset source.</summary>
     public PreviewAssets? Assets { get; } = sharedAssets is null ? null : new PreviewAssets(sharedAssets, loader.Logger);
 
@@ -192,7 +198,7 @@ public sealed class EditorWorkspace(
     private void RenderViewportToolbar()
     {
         var isShadow = !ActiveWorld.IsLive;
-        ImGui.BeginDisabled(!isShadow);
+        ImGui.BeginDisabled(!isShadow && LiveReadOnly);
         if (ImGui.RadioButton("Move (W)", Gizmo.Mode == GizmoMode.Translate)) Gizmo.Mode = GizmoMode.Translate;
         ImGui.SameLine();
         if (ImGui.RadioButton("Rot (E)", Gizmo.Mode == GizmoMode.Rotate)) Gizmo.Mode = GizmoMode.Rotate;
@@ -213,7 +219,9 @@ public sealed class EditorWorkspace(
             if (ImGui.Checkbox("Gravity gun", ref gun)) GravityGun.Enabled = gun;
             if (ImGui.IsItemHovered()) ImGui.SetTooltip(GravityGun.Help);
             ImGui.SameLine();
-            ImGui.TextDisabled("Live World (read-only selection)");
+            var readOnly = LiveReadOnly;
+            if (ImGui.Checkbox("Read-only selection", ref readOnly)) LiveReadOnly = readOnly;
+            ImGui.SetItemTooltip("Off: the gizmo moves the selected entity on its server, and Delete deletes it there.\nThat needs a management connection, and is gone when the level loads again.");
         }
         else RenderDocumentToolbar?.Invoke(ActiveWorld);
     }
@@ -255,8 +263,12 @@ public sealed class EditorWorkspace(
                     var pos = placement.Position;
                     var rot = placement.Rotation;
                     var scale = placement.Scale;
-                    Gizmo.DrawAndInteract(screen, ref pos, ref rot, ref scale, readOnly: true,
-                        out _, out _);
+                    var editable = !LiveReadOnly && LiveTools?.CanEdit(selection.LiveEntity) == true;
+                    var moved = Gizmo.DrawAndInteract(screen, ref pos, ref rot, ref scale, readOnly: !editable, out _, out var ended);
+                    if (moved) LiveTools!.Move(selection.LiveEntity, Gizmo.Mode, pos, rot, scale);
+                    if (ended) LiveTools!.EndMove();
+                    if (editable && isHovered && !io.WantTextInput && ImGui.IsKeyPressed(ImGuiKey.Delete, false))
+                        LiveTools!.Delete(selection.LiveEntity);
                 }
             }
         }

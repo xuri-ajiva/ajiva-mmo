@@ -5,7 +5,7 @@ using Hexa.NET.ImGui;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
-/// <summary>What a row of a tree stands for; it has an icon each.</summary>
+/// <summary>What a row of a tree or a part of the inspector stands for; it has an icon each.</summary>
 public enum TreeIcon : u8
 {
     Group,
@@ -26,9 +26,15 @@ public enum TreeIcon : u8
     Marker,
     Script,
     Level,
+    Place,
+    Turn,
+    Size,
+    Motion,
+    Health,
+    Network,
 }
 
-/// <summary>Small coloured icons for the scene trees, drawn as shapes so that they need no icon font.</summary>
+/// <summary>Small coloured icons for the scene trees and the inspector, drawn as shapes so that they need no icon font.</summary>
 public static class TreeIcons
 {
     /// <summary>Goes in front of a row's text to leave room for its icon.</summary>
@@ -89,6 +95,37 @@ public static class TreeIcons
         return components.Contains(nameof(Renderable)) ? TreeIcon.Mesh : null;
     }
 
+    /// <summary>The icon of a component, by the name of its type.</summary>
+    public static TreeIcon OfComponent(string name) => name[(name.LastIndexOf('.') + 1)..] switch
+    {
+        nameof(Position) => TreeIcon.Place,
+        nameof(Rotation) => TreeIcon.Turn,
+        nameof(Scale) => TreeIcon.Size,
+        nameof(Velocity) => TreeIcon.Motion,
+        nameof(Health) => TreeIcon.Health,
+        nameof(PhysicsBody) => TreeIcon.Body,
+        nameof(LoosePart) => TreeIcon.Piece,
+        var other => OfComponents([other]) ?? TreeIcon.Entity,
+    };
+
+    /// <summary>A collapsing header with an icon in front of its text.</summary>
+    public static bool Header(TreeIcon icon, string label, ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags.None)
+    {
+        // Where ImGui puts the text of a framed tree node.
+        var text = ImGui.GetCursorScreenPos().X + ImGui.GetFontSize() + ImGui.GetStyle().FramePadding.X * 3;
+        var open = ImGui.CollapsingHeader($"{Room}{label}", flags);
+        OnItem(icon, text - ImGui.GetItemRectMin().X);
+        return open;
+    }
+
+    /// <summary>A line of a list with an icon in front of its text.</summary>
+    public static bool Selectable(TreeIcon icon, string label)
+    {
+        var chosen = ImGui.Selectable($"{Room}{label}");
+        OnSelectable(icon);
+        return chosen;
+    }
+
     /// <summary>Puts the icon on the tree node drawn last, whose text starts with <see cref="Room"/>.</summary>
     public static void OnTreeNode(TreeIcon icon) => OnItem(icon, ImGui.GetTreeNodeToLabelSpacing());
 
@@ -122,6 +159,12 @@ public static class TreeIcons
         TreeIcon.Marker => new(0.95f, 0.45f, 0.55f),
         TreeIcon.Script => new(0.6f, 0.9f, 0.65f),
         TreeIcon.Level => new(0.55f, 0.75f, 0.55f),
+        TreeIcon.Place => new(0.95f, 0.45f, 0.4f),
+        TreeIcon.Turn => new(0.45f, 0.85f, 0.45f),
+        TreeIcon.Size => new(0.4f, 0.65f, 1f),
+        TreeIcon.Motion => new(0.95f, 0.8f, 0.4f),
+        TreeIcon.Health => new(1f, 0.35f, 0.45f),
+        TreeIcon.Network => new(0.6f, 0.75f, 0.9f),
         _ => new(0.65f, 0.65f, 0.7f),
     };
 
@@ -209,6 +252,38 @@ public static class TreeIcons
                 list.AddTriangleFilled(P(0.02f, 0.86f), P(0.38f, 0.2f), P(0.72f, 0.86f), fill);
                 Lines((0.02f, 0.86f), (0.38f, 0.2f), (0.72f, 0.86f));
                 list.AddTriangleFilled(P(0.46f, 0.86f), P(0.72f, 0.42f), P(0.98f, 0.86f), line);
+                break;
+            case TreeIcon.Place:
+                Lines((0.5f, 0.06f), (0.5f, 0.94f));
+                Lines((0.06f, 0.5f), (0.94f, 0.5f));
+                Lines((0.36f, 0.2f), (0.5f, 0.06f), (0.64f, 0.2f));
+                Lines((0.36f, 0.8f), (0.5f, 0.94f), (0.64f, 0.8f));
+                Lines((0.2f, 0.36f), (0.06f, 0.5f), (0.2f, 0.64f));
+                Lines((0.8f, 0.36f), (0.94f, 0.5f), (0.8f, 0.64f));
+                break;
+            case TreeIcon.Turn:
+                list.PathArcTo(P(0.5f, 0.5f), size * 0.36f, 0.3f, MathF.Tau - 0.7f);
+                list.PathStroke(line, ImDrawFlags.None, width);
+                list.AddTriangleFilled(P(0.6f, 0.3f), P(0.96f, 0.36f), P(0.86f, 0.02f), line);
+                break;
+            case TreeIcon.Size:
+                Lines((0.12f, 0.88f), (0.88f, 0.12f));
+                Lines((0.54f, 0.12f), (0.88f, 0.12f), (0.88f, 0.46f));
+                Box(0.1f, 0.56f, 0.44f, 0.9f, fill, line);
+                break;
+            case TreeIcon.Motion:
+                Lines((0.08f, 0.5f), (0.9f, 0.5f));
+                Lines((0.6f, 0.2f), (0.9f, 0.5f), (0.6f, 0.8f));
+                Lines((0.08f, 0.26f), (0.4f, 0.26f));
+                Lines((0.08f, 0.74f), (0.4f, 0.74f));
+                break;
+            case TreeIcon.Health:
+                list.AddRectFilled(P(0.38f, 0.1f), P(0.62f, 0.9f), line);
+                list.AddRectFilled(P(0.1f, 0.38f), P(0.9f, 0.62f), line);
+                break;
+            case TreeIcon.Network:
+                Lines((0.2f, 0.78f), (0.5f, 0.22f), (0.8f, 0.78f), (0.2f, 0.78f));
+                foreach (var (x, y) in ((f32, f32)[])[(0.5f, 0.2f), (0.2f, 0.78f), (0.8f, 0.78f)]) list.AddCircleFilled(P(x, y), size * 0.15f, line);
                 break;
             default:
                 list.AddCircle(P(0.5f, 0.5f), size * 0.2f, line, 0, width);

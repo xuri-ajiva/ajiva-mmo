@@ -50,6 +50,13 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
             ImGui.TextColored(new Vector4(0.35f, 0.9f, 0.95f, 1f), "[Local Player]");
         }
 
+        if (workspace.LiveTools is { } tools && tools.CanEdit(entity))
+        {
+            ImGui.SameLine();
+            if (ImGui.SmallButton("Delete")) tools.Delete(entity);
+            ImGui.SetItemTooltip("Deletes it on its server. The level has it again when it loads again.");
+        }
+
         var connected = ecs.NetState.TryGet(entity, out var net) && management.CanEdit(net.Id.Server);
         ImGui.TextDisabled(connected
             ? "Changes go to the server and are gone when the level loads again."
@@ -75,7 +82,7 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
 
     private static void RenderNetwork(NClientEcsWorld ecs, EntityId entity)
     {
-        if (!ecs.NetState.TryGet(entity, out var net) || !ImGui.CollapsingHeader("Network")) return;
+        if (!ecs.NetState.TryGet(entity, out var net) || !TreeIcons.Header(TreeIcon.Network, "Network")) return;
         ImGui.Text($"NetEntId:    {net.Id}");
         ImGui.Text($"CreatedTick: {net.CreatedTick}");
         if (net.DeletedTick is { } deleted) ImGui.Text($"DeletedTick: {deleted}");
@@ -94,7 +101,7 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
         bool open;
         if (connected && whyNot is null && LiveEdits.WhyNotRemove(type) is null)
         {
-            open = JsonFields.RemovableHeader(name, $"live_{name}", out var remove);
+            open = JsonFields.RemovableHeader(TreeIcons.OfComponent(name), name, $"live_{name}", out var remove);
             if (remove && ecs.NetState.TryGet(entity, out var net))
             {
                 management.RemoveComponent(net.Id, type);
@@ -103,7 +110,7 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
         }
         else
         {
-            open = ImGui.CollapsingHeader($"{name}###live_{name}", ImGuiTreeNodeFlags.DefaultOpen);
+            open = TreeIcons.Header(TreeIcons.OfComponent(name), $"{name}###live_{name}", ImGuiTreeNodeFlags.DefaultOpen);
             if (whyNot is not null) ImGui.SetItemTooltip(whyNot);
         }
 
@@ -119,9 +126,11 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
         var fields = draft?.Fields ?? ComponentInspector.ToJson(component, KeyOf);
         ImGui.PushID(name);
         ImGui.BeginDisabled(!connected);
-        if (ComponentInspector.DrawFields(type.ClrType, fields, null, () => Change(entity, type, fields),
-                workspace.Materials is { } materials ? materials.ShowSelected : null))
-            Change(entity, type, fields);
+        var assets = new AssetFields(null, "", catalog, () => Change(entity, type, fields))
+        {
+            OpenMaterial = workspace.Materials is { } materials ? materials.ShowSelected : null,
+        };
+        if (ComponentInspector.DrawFields(type.ClrType, fields, assets)) Change(entity, type, fields);
         ImGui.EndDisabled();
 
         if (draft?.Problem is { } problem)
@@ -142,7 +151,8 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
         foreach (var type in ComponentTypes.All.Except(present).OrderBy(type => type.ClrType.Name, StringComparer.Ordinal))
         {
             if (LiveEdits.WhyNotSet(type) is not null || !ComponentInspector.CanEdit(type.ClrType)) continue;
-            if (ImGui.Selectable(type.ClrType.Name)) Change(entity, type, ComponentInspector.CreateDefaultJson(type.ClrType));
+            if (TreeIcons.Selectable(TreeIcons.OfComponent(type.ClrType.Name), type.ClrType.Name))
+                Change(entity, type, ComponentInspector.CreateDefaultJson(type.ClrType));
         }
 
         ImGui.EndCombo();

@@ -119,11 +119,11 @@ public static class AssetPreviewResolver
         return MaterialCooker.IsMaterial(file) ? FindSourceFile(file, documentFilePath) : null;
     }
 
-    /// <summary>The key a prefab or level file is cooked with unless another is given: its name.</summary>
+    /// <summary>The name of a file without what says its kind; prefabs and levels are cooked with it as key unless another is given.</summary>
     public static string DefaultKey(string file)
     {
         var name = Path.GetFileName(file);
-        foreach (var suffix in (ReadOnlySpan<string>)[".prefab.json", ".level.json"])
+        foreach (var suffix in (ReadOnlySpan<string>)[".prefab.json", ".level.json", MaterialCooker.Suffix])
             if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                 return name[..^suffix.Length].ToLowerInvariant();
         return Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
@@ -297,7 +297,7 @@ public static class AssetPreviewResolver
         return fullModelPath;
     }
 
-    private static string ExpandAlias(string text, IReadOnlyDictionary<string, string>? levelAliases)
+    internal static string ExpandAlias(string text, IReadOnlyDictionary<string, string>? levelAliases)
     {
         if (!text.StartsWith('@') || levelAliases is null) return text;
         var hashIdx = text.IndexOf('#');

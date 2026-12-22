@@ -209,6 +209,9 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
         if (ImGui.Selectable(label, selected))
             workspace.Selection.SelectLiveEntity(id);
         TreeIcons.OnSelectable(TreeIcons.Of(ecs, id));
+        if (!ImGui.BeginPopupContextItem($"ent_ctx_{id.Index}")) return;
+        if (ImGui.MenuItem("Delete on its server", "", false, workspace.LiveTools?.CanEdit(id) == true)) workspace.LiveTools!.Delete(id);
+        ImGui.EndPopup();
     }
 
     /// <summary>The components that tell entities apart, so not those that most have.</summary>

@@ -16,7 +16,8 @@ using Xunit;
 
 namespace Client.Editor.Tests;
 
-/// <summary>A shadow world without a GPU, and a catalog with the repository's own <c>Props/shapes.obj</c> cooked into it.</summary>
+/// <summary>A shadow world without a GPU, and a catalog with the repository's own <c>Props/shapes.obj</c> and
+/// <c>Props/crate-stack.prefab.json</c> cooked into it.</summary>
 internal sealed class PreviewKit : IDisposable
 {
     private readonly Source _source = new();
@@ -29,6 +30,8 @@ internal sealed class PreviewKit : IDisposable
         var models = new ModelSources(session, new SourceFiles(root), null, new ModelCookOptions("", SceneVertex.Layout),
             NullLogger.Instance);
         Shapes = models.CookModel(Path.Combine(root, "Props", "shapes.obj")).Scene;
+        Crates = new PrefabCooker(session, new Dictionary<AssetId, AssetType>(), models)
+            .Cook(Path.Combine(root, "Props", "crate-stack.prefab.json"), "crate-stack");
         _source.Catalog = session.BuildCatalog(null);
 
         var uploads = new GpuUploadQueue();
@@ -51,6 +54,9 @@ internal sealed class PreviewKit : IDisposable
 
     /// <summary>What <c>shapes.obj</c> is made of.</summary>
     public StaticScene Shapes { get; }
+
+    /// <summary>The cooked <c>crate-stack.prefab.json</c>.</summary>
+    public AssetId Crates { get; }
 
     public bool Contains(AssetId id) => _source.Catalog.TryGet(id, out _);
 

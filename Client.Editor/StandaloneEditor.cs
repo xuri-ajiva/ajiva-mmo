@@ -98,6 +98,7 @@ builder.Services.AddScoped<IEditorWidget, RenderingPanel>();
 builder.Services.AddScoped<IEditorWidget, LiveToolsPanel>();
 builder.Services.AddScoped<IEditorWidget, MaterialPanel>();
 builder.Services.AddScoped<LiveGravityGunTarget>();
+builder.Services.AddScoped<LiveEntityTools>();
 builder.Services.AddScoped<EditorDocumentManager>();
 builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<EditorDocumentManager>());
 

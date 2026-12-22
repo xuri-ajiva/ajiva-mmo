@@ -149,6 +149,22 @@ public sealed class LevelShadowSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_prefab_of_the_catalog_shows_like_its_file()
+    {
+        _level.Assets["published"] = _kit.Crates.ToString();
+        Child("Crates").Prefab = "@published";
+        await SyncWithModelAsync();
+        while (_preview.EntitiesOf(Child("Crates").Id).Count == 0)
+        {
+            Assert.Null(_preview.ProblemOf(Child("Crates").Id));
+            await Task.Delay(1, TestContext.Current.CancellationToken);
+            _preview.Sync(_level, _kit.Contains);
+        }
+
+        Assert.Equal(3, _preview.EntitiesOf(Child("Crates").Id).Count);
+    }
+
+    [Fact]
     public async Task Dynamic_parts_of_a_model_are_bodies_at_rest_and_not_what_others_collide_with()
     {
         var model = Child("Model");

@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json.Nodes;
+using Client.Editor.EditorLayers.Widgets;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.Documents;
@@ -83,11 +84,11 @@ internal static class JsonFields
 
     /// <summary>A header with a button that removes what is under it.</summary>
     /// <returns>Whether it is open.</returns>
-    public static bool RemovableHeader(string label, string id, out bool remove)
+    public static bool RemovableHeader(TreeIcon icon, string label, string id, out bool remove)
     {
         ImGui.SetNextItemAllowOverlap();
         var right = ImGui.GetCursorPosX() + ImGui.GetContentRegionAvail().X;
-        var open = ImGui.CollapsingHeader($"{label}###{id}", ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.AllowOverlap);
+        var open = TreeIcons.Header(icon, $"{label}###{id}", ImGuiTreeNodeFlags.DefaultOpen | ImGuiTreeNodeFlags.AllowOverlap);
         ImGui.SameLine(right - ImGui.CalcTextSize("Remove").X - ImGui.GetStyle().FramePadding.X * 2);
         remove = ImGui.SmallButton($"Remove##{id}");
         return open;

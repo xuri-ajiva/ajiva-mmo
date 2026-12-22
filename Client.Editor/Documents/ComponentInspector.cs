@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using Client.Editor.Assets;
+using Client.Editor.EditorLayers.Widgets;
 using Common.Assets;
 using Common.Ecs;
 using Hexa.NET.ImGui;
@@ -20,9 +21,7 @@ public static class ComponentInspector
     /// Draws editable fields for all <paramref name="components"/> by name, plus an Add Component dropdown.
     /// Returns true if any component was added, removed, or modified.
     /// </summary>
-    /// <param name="openMaterial">Shows the material that the components name; without it there is no button for that.</param>
-    public static bool Draw(Dictionary<string, JsonObject> components, string? documentFilePath = null, Action? onAsyncChange = null,
-        Action? openMaterial = null)
+    internal static bool Draw(Dictionary<string, JsonObject> components, AssetFields assets)
     {
         var changed = false;
         string? toRemove = null;
@@ -35,7 +34,7 @@ public static class ComponentInspector
                 compName.Equals("Scale", StringComparison.OrdinalIgnoreCase))
                 continue;
 
-            var open = JsonFields.RemovableHeader(compName, $"comp_{compName}", out var remove);
+            var open = JsonFields.RemovableHeader(TreeIcons.OfComponent(compName), compName, $"comp_{compName}", out var remove);
             if (remove) toRemove = compName;
 
             if (!open) continue;
@@ -51,7 +50,7 @@ public static class ComponentInspector
             }
 
             ImGui.PushID(compName);
-            changed |= DrawFields(type.ClrType, compObj, documentFilePath, onAsyncChange, openMaterial);
+            changed |= DrawFields(type.ClrType, compObj, assets);
             ImGui.PopID();
         }
 
@@ -71,7 +70,7 @@ public static class ComponentInspector
                 if (components.ContainsKey(shortName)) continue;
                 if (shortName is "Position" or "Rotation" or "Scale") continue;
 
-                if (ImGui.Selectable(shortName))
+                if (TreeIcons.Selectable(TreeIcons.OfComponent(shortName), shortName))
                 {
                     components[shortName] = CreateDefaultJson(type.ClrType);
                     changed = true;
@@ -85,22 +84,27 @@ public static class ComponentInspector
     }
 
     /// <summary>Draws the fields of one component; see <see cref="Draw"/>.</summary>
-    internal static bool DrawFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj, string? documentFilePath, Action? onAsyncChange, Action? openMaterial)
+    internal static bool DrawFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj, AssetFields assets)
     {
         var changed = false;
         foreach (var field in clrType.GetFields(BindingFlags.Public | BindingFlags.Instance))
-            changed |= DrawMember(field.Name, field.FieldType, obj, documentFilePath, onAsyncChange, openMaterial);
+            changed |= DrawMember(field.Name, field.FieldType, obj, assets, WhyRequired(clrType, field.Name));
         foreach (var prop in clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance))
         {
             if (prop.CanRead && prop.CanWrite && prop.GetIndexParameters().Length == 0)
-                changed |= DrawMember(prop.Name, prop.PropertyType, obj, documentFilePath, onAsyncChange, openMaterial);
+                changed |= DrawMember(prop.Name, prop.PropertyType, obj, assets, WhyRequired(clrType, prop.Name));
         }
 
         return changed;
     }
 
-    private static bool DrawMember(string name, Type type, JsonObject obj, string? documentFilePath, Action? onAsyncChange,
-        Action? openMaterial)
+    /// <summary>What doesn't work while a member is empty, or null if it may be.</summary>
+    private static string? WhyRequired(Type component, string member) =>
+        component == typeof(Renderable) ? $"Nothing is drawn without a {member.ToLowerInvariant()}."
+        : component == typeof(Animator) && member == nameof(Animator.Clip) ? "Nothing plays without a clip."
+        : null;
+
+    private static bool DrawMember(string name, Type type, JsonObject obj, AssetFields assets, string? required)
     {
         if (type == typeof(f32))
         {
@@ -163,44 +167,10 @@ public static class ComponentInspector
         {
             var expected = EditorDragDrop.InferTypeFromFieldName(name);
             var val = obj[name]?.GetValue<string>() ?? "";
-            ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 150));
-            var edited = ImGui.InputText(name, ref val, 256);
-            if (EditorDragDrop.TryAccept(expected, out var dropped))
-            {
-                if (expected is AssetType.Mesh or AssetType.Material && ModelPartPicker.IsRawModelReference(dropped))
-                {
-                    var defaultDir = Path.Combine(Client.Editor.Workspace.EditorPaths.FindResourcesRoot(), "Props");
-                    Action<string>? autoMat = null;
-                    if (expected == AssetType.Mesh && obj.ContainsKey("Material") &&
-                        string.IsNullOrWhiteSpace(obj["Material"]?.GetValue<string>()))
-                        autoMat = matRef => obj["Material"] = matRef;
-
-                    EditorDragDrop.PendingModelPick = new(dropped, expected, documentFilePath, defaultDir, picked =>
-                    {
-                        obj[name] = picked;
-                        onAsyncChange?.Invoke();
-                    }, autoMat);
-                }
-                else
-                {
-                    val = dropped;
-                    edited = true;
-                }
-            }
-
-            ImGui.SameLine();
-            if (ImGui.SmallButton($"...##browse_{name}"))
-                EditorDragDrop.PendingCatalogFilter = expected;
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip($"Browse {expected} assets in Catalog");
-            if (expected == AssetType.Material && openMaterial is not null)
-            {
-                ImGui.SameLine();
-                if (ImGui.SmallButton($"Open##{name}")) openMaterial();
-                ImGui.SetItemTooltip("Look at it and change it in the Material panel");
-            }
-
-            if (edited)
+            var needsMaterial = expected == AssetType.Mesh && obj.ContainsKey("Material") &&
+                                string.IsNullOrWhiteSpace(obj["Material"]?.GetValue<string>());
+            if (AssetField.Draw(name, ref val, expected, required, assets, picked => obj[name] = picked,
+                    needsMaterial ? material => obj["Material"] = material : null))
             {
                 obj[name] = val;
                 return true;
@@ -281,6 +251,7 @@ public static class ComponentInspector
                 ["Delay"] = 0f,
                 ["Scale"] = 1f,
                 ["Offset"] = PrefabDocument.WriteVec3(Vector3.Zero),
+                ["Rotation"] = PrefabDocument.WriteQuat(Quaternion.Identity),
             };
         }
 
