@@ -26,6 +26,15 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
     private readonly SemaphoreSlim _instanceLock = new(1, 1);
 
     private GameServerInstance? _instance;
+
+    /// <summary>
+    /// Guards <see cref="_level"/> and <see cref="_running"/>: a level asked for while an instance starts is either in
+    /// its configuration or loaded once it runs.
+    /// </summary>
+    private readonly Lock _levelLock = new();
+    private string? _level;
+    private GameServerInstance? _running;
+
     private AsyncServiceScope _instanceScope;
     private CancellationTokenSource? _resync;
     private Task _resyncLoop = Task.CompletedTask;
@@ -36,11 +45,12 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
     /// <summary>Replaces the running game instance, if any, with a new one for <paramref name="serverId"/>.</summary>
     public void StartInstance(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level = null)
     {
+        lock (_levelLock) _level = level;
         _ = Task.Run(async () =>
         {
             try
             {
-                await ReplaceInstanceAsync(serverId, gridInfo, assignment, level);
+                await ReplaceInstanceAsync(serverId, gridInfo, assignment);
             }
             catch (Exception e)
             {
@@ -49,10 +59,17 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
         });
     }
 
-    /// <summary>Switches the running game instance's level, if one is active.</summary>
-    public void LoadLevel(string level, bool clearEntities) => _instance?.LoadLevel(level, clearEntities);
+    /// <summary>Switches the game instance's level, also of one that is still starting.</summary>
+    public void LoadLevel(string level, bool clearEntities)
+    {
+        lock (_levelLock)
+        {
+            _level = level;
+            _running?.LoadLevel(level, clearEntities);
+        }
+    }
 
-    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level)
+    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
     {
         await _instanceLock.WaitAsync();
         try
@@ -72,11 +89,17 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
             config.Id = serverId;
             config.TickSchedule = schedule;
             config.InitialRegion = assignment;
-            config.Level = level;
+            string? level;
+            lock (_levelLock) config.Level = level = _level;
 
             _instance = services.GetRequiredService<GameServerInstance>();
             await _instance.InitializeAsync();
             await _instance.StartAsync();
+            lock (_levelLock)
+            {
+                _running = _instance;
+                if (_level is { } latest && latest != level) _running.LoadLevel(latest, clearEntities: false);
+            }
 
             var gamePort = _instance.ClientEndPoint?.Port
                            ?? throw new InvalidOperationException("The game instance has no game port.");
@@ -126,6 +149,7 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
             _resync = null;
         }
 
+        lock (_levelLock) _running = null;
         if (_instance is null) return;
         await _instance.DisposeAsync();
         await _instanceScope.DisposeAsync();

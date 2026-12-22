@@ -54,6 +54,12 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     private CancellationTokenSource? _levelLoad;
     private PendingLevel? _pendingLevel;
 
+    /// <summary>Asked for with a level that hasn't loaded yet; the load that replaces it has to do it instead.</summary>
+    private bool _clearWithNextLevel;
+
+    /// <summary>The last load failed: any new revision may have what it lacked.</summary>
+    private bool _loadFailed;
+
     /// <summary>What the level's entities were made from, and those of them that are still this worker's.</summary>
     private IReadOnlySet<BlobHash> _levelContent = new HashSet<BlobHash>();
     private readonly List<EntityId> _levelEntities = [];
@@ -143,8 +149,26 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     /// Replace those of the level before, unless they are the same: then the ones that are there stay as players left
     /// them. Null changes none.
     /// </param>
-    public void UseLevel(LevelColliderSet level, string? levelName = null, bool clearEntities = false, LevelEntities? entities = null) =>
-        Volatile.Write(ref _pendingLevel, new PendingLevel(levelName ?? _levelName ?? "(set directly)", level, clearEntities, entities));
+    public void UseLevel(LevelColliderSet level, string? levelName = null, bool clearEntities = false, LevelEntities? entities = null)
+    {
+        lock (_levelLock)
+        {
+            // One that no tick has taken yet is skipped, but not what it was to clear.
+            clearEntities |= _pendingLevel is { ClearEntities: true };
+            _pendingLevel = new PendingLevel(levelName ?? _levelName ?? "(set directly)", level, clearEntities, entities);
+        }
+    }
+
+    private PendingLevel? TakePendingLevel()
+    {
+        if (Volatile.Read(ref _pendingLevel) is null) return null;
+        lock (_levelLock)
+        {
+            var pending = _pendingLevel;
+            _pendingLevel = null;
+            return pending;
+        }
+    }
 
     /// <summary>Loads <paramref name="levelName"/> in the background and swaps it in on the next tick once ready.</summary>
     public void LoadLevel(string levelName, bool clearEntities = false)
@@ -166,7 +190,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         {
             name = _levelName;
             if (name is null) return;
-            if (changed is not null && !changed.Contains(_levelRoot) && !changed.Overlaps(_loadedAssets))
+            if (!_loadFailed && changed is not null && !changed.Contains(_levelRoot) && !changed.Overlaps(_loadedAssets))
                 return;
         }
 
@@ -179,6 +203,8 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         CancellationToken token;
         lock (_levelLock)
         {
+            _clearWithNextLevel |= clearEntities;
+            _loadFailed = false;
             _levelName = levelName;
             _levelRoot = LevelColliders.LevelAssetId(levelName);
             _levelLoad?.Cancel();
@@ -187,10 +213,10 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
             token = _levelLoad.Token;
         }
 
-        _ = Task.Run(() => LoadLevelAsync(levelName, clearEntities, _assets, token), CancellationToken.None);
+        _ = Task.Run(() => LoadLevelAsync(levelName, _assets, token), CancellationToken.None);
     }
 
-    private async Task LoadLevelAsync(string levelName, bool clearEntities, IAssetSource assets, CancellationToken token)
+    private async Task LoadLevelAsync(string levelName, IAssetSource assets, CancellationToken token)
     {
         try
         {
@@ -198,9 +224,14 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
             var level = await LevelColliders.LoadAsync(assets, levelName, InRegion, token);
             foreach (var problem in level.Problems) _logger.LogError("Level {Level} has no collision in {Problem}", levelName, problem);
             var entities = await LoadEntitiesAsync(levelName, assets, InRegion, token);
-            if (token.IsCancellationRequested) return;
-            lock (_levelLock) _loadedAssets = level.ClosureAssets.Union(entities?.Assets ?? new HashSet<AssetId>()).ToHashSet();
-            UseLevel(level, levelName, clearEntities, entities);
+            lock (_levelLock)
+            {
+                if (token.IsCancellationRequested) return;
+                _loadedAssets = level.ClosureAssets.Union(entities?.Assets ?? new HashSet<AssetId>()).ToHashSet();
+                _loadFailed = entities is null;
+                UseLevel(level, levelName, _clearWithNextLevel, entities);
+                _clearWithNextLevel = false;
+            }
 
             bool InRegion(Vector3 lower, Vector3 upper) =>
                 lower.X <= max.X && upper.X >= min.X && lower.Z <= max.Y && upper.Z >= min.Y;
@@ -210,7 +241,13 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         }
         catch (Exception e)
         {
-            _logger.LogWarning(e, "Level {Level} has no collision: it could not be loaded; a flat ground stands in", levelName);
+            lock (_levelLock)
+            {
+                if (token.IsCancellationRequested) return;
+                _loadFailed = true;
+            }
+
+            _logger.LogError(e, "Level {Level} could not be loaded; this region stays as it was until the next revision", levelName);
         }
     }
 
@@ -242,7 +279,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
 
     private void TickLocked()
     {
-        if (Interlocked.Exchange(ref _pendingLevel, null) is { } pending)
+        if (TakePendingLevel() is { } pending)
         {
             if (pending.ClearEntities) ClearOwnedEntities();
             var level = pending.Colliders;

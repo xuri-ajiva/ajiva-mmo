@@ -149,8 +149,8 @@ public class GameServerInstance(
             logger.LogWarning("TraceTick was called without a trace; nothing to continue");
     }
 
-    /// <summary>Switches the instance's static level collision, optionally clearing existing entities.</summary>
-    public void LoadLevel(string level, bool clearEntities) => _physicsSystem?.LoadLevel(level, clearEntities);
+    /// <summary>Switches the instance's static level collision, optionally clearing existing entities. Call once it is started.</summary>
+    public void LoadLevel(string level, bool clearEntities) => _physicsSystem.LoadLevel(level, clearEntities);
 
     /// <summary>
     /// Start the server instance
