@@ -1,0 +1,59 @@
+// 400 m of the same ten metres over and over, to judge levels of detail: the nearest segment and the farthest have
+// the same meshes. Banners and leaves are thin and textured, so gaps and sliding textures show on them first.
+{
+  "assets": {
+    "cube":    "../Props/cube.obj",
+    "shapes":  "../Props/shapes.obj",
+    "segment": "../Props/street-segment.prefab.json"
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 11.0, "sunriseHeading": 60 },
+    "sky": { "enabled": true, "brightness": 1.0 },
+    "fog": { "enabled": false }
+  },
+
+  "nodes": [
+    { "name": "Ground", "position": [0, -0.5, -200], "scale": [40, 1, 420], "mesh": "@cube#mesh/Cube", "material": "@shapes#material/Stone", "channels": "solid", "physics": { "body": "static" } },
+    { "name": "Segment00", "position": [0, 0, -5], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment01", "position": [0, 0, -15], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment02", "position": [0, 0, -25], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment03", "position": [0, 0, -35], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment04", "position": [0, 0, -45], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment05", "position": [0, 0, -55], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment06", "position": [0, 0, -65], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment07", "position": [0, 0, -75], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment08", "position": [0, 0, -85], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment09", "position": [0, 0, -95], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment10", "position": [0, 0, -105], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment11", "position": [0, 0, -115], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment12", "position": [0, 0, -125], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment13", "position": [0, 0, -135], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment14", "position": [0, 0, -145], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment15", "position": [0, 0, -155], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment16", "position": [0, 0, -165], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment17", "position": [0, 0, -175], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment18", "position": [0, 0, -185], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment19", "position": [0, 0, -195], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment20", "position": [0, 0, -205], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment21", "position": [0, 0, -215], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment22", "position": [0, 0, -225], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment23", "position": [0, 0, -235], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment24", "position": [0, 0, -245], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment25", "position": [0, 0, -255], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment26", "position": [0, 0, -265], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment27", "position": [0, 0, -275], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment28", "position": [0, 0, -285], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment29", "position": [0, 0, -295], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment30", "position": [0, 0, -305], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment31", "position": [0, 0, -315], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment32", "position": [0, 0, -325], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment33", "position": [0, 0, -335], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment34", "position": [0, 0, -345], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment35", "position": [0, 0, -355], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment36", "position": [0, 0, -365], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment37", "position": [0, 0, -375], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment38", "position": [0, 0, -385], "prefab": "@segment", "channels": "visual" },
+    { "name": "Segment39", "position": [0, 0, -395], "prefab": "@segment", "channels": "visual" }
+  ]
+}

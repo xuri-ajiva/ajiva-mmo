@@ -1,0 +1,20 @@
+// Ten metres of the long street: on both sides a wall with banners, a pillar and plants, 51,000 triangles in all.
+{
+  "entities": [
+    {"components": {"Position": {"Value": [0, 0, 0]}}},
+    {"parent": 0, "components": {"Position": {"Value": [-6.5, 2.5, 0]}, "Scale": {"Value": [1, 5, 10]}, "Renderable": {"Mesh": "cube.obj#mesh/Cube", "Material": "shapes.obj#material/Stone"}}},
+    {"parent": 0, "components": {"Position": {"Value": [-5.7, 2.4, -3.3]}, "Rotation": {"Value": [0, 0.70711, 0, 0.70711]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_320", "Material": "../SponzaAtrium/sponza.obj#material/fabric_g"}}},
+    {"parent": 0, "components": {"Position": {"Value": [-5.7, 2.4, 0]}, "Rotation": {"Value": [0, 0.70711, 0, 0.70711]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_322", "Material": "../SponzaAtrium/sponza.obj#material/fabric_f"}}},
+    {"parent": 0, "components": {"Position": {"Value": [-5.7, 2.4, 3.3]}, "Rotation": {"Value": [0, 0.70711, 0, 0.70711]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_323", "Material": "../SponzaAtrium/sponza.obj#material/fabric_c"}}},
+    {"parent": 0, "components": {"Position": {"Value": [-5, 2.2, -5]}, "Scale": {"Value": [0.6, 4.4, 0.6]}, "Renderable": {"Mesh": "shapes.obj#mesh/Pillar", "Material": "shapes.obj#material/Stone"}}},
+    {"parent": 0, "components": {"Position": {"Value": [-4.8, 1.2, -1.7]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_275", "Material": "../SponzaAtrium/sponza.obj#material/leaf"}}},
+    {"parent": 0, "components": {"Position": {"Value": [-4.8, 1.25, 1.7]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_276", "Material": "../SponzaAtrium/sponza.obj#material/leaf"}}},
+    {"parent": 0, "components": {"Position": {"Value": [6.5, 2.5, 0]}, "Scale": {"Value": [1, 5, 10]}, "Renderable": {"Mesh": "cube.obj#mesh/Cube", "Material": "shapes.obj#material/Stone"}}},
+    {"parent": 0, "components": {"Position": {"Value": [5.7, 2.4, -3.3]}, "Rotation": {"Value": [0, 0.70711, 0, 0.70711]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_325", "Material": "../SponzaAtrium/sponza.obj#material/fabric_c"}}},
+    {"parent": 0, "components": {"Position": {"Value": [5.7, 2.4, 0]}, "Rotation": {"Value": [0, 0.70711, 0, 0.70711]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_329", "Material": "../SponzaAtrium/sponza.obj#material/fabric_g"}}},
+    {"parent": 0, "components": {"Position": {"Value": [5.7, 2.4, 3.3]}, "Rotation": {"Value": [0, 0.70711, 0, 0.70711]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_327", "Material": "../SponzaAtrium/sponza.obj#material/fabric_f"}}},
+    {"parent": 0, "components": {"Position": {"Value": [5, 2.2, -5]}, "Scale": {"Value": [0.6, 4.4, 0.6]}, "Renderable": {"Mesh": "shapes.obj#mesh/Pillar", "Material": "shapes.obj#material/Stone"}}},
+    {"parent": 0, "components": {"Position": {"Value": [4.8, 1.2, -1.7]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_275", "Material": "../SponzaAtrium/sponza.obj#material/leaf"}}},
+    {"parent": 0, "components": {"Position": {"Value": [4.8, 1.25, 1.7]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_276", "Material": "../SponzaAtrium/sponza.obj#material/leaf"}}}
+  ]
+}
