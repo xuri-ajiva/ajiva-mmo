@@ -187,6 +187,7 @@ internal sealed class LiveToolsPanel(
     DestructionWidgets destructionWidgets,
     ParticleWidgets particleWidgets,
     ManagementClient managementClient,
+    AssetBrowserWidgets catalog,
     ClientNetworkManager clientNetwork,
     ClientGameLogic gameLogic,
     Instanced3dDeferredRenderer renderer,
@@ -287,8 +288,7 @@ internal sealed class LiveToolsPanel(
         ImGui.Text($"Cluster: {managementClient.ClusterState}  |  Workers: {managementClient.Servers.Count}");
 
         ImGui.SeparatorText("Switch Cluster Level");
-        ImGui.SetNextItemWidth(170);
-        ImGui.InputText("##switch_level", ref _switchLevel, 128);
+        catalog.KeyField("##switch_level", AssetType.Level, ref _switchLevel, 170);
         ImGui.SameLine();
         ImGui.Checkbox("Clear entities", ref _clearEntitiesOnSwitch);
         ImGui.SameLine();
@@ -342,8 +342,7 @@ internal sealed class LiveToolsPanel(
     private void RenderSandboxTab()
     {
         ImGui.SeparatorText("Spawn Prefab Grid");
-        ImGui.SetNextItemWidth(160);
-        ImGui.InputText("##prefab_spawn", ref _prefabKey, 128);
+        catalog.KeyField("##prefab_spawn", AssetType.Prefab, ref _prefabKey, 160);
         ImGui.SameLine();
         ImGui.BeginDisabled(string.IsNullOrWhiteSpace(_prefabKey));
         if (ImGui.Button("Spawn Test Entities"))

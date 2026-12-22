@@ -1,5 +1,6 @@
 using System.Numerics;
 using Client.Editor.Assets;
+using Common.Assets;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.EditorLayers.Widgets;
@@ -53,7 +54,9 @@ internal sealed class PublishWidgets(SourcePublisher publisher) : IEditorWidget
         // A watch keeps the input it was started with, so the fields must not say something else meanwhile.
         ImGui.BeginDisabled(publisher.IsWatching);
         ImGui.InputText("Path", ref _path, 512);
-        ImGui.SetItemTooltip("A model, a *.prefab.json, or a folder of prefabs.");
+        ImGui.SetItemTooltip("A model, a *.prefab.json, or a folder of prefabs. Drop a file here from the Asset Browser.");
+        if (EditorDragDrop.TryAcceptFile(out var file, AssetType.Prefab, AssetType.Level, AssetType.Mesh, AssetType.Material))
+            (_path, _source, _key) = (file, "", "");
         ImGui.InputTextWithHint("Source folder", "the path's folder", ref _source, 512);
         ImGui.SetItemTooltip("Models and textures get their keys from their place below this folder.");
         ImGui.InputTextWithHint("Key", "the file name", ref _key, 128);

@@ -136,6 +136,20 @@ public static class EditorDragDrop
         return accepted;
     }
 
+    /// <summary>As <see cref="TryAccept"/>, for the full path of a project file; assets of the catalog have none.</summary>
+    public static bool TryAcceptFile(out string path, params ReadOnlySpan<AssetType> types)
+    {
+        path = "";
+        foreach (var type in types)
+        {
+            if (!TryAccept(type, out var dropped) || AssetPreviewResolver.TryParseDirectId(dropped, out _)) continue;
+            path = Path.GetFullPath(Path.Combine(Workspace.EditorPaths.FindResourcesRoot(), dropped));
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Infers the expected <see cref="AssetType"/> from an ECS component field name.</summary>
     public static AssetType InferTypeFromFieldName(string fieldName)
     {

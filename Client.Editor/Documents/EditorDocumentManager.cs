@@ -464,23 +464,9 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         if (ImGui.Button("Spawn"))
         {
-            AssetId id;
-            if (AssetPreviewResolver.TryParseDirectId(_liveSpawnRef, out var directId))
-            {
-                id = directId;
-            }
-            else if (_liveSpawnRef.Contains("/prefab", StringComparison.OrdinalIgnoreCase))
-            {
-                id = AssetId.FromKey(_liveSpawnRef.Trim());
-            }
-            else
-            {
-                var key = Path.GetFileName(_liveSpawnRef)
-                    .Replace(".prefab.json", "", StringComparison.OrdinalIgnoreCase)
-                    .ToLowerInvariant();
-                id = AssetId.FromKey($"{key}/prefab");
-            }
-
+            var id = AssetPreviewResolver.TryParseDirectId(_liveSpawnRef, out var directId)
+                ? directId
+                : AssetId.FromKey($"{AssetPreviewResolver.DefaultKey(_liveSpawnRef)}/prefab");
             _liveSpawnProblem = _management.SpawnAt(id, revision: 0, _liveSpawnPos);
             if (_liveSpawnProblem is null) ImGui.CloseCurrentPopup();
         }
@@ -874,7 +860,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
             {
                 var val = target;
                 ImGui.SetNextItemWidth(MathF.Max(100, ImGui.GetContentRegionAvail().X - 95));
-                if (ImGui.InputText($"@{alias}##al_{alias}", ref val, 256))
+                var aliasTyped = ImGui.InputText($"@{alias}##al_{alias}", ref val, 256);
+                if (AcceptAliasTarget(doc, ref val) || aliasTyped)
                 {
                     doc.Assets[alias] = val;
                     aliasChanged = true;
@@ -894,7 +881,9 @@ internal sealed class EditorDocumentManager : IEditorWidget
             ImGui.InputTextWithHint("##new_al_k", "alias", ref _newAliasKey, 64);
             ImGui.SameLine();
             ImGui.SetNextItemWidth(MathF.Max(80, ImGui.GetContentRegionAvail().X - 55));
-            ImGui.InputTextWithHint("##new_al_v", "../Props/...", ref _newAliasPath, 256);
+            ImGui.InputTextWithHint("##new_al_v", "../Props/... or drop a file", ref _newAliasPath, 256);
+            if (AcceptAliasTarget(doc, ref _newAliasPath) && string.IsNullOrWhiteSpace(_newAliasKey))
+                _newAliasKey = AssetPreviewResolver.DefaultKey(_newAliasPath);
             ImGui.SameLine();
             if (ImGui.SmallButton("+##add_al") && !string.IsNullOrWhiteSpace(_newAliasKey) && !string.IsNullOrWhiteSpace(_newAliasPath))
             {
@@ -915,6 +904,15 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ImGui.Separator();
         foreach (var node in doc.Nodes.ToArray())
             DrawLevelSubtree(world, doc, sync, node, filter);
+    }
+
+    /// <summary>Takes a project file dropped on the field drawn last, as the level would name it.</summary>
+    private static bool AcceptAliasTarget(LevelDocument doc, ref string target)
+    {
+        if (!EditorDragDrop.TryAcceptFile(out var file, AssetType.Mesh, AssetType.Prefab, AssetType.Material)) return false;
+        var folder = Path.GetDirectoryName(doc.FilePath) ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Levels");
+        target = Path.GetRelativePath(folder, file).Replace('\\', '/');
+        return true;
     }
 
     private void DrawLevelSubtree(RenderWorld world, LevelDocument doc, LevelShadowSync sync, LevelNode node, string filter)

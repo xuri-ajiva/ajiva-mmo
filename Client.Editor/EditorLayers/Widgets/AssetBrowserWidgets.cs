@@ -8,6 +8,7 @@ using Client.Renderer;
 using Client.Renderer.Resources;
 using Common.Assets;
 using Common.Ecs;
+using Common.Networking.Link;
 using Hexa.NET.ImGui;
 using MemoryPack;
 using Server.Common.Assets;
@@ -95,6 +96,26 @@ public sealed class AssetBrowserWidgets(
 
     /// <summary>Whether <paramref name="id"/> is present in the most recently fetched asset catalog listing.</summary>
     internal bool ContainsAsset(AssetId id) => _catalogIds.Contains(id);
+
+    /// <summary>
+    /// A field for the key of a prefab or level, which takes one dropped from the catalog or the project's files.
+    /// </summary>
+    internal bool KeyField(string label, AssetType type, ref string key, f32 width = 0)
+    {
+        if (width != 0) ImGui.SetNextItemWidth(width);
+        var changed = ImGui.InputText(label, ref key, 128);
+        ImGui.SetItemTooltip($"The {type.ToString().ToLowerInvariant()}'s name in the catalog. Drop one here from the Asset Browser.");
+        if (!EditorDragDrop.TryAccept(type, out var dropped) || KeyOf(dropped) is not { } known) return changed;
+        key = known;
+        return true;
+    }
+
+    /// <summary>The key of a prefab or level that was dragged, or null if the listing doesn't have it any more.</summary>
+    internal string? KeyOf(string reference) => !AssetPreviewResolver.TryParseDirectId(reference, out var id)
+        ? AssetPreviewResolver.DefaultKey(reference)
+        : _listing is { IsCompletedSuccessfully: true } listing
+            ? listing.Result.Assets.Where(asset => asset.Id == id).Select(asset => asset.Name).FirstOrDefault()
+            : null;
 
     /// <summary>Revision number of the most recently fetched catalog listing, or 0 before the first fetch completes.</summary>
     internal u64 CatalogRevision => _catalogRevision;
@@ -293,6 +314,9 @@ public sealed class AssetBrowserWidgets(
         if (ImGui.SmallButton("Copy ID"))
             ImGui.SetClipboardText(_root.Id.ToString());
         ImGui.SameLine();
+        if (ImGui.SmallButton("Copy name"))
+            ImGui.SetClipboardText(_root.Name);
+        ImGui.SameLine();
         RenderActions();
         ImGui.Separator();
 
@@ -340,6 +364,16 @@ public sealed class AssetBrowserWidgets(
                 break;
             case AssetType.Level:
                 if (ImGui.Button("Load")) scene.LoadLevel(_root.Name);
+                ImGui.SetItemTooltip("Shows it in this editor only.");
+                ImGui.SameLine();
+                ImGui.BeginDisabled(management.ClusterState != ConnectionState.Connected);
+                if (ImGui.Button("Load on cluster")) management.SwitchLevel(_root.Name, clearEntities: true);
+                ImGui.EndDisabled();
+                if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(management.ClusterState == ConnectionState.Connected
+                        ? "Switches every server and connected client to it and removes the entities of the one before.\n" +
+                          "Live Tools > Cluster & Network can keep them."
+                        : "There is no connection to the cluster manager.");
                 break;
         }
     }

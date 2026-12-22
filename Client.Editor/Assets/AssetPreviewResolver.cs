@@ -119,6 +119,16 @@ public static class AssetPreviewResolver
         return MaterialCooker.IsMaterial(file) ? FindSourceFile(file, documentFilePath) : null;
     }
 
+    /// <summary>The key a prefab or level file is cooked with unless another is given: its name.</summary>
+    public static string DefaultKey(string file)
+    {
+        var name = Path.GetFileName(file);
+        foreach (var suffix in (ReadOnlySpan<string>)[".prefab.json", ".level.json"])
+            if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return name[..^suffix.Length].ToLowerInvariant();
+        return Path.GetFileNameWithoutExtension(name).ToLowerInvariant();
+    }
+
     /// <summary>What <see cref="MaterialCooker"/> calls the material of a file.</summary>
     public static AssetId MaterialId(string fullPath) =>
         AssetId.FromKey($"{ProjectKey(fullPath)[..^MaterialCooker.Suffix.Length].ToLowerInvariant()}/material");
