@@ -22,9 +22,12 @@ internal sealed record AssetFields(string? DocumentPath, string UnsavedFolder, A
     /// <summary>Opens the level that a node puts into its own; without it there is no button for that.</summary>
     public Action<LevelNode>? OpenLevel { get; init; }
 
+    /// <summary>Whether assets of the catalog stay what they are: a live entity needs one that is published, not its file.</summary>
+    public bool OfCatalog { get; init; }
+
     /// <summary>What the document writes down for something dropped on it.</summary>
-    public string Dropped(string dropped) =>
-        Listed(DroppedAsset.ReferenceFrom(DocumentPath, UnsavedFolder, dropped));
+    public string Dropped(string dropped, AssetType type) => Listed(DroppedAsset.ReferenceFrom(DocumentPath, UnsavedFolder,
+        OfCatalog ? dropped : DroppedAsset.FileOf(dropped, type, Catalog.NameOf)));
 
     /// <summary>The reference, by way of the level's list of assets if there is one.</summary>
     public string Listed(string reference) =>
@@ -73,7 +76,7 @@ internal static class AssetField
             }
             else
             {
-                reference = fields.Dropped(dropped);
+                reference = fields.Dropped(dropped, type);
                 edited = true;
             }
         }

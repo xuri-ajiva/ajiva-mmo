@@ -103,6 +103,10 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             materialsByName, animations);
     }
 
+    internal static AssetId MeshId(string keyPrefix, i32 index, string name) => AssetId.FromKey($"{keyPrefix}/mesh/{index}/{name}");
+
+    internal static AssetId MaterialId(string keyPrefix, string name) => AssetId.FromKey($"{keyPrefix}/material/{name}");
+
     internal static (Vector3 Min, Vector3 Max) TransformBounds((Vector3 Min, Vector3 Max) local, Matrix4x4 transform)
     {
         var min = new Vector3(f32.PositiveInfinity);
@@ -123,7 +127,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
 
     private AssetId CookMesh(MeshSource mesh, i32 index, ModelCookOptions options)
     {
-        var id = AssetId.FromKey($"{options.KeyPrefix}/mesh/{index}/{mesh.Name}");
+        var id = MeshId(options.KeyPrefix, index, mesh.Name);
         var (coarse, detail) = MeshCooker.CookRender(mesh, options.Layout);
         List<AssetBlob> blobs =
         [
@@ -151,7 +155,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
 
     private AssetId CookMaterial(ImportedMaterial imported, string modelDirectory, ModelCookOptions options)
     {
-        var id = AssetId.FromKey($"{options.KeyPrefix}/material/{imported.Name}");
+        var id = MaterialId(options.KeyPrefix, imported.Name);
         var data = unity?.Find(imported.Name) is { } hdrp
             ? FromUnity(hdrp, options)
             : FromModel(imported, modelDirectory, options);

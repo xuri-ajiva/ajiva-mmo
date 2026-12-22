@@ -128,6 +128,7 @@ public sealed class LiveEntityInspector(EditorWorkspace workspace, ManagementCli
         ImGui.BeginDisabled(!connected);
         var assets = new AssetFields(null, "", catalog, () => Change(entity, type, fields))
         {
+            OfCatalog = true,
             OpenMaterial = workspace.Materials is { } materials ? materials.ShowSelected : null,
         };
         if (ComponentInspector.DrawFields(type.ClrType, fields, assets)) Change(entity, type, fields);

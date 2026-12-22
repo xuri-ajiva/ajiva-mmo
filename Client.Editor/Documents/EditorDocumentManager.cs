@@ -635,7 +635,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
                     PlacePrefabMesh, matRef => pickedAutoMat = matRef);
             }
             else
-                PlacePrefabMesh(DroppedAsset.ReferenceFrom(p.Doc.FilePath, "Props", reference));
+                PlacePrefabMesh(DroppedAsset.ReferenceFrom(p.Doc.FilePath, "Props", DroppedAsset.FileOf(reference, type, _browser.NameOf)));
         }
         else if (_levels.TryGetValue(world, out var l))
         {
@@ -666,10 +666,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
                     PlaceLevelNode, matRef => pickedAutoMat = matRef);
             }
             else
-            {
-                var file = type == AssetType.Level ? DroppedAsset.FileOf(reference, type, _browser.NameOf) : reference;
-                PlaceLevelNode(DroppedAsset.ReferenceFrom(l.Doc.FilePath, "Levels", file));
-            }
+                PlaceLevelNode(DroppedAsset.ReferenceFrom(l.Doc.FilePath, "Levels", DroppedAsset.FileOf(reference, type, _browser.NameOf)));
         }
     }
 
@@ -1067,12 +1064,12 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     }
 
     /// <summary>Takes what is dropped on the field drawn last, a project file or an asset of the catalog, as the level would name it.</summary>
-    private static bool AcceptAliasTarget(LevelDocument doc, ref string target)
+    private bool AcceptAliasTarget(LevelDocument doc, ref string target)
     {
         foreach (var type in (ReadOnlySpan<AssetType>)[AssetType.Mesh, AssetType.Prefab, AssetType.Level, AssetType.Material, AssetType.Texture])
         {
             if (!EditorDragDrop.TryAccept(type, out var dropped)) continue;
-            target = DroppedAsset.ReferenceFrom(doc.FilePath, "Levels", dropped);
+            target = DroppedAsset.ReferenceFrom(doc.FilePath, "Levels", DroppedAsset.FileOf(dropped, type, _browser.NameOf));
             return true;
         }
 
@@ -1208,7 +1205,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         var modelTyped = ImGui.InputText("Model", ref model, 256);
         if (EditorDragDrop.TryAccept(AssetType.Mesh, out var droppedModel))
         {
-            model = assets.Dropped(droppedModel);
+            model = assets.Dropped(droppedModel, AssetType.Level);
             modelTyped = true;
         }
 

@@ -1,7 +1,10 @@
 using Client.Editor.Assets;
 using Client.Editor.Documents;
 using Client.Editor.Workspace;
+using Client.Renderer.Resources;
 using Common.Assets;
+using Microsoft.Extensions.Logging.Abstractions;
+using Server.Common.Assets.Cooking;
 using Xunit;
 
 namespace Client.Editor.Tests;
@@ -46,5 +49,22 @@ public sealed class DroppedAssetTests
             var reference = DroppedAsset.ReferenceFrom(document, "Levels", dropped);
             Assert.Equal(expected, AssetPreviewResolver.ResolveFilePath(reference, PreviewKit.LevelPath));
         }
+    }
+
+    [Theory]
+    [InlineData("Props/shapes.obj", AssetType.Mesh, "mesh/{0}/Orb", "Orb")]
+    [InlineData("Props/shapes.obj", AssetType.Material, "material/Brass", "Brass")]
+    [InlineData("Temple/temple-stone.material.json", AssetType.Material, null, "temple-stone")]
+    public void An_asset_of_the_catalog_is_written_down_as_the_file_it_was_cooked_from(string file, AssetType type, string? part, string name)
+    {
+        var resources = EditorPaths.FindResourcesRoot();
+        var session = new CookSession(new MemoryBlobStore());
+        var models = new ModelSources(session, new SourceFiles(resources), null, new ModelCookOptions("", SceneVertex.Layout), NullLogger.Instance);
+        var path = Path.Combine(resources, file);
+        if (type == AssetType.Mesh) part = string.Format(part!, models.CookModel(path).Meshes.Index().First(mesh => mesh.Item.Name == name).Index);
+        var id = part is null ? models.CookMaterial(path, null) : models.Resolve(path, part);
+
+        Assert.Equal(part is null ? file : $"{file}#{part}", DroppedAsset.FileOf(id.ToString(), type, _ => name));
+        Assert.Equal(Published.ToString(), DroppedAsset.FileOf(Published.ToString(), type, _ => name));
     }
 }

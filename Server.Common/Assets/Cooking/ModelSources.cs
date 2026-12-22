@@ -13,6 +13,9 @@ namespace Server.Common.Assets.Cooking;
 public sealed class ModelSources(
     CookSession session, SourceFiles files, UnityMaterialLibrary? unity, ModelCookOptions options, ILogger logger)
 {
+    /// <summary>How far <see cref="FindSource"/> looks in each model; San Miguel has 2,400.</summary>
+    private const i32 MostMeshes = 10_000;
+
     private readonly ModelCooker _cooker = new(session, files, unity, logger);
     private readonly Dictionary<string, CookedModel> _cooked = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<AssetId, (Vector3 Min, Vector3 Max)> _meshBounds = [];
@@ -38,12 +41,47 @@ public sealed class ModelSources(
 
         if (!_cooked.TryGetValue(full, out var model))
         {
-            var key = $"{_prefix}/{Path.ChangeExtension(relative, null).ToLowerInvariant()}";
+            var key = KeyOf(_prefix, relative);
             _cooked[full] = model = _cooker.Cook(full, options with { KeyPrefix = key, TextureKeyPrefix = _prefix });
             foreach (var bounds in model.Scene.Meshes) _meshBounds[bounds.Mesh] = (bounds.Min, bounds.Max);
         }
 
         return model;
+    }
+
+    private static string KeyOf(string prefix, string relative) => $"{prefix}/{Path.ChangeExtension(relative, null).ToLowerInvariant()}";
+
+    /// <summary>
+    /// The reference below <paramref name="root"/>, such as <c>Props/shapes.obj#mesh/1/Orb</c>, that a mesh or a material was
+    /// cooked from with this folder as the source. Null if no file there gives this id.
+    /// </summary>
+    /// <param name="name">What the catalog calls the asset.</param>
+    public static string? FindSource(string root, AssetId id, AssetType type, string name)
+    {
+        var files = new SourceFiles(root);
+        var prefix = Path.GetFileName(files.Root).ToLowerInvariant();
+        List<(string File, string Key)> models = [];
+        foreach (var path in Directory.EnumerateFiles(files.Root, "*", SearchOption.AllDirectories))
+        {
+            var relative = files.Relative(path);
+            if (IsModel(path)) models.Add((relative, KeyOf(prefix, relative)));
+            else if (type == AssetType.Material && path.EndsWith(MaterialCooker.Suffix, StringComparison.OrdinalIgnoreCase) &&
+                     MaterialCooker.IdOf(prefix, relative) == id) return relative;
+        }
+
+        switch (type)
+        {
+            case AssetType.Material:
+                return models.Where(model => ModelCooker.MaterialId(model.Key, name) == id)
+                    .Select(model => $"{model.File}#material/{name}").FirstOrDefault();
+            case AssetType.Mesh:
+                for (var index = 0; index < MostMeshes; index++)
+                    foreach (var (file, key) in models)
+                        if (ModelCooker.MeshId(key, index, name) == id) return $"{file}#mesh/{index}/{name}";
+                return null;
+            default:
+                return null;
+        }
     }
 
     /// <summary>Cooks a material file (<see cref="MaterialCooker"/>), found like a model in <see cref="ResolveRelative"/>.</summary>

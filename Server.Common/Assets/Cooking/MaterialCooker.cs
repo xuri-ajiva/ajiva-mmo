@@ -83,7 +83,7 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
             var directory = Path.GetDirectoryName(path)!;
             var source = Parse(File.ReadAllText(path), relative);
             var data = Apply(source, BaseOf(source.Base, directory), (texture, kind) => models.CookTexture(texture, directory, kind), relative);
-            var id = AssetId.FromKey($"{_prefix}/{relative[..^Suffix.Length].ToLowerInvariant()}/material");
+            var id = IdOf(_prefix, relative);
             session.Add(new AssetEntry(id, AssetType.Material, Path.GetFileName(path)[..^Suffix.Length],
                 [session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(data))],
                 [.. data.Textures.Select(texture => new AssetDependency(texture, AssetChannels.Render))]));
@@ -117,6 +117,9 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
     /// <exception cref="InvalidDataException">The source would not cook.</exception>
     public static MaterialData Apply(JsonObject source, MaterialData @base, Func<string, TextureKind, AssetId> texture) =>
         Apply(Parse(source.ToJsonString(), "The material"), @base, texture, "The material");
+
+    internal static AssetId IdOf(string prefix, string relative) =>
+        AssetId.FromKey($"{prefix}/{relative[..^Suffix.Length].ToLowerInvariant()}/material");
 
     private static Source Parse(string json, string context)
     {
