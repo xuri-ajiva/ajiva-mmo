@@ -16,6 +16,8 @@
         <PackageReference Include="MemoryPack"/>
         <PackageReference Include="Ajiva.Native.BcEnc"/>
         <Compile Include="../native/bcenc/BcEnc.cs" Link="Assets/Cooking/BcEnc.cs"/>
+        <PackageReference Include="Ajiva.Native.MeshOpt"/>
+        <Compile Include="../native/meshopt/MeshOpt.cs" Link="Assets/Cooking/MeshOpt.cs"/>
         <PackageReference Include="BitMiracle.LibTiff.NET"/>
         <PackageReference Include="Silk.NET.Assimp"/>
         <PackageReference Include="StbImageSharp"/>

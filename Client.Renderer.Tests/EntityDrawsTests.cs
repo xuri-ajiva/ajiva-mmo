@@ -102,7 +102,7 @@ public sealed class EntityDrawsTests
     private static PbrInstancedMeshBuffer Draw(params float[] places)
     {
         var extents = new Vector3(1, 2, 3);
-        var geometry = new MeshGeometry(default, default, default, 0, Vector3.Zero, extents.Length(), extents);
+        var geometry = new MeshGeometry(default, default, default, default, 0, Vector3.Zero, extents.Length(), extents);
         return new PbrInstancedMeshBuffer(new PbrMesh(new PbrMeshData(Loader, "Box", geometry)), default, places.Select(x =>
         {
             var instance = new SceneInstance();

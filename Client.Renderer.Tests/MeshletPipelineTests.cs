@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Client.Renderer.Culling;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Pipelines;
@@ -7,6 +8,7 @@ using Client.WebGpu;
 using Client.Wgsl;
 using Common.Assets;
 using GlmSharp;
+using Server.Common.Assets.Cooking;
 using WebGpuSharp;
 using Xunit;
 
@@ -99,7 +101,7 @@ public sealed class MeshletPipelineTests
                 : new Vector4(0, 0, 0, 1);
             using (var commands = gpu.Device.CreateCommandEncoder())
             {
-                pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), (100, 60), null);
+                pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), LodScale.Full, (100, 60), null);
                 commands.BeginRenderPass(new RenderPassDescriptor
                 {
                     ColorAttachments = [],
@@ -115,6 +117,111 @@ public sealed class MeshletPipelineTests
 
             return ((await gpu.ReadAsync<uint>(view.Arguments))[8] / 3, (await gpu.ReadAsync<uint>(view.LateArguments))[8] / 3);
         }
+    }
+
+    [Theory]
+    [InlineData(1f, 5f)]
+    [InlineData(1f, 30f)]
+    [InlineData(4f, 90f)]
+    public async Task Meshlets_of_the_right_level_are_drawn(float size, float distance)
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        var (mesh, vertices) = BallWithLevels();
+        var place = Matrix4x4.CreateScale(size) * Matrix4x4.CreateRotationX(1) * Matrix4x4.CreateTranslation(0, 0, -distance);
+        var instance = new SceneInstance();
+        instance.SetTransform(place);
+        using var draw = new PbrInstancedMeshBuffer(gpu.Loader.CreatePbrMesh("ball", vertices, Copy(mesh)), default, [instance])
+            { DoubleSided = true };
+        draw.Write();
+
+        const float lodScale = 500;
+        var drawn = Assert.Single(await CullAsync(gpu, lodScale, draw)).Select(t => t.Corners).ToList();
+
+        // The same rule in object space, where everything is 1 / size as large.
+        Matrix4x4.Invert(place, out var toObject);
+        var eye = Vector3.Transform(Vector3.Zero, toObject);
+        var expected = mesh.Meshlets.Where(m => Unseen(m.LodCenter, m.LodRadius, m.Error) &&
+                                                !Unseen(m.ParentCenter, m.ParentRadius, m.ParentError)).ToList();
+        Assert.True(expected.Any(m => m.Level > 0), "Only the original is drawn.");
+        Assert.Equal(Corners(mesh, expected).Order(), drawn.Order());
+
+        bool Unseen(Vector3 center, float radius, float error) =>
+            error * lodScale <= MathF.Max(Vector3.Distance(eye, center) - radius, 0);
+    }
+
+    [Fact]
+    public async Task All_of_a_mesh_that_deforms_gets_one_limit()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        var (mesh, vertices) = BallWithLevels();
+        using var draw = new PbrInstancedMeshBuffer(gpu.Loader.CreatePbrMesh("ball", vertices, Copy(mesh)), default, [At(0, 0, -21)])
+            { DoubleSided = true };
+        draw.Mesh.Data.Replace(gpu.Loader.SceneBuffers.AllocateSkinnedInstance((uint)vertices.Length, mesh));
+        draw.Write();
+
+        const float lodScale = 500;
+        var drawn = Assert.Single(await CullAsync(gpu, lodScale, draw)).Select(t => t.Corners).ToList();
+
+        var allowed = (Vector3.Distance(mesh.Center, new Vector3(0, 0, 21)) - mesh.Radius) / lodScale;
+        var expected = mesh.Meshlets.Where(m => m.Error <= allowed && allowed < m.ParentError).ToList();
+        Assert.True(expected.Any(m => m.Level > 0), "Only the original is drawn.");
+        Assert.Equal(Corners(mesh, expected).Order(), drawn.Order());
+    }
+
+    [Fact]
+    public void Cooked_meshlets_lie_in_memory_as_the_shaders_read_them()
+    {
+        var cooked = new CookedMeshlet
+        {
+            Center = new Vector3(1, 2, 3), Radius = 4, ConeAxis = new Vector3(5, 6, 7), ConeCutoff = 8, FirstVertex = 9,
+            FirstTriangle = 10, TriangleCount = 11, Level = 12, LodCenter = new Vector3(13, 14, 15), LodRadius = 16,
+            ParentCenter = new Vector3(17, 18, 19), ParentRadius = 20, Error = 21, ParentError = 22,
+        };
+        var meshlet = Assert.Single(MemoryMarshal.Cast<CookedMeshlet, Meshlet>([cooked]).ToArray());
+        Assert.Equal((new vec3(1, 2, 3), 4f, new vec3(5, 6, 7), 8f), (meshlet.Center, meshlet.Radius, meshlet.ConeAxis, meshlet.ConeCutoff));
+        Assert.Equal((9u, 10u, 11u, 12u), (meshlet.FirstVertex, meshlet.FirstTriangle, meshlet.TriangleCount, meshlet.Level));
+        Assert.Equal((new vec3(13, 14, 15), 16f, new vec3(17, 18, 19), 20f),
+            (meshlet.LodCenter, meshlet.LodRadius, meshlet.ParentCenter, meshlet.ParentRadius));
+        Assert.Equal((21f, 22f), (meshlet.Error, meshlet.ParentError));
+
+        var cookedRun = new CookedMeshletRun
+        {
+            Center = new Vector3(1, 2, 3), Radius = 4, FirstMeshlet = 5, MeshletCount = 6, MinError = 7, MaxParentError = 8,
+        };
+        var run = Assert.Single(MemoryMarshal.Cast<CookedMeshletRun, MeshletRun>([cookedRun]).ToArray());
+        Assert.Equal((new vec3(1, 2, 3), 4f, 5u, 6u, 7f, 8f),
+            (run.Center, run.Radius, run.FirstMeshlet, run.MeshletCount, run.MinError, run.MaxParentError));
+    }
+
+    private static (MeshletMesh Mesh, SceneVertex[] Vertices) BallWithLevels()
+    {
+        var (vertices, indices) = MeshletBuilderTests.Sphere(60);
+        var mesh = MeshLevels.Build(new MeshSource
+        {
+            Name = "ball", Indices = indices,
+            Positions = [.. vertices.Select(v => new Vector3(v.Position.x, v.Position.y, v.Position.z))],
+            Normals = [.. vertices.Select(v => new Vector3(v.Normal.x, v.Normal.y, v.Normal.z))],
+        }).Mesh;
+        return (mesh, vertices);
+    }
+
+    /// <summary>Uploading rewrites a mesh.</summary>
+    private static MeshletMesh Copy(MeshletMesh mesh) =>
+        mesh with { Meshlets = [.. mesh.Meshlets], Runs = [.. mesh.Runs], Vertices = [.. mesh.Vertices] };
+
+    private static IEnumerable<(uint, uint, uint)> Corners(MeshletMesh mesh, IEnumerable<CookedMeshlet> meshlets) =>
+        meshlets.SelectMany(meshlet => Enumerable.Range((int)meshlet.FirstTriangle, (int)meshlet.TriangleCount).Select(t =>
+        {
+            var corners = mesh.Triangles[t];
+            return Turned(Vertex(corners & 255), Vertex(corners >> 8 & 255), Vertex(corners >> 16 & 255));
+            uint Vertex(uint place) => mesh.Vertices[meshlet.FirstVertex + place];
+        }));
+
+    private static SceneInstance At(float x, float y, float z)
+    {
+        var instance = new SceneInstance();
+        instance.SetTransform(Matrix4x4.CreateTranslation(x, y, z));
+        return instance;
     }
 
     [Fact]
@@ -164,6 +271,9 @@ public sealed class MeshletPipelineTests
 
     /// <summary>Per bucket the drawn triangles, with corners as indices into the mesh's own vertices.</summary>
     private static async Task<List<List<(uint Instance, (uint, uint, uint) Corners)>>> CullAsync(TestGpu gpu,
+        params PbrInstancedMeshBuffer[] draws) => await CullAsync(gpu, LodScale.Full, draws);
+
+    private static async Task<List<List<(uint Instance, (uint, uint, uint) Corners)>>> CullAsync(TestGpu gpu, float lodScale,
         params PbrInstancedMeshBuffer[] draws)
     {
         using var pipeline = new MeshletPipeline(gpu.Loader, MeshletShaders.From(new CompiledShaderManager()), readable: true);
@@ -171,7 +281,7 @@ public sealed class MeshletPipelineTests
         foreach (var draw in draws) view.Draws.Add(draw, opaqueTextures: false);
         using (var commands = gpu.Device.CreateCommandEncoder())
         {
-            pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), null, null);
+            pipeline.Cull(commands, gpu.Queue, view, new Frustum(ViewProjection), new Vector4(0, 0, 0, 1), lodScale, null, null);
             commands.FinishAndSubmit(gpu.Queue);
         }
 

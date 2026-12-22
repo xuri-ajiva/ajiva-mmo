@@ -124,11 +124,14 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     private AssetId CookMesh(MeshSource mesh, i32 index, ModelCookOptions options)
     {
         var id = AssetId.FromKey($"{options.KeyPrefix}/mesh/{index}/{mesh.Name}");
+        var (coarse, detail) = MeshCooker.CookRender(mesh, options.Layout);
         List<AssetBlob> blobs =
         [
-            session.WriteBlob(AssetChannels.Render, options.Layout.Hash, MeshCooker.CookRender(mesh, options.Layout)),
+            session.WriteBlob(AssetChannels.Render, options.Layout.Hash, coarse),
             session.WriteBlob(AssetChannels.Collision, 0, MeshCooker.CookCollision(mesh)),
         ];
+        if (detail is not null)
+            blobs.Add(session.WriteBlob(AssetChannels.Render, MeshBlobHeader.DetailVariant(options.Layout.Hash), detail));
         if (mesh.Skin is { } skin)
             blobs.Add(session.WriteBlob(AssetChannels.Render | AssetChannels.Logic, MeshSkinData.BlobVariant,
                 MemoryPackSerializer.Serialize(skin)));

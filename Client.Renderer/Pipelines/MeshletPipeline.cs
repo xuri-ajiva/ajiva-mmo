@@ -28,8 +28,9 @@ internal readonly record struct MeshletShaders(IInstanceCullShader Instances, IM
 /// Chooses on the GPU which meshlets a view draws. Compute steps turn a view's <see cref="MeshletDrawList"/> into an
 /// index buffer and one indirect draw per bucket:
 /// <list type="number">
-/// <item>instances outside the view go, the rest become chunks of meshlets (<see cref="InstanceCullShader"/>);</item>
-/// <item>meshlets outside the view or showing only their back go, the rest are listed
+/// <item>instances outside the view go, the rest become chunks of meshlets of about the right level of detail
+/// (<see cref="InstanceCullShader"/>);</item>
+/// <item>meshlets of another level, outside the view or showing only their back go, the rest are listed
 /// (<see cref="MeshletCullShader"/>);</item>
 /// <item>each bucket gets a run of the index buffer and its draw arguments (<see cref="DrawArgumentsShader"/>);</item>
 /// <item>the listed meshlets' triangles are written there (<see cref="MeshletIndexShader"/>).</item>
@@ -103,10 +104,11 @@ internal sealed class MeshletPipeline : IDisposable
     /// </summary>
     /// <param name="frustum">What the view sees.</param>
     /// <param name="eye">The eye's position with w 1, or the direction of an orthographic view with w 0.</param>
+    /// <param name="lodScale">See <see cref="LodScale"/>.</param>
     /// <param name="screen">The size of the view's depth buffer, to leave out what the last <see cref="CullHidden"/>
     /// saw hidden; the caller must call that again once this view's early draws are made, unless it was this same frame
     /// and this view draws only over what is there. Null leaves nothing out.</param>
-    public void Cull(CommandEncoder commands, Queue queue, MeshletView view, in Frustum frustum, Vector4 eye,
+    public void Cull(CommandEncoder commands, Queue queue, MeshletView view, in Frustum frustum, Vector4 eye, f32 lodScale,
         (u32 Width, u32 Height)? screen, PassTimestampWrites? timestamps)
     {
         if (screen is var (width, height)) _pyramid.EnsureSize(width, height);
@@ -128,6 +130,7 @@ internal sealed class MeshletPipeline : IDisposable
             // A drawn index has 24 bits for the meshlet.
             MeshletCapacity = Math.Min(Capacity(view.Visible, (u64)Unsafe.SizeOf<VisibleMeshlet>()), 1 << 24),
             TriangleCapacity = Capacity(view.Indices, 3 * sizeof(u32)),
+            LodScale = lodScale,
         };
         Span<Vector4> planes = stackalloc Vector4[Frustum.PlaneCount];
         frustum.CopyPlanes(planes);
@@ -195,7 +198,7 @@ internal sealed class MeshletPipeline : IDisposable
     {
         var scene = _loader.SceneBuffers;
         var b = new MeshletView.CullBuffers(this, _pyramid.View, view.Batches, view.Counts, view.Arguments,
-            view.LateArguments, scene.Instances.Buffer, scene.Meshlets.Buffer, scene.MeshletData.Buffer, chunks, hidden,
+            view.LateArguments, scene.Instances.Buffer, scene.MeshletRuns.Buffer, scene.Meshlets.Buffer, scene.MeshletData.Buffer, chunks, hidden,
             view.Visible, view.Indices);
         if (view.Groups is { } groups && groups.Buffers == b) return groups;
 
@@ -206,7 +209,7 @@ internal sealed class MeshletPipeline : IDisposable
         {
             Buffers = b,
             Instances = _shaders.Instances.CreateBindGroup0(device, _cullInstances.Layout, uniforms, b.Batches, b.Instances,
-                b.Chunks, b.Counts, view.ChunkDispatch),
+                b.Runs, b.Chunks, b.Counts, view.ChunkDispatch),
             Meshlets = _shaders.Meshlets.CreateBindGroup0(device, _cullMeshlets.Layout, uniforms, b.Chunks, b.Instances,
                 b.Meshlets, b.Visible, b.Counts, b.Hidden, view.HiddenDispatch, view.Occluders.Buffer, b.Pyramid),
             Arguments = WriteArguments(b.Arguments),

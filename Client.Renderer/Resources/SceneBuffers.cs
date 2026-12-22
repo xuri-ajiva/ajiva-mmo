@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Client.Wgsl;
+using Common.Assets;
 using Interception;
 using WebGpuSharp;
 
@@ -23,6 +25,10 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
     public GpuArena<Meshlet> Meshlets { get; } =
         new(loader, "Scene Meshlets", BufferUsage.Storage, 1 << 10);
 
+    /// <summary>Per mesh, its runs of <see cref="Meshlets"/>.</summary>
+    public GpuArena<MeshletRun> MeshletRuns { get; } =
+        new(loader, "Scene Meshlet Runs", BufferUsage.Storage, 1 << 10);
+
     public GpuArena<SceneInstance> Instances { get; } =
         new(loader, "Scene Instances", BufferUsage.Storage, 1 << 12);
 
@@ -34,31 +40,52 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
         new(loader, "Scene Skin Vertices", BufferUsage.Storage, 1 << 12);
 
     /// <summary>Uploads a mesh. Any thread; <paramref name="mesh"/> is rewritten with places in these buffers.</summary>
-    public MeshGeometry Upload(ReadOnlySpan<SceneVertex> vertices, MeshletMesh mesh)
+    public MeshGeometry Upload(ReadOnlySpan<SceneVertex> vertices, MeshletMesh mesh) => Upload(vertices, [], mesh);
+
+    /// <summary>Uploads a mesh whose vertices are in two places.</summary>
+    public MeshGeometry Upload(ReadOnlySpan<SceneVertex> vertices, ReadOnlySpan<SceneVertex> moreVertices, MeshletMesh mesh)
     {
-        GeometryRange vertexRange = default, dataRange = default;
+        var count = (u32)(vertices.Length + moreVertices.Length);
+        var range = new GeometryRange(Vertices.Allocate(count), count);
+        Vertices.Write(range.First, vertices);
+        if (!moreVertices.IsEmpty) Vertices.Write(range.First + (u32)vertices.Length, moreVertices);
+        return Upload(range, mesh, deforms: false);
+    }
+
+    /// <param name="vertices">The mesh's, freed if this fails.</param>
+    /// <param name="mesh">Rewritten with places in these buffers.</param>
+    private MeshGeometry Upload(GeometryRange vertices, MeshletMesh mesh, bool deforms)
+    {
+        var geometry = new MeshGeometry(vertices, default, default, default, mesh.MostDrawn, mesh.Center, mesh.Radius,
+            mesh.HalfExtents, deforms);
         try
         {
-            vertexRange = new GeometryRange(Vertices.Allocate(vertices), (u32)vertices.Length);
-            foreach (ref var vertex in mesh.Vertices.AsSpan()) vertex += vertexRange.First;
+            foreach (ref var vertex in mesh.Vertices.AsSpan()) vertex += vertices.First;
             var firstTriangle = (u32)mesh.Vertices.Length;
-            dataRange = new GeometryRange(MeshletData.Allocate(firstTriangle + (u32)mesh.Triangles.Length),
+            var data = new GeometryRange(MeshletData.Allocate(firstTriangle + (u32)mesh.Triangles.Length),
                 firstTriangle + (u32)mesh.Triangles.Length);
-            MeshletData.Write(dataRange.First, mesh.Vertices);
-            MeshletData.Write(dataRange.First + firstTriangle, mesh.Triangles);
+            geometry = geometry with { MeshletData = data };
+            MeshletData.Write(data.First, mesh.Vertices);
+            MeshletData.Write(data.First + firstTriangle, mesh.Triangles);
             foreach (ref var meshlet in mesh.Meshlets.AsSpan())
             {
-                meshlet.FirstVertex += dataRange.First;
-                meshlet.FirstTriangle += dataRange.First + firstTriangle;
+                meshlet.FirstVertex += data.First;
+                meshlet.FirstTriangle += data.First + firstTriangle;
             }
 
-            var meshletRange = new GeometryRange(Meshlets.Allocate(mesh.Meshlets), (u32)mesh.Meshlets.Length);
-            return new MeshGeometry(vertexRange, dataRange, meshletRange, (u32)mesh.Triangles.Length, mesh.Center,
-                mesh.Radius, mesh.HalfExtents);
+            var meshlets = new GeometryRange(
+                Meshlets.Allocate(MemoryMarshal.Cast<CookedMeshlet, Meshlet>(mesh.Meshlets)), (u32)mesh.Meshlets.Length);
+            geometry = geometry with { Meshlets = meshlets };
+            foreach (ref var run in mesh.Runs.AsSpan()) run.FirstMeshlet += meshlets.First;
+            return geometry with
+            {
+                Runs = new GeometryRange(MeshletRuns.Allocate(MemoryMarshal.Cast<CookedMeshletRun, MeshletRun>(mesh.Runs)),
+                    (u32)mesh.Runs.Length),
+            };
         }
         catch
         {
-            Free(new MeshGeometry(vertexRange, dataRange, default, 0, default, 0, default));
+            Free(geometry);
             throw;
         }
     }
@@ -70,38 +97,12 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
     /// </summary>
     public MeshGeometry AllocateSkinnedInstance(u32 vertexCount, MeshletMesh template)
     {
-        GeometryRange vertexRange = default, dataRange = default;
-        try
+        var mesh = template with
         {
-            vertexRange = new GeometryRange(Vertices.Allocate(vertexCount), vertexCount);
-            var vertices = new u32[template.Vertices.Length];
-            for (var i = 0; i < vertices.Length; i++) vertices[i] = template.Vertices[i] + vertexRange.First;
-
-            var firstTriangle = (u32)vertices.Length;
-            dataRange = new GeometryRange(MeshletData.Allocate(firstTriangle + (u32)template.Triangles.Length),
-                firstTriangle + (u32)template.Triangles.Length);
-            MeshletData.Write(dataRange.First, vertices);
-            MeshletData.Write(dataRange.First + firstTriangle, template.Triangles);
-
-            var meshlets = new Meshlet[template.Meshlets.Length];
-            for (var i = 0; i < meshlets.Length; i++)
-            {
-                var m = template.Meshlets[i];
-                m.FirstVertex += dataRange.First;
-                m.FirstTriangle += dataRange.First + firstTriangle;
-                m.ConeCutoff = 2f;
-                meshlets[i] = m;
-            }
-
-            var meshletRange = new GeometryRange(Meshlets.Allocate(meshlets), (u32)meshlets.Length);
-            return new MeshGeometry(vertexRange, dataRange, meshletRange, (u32)template.Triangles.Length,
-                template.Center, template.Radius, template.HalfExtents);
-        }
-        catch
-        {
-            Free(new MeshGeometry(vertexRange, dataRange, default, 0, default, 0, default));
-            throw;
-        }
+            Meshlets = [.. template.Meshlets], Runs = [.. template.Runs], Vertices = [.. template.Vertices],
+        };
+        foreach (ref var meshlet in mesh.Meshlets.AsSpan()) meshlet.ConeCutoff = 2f;
+        return Upload(new GeometryRange(Vertices.Allocate(vertexCount), vertexCount), mesh, deforms: true);
     }
 
     public GeometryRange UploadSkinVertices(ReadOnlySpan<SkinVertex> skinVertices) =>
@@ -118,6 +119,7 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
         Free(Vertices, geometry.Vertices);
         Free(MeshletData, geometry.MeshletData);
         Free(Meshlets, geometry.Meshlets);
+        Free(MeshletRuns, geometry.Runs);
 
         static void Free<T>(GpuArena<T> arena, GeometryRange range) where T : unmanaged
         {
@@ -130,6 +132,7 @@ public sealed class SceneBuffers(ResourceManager loader) : IDisposable
         Vertices.Dispose();
         MeshletData.Dispose();
         Meshlets.Dispose();
+        MeshletRuns.Dispose();
         Instances.Dispose();
         Materials.Dispose();
         SkinVertices.Dispose();

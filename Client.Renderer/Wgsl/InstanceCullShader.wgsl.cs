@@ -10,8 +10,9 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// First step of drawing a view's meshlets: leaves out instances outside the view and splits the rest into chunks of
-/// up to 64 meshlets for <see cref="MeshletCullShader"/>, which handles one chunk per workgroup.
+/// First step of drawing a view's meshlets: leaves out instances outside the view, and of the rest the runs of meshlets
+/// that are outside it or of a level that is too coarse or too fine. Each run left is a chunk for
+/// <see cref="MeshletCullShader"/>, which handles one per workgroup.
 /// </summary>
 /// <remarks>
 /// Like every step of <see cref="Client.Renderer.Pipelines.MeshletPipeline"/>, it is dispatched 256 workgroups wide and
@@ -21,6 +22,8 @@ using static BuiltIn;
 [WgslImport(typeof(ViewUniforms))]
 [WgslImport(typeof(SceneInstance))]
 [WgslImport(typeof(InstancesBuffer))]
+[WgslImport(typeof(MeshletRun))]
+[WgslImport(typeof(MeshletRunsBuffer))]
 [WgslImport(typeof(Chunk))]
 [WgslImport(typeof(ChunksBuffer))]
 [WgslImport(typeof(AtomicU32Buffer))]
@@ -35,13 +38,14 @@ public partial class InstanceCullShader
         f32 radius,
         u32 firstInstance,
         u32 instanceCount,
-        u32 firstMeshlet,
-        u32 meshletCount,
+        u32 firstRun,
+        u32 runCount,
         // The top bit marks double-sided materials.
         u32 bucket,
+        // 1 for a mesh that is bent, which leaves its runs' spheres wrong: all of an instance gets the same limit.
+        u32 deforms,
         u32 padding0,
-        u32 padding1,
-        u32 padding2
+        u32 padding1
     );
 
     public partial struct BatchesBuffer(
@@ -57,6 +61,9 @@ public partial class InstanceCullShader
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private InstancesBuffer instances;
 
+    [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
+    private MeshletRunsBuffer runs;
+
     [Group(0), BindingMode(BindingType.Storage)]
     private ChunksBuffer chunks;
 
@@ -66,12 +73,22 @@ public partial class InstanceCullShader
     [Group(0), BindingMode(BindingType.Storage)]
     private AtomicU32Buffer chunkDispatch;
 
+    private void AddChunk(Chunk chunk)
+    {
+        const u32 rowLength = 256u;
+        var place = atomicAdd(ref counts.Items[0], 1u);
+        if (place < ubView.ChunkCapacity)
+        {
+            chunks.Items[place] = chunk;
+            atomicMax(ref chunkDispatch.Items[1], place / rowLength + 1u);
+        }
+    }
+
     [ComputeShader]
     [WorkgroupSize(64)]
     public void main([Builtin("workgroup_id")] uvec3 group, [Builtin("local_invocation_index")] u32 local)
     {
         const u32 rowLength = 256u;
-        const u32 chunkSize = 64u;
         var index = group.y * rowLength + group.x;
         if (index < ubView.BatchCount)
         {
@@ -81,19 +98,33 @@ public partial class InstanceCullShader
                 var instance = batch.FirstInstance + local;
                 var i = instances.Items[instance];
                 var transform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
-                if (CullCommon.InView(ubView, ShaderCommon.WorldSphere(transform, batch.Center, batch.Radius)))
+                var sphere = ShaderCommon.WorldSphere(transform, batch.Center, batch.Radius);
+                if (CullCommon.InView(ubView, sphere))
                 {
-                    var chunkCount = (batch.MeshletCount + chunkSize - 1u) / chunkSize;
-                    var first = atomicAdd(ref counts.Items[0], chunkCount);
-                    var end = min(first + chunkCount, ubView.ChunkCapacity);
-                    for (var c = first; c < end; c++)
+                    var scale = ShaderCommon.WorldSphere(transform, batch.Center, 1.0f).w;
+                    var nearest = max(length(ubView.Eye.xyz - sphere.xyz) - sphere.w, 0.0f);
+                    var allowed = select(1.0f, nearest, ubView.Eye.w != 0.0f) / (ubView.LodScale * scale);
+                    for (var r = batch.FirstRun; r < batch.FirstRun + batch.RunCount; r++)
                     {
-                        var offset = (c - first) * chunkSize;
-                        chunks.Items[c] = new Chunk(instance, batch.FirstMeshlet + offset,
-                            min(chunkSize, batch.MeshletCount - offset), batch.Bucket);
+                        var run = runs.Items[r];
+                        if (batch.Deforms != 0u)
+                        {
+                            if (run.MinError <= allowed && allowed < run.MaxParentError)
+                            {
+                                AddChunk(new Chunk(instance, run.FirstMeshlet, run.MeshletCount, batch.Bucket, allowed));
+                            }
+                        }
+                        else
+                        {
+                            var runSphere = ShaderCommon.WorldSphere(transform, run.Center, run.Radius);
+                            if (CullCommon.InView(ubView, runSphere) &&
+                                CullCommon.MaybeUnseen(ubView, runSphere, run.MinError * scale) &&
+                                !CullCommon.Unseen(ubView, runSphere, run.MaxParentError * scale))
+                            {
+                                AddChunk(new Chunk(instance, run.FirstMeshlet, run.MeshletCount, batch.Bucket, -1.0f));
+                            }
+                        }
                     }
-
-                    atomicMax(ref chunkDispatch.Items[1], (end + rowLength - 1u) / rowLength);
                 }
             }
         }

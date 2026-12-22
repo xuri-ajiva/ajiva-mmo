@@ -79,6 +79,9 @@ internal sealed class ProbePipeline : IDisposable
     private i32 _staticSignature;
     private (Vector3 ToSun, Vector3 Sunlight)? _skySignature;
 
+    /// <summary>See <see cref="MeshDetail"/>; used from the next capture on.</summary>
+    public f32 TexelError { get; set; }
+
     public ProbePipeline(ResourceManager loader, ProbeShaders shaders, PbrPipeline materials, MeshletPipeline meshlets)
     {
         _loader = loader;
@@ -327,7 +330,7 @@ internal sealed class ProbePipeline : IDisposable
         Queue queue,
         IReadOnlyList<PbrInstancedMeshBuffer> staticDraws,
         bool drawPending,
-        i32 pendingUploads,
+        bool streaming,
         SceneLights sceneLights,
         Sun sun,
         SkyLight skyLight,
@@ -350,7 +353,7 @@ internal sealed class ProbePipeline : IDisposable
         }
 
         // Wait until meshes and textures finish uploading before baking room probes, unless everything is already ready.
-        if (pendingUploads > 0) return;
+        if (streaming) return;
         if (_capturedCount >= _probes.Count) return;
 
         var index = _capturedCount;
@@ -449,7 +452,7 @@ internal sealed class ProbePipeline : IDisposable
             }
 
             _meshlets.Cull(commands, queue, _probeView, Frustum.Box(probe.Position - reach, probe.Position + reach),
-                new Vector4(probe.Position, 1), null, null);
+                new Vector4(probe.Position, 1), LodScale.CubeFace(CaptureSize, TexelError), null, null);
 
             for (var f = 0; f < CubeFaces.Count; f++)
             {

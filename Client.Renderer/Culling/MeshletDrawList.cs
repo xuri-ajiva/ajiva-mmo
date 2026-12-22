@@ -24,7 +24,6 @@ internal sealed class MeshletDrawList
     private const u32 DoubleSidedBit = 1u << 31;
 
     private const u32 InstancesPerBatch = 64; // One workgroup of InstanceCullShader.
-    public const u32 MeshletsPerChunk = 64; // One workgroup of MeshletCullShader.
 
     private readonly List<InstanceCullShader.Batch> _batches = [];
     private readonly List<MeshletBucket> _buckets = [];
@@ -69,15 +68,16 @@ internal sealed class MeshletDrawList
                 Radius = geometry.Radius,
                 FirstInstance = draw.FirstInstance + first,
                 InstanceCount = Math.Min(InstancesPerBatch, instances - first),
-                FirstMeshlet = geometry.Meshlets.First,
-                MeshletCount = geometry.Meshlets.Count,
+                FirstRun = geometry.Runs.First,
+                RunCount = geometry.Runs.Count,
                 Bucket = draw.DoubleSided ? index | DoubleSidedBit : index,
+                Deforms = geometry.Deforms ? 1u : 0u,
             });
         }
 
         var most = Most;
-        Most = (most.Chunks + (u64)instances * ((geometry.Meshlets.Count + MeshletsPerChunk - 1) / MeshletsPerChunk),
+        Most = (most.Chunks + (u64)instances * geometry.Runs.Count,
             most.Meshlets + (u64)instances * geometry.Meshlets.Count,
-            most.Triangles + (u64)instances * geometry.TriangleCount);
+            most.Triangles + (u64)instances * geometry.MostDrawn);
     }
 }
