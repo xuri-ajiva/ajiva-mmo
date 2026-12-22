@@ -261,7 +261,19 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
             if (source[key] is JsonValue value && value.TryGetValue<string>(out var file) && file.Length > 0 &&
                 workspace.Materials!.Textures.StatusOf(AssetPreviewResolver.TextureId(file, Path.Combine(folder, "_"), kind)) is { } status)
                 ImGui.TextDisabled(status);
-            if (source.ContainsKey(key) || inherited.IsEmpty) return;
+            var none = source.ContainsKey(key) ? source[key]?.ToString() is not { Length: > 0 } : inherited.IsEmpty;
+            if (none) return;
+            var uvKey = key.Replace("Texture", "TexCoord", StringComparison.Ordinal);
+            var uv = (i32)JsonFields.Number(source[uvKey], source.ContainsKey(key) ? 0 : inherited.TexCoord);
+            ImGui.SameLine();
+            if (ImGui.SmallButton($"UV{uv}##{uvKey}"))
+            {
+                source[uvKey] = 1 - uv;
+                changed = uvKey;
+            }
+
+            ImGui.SetItemTooltip("Which UV set of the mesh the picture is laid out for: most use UV0,\nand some have a second one, such as for light or signs. Click to switch.");
+            if (source.ContainsKey(key)) return;
             ImGui.SameLine();
             if (!ImGui.SmallButton($"Take out##{key}")) return;
             source[key] = "";

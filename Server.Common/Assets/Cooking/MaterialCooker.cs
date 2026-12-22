@@ -18,7 +18,8 @@ namespace Server.Common.Assets.Cooking;
 /// }
 /// </code>
 /// The base is a material of a model or another material file; without one it is a plain grey-white dielectric. Files
-/// are relative to the source. An empty texture takes out the base's. Members are those of <see cref="MaterialData"/>.
+/// are relative to the source. An empty texture takes out the base's. Members are those of <see cref="MaterialData"/>;
+/// next to each texture, such as <c>"emissiveTexCoord": 1</c>, goes the UV set of the mesh that it is laid out for.
 /// </summary>
 public sealed class MaterialCooker(CookSession session, SourceFiles files, ModelSources models)
 {
@@ -44,14 +45,19 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         string? Base = null,
         f32[]? BaseColor = null,
         string? BaseColorTexture = null,
+        i32? BaseColorTexCoord = null,
         f32? Metallic = null,
         f32? Roughness = null,
         string? MetallicRoughnessTexture = null,
+        i32? MetallicRoughnessTexCoord = null,
         string? NormalTexture = null,
+        i32? NormalTexCoord = null,
         f32? NormalScale = null,
         string? OcclusionTexture = null,
+        i32? OcclusionTexCoord = null,
         f32? OcclusionStrength = null,
         string? EmissiveTexture = null,
+        i32? EmissiveTexCoord = null,
         f32[]? Emissive = null,
         f32? EmissiveStrength = null,
         AlphaMode? AlphaMode = null,
@@ -134,15 +140,15 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
                 [var r, var g, var b, var a] => new Vector4(r, g, b, a),
                 _ => throw new InvalidDataException($"{context}: baseColor needs 3 or 4 numbers."),
             },
-            BaseColorTexture = Slot(source.BaseColorTexture, @base.BaseColorTexture, TextureKind.Color, texture),
+            BaseColorTexture = Slot(source.BaseColorTexture, source.BaseColorTexCoord, @base.BaseColorTexture, TextureKind.Color, texture),
             MetallicFactor = source.Metallic ?? @base.MetallicFactor,
             RoughnessFactor = source.Roughness ?? @base.RoughnessFactor,
-            MetallicRoughnessTexture = Slot(source.MetallicRoughnessTexture, @base.MetallicRoughnessTexture, TextureKind.Data, texture),
-            NormalTexture = Slot(source.NormalTexture, @base.NormalTexture, TextureKind.Normal, texture),
+            MetallicRoughnessTexture = Slot(source.MetallicRoughnessTexture, source.MetallicRoughnessTexCoord, @base.MetallicRoughnessTexture, TextureKind.Data, texture),
+            NormalTexture = Slot(source.NormalTexture, source.NormalTexCoord, @base.NormalTexture, TextureKind.Normal, texture),
             NormalScale = source.NormalScale ?? @base.NormalScale,
-            OcclusionTexture = Slot(source.OcclusionTexture, @base.OcclusionTexture, TextureKind.Data, texture),
+            OcclusionTexture = Slot(source.OcclusionTexture, source.OcclusionTexCoord, @base.OcclusionTexture, TextureKind.Data, texture),
             OcclusionStrength = source.OcclusionStrength ?? @base.OcclusionStrength,
-            EmissiveTexture = Slot(source.EmissiveTexture, @base.EmissiveTexture, TextureKind.Color, texture),
+            EmissiveTexture = Slot(source.EmissiveTexture, source.EmissiveTexCoord, @base.EmissiveTexture, TextureKind.Color, texture),
             EmissiveFactor = source.Emissive switch
             {
                 null => @base.EmissiveFactor,
@@ -155,6 +161,11 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
             DoubleSided = source.DoubleSided ?? @base.DoubleSided,
         };
 
-    private static TextureRef Slot(string? file, TextureRef from, TextureKind kind, Func<string, TextureKind, AssetId> texture) =>
-        file is null ? from : file.Length == 0 ? default : texture(file, kind);
+    /// <param name="uv">The UV set; null for the base's, or the first one for a texture of its own.</param>
+    private static TextureRef Slot(string? file, i32? uv, TextureRef from, TextureKind kind, Func<string, TextureKind, AssetId> texture)
+    {
+        if (uv is < 0 or > 1) throw new InvalidDataException($"There is no UV set {uv}, only 0 and 1.");
+        var slot = file is null ? from : file.Length == 0 ? default : texture(file, kind);
+        return slot.IsEmpty || uv is null ? slot : slot with { TexCoord = (u8)uv };
+    }
 }

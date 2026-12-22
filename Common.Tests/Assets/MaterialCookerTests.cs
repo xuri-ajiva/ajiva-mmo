@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json.Nodes;
 using Common.Assets;
 using MemoryPack;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -66,6 +67,19 @@ public sealed class MaterialCookerTests : IDisposable
         var render = MemoryPackSerializer.Deserialize<LevelRenderData>(Blob(session, level, AssetChannels.Render))!;
         Assert.Equal([AssetId.FromKey("gamedata/materials/wet/material"), AssetId.FromKey("gamedata/materials/gold/material")],
             render.Geometry.Instances.Select(instance => instance.Material));
+    }
+
+    [Fact]
+    public void Each_texture_can_use_the_second_uv_set()
+    {
+        AssetId a = AssetId.FromKey("a"), b = AssetId.FromKey("b");
+        var from = MaterialCooker.Plain with { NormalTexture = new TextureRef(a, 1), OcclusionTexture = a };
+        var source = JsonNode.Parse("""{ "emissiveTexture": "b.png", "emissiveTexCoord": 1, "occlusionTexCoord": 1, "baseColorTexCoord": 1 }""")!;
+        var material = MaterialCooker.Apply(source.AsObject(), from, (_, _) => b);
+        Assert.Equal((new TextureRef(b, 1), new TextureRef(a, 1), new TextureRef(a, 1)),
+            (material.EmissiveTexture, material.NormalTexture, material.OcclusionTexture));
+        Assert.True(material.BaseColorTexture.IsEmpty);
+        Assert.Throws<InvalidDataException>(() => MaterialCooker.Apply(JsonNode.Parse("""{ "normalTexCoord": 2 }""")!.AsObject(), from, (_, _) => b));
     }
 
     [Theory]

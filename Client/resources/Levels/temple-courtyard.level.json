@@ -5,6 +5,7 @@
 {
   "assets": {
     "temple": "../Temple/TempleModel.glb",
+    "temple-stone": "../Temple/temple-stone.material.json",
     "cube":   "../Props/cube.obj",
     "shapes": "../Props/shapes.obj",
     "lamp":   "../Props/lamp-post.prefab.json",
@@ -47,6 +48,7 @@
         {
           "name": "TempleMesh",
           "model": "@temple",
+          "materials": { "material0": "@temple-stone" },
           "channels": "solid",
           "tags": ["shrine", "anchor"],
           "physics": { "body": "static", "material": "stone", "anchor": true }

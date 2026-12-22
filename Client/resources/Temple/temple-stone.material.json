@@ -1,0 +1,8 @@
+// The glyphs are laid out for the second UV set: one per block.
+{
+  "baseColorTexture": "TempleStone_alb.png",
+  "normalTexture": "TempleStone_nrm.png",
+  "roughness": 0.75,
+  "emissiveTexture": "TempleStone_emm.png", "emissiveTexCoord": 1,
+  "emissive": [0.25, 0.75, 1], "emissiveStrength": 6
+}
