@@ -1,0 +1,49 @@
+// San Miguel 2.1, a hacienda in San Miguel de Allende: a courtyard with cafe tables under trees, 10 million triangles.
+// Modelled by and copyright Guillermo M. Leal Llaguno (evvisual.com), from casual-effects.com/data; free for research
+// and education with attribution. The model is not in git: link or copy its folder to Client/resources/SanMiguel.
+{
+  "assets": {
+    "hacienda": "../SanMiguel/san-miguel.obj"
+  },
+
+  "physicsMaterials": {
+    "stone": { "density": 2500, "friction": 0.75, "restitution": 0.05, "bondStrength": 700 }
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 10.5, "sunriseHeading": 40 },
+    "sky": { "enabled": true, "brightness": 1 },
+    "autoExposure": { "enabled": true },
+    "bloom": { "enabled": true, "strength": 0.04 }
+  },
+
+  "nodes": [
+    { "name": "Hacienda", "model": "@hacienda", "tags": ["courtyard", "anchor"], "physics": { "body": "static", "material": "stone", "anchor": true } },
+    { "name": "Court", "position": [16.5, 5, 6.5], "probe": { "size": [21, 12, 14], "blendDistance": 1 } },
+    { "name": "Arcade", "position": [16.5, 2.2, -1.7], "probe": { "size": [21, 4.6, 3.6], "blendDistance": 0.6, "priority": 1 } },
+    // On the street in front of the entrance.
+    { "name": "PlayerSpawn", "position": [37.5, 1, 6], "marker": "player_spawn", "tags": ["player_spawn"] },
+    // The candles on the tables, where the model has them. Without shadows: with 2,100 meshes around them those cost too much.
+    { "name": "Candle01", "position": [8.11, 1.23, -1.66], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 1.3, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle02", "position": [20.95, 1.11, 3.1], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 2.6, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle03", "position": [21.52, 1.11, 6.47], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 3.9, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle04", "position": [21.43, 1.11, 10.25], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 5.2, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle05", "position": [15.14, 1.11, 11.76], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 0.22, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle06", "position": [9.1, 1.11, 10.14], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 1.52, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle07", "position": [11.83, 1.11, 2.36], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 2.82, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle08", "position": [11.44, 1.11, 11.63], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 4.12, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle09", "position": [9.01, 1.11, 6.95], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 5.42, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle10", "position": [12.57, 1.11, 7.61], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 0.44, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle11", "position": [12.33, 1.11, 4.87], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 1.74, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle12", "position": [18.13, 1.11, 2.9], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 3.04, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle13", "position": [18.97, 1.11, 7.47], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 4.34, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle14", "position": [18.67, 1.11, 11.83], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 5.64, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle15", "position": [9.03, 1.11, 3.95], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 0.66, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle16", "position": [18.2, 1.23, -1.89], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 1.96, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle17", "position": [21.69, 1.23, -1.69], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 3.26, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle18", "position": [24.69, 1.23, -1.83], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 4.56, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle19", "position": [11.41, 1.23, -1.83], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 5.86, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle20", "position": [14.82, 1.23, -1.59], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 0.88, "intensityAmplitude": 0.2 } } },
+    { "name": "Candle21", "position": [16.53, 1.11, 6.57], "light": { "color": [1, 0.55, 0.22], "intensity": 1.2, "radius": 4, "castShadows": false, "motion": { "kind": "flicker", "speed": 5, "phase": 2.18, "intensityAmplitude": 0.2 } } }
+  ]
+}
