@@ -43,7 +43,7 @@ public sealed class PrefabDocument
 
     public static PrefabDocument CreateEmpty(string? filePath = null)
     {
-        var doc = new PrefabDocument { FilePath = filePath, Dirty = true };
+        var doc = new PrefabDocument { FilePath = filePath };
         var root = new PrefabNode { Name = "Root", Parent = -1 };
         root.Components["Renderable"] = new JsonObject
         {

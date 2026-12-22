@@ -1,4 +1,5 @@
 ﻿using Client.Editor.EditorLayers.Widgets;
+using Client.Common;
 using Common.Analytics;
 using Common.Systems;
 using Hexa.NET.ImGui;
@@ -6,7 +7,7 @@ using Hexa.NET.ImGui;
 namespace Client.Editor.EditorLayers;
 
 public class EditorLayer(IEnumerable<IEditorWidget> widgets, ILogger<EditorLayer> logger)
-    : IUiRenderLayer
+    : IUiRenderLayer, IEventHandler<AjivaQuitRequest>
 {
     private readonly List<IEditorWidget> _widgets = widgets.ToList();
     private bool _enabled = true;
@@ -27,6 +28,13 @@ public class EditorLayer(IEnumerable<IEditorWidget> widgets, ILogger<EditorLayer
     }
 
     public ref bool Enabled => ref _enabled;
+
+    /// <remarks>Without its widgets on screen nobody could answer them, so a disabled layer holds nothing up.</remarks>
+    public void OnEvent(ref AjivaEvent<AjivaQuitRequest> inputEvent)
+    {
+        if (!_enabled) return;
+        foreach (var guard in _widgets.OfType<IQuitGuard>()) inputEvent.Handled |= guard.HoldsQuit();
+    }
 
     public void RenderUi(UpdateInfo info)
     {

@@ -18,7 +18,7 @@ namespace Client.Editor.Documents;
 /// <see cref="RenderWorld"/>s, wiring the File menu, Scene Tree, Inspector, Gizmos, Save As, tag validation,
 /// Viewport drag-and-drop, and Save/Cook &amp; Publish.
 /// </summary>
-internal sealed class EditorDocumentManager : IEditorWidget
+internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
 {
     private const string TreeNodeDragPayload = "AJIVA_PREFAB_NODE_IDX";
     private static readonly Vector4 ProblemColor = new(1f, 0.45f, 0.35f, 1f);
@@ -32,6 +32,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private readonly Dictionary<RenderWorld, (LevelDocument Doc, LevelShadowSync Sync)> _levels = [];
     private readonly ILogger _logger;
     private readonly PlayMode _play;
+    private readonly UnsavedChanges _unsaved;
     private readonly LiveGravityGunTarget _liveBodies;
     private readonly LiveEntityInspector _liveEntities;
     private u64 _lastCatalogRevision;
@@ -62,6 +63,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         AssetBrowserWidgets browser,
         LiveGravityGunTarget liveBodies,
         LiveEntityTools liveTools,
+        IHostApplicationLifetime lifetime,
         ILogger<EditorDocumentManager> logger)
     {
         _logger = logger;
@@ -84,6 +86,12 @@ internal sealed class EditorDocumentManager : IEditorWidget
         workspace.LiveTools = liveTools;
         workspace.OnViewportAssetDropped = OnViewportAssetDropped;
         workspace.WorldClosed += OnWorldClosed;
+        workspace.MayClose = MayClose;
+        _unsaved = new UnsavedChanges
+        {
+            Save = SaveToClose, SaveMaterials = () => workspace.Materials?.SaveChanged(),
+            CloseWorld = workspace.CloseShadowWorld, Quit = lifetime.StopApplication,
+        };
         if (workspace.Materials is { } materials) materials.CatalogContains = browser.ContainsAsset;
     }
 
@@ -131,6 +139,38 @@ internal sealed class EditorDocumentManager : IEditorWidget
         _play.Stop(world);
         _prefabs.Remove(world);
         _levels.Remove(world);
+    }
+
+    /// <summary>What has changes in a world, or null if nothing has.</summary>
+    private string? UnsavedIn(RenderWorld world)
+    {
+        if (_prefabs.TryGetValue(world, out var prefab)) return prefab.Doc.Dirty ? prefab.Doc.DisplayName : null;
+        return _levels.TryGetValue(world, out var level) && level.Doc.Dirty ? level.Doc.DisplayName : null;
+    }
+
+    private bool MayClose(RenderWorld world)
+    {
+        if (UnsavedIn(world) is not { } name) return true;
+        _unsaved.AskToClose(world, name);
+        return false;
+    }
+
+    public bool HoldsQuit()
+    {
+        RenderWorld[] worlds = [.. _prefabs.Keys.Concat(_levels.Keys).Where(world => UnsavedIn(world) is not null)];
+        string[] names = [.. worlds.Select(world => UnsavedIn(world)!), .. _workspace.Materials?.Changed.Select(material => material.Name) ?? []];
+        if (names.Length == 0) return false;
+        _unsaved.AskToQuit(worlds, names);
+        return true;
+    }
+
+    private bool SaveToClose(RenderWorld world)
+    {
+        if (UnsavedIn(world) is null) return true;
+        if (Save(world)) return true;
+        _workspace.SelectWorld(world);
+        RequestSaveAs();
+        return false;
     }
 
     /// <summary>Opens a material file in the material panel.</summary>
@@ -264,6 +304,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
             ["Mesh"] = $"{rel}#mesh/{baseName}",
             ["Material"] = "",
         };
+        doc.Dirty = true;
         AttachPrefab(doc);
     }
 
@@ -280,6 +321,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
             Model = $"@{baseName}",
             Channels = "solid",
         });
+        doc.Dirty = true;
         AttachLevel(doc);
     }
 
@@ -411,22 +453,14 @@ internal sealed class EditorDocumentManager : IEditorWidget
         DrawSaveAsModal();
         DrawLiveSpawnModal();
         DrawPrefabInPrefabPopup();
+        _unsaved.Render();
         _modelPicker.Render(_browser.ContainsAsset);
     }
 
     private void SaveOrSaveAsActive()
     {
         _workspace.Materials?.SaveChanged();
-        if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var p))
-        {
-            if (p.Doc.FilePath is null) RequestSaveAs();
-            else SaveActive();
-        }
-        else if (_levels.TryGetValue(_workspace.ActiveWorld, out var l))
-        {
-            if (l.Doc.FilePath is null) RequestSaveAs();
-            else SaveActive();
-        }
+        if (PreviewOf(_workspace.ActiveWorld) is not null && !Save(_workspace.ActiveWorld)) RequestSaveAs();
     }
 
     private void RequestSaveAs()
@@ -446,8 +480,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
             _openSaveAsModal = false;
         }
 
-        var open = true;
-        if (!ImGui.BeginPopupModal("Save Document As", ref open, ImGuiWindowFlags.AlwaysAutoResize))
+        if (!ImGui.BeginPopupModal("Save Document As", ImGuiWindowFlags.AlwaysAutoResize))
             return;
 
         var isPrefab = _prefabs.ContainsKey(_workspace.ActiveWorld);
@@ -478,11 +511,17 @@ internal sealed class EditorDocumentManager : IEditorWidget
             }
 
             ImGui.CloseCurrentPopup();
+            _unsaved.Continue();
         }
 
         ImGui.EndDisabled();
         ImGui.SameLine();
-        if (ImGui.Button("Cancel")) ImGui.CloseCurrentPopup();
+        if (ImGui.Button("Cancel"))
+        {
+            _unsaved.Cancel();
+            ImGui.CloseCurrentPopup();
+        }
+
         ImGui.EndPopup();
     }
 
@@ -602,18 +641,20 @@ internal sealed class EditorDocumentManager : IEditorWidget
         }
     }
 
-    private void SaveActive()
+    /// <summary>Writes the document of a world to its file; false if it has none yet.</summary>
+    private bool Save(RenderWorld world)
     {
-        if (_prefabs.TryGetValue(_workspace.ActiveWorld, out var active) && active.Doc.FilePath is not null)
+        if (_prefabs.TryGetValue(world, out var prefab) && prefab.Doc.FilePath is not null)
         {
-            active.Doc.Save();
-            _workspace.ActiveWorld.Name = active.Doc.DisplayName;
+            prefab.Doc.Save();
+            world.Name = prefab.Doc.DisplayName;
+            return true;
         }
-        else if (_levels.TryGetValue(_workspace.ActiveWorld, out var lvl) && lvl.Doc.FilePath is not null)
-        {
-            lvl.Doc.Save();
-            _workspace.ActiveWorld.Name = lvl.Doc.DisplayName;
-        }
+
+        if (!_levels.TryGetValue(world, out var level) || level.Doc.FilePath is null) return false;
+        level.Doc.Save();
+        world.Name = level.Doc.DisplayName;
+        return true;
     }
 
     private void CookAndPublishActive()

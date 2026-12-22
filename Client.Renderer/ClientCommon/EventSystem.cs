@@ -135,6 +135,9 @@ public readonly record struct AjivaKeyboardEvent(
     AjivaKeyModifiers Modifiers,
     AjivaKeyboardEventType IsPressed);
 
+/// <summary>The user wants to close the application. A layer that handles it keeps it open and closes it later itself.</summary>
+public readonly record struct AjivaQuitRequest;
+
 public ref struct AjivaEvent<T>(ref T eventData, bool handled)
 {
     public readonly ref T EventData = ref eventData;

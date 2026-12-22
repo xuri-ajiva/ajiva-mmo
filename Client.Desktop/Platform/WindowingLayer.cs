@@ -52,8 +52,10 @@ public class WindowingLayer(
 
                 break;
             case SDLEventType.Quit:
-            case SDLEventType.Terminating:
                 RequestQuit();
+                break;
+            case SDLEventType.Terminating:
+                lifetime.StopApplication();
                 break;
             case SDLEventType.WindowShown:
                 //TODO Load();
@@ -126,7 +128,10 @@ public class WindowingLayer(
             layerStack.DispatchEvent(sdlEvent);
     }
 
-    private void RequestQuit() => lifetime.StopApplication();
+    private void RequestQuit()
+    {
+        if (!layerStack.DispatchEvent(new AjivaQuitRequest())) lifetime.StopApplication();
+    }
 
     public void Render(UpdateInfo info, RenderTarget target)
     {

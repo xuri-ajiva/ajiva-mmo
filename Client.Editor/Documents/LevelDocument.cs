@@ -71,7 +71,6 @@ public sealed class LevelDocument
         var doc = new LevelDocument
         {
             FilePath = filePath,
-            Dirty = true,
             Environment = new JsonObject
             {
                 ["sun"] = new JsonObject { ["timeOfDay"] = 10.0f, ["sunriseHeading"] = 40f },

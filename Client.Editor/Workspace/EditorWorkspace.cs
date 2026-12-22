@@ -83,6 +83,9 @@ public sealed class EditorWorkspace(
     /// <summary>Optional hook invoked when an asset is dropped onto the 3D viewport.</summary>
     public Action<RenderWorld, AssetType, string, Vector3>? OnViewportAssetDropped { get; set; }
 
+    /// <summary>Asked before a tab closes. When it says no, it closes the world itself once it may.</summary>
+    public Func<RenderWorld, bool>? MayClose { get; set; }
+
     public event Action<RenderWorld>? ActiveWorldChanged;
     public event Action<RenderWorld>? WorldClosed;
 
@@ -189,7 +192,7 @@ public sealed class EditorWorkspace(
 
         ImGui.EndTabBar();
 
-        if (toClose is not null)
+        if (toClose is not null && MayClose?.Invoke(toClose) != false)
             CloseShadowWorld(toClose);
 
         RenderViewportToolbar();
