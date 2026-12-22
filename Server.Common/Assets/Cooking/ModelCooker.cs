@@ -70,7 +70,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         var level = AssetId.FromKey($"{options.KeyPrefix}/level");
         StaticMeshBounds[] bounds = [.. model.Instances.Select(instance => instance.Mesh).Distinct().Select(index =>
         {
-            var (min, max) = MeshCooker.Bounds(model.Meshes[index].Positions);
+            var (min, max) = MeshCooker.Bounds(model.Meshes[index]);
             return new StaticMeshBounds(meshes[index], min, max);
         })];
         var staticScene = new StaticScene(instances, bounds);

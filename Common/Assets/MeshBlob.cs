@@ -22,6 +22,10 @@ namespace Common.Assets;
 /// Part of the hash of the second blob, or 0 if there is none. With it the first, by which clients know the mesh, changes
 /// whenever the second does.
 /// </param>
+/// <param name="TextureDensity">
+/// How much of a texture a unit of the surface covers where it is stretched most, for either set of texture coordinates.
+/// 1 means that a texture repeats once per unit. From this follows the mip a view needs.
+/// </param>
 public readonly record struct MeshBlobHeader(
     u64 LayoutHash,
     u32 Stride,
@@ -35,15 +39,16 @@ public readonly record struct MeshBlobHeader(
     Vector3 BoundsMin,
     Vector3 BoundsMax,
     f32 Radius,
-    u64 DetailHash)
+    u64 DetailHash,
+    Vector2 TextureDensity)
 {
     /// <summary>"AMSH" little-endian.</summary>
     public const u32 Magic = 0x48534D41;
 
-    public const u16 Version = 2;
+    public const u16 Version = 3;
 
-    /// <summary>Magic, version, padding, layout hash, stride, six counts, error, bounds, radius, detail hash.</summary>
-    public const i32 Size = 4 + 2 + 2 + 8 + 4 + 6 * 4 + 4 + 6 * 4 + 4 + 8;
+    /// <summary>Magic, version, padding, layout hash, stride, six counts, error, bounds, radius, detail hash, density.</summary>
+    public const i32 Size = 4 + 2 + 2 + 8 + 4 + 6 * 4 + 4 + 6 * 4 + 4 + 8 + 8;
 
     /// <summary>The <see cref="AssetBlob.Variant"/> of the second blob of a mesh whose first has the layout's hash.</summary>
     public static u64 DetailVariant(u64 layoutHash) => ~layoutHash;
@@ -88,6 +93,8 @@ public readonly record struct MeshBlobHeader(
         BlobIO.WriteVector3(destination[60..], BoundsMax);
         BinaryPrimitives.WriteSingleLittleEndian(destination[72..], Radius);
         BinaryPrimitives.WriteUInt64LittleEndian(destination[76..], DetailHash);
+        BinaryPrimitives.WriteSingleLittleEndian(destination[84..], TextureDensity.X);
+        BinaryPrimitives.WriteSingleLittleEndian(destination[88..], TextureDensity.Y);
     }
 
     public static MeshBlobHeader Read(ReadOnlySpan<u8> source, u64 blobLength)
@@ -110,7 +117,8 @@ public readonly record struct MeshBlobHeader(
             BlobIO.ReadVector3(source[48..]),
             BlobIO.ReadVector3(source[60..]),
             BinaryPrimitives.ReadSingleLittleEndian(source[72..]),
-            BinaryPrimitives.ReadUInt64LittleEndian(source[76..]));
+            BinaryPrimitives.ReadUInt64LittleEndian(source[76..]),
+            new Vector2(BinaryPrimitives.ReadSingleLittleEndian(source[84..]), BinaryPrimitives.ReadSingleLittleEndian(source[88..])));
 
         if (header.Stride == 0) throw new InvalidDataException("Mesh blob has no stride.");
         if (header.BlobBytes != blobLength)

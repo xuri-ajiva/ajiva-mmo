@@ -36,6 +36,8 @@ public static class MeshCooker
     /// <summary>A mesh is stored in two blobs from this size on, if its coarse levels are much smaller.</summary>
     private const i32 SplitBytes = 256 * 1024;
 
+    private const f64 FinestShare = 0.01;
+
     /// <summary>The render mesh with its levels of detail, in one or two blobs; see <see cref="MeshBlobHeader"/>.</summary>
     public static (u8[] Coarse, u8[]? Detail) CookRender(MeshSource mesh, VertexLayout layout)
     {
@@ -64,7 +66,8 @@ public static class MeshCooker
             foreach (ref var vertex in meshlets.Vertices.AsSpan()) vertex = (u32)places[vertex];
         }
 
-        var (min, max) = Bounds(mesh.Positions);
+        var (min, max) = Bounds(mesh);
+        var density = new Vector2(TextureDensity(mesh, mesh.TexCoords0), TextureDensity(mesh, mesh.TexCoords1 ?? mesh.TexCoords0));
         var end = new Part(order.Length, meshlets.Meshlets.Length, meshlets.Runs.Length, meshlets.Vertices.Length,
             meshlets.Triangles.Length);
         if (levels.DetailMeshlet == end.Meshlets) return (Write(default, end, meshlets.MostDrawn, 0, 0), null);
@@ -83,7 +86,7 @@ public static class MeshCooker
             var header = new MeshBlobHeader(layout.Hash, layout.Stride, (u32)(to.Vertices - from.Vertices),
                 (u32)(to.Meshlets - from.Meshlets), (u32)(to.Runs - from.Runs),
                 (u32)(to.MeshletVertices - from.MeshletVertices), (u32)(to.Triangles - from.Triangles), mostDrawn,
-                finestError, min, max, meshlets.Radius, detailHash);
+                finestError, min, max, meshlets.Radius, detailHash, density);
             var blob = new u8[header.BlobBytes];
             header.Write(blob);
             var vertices = blob.AsSpan((i32)header.VertexOffset, (i32)header.VertexBytes);
@@ -200,15 +203,47 @@ public static class MeshCooker
         }
     }
 
-    public static (Vector3 Min, Vector3 Max) Bounds(Vector3[] positions)
+    /// <summary>A box around the triangles. Vertices that none uses don't count.</summary>
+    public static (Vector3 Min, Vector3 Max) Bounds(MeshSource mesh)
     {
         var (min, max) = (new Vector3(f32.MaxValue), new Vector3(f32.MinValue));
-        foreach (var p in positions)
+        foreach (var index in mesh.Indices)
         {
-            min = Vector3.Min(min, p);
-            max = Vector3.Max(max, p);
+            min = Vector3.Min(min, mesh.Positions[index]);
+            max = Vector3.Max(max, mesh.Positions[index]);
         }
 
         return (min, max);
+    }
+
+    /// <summary>
+    /// How much of a texture a unit of the surface covers (<see cref="MeshBlobHeader.TextureDensity"/>): the value that
+    /// only <see cref="FinestShare"/> of the textured surface is below, so that a few stretched triangles don't make the
+    /// whole mesh want finer textures. 0 if the texture is the same everywhere.
+    /// </summary>
+    private static f32 TextureDensity(MeshSource mesh, Vector2[]? texCoords)
+    {
+        if (texCoords is null) return 0;
+        List<(f32 Density, f32 Area)> triangles = new(mesh.Indices.Length / 3);
+        for (var i = 0; i < mesh.Indices.Length; i += 3)
+        {
+            var (a, b, c) = (mesh.Indices[i], mesh.Indices[i + 1], mesh.Indices[i + 2]);
+            var (side, other) = (mesh.Positions[b] - mesh.Positions[a], mesh.Positions[c] - mesh.Positions[a]);
+            var (uvSide, uvOther) = (texCoords[b] - texCoords[a], texCoords[c] - texCoords[a]);
+            var doubleArea = Vector3.Cross(side, other).Length();
+            var length = side.Length();
+            if (doubleArea == 0 || MathF.Abs(uvSide.X * uvOther.Y - uvSide.Y * uvOther.X) < 1e-12f) continue;
+
+            // Along the side and across it. The root mean square over all directions is at least what the sampler goes by.
+            var along = uvSide / length;
+            var across = (uvOther - along * (Vector3.Dot(side, other) / length)) * (length / doubleArea);
+            triangles.Add((MathF.Sqrt((along.LengthSquared() + across.LengthSquared()) / 2), doubleArea));
+        }
+
+        triangles.Sort((x, y) => x.Density.CompareTo(y.Density));
+        var below = triangles.Sum(triangle => (f64)triangle.Area) * FinestShare;
+        foreach (var (density, area) in triangles)
+            if ((below -= area) <= 0) return density;
+        return 0;
     }
 }

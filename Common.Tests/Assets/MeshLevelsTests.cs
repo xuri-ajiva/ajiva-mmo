@@ -151,8 +151,10 @@ public sealed class MeshLevelsTests
         });
     }
 
-    [Fact]
-    public void The_texture_of_a_flat_mesh_does_not_slide_either()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_texture_of_a_flat_mesh_does_not_slide_either(bool secondSet)
     {
         // Its shape allows two triangles, but the texture is bent.
         const i32 side = 100;
@@ -172,7 +174,8 @@ public sealed class MeshLevelsTests
         var mesh = new MeshSource
         {
             Name = "cloth", Positions = [.. positions], Normals = [.. positions.Select(_ => Vector3.UnitZ)],
-            TexCoords0 = [.. texCoords], Indices = [.. indices],
+            TexCoords0 = secondSet ? [.. positions.Select(p => new Vector2(p.X, p.Y))] : [.. texCoords],
+            TexCoords1 = secondSet ? [.. texCoords] : null, Indices = [.. indices],
         };
         var levels = MeshLevels.Build(mesh).Mesh;
         foreach (var allowed in (f32[])[0.002f, 0.01f])

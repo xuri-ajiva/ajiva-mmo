@@ -23,7 +23,7 @@ extern "C" {
 #endif
 
 // Bumped when a signature or the meaning of a parameter changes.
-#define AJIVA_MESHOPT_ABI_VERSION 1
+#define AJIVA_MESHOPT_ABI_VERSION 2
 AJIVA_MESHOPT_API uint32_t ajiva_meshopt_abi_version(void);
 
 typedef struct ajiva_mesh_group
@@ -57,8 +57,9 @@ typedef struct ajiva_mesh_hierarchy
     uint32_t index_count;
 } ajiva_mesh_hierarchy;
 
-// positions: 3 floats per vertex. attributes: 5 per vertex, normal and texture coordinates; edges where the texture
-// coordinates break are kept. Clusters get at most max_triangles triangles (4 to 256) and as many vertices.
+// positions: 3 floats per vertex. attributes: 7 per vertex, normal and two sets of texture coordinates; edges where
+// those break are kept. A set that is the same everywhere doesn't count. Clusters get at most max_triangles triangles
+// (4 to 256) and as many vertices.
 // Groups come level by level, neighbours mostly near each other, and clusters in the order of their groups.
 // Free the result with ajiva_meshopt_free_hierarchy.
 AJIVA_MESHOPT_API const ajiva_mesh_hierarchy* ajiva_meshopt_build_hierarchy(const float* positions,
