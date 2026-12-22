@@ -16,22 +16,20 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
     private readonly Lock _lock = new();
 
     private readonly ServerIdAllocator _serverIds = new();
-    private i32 _nextQuadrant = 0; // 0=+X+Z, 1=-X+Z, 2=-X-Z, 3=+X-Z, then repeat with different Y ranges
+    private readonly QuadrantAllocator _regions = new();
 
     public ClusterMap ClusterMap => _clusterMap;
     public ServerMap ServerMap => _serverMap;
 
     /// <summary>
-    /// Register a new server and assign it a region
+    /// Register a new server; it has no region until <see cref="TryAssignRegion"/>
     /// </summary>
-    public (ServerId serverId, RegionAssignment assignment) RegisterServerAndAssignRegion(string name, string address)
+    public ServerId RegisterServer(string name, string address)
     {
         using var _ = _lock.EnterScope();
 
         var serverId = _serverIds.Allocate();
-
-        // Register in server map
-        var serverInfo = new ServerInfo(
+        _serverMap.RegisterServer(new ServerInfo(
             serverId,
             name,
             address,
@@ -39,19 +37,26 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
             0,
             DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
             false
-        );
-
-        _serverMap.RegisterServer(serverInfo);
+        ));
         logger.LogInformation("Registered server {ServerId} ({Name}) at {Address}", serverId, name, address);
+        return serverId;
+    }
 
-        // Assign a region (quadrant-based)
-        var assignment = AllocateNextQuadrant(serverId);
+    /// <summary>
+    /// Give a server a region that no other one has
+    /// </summary>
+    /// <returns>False if there is none.</returns>
+    public bool TryAssignRegion(ServerId serverId, out RegionAssignment assignment)
+    {
+        using var _ = _lock.EnterScope();
+
+        assignment = default;
+        if (!_regions.TryAllocate(serverId, out var area)) return false;
+
+        assignment = new RegionAssignment(serverId, area, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
         _clusterMap.AssignRegion(assignment);
-
-        logger.LogInformation("Assigned region to server {ServerId}: {Area}",
-            serverId, assignment.Area.ToReadableSpan());
-
-        return (serverId, assignment);
+        logger.LogInformation("Assigned region to server {ServerId}: {Area}", serverId, area.ToReadableSpan());
+        return true;
     }
 
     /// <summary>
@@ -84,16 +89,11 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
         using var _ = _lock.EnterScope();
 
         if (_clusterMap.GetServerRegion(serverId, out var region))
-        {
-            _clusterMap.UnassignServer(serverId);
-            _serverMap.UnregisterServer(serverId);
-
             logger.LogWarning("Unregistered server {ServerId}, freed {Region}", serverId, region);
-        }
-
+        _clusterMap.UnassignServer(serverId);
+        _serverMap.UnregisterServer(serverId);
+        _regions.Release(serverId);
         _serverIds.Release(serverId);
-
-        // TODO: Implement region reassignment to other servers
     }
 
     /// <summary>
@@ -130,47 +130,4 @@ public class ClusterMapService(ILogger<ClusterMapService> logger)
         return neighbors;
     }*/
 
-    /// <summary>
-    /// Allocate regions in quadrants for world partitioning
-    /// Quadrant 0: X:[0, +∞), Z:[0, +∞)
-    /// Quadrant 1: X:(-∞, 0), Z:[0, +∞)
-    /// Quadrant 2: X:(-∞, 0), Z:(-∞, 0)
-    /// Quadrant 3: X:[0, +∞), Z:(-∞, 0)
-    /// All quadrants span full Y range and world levels (Level 0)
-    /// </summary>
-    private RegionAssignment AllocateNextQuadrant(ServerId serverId)
-    {
-        const u32 length = 100;
-        const i32 minusLength = (i32)(-length);
-        const u32 length2 = length * 2;
-        
-        /*return new RegionAssignment(
-            serverId,
-            new HyperAreaCoord(new ChunkCoord(minusLength, minusLength, minusLength, minusLength),
-                new ChunkExtent(length2, length2, length2, length2)),
-            Stopwatch.GetTimestamp()
-        );*/
-
-        var pos = (_nextQuadrant % 4) switch
-        {
-            0 => // +X, +Z quadrant
-                new ChunkCoord(0, minusLength, 0, 0),
-            1 => // -X, +Z quadrant
-                new ChunkCoord(minusLength, minusLength, 0, 0),
-            2 => // -X, -Z quadrant
-                new ChunkCoord(minusLength, minusLength, minusLength, 0),
-            3 => // +X, -Z quadrant
-                new ChunkCoord(0, minusLength, minusLength, 0),
-            _ => throw new InvalidOperationException("Invalid quadrant")
-        };
-
-        var size = new ChunkExtent(length, length2, length, 1);
-
-        _nextQuadrant++;
-
-        return new RegionAssignment(
-            serverId,
-            new HyperAreaCoord(pos, size), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-        );
-    }
 }

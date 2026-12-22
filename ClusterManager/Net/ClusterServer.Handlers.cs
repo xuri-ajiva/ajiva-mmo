@@ -53,28 +53,42 @@ public partial class ClusterServer
             }
 
             logger.LogInformation("Registering game server {ServerName} at {RemoteEndPoint}", name, connection.RemoteEndPoint);
-            (serverId, var assignment) = clusterMapService.RegisterServerAndAssignRegion(name, address);
+            serverId = clusterMapService.RegisterServer(name, address);
             peer.ServerId = serverId;
             peer.ServerName = name;
             PublishPeerCounts();
-
-            try
-            {
-                connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, _level);
-            }
-            catch (RpcException e)
-            {
-                // Unregistered again by OnClientDisconnected.
-                logger.LogError(e, "Could not initialize worker {ServerName} ({ServerId}); disconnecting it", name, serverId);
-                _ = connection.DisconnectAsync(LinkCodes.ProtocolError);
-                return;
-            }
-
+            AssignFreeRegions();
+            if (!peer.HasRegion)
+                logger.LogWarning("Worker {ServerName} ({ServerId}) waits: every region has a worker", name, serverId);
             BroadcastMapUpdates();
         }
 
         gatewayServer.NotifyServerListUpdated();
         logger.LogInformation("Game server {ServerName} ({ServerId}) registered successfully", name, serverId);
+    }
+
+    /// <summary>
+    /// Starts workers that wait for a region with those that are free. The one that takes over from a worker that
+    /// crashed is usually here before the crash is noticed. Call under <see cref="_stateLock"/>.
+    /// </summary>
+    private void AssignFreeRegions()
+    {
+        foreach (var peer in _peers.Values)
+        {
+            if (peer.HasRegion || peer.ServerId is not { } serverId) continue;
+            if (!clusterMapService.TryAssignRegion(serverId, out var assignment)) return;
+            peer.HasRegion = true;
+            try
+            {
+                peer.Connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, _level);
+            }
+            catch (RpcException e)
+            {
+                // Unregistered again by OnClientDisconnected, which frees the region.
+                logger.LogError(e, "Could not initialize worker {ServerName} ({ServerId}); disconnecting it", peer.ServerName, serverId);
+                _ = peer.Connection.DisconnectAsync(LinkCodes.ProtocolError);
+            }
+        }
     }
 
     internal void Ready(ManagementConnectionContext peer, i32 gamePort, i32 managementPort)
@@ -144,7 +158,7 @@ public partial class ClusterServer
             logger.LogInformation("Switching cluster level to {Level} (clearEntities={ClearEntities})", level, clearEntities);
             foreach (var peer in _peers.Values)
             {
-                if (peer.ServerId is null) continue;
+                if (!peer.HasRegion) continue; // it gets the level with its region
                 try
                 {
                     peer.Connection.GetProxy<IClusterWorker>().LoadLevel(level, clearEntities);
@@ -222,6 +236,7 @@ public partial class ClusterServer
             if (peer.ServerId is { } serverId)
             {
                 clusterMapService.UnregisterServer(serverId);
+                AssignFreeRegions();
                 BroadcastMapUpdates();
             }
         }

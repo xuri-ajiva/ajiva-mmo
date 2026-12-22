@@ -237,7 +237,7 @@ internal sealed class WorkerHealthCheck(ClusterObserver observer, string workerN
         }
 
         return Task.FromResult(entries.Length > 0
-            ? HealthCheckResult.Unhealthy($"Registered as {entries[0].ServerId}, not ready yet")
+            ? HealthCheckResult.Unhealthy($"Registered as {entries[0].ServerId}, not ready yet, or waiting because every region has a worker")
             : HealthCheckResult.Unhealthy("Not registered with the cluster manager"));
     }
 }

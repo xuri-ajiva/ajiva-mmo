@@ -15,6 +15,10 @@ public sealed class ManagementConnectionContext(LinkServerConnection connection,
     public LinkServerConnection Connection { get; } = connection;
     public ServerId? ServerId { get; set; }
     public string? ServerName { get; set; }
+
+    /// <summary>False for a worker that waits for one, because others have all of them.</summary>
+    public bool HasRegion { get; set; }
+
     public bool IsReady { get; set; }
     public bool IsObserver { get; set; }
     public i32 ManagementPort { get; set; }
