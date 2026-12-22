@@ -74,6 +74,14 @@ public class EcsWorld(EcsSide side)
     public EntityId FindAt(i32 index) =>
         index >= 0 && index < _generations.Length && (_generations[index] & 1) != 0 ? IdAt(index) : EntityId.Invalid;
 
+    /// <summary>Every living entity, whatever components it has; for tools.</summary>
+    public IEnumerable<EntityId> AllEntities()
+    {
+        for (var index = 0; index < _generations.Length; index++)
+            if ((_generations[index] & 1) != 0)
+                yield return IdAt(index);
+    }
+
     internal EntityId IdAt(i32 index) => new(index, _generations[index]);
 
     /// <summary>

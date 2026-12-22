@@ -13,6 +13,9 @@ namespace Client.Editor.EditorLayers.Widgets;
 /// </summary>
 public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
 {
+    private static readonly HashSet<Type> EverywhereTypes = [typeof(NetState), typeof(Position), typeof(Rotation), typeof(Scale),
+        typeof(Renderable), typeof(Velocity), typeof(PhysicsBody)];
+
     private bool _windowOpen = true;
     private string _filter = "";
     private bool _groupByChunk = true;
@@ -61,29 +64,31 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
         var levelData = active.Scene.CurrentLevelData;
         var levelStatus = active.Scene.AssetLevel;
         var levelLabel = levelStatus is not null
-            ? $"Level: {levelStatus.Level} (rev {levelStatus.Revision})###live_level"
-            : "Level (none)###live_level";
+            ? $"{TreeIcons.Room}Level: {levelStatus.Level} (rev {levelStatus.Revision})###live_level"
+            : $"{TreeIcons.Room}Level (none)###live_level";
 
-        if (ImGui.TreeNodeEx(levelLabel, ImGuiTreeNodeFlags.DefaultOpen))
+        var levelOpen = ImGui.TreeNodeEx(levelLabel, ImGuiTreeNodeFlags.DefaultOpen);
+        TreeIcons.OnTreeNode(TreeIcon.Level);
+        if (levelOpen)
         {
             if (levelData is not null)
             {
                 ImGui.BulletText($"Static meshes: {active.Scene.RenderableInstances.Meshes.Count}");
-                if (levelData.Lights.Count > 0 && ImGui.TreeNode($"Lights ({levelData.Lights.Count})###lvl_lights"))
+                if (levelData.Lights.Count > 0 && OpenGroup(TreeIcon.Light, $"Lights ({levelData.Lights.Count})###lvl_lights"))
                 {
                     for (var i = 0; i < levelData.Lights.Count; i++)
                         ImGui.BulletText($"{levelData.Lights[i].Kind} #{i} @ {levelData.Lights[i].Position:F1}");
                     ImGui.TreePop();
                 }
 
-                if (levelData.Probes.Count > 0 && ImGui.TreeNode($"Probes ({levelData.Probes.Count})###lvl_probes"))
+                if (levelData.Probes.Count > 0 && OpenGroup(TreeIcon.Probe, $"Probes ({levelData.Probes.Count})###lvl_probes"))
                 {
                     for (var i = 0; i < levelData.Probes.Count; i++)
                         ImGui.BulletText($"Probe #{i} @ {levelData.Probes[i].Position:F1}");
                     ImGui.TreePop();
                 }
 
-                if (levelData.Zones.Count > 0 && ImGui.TreeNode($"Zones ({levelData.Zones.Count})###lvl_zones"))
+                if (levelData.Zones.Count > 0 && OpenGroup(TreeIcon.Zone, $"Zones ({levelData.Zones.Count})###lvl_zones"))
                 {
                     for (var i = 0; i < levelData.Zones.Count; i++)
                         ImGui.BulletText($"Zone #{i} (prio {levelData.Zones[i].Priority}) @ {levelData.Zones[i].Position:F1}");
@@ -108,7 +113,7 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
 
         using (ecs.Sync.EnterScope())
         {
-            foreach (var id in ecs.Query(ecs.Position))
+            foreach (var id in ecs.AllEntities())
             {
                 if (!MatchesFilter(ecs, id, _filter)) continue;
                 _flatEntities.Add(id);
@@ -169,6 +174,13 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
         }
     }
 
+    private static bool OpenGroup(TreeIcon icon, string label)
+    {
+        var open = ImGui.TreeNode($"{TreeIcons.Room}{label}");
+        TreeIcons.OnTreeNode(icon);
+        return open;
+    }
+
     private void RenderGenericShadowEntities(RenderWorld shadow)
     {
         ImGui.TextDisabled("Shadow World (no document attached yet).");
@@ -191,32 +203,23 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
         var netLabel = ecs.NetState.TryGet(id, out var net) ? $"net {net.Id}" : "local";
         var badges = BuildBadges(ecs, id);
         var label = badges.Length > 0
-            ? $"#{id.Index} ({netLabel}) [{badges}]###ent_{id.Index}"
-            : $"#{id.Index} ({netLabel})###ent_{id.Index}";
+            ? $"{TreeIcons.Room}#{id.Index} ({netLabel}) [{badges}]###ent_{id.Index}"
+            : $"{TreeIcons.Room}#{id.Index} ({netLabel})###ent_{id.Index}";
 
         if (ImGui.Selectable(label, selected))
             workspace.Selection.SelectLiveEntity(id);
+        TreeIcons.OnSelectable(TreeIcons.Of(ecs, id));
     }
 
+    /// <summary>The components that tell entities apart, so not those that most have.</summary>
     private static string BuildBadges(NClientEcsWorld ecs, EntityId id)
     {
-        Span<char> buf = stackalloc char[64];
-        var len = 0;
-        if (ecs.IsOwnEntity(id)) Append(ref buf, ref len, "Own");
-        if (ecs.Store<RigidBody>().Has(id)) Append(ref buf, ref len, "Body");
-        if (ecs.Store<Destructible>().Has(id)) Append(ref buf, ref len, "Destruct");
-        if (ecs.Store<LoosePart>().Has(id)) Append(ref buf, ref len, "Loose");
-        if (ecs.PointLight.Has(id)) Append(ref buf, ref len, "Light");
-        if (ecs.Animator.Has(id)) Append(ref buf, ref len, "Anim");
-        return len == 0 ? "" : new string(buf[..len]);
-
-        static void Append(ref Span<char> dst, ref i32 n, ReadOnlySpan<char> tag)
-        {
-            if (n > 0 && n + 1 < dst.Length) dst[n++] = ',';
-            var copy = Math.Min(tag.Length, dst.Length - n);
-            tag[..copy].CopyTo(dst[n..]);
-            n += copy;
-        }
+        List<string> names = [];
+        if (ecs.IsOwnEntity(id)) names.Add("Own");
+        foreach (var type in ComponentTypes.All)
+            if (!EverywhereTypes.Contains(type.ClrType) && ecs.FindStore(type)?.Has(id) == true)
+                names.Add(type.ClrType.Name);
+        return string.Join(", ", names);
     }
 
     private static bool MatchesFilter(NClientEcsWorld ecs, EntityId id, string filter)
@@ -225,7 +228,9 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
         if (id.Index.ToString().Contains(filter, StringComparison.OrdinalIgnoreCase)) return true;
         if (ecs.NetState.TryGet(id, out var net) && net.Id.ToString().Contains(filter, StringComparison.OrdinalIgnoreCase))
             return true;
-        if (BuildBadges(ecs, id).Contains(filter, StringComparison.OrdinalIgnoreCase)) return true;
+        foreach (var type in ComponentTypes.All)
+            if (type.ClrType.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) && ecs.FindStore(type)?.Has(id) == true)
+                return true;
         return false;
     }
 }

@@ -650,7 +650,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
             _workspace.Selection.DocumentNodeId == node.Id)
             flags |= ImGuiTreeNodeFlags.Selected;
 
-        var open = ImGui.TreeNodeEx($"{node.Name}###pnode_{node.Id}", flags);
+        var open = ImGui.TreeNodeEx($"{TreeIcons.Room}{node.Name}###pnode_{node.Id}", flags);
+        TreeIcons.OnTreeNode(TreeIcons.Of(node, children.Count > 0));
         if (ImGui.IsItemClicked())
             _workspace.Selection.SelectDocumentNode(world, node.Id);
 
@@ -930,7 +931,8 @@ internal sealed class EditorDocumentManager : IEditorWidget
             _workspace.Selection.DocumentNodeId == node.Id)
             flags |= ImGuiTreeNodeFlags.Selected;
 
-        var open = ImGui.TreeNodeEx($"{node.Name}###lnode_{node.Id}", flags);
+        var open = ImGui.TreeNodeEx($"{TreeIcons.Room}{node.Name}###lnode_{node.Id}", flags);
+        TreeIcons.OnTreeNode(TreeIcons.Of(node));
         if (ImGui.IsItemClicked())
             _workspace.Selection.SelectDocumentNode(world, node.Id);
 
