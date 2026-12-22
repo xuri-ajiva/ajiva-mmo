@@ -31,13 +31,16 @@ public partial struct ProbeData(
     vec4 sh8
 );
 
-/// <summary>All active probes of the loaded level, sorted by descending priority so inner rooms override outer halls.</summary>
+/// <summary>
+/// The probes of the loaded level. <c>count</c> of them are ready; <c>order0</c> and <c>order1</c> list where those are in
+/// <c>items</c>, four bits each, by descending priority so inner rooms override outer halls (<see cref="ProbeCommon.ProbeSlot"/>).
+/// </summary>
 [GenerateWgsl]
 public partial struct ProbesBuffer(
     u32 count,
+    u32 order0,
+    u32 order1,
     u32 pad0,
-    u32 pad1,
-    u32 pad2,
     ProbeData[] items
 );
 

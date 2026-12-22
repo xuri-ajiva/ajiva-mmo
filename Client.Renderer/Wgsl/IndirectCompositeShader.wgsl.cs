@@ -99,7 +99,8 @@ public partial class IndirectCompositeShader
         var probeRemaining = 1.0f;
         for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
         {
-            var probe = probesBuffer.Items[pi];
+            var slot = ProbeCommon.ProbeSlot(probesBuffer.Order0, probesBuffer.Order1, pi);
+            var probe = probesBuffer.Items[slot];
             var pw = ProbeCommon.ProbeWeight(probe, worldPos);
             if (pw > 0.0f)
             {

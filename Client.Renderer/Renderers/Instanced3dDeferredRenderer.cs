@@ -380,7 +380,7 @@ public class Instanced3dDeferredRenderer(
         {
             _probePipeline?.Dispose();
             _probePipeline = new ProbePipeline(_loader, probeShaders, _pbrPipeline, _meshletPipeline);
-            _probePipeline.SetProbes(_loader.Gpu.Queue, _appliedLevelData?.Probes);
+            _probePipeline.SetProbes(_loader.Gpu.Queue, _appliedLevelData?.Probes, _appliedLevelData?.Lights);
         }
 
         var fogShaders = FogShaders.From(_shaderManager);
@@ -456,6 +456,7 @@ public class Instanced3dDeferredRenderer(
         _camera.AspectRatio = sceneViewport.Width / (f32)sceneViewport.Height;
         var views = _camera.Views;
         (_cullView, _view, _observed) = (views.View, views.Shown, views.IsObserved);
+        _scene.StreamLevels(_cullView.Position);
         SyncLevelData();
         ApplyActiveZones();
         if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
@@ -605,10 +606,15 @@ public class Instanced3dDeferredRenderer(
     {
         var current = _scene.CurrentLevelData;
         if (_levelDataApplied && ReferenceEquals(current, _appliedLevelData)) return;
+        var before = _levelDataApplied ? _appliedLevelData : null;
         (_appliedLevelData, _levelDataApplied) = (current, true);
-        _lastZoneEnvironment = null;
         _sceneLights.SetLevelLights(current?.Lights);
-        _probePipeline?.SetProbes(_loader.Gpu.Queue, current?.Probes);
+        _probePipeline?.SetProbes(_loader.Gpu.Queue, current?.Probes, current?.Lights);
+        // Levels that stream in bring lights and probes, and leave what someone set by hand alone.
+        if (before is not null && current is not null && before.Environment == current.Environment &&
+            before.Zones.SequenceEqual(current.Zones)) return;
+        _lastZoneEnvironment = null;
+        _probePipeline?.Invalidate();
         if (!ApplyLevelEnvironment || current?.Environment is not { } env) return;
 
         ApplyResolvedEnvironment(EnvironmentBlender.ResolveBase(env));

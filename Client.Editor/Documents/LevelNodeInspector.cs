@@ -16,7 +16,6 @@ namespace Client.Editor.Documents;
 [RequiresUnreferencedCode("Reflects over registered ECS component structs for editor UI.")]
 internal static class LevelNodeInspector
 {
-    private static readonly Vector4 UnfinishedText = new(1f, 0.78f, 0.25f, 1f);
 
     private sealed record Feature(string Key, TreeIcon Icon, string Label, Func<JsonObject> Create, Func<LevelDocument, LevelNode, JsonObject, bool> Draw);
 
@@ -233,9 +232,6 @@ internal static class LevelNodeInspector
             ImGui.SetItemTooltip("On: a part of this level, such as a room of a house.\nOff: loaded when someone comes near, such as a city.");
             if (!embedded)
             {
-                ImGui.PushStyleColor(ImGuiCol.Text, UnfinishedText);
-                ImGui.TextWrapped("The game doesn't load these levels yet; only the editor shows them.");
-                ImGui.PopStyleColor();
                 changed |= JsonFields.Vector(level, "boundsMin", "From", LevelCooker.DefaultSubLevelMin, 0.5f) |
                            JsonFields.Vector(level, "boundsMax", "To", LevelCooker.DefaultSubLevelMax, 0.5f) |
                            JsonFields.Drag(level, "loadDistance", "Load within", LevelCooker.DefaultLoadDistance, 1, 1, 10000);

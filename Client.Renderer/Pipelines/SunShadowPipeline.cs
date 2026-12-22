@@ -213,20 +213,22 @@ public sealed class SunShadowPipeline : IDisposable
         var hash = new HashCode();
         hash.Add(meshes);
         hash.Add(drawPending);
-        foreach (var mesh in meshes)
-        {
-            hash.Add(mesh.Mesh.Data);
-            hash.Add(mesh.Mesh.Geometry.Meshlets); // Another range once the finer levels are there.
-            hash.Add(mesh.MeshPending);
-            hash.Add(mesh.CastsShadows);
-            hash.Add(mesh.DoubleSided);
-            hash.Add(mesh.Textures);
-            hash.Add(mesh.MaterialIndex);
-            hash.Add(mesh.InstanceInfos.Length);
-            hash.Add(mesh.FirstInstance);
-        }
-
+        foreach (var mesh in meshes) AddSignature(ref hash, mesh);
         return hash.ToHashCode();
+    }
+
+    /// <summary>One draw's share of <see cref="StaticSignature"/>.</summary>
+    public static void AddSignature(ref HashCode hash, PbrInstancedMeshBuffer mesh)
+    {
+        hash.Add(mesh.Mesh.Data);
+        hash.Add(mesh.Mesh.Geometry.Meshlets); // Another range once the finer levels are there.
+        hash.Add(mesh.MeshPending);
+        hash.Add(mesh.CastsShadows);
+        hash.Add(mesh.DoubleSided);
+        hash.Add(mesh.Textures);
+        hash.Add(mesh.MaterialIndex);
+        hash.Add(mesh.InstanceInfos.Length);
+        hash.Add(mesh.FirstInstance);
     }
 
     /// <summary>

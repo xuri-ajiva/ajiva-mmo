@@ -333,13 +333,14 @@ public partial class PbrForwardShader
         var probeRemaining = 1.0f;
         for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
         {
-            var probe = probesBuffer.Items[pi];
+            var slot = ProbeCommon.ProbeSlot(probesBuffer.Order0, probesBuffer.Order1, pi);
+            var probe = probesBuffer.Items[slot];
             var pw = ProbeCommon.ProbeWeight(probe, P);
             if (pw > 0.0f)
             {
                 var take = min(pw, probeRemaining);
                 var boxDir = ProbeCommon.BoxProjectedDirection(probe, P, reflectDir);
-                envReflection += textureSampleLevel(uProbeReflections, uSkySampler, boxDir, pi, roughness * lastSkyLevel).rgb * take;
+                envReflection += textureSampleLevel(uProbeReflections, uSkySampler, boxDir, slot, roughness * lastSkyLevel).rgb * take;
                 envDiffuse += ProbeCommon.ProbeDiffuse(probe, N) * take;
                 probeRemaining = probeRemaining - take;
             }

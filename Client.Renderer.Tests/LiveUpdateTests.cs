@@ -7,6 +7,7 @@ using Client.Renderer.Resources;
 using Client.WebGpu;
 using Client.Wgsl;
 using Common.Assets;
+using MemoryPack;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -174,6 +175,101 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         await FramesUntilAsync(() => LevelIsAt(2));
 
         Assert.Same(before, _scene.RenderableInstances);
+    }
+
+    /// <summary>
+    /// Publishes a world with nothing in it but <paramref name="cities"/>: copies of the cooked model with a lamp and a
+    /// probe, each streamed in from 50 m.
+    /// </summary>
+    private async Task PublishWorldAsync(params (string Name, Vector3 Position)[] cities)
+    {
+        var model = await _source.LoadAsync(AssetId.FromKey("test/level"), 0, AssetChannels.Render, token: Token);
+        var geometry = _scene.Assets!.Level(model.Assets.First(asset => asset.Id == model.Root)).Geometry;
+        var session = new CookSession(_source.Blobs);
+        Add("city", new LevelRenderData(geometry, null,
+            [new LevelLight("Lamp", LevelLightKind.Point, new Vector3(0, 2, 0), -Vector3.UnitZ, Vector3.One, 1, 5)],
+            [new LevelProbe("Room", default, Quaternion.Identity, new Vector3(10))], [], []),
+            [.. model.Assets.Where(asset => asset.Id != model.Root).Select(asset => new AssetDependency(asset.Id, AssetChannels.Render))]);
+        Add("world", new LevelRenderData(new StaticScene([], []), new LevelEnvironment(), [], [], [],
+            [.. cities.Select(city => new LevelSubLevel(city.Name, AssetId.FromKey("city/level"), null, 0, city.Position,
+                Quaternion.Identity, new Vector3(-10), new Vector3(10), 50, 60, [], null, Vector3.One))]), []);
+        _source.Publish(session);
+
+        void Add(string key, LevelRenderData data, AssetDependency[] needs) => session.Add(new AssetEntry(
+            AssetId.FromKey($"{key}/level"), AssetType.Level, key,
+            [session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(data))], needs));
+    }
+
+    private float[] DrawnAt() => [.. _scene.RenderableInstances.Meshes.Select(draw => draw.WorldBounds!.Value.Min.X).Order()];
+
+    [Fact]
+    public async Task Streamed_levels_come_and_go_with_the_camera_and_follow_the_catalog()
+    {
+        Publish("1");
+        await PublishWorldAsync(("Near", default), ("Far", new Vector3(100, 0, 0)));
+        _scene.LoadLevel("world");
+        await FramesUntilAsync(() => LevelIsAt(2));
+        Assert.True(_scene.IsStreaming, "Nobody looked yet what is near.");
+        Assert.Empty(DrawnAt());
+
+        await ShowsAsync(0, 0, 0);
+        Assert.All(_scene.RenderableInstances.Meshes, draw => Assert.False(draw.MeshPending));
+        Assert.Equal(["Near/Lamp"], _scene.CurrentLevelData!.Lights.Select(light => light.Name));
+        var near = _scene.RenderableInstances.Meshes.ToArray();
+
+        await ShowsAsync(50, 0, 0, 100, 100);
+        Assert.Equal(new Vector3(100, 2, 0), _scene.CurrentLevelData.Lights[1].Position);
+        Assert.Equal(["Near/Room", "Far/Room"], _scene.CurrentLevelData.Probes.Select(probe => probe.Name));
+        Assert.Equal(4, _scene.RenderableInstances.Meshes.Select(draw => draw.Material.ObjectId).Distinct().Count());
+        Assert.Equal(near, _scene.RenderableInstances.Meshes.Take(2));
+
+        // The world changes, one city stays where it is: it isn't loaded again.
+        var collection = _scene.RenderableInstances;
+        await PublishWorldAsync(("Near", default), ("Far", new Vector3(101, 0, 0)));
+        await FramesUntilAsync(() => _scene.RenderableInstances != collection);
+        Assert.Equal(near, _scene.RenderableInstances.Meshes);
+        await ShowsAsync(50, 0, 0, 101, 101);
+
+        // A material of both changes.
+        Publish("0.5");
+        await FramesUntilAsync(() => DrawnRed() is [0, 0, 0.5f, 0.5f]);
+
+        await ShowsAsync(-500);
+        Assert.Empty(_scene.CurrentLevelData.Lights);
+        await FramesUntilAsync(() => !_scene.IsStreaming);
+        Frame();
+        Assert.Empty(_scene.Assets!.Snapshot()); // nothing holds on to a mesh
+
+        async Task ShowsAsync(float camera, params float[] drawn)
+        {
+            await FramesUntilAsync(() =>
+            {
+                _scene.StreamLevels(new Vector3(camera, 0, 0));
+                return !_scene.IsStreaming;
+            });
+            Assert.Equal(drawn, DrawnAt());
+        }
+    }
+
+    [Fact]
+    public async Task Leaving_a_level_ends_what_it_was_still_streaming()
+    {
+        Publish("1");
+        await PublishWorldAsync(("City", default));
+        _scene.LoadLevel("world");
+        await FramesUntilAsync(() => LevelIsAt(2));
+        _scene.StreamLevels(default);
+        _scene.UnloadLevel();
+        for (var i = 0; i < 100; i++)
+        {
+            Frame();
+            _scene.StreamLevels(default);
+            await Task.Delay(1, Token);
+        }
+
+        Assert.Empty(_scene.RenderableInstances.Meshes);
+        Assert.Null(_scene.CurrentLevelData);
+        Assert.False(_scene.IsStreaming);
     }
 
     [Fact]

@@ -35,6 +35,8 @@ internal readonly record struct ProbeShaders(
 /// Each probe captures static geometry plus the open sky into a scratch cube map, generates mips, GGX-prefilters into
 /// a shared <c>texture_cube_array</c>, and writes 9-band SH coefficients directly into <see cref="ProbesBuffer"/>.
 /// In steady state, capture cost is zero; lit shaders sample the cube array with box-projected parallax correction.
+/// A probe keeps its slot and its picture while others come and go, and is captured again when something it can see
+/// changed. Until then it shows what it saw before.
 /// </summary>
 [ExcludeFromInterception]
 internal sealed class ProbePipeline : IDisposable
@@ -74,8 +76,20 @@ internal sealed class ProbePipeline : IDisposable
     private readonly AjivaBuffer<ProbeIrradianceUniform> _irradianceUniform;
     private readonly BindGroup[] _downsampleGroups = new BindGroup[CaptureLevels - 1];
 
-    private readonly List<LevelProbe> _probes = [];
-    private i32 _capturedCount;
+    /// <summary>A probe's place in <see cref="ProbesBuffer"/> and in the cube array; free without a probe.</summary>
+    /// <param name="Captured">Has a picture, maybe an old one. Only those are drawn with.</param>
+    /// <param name="Surroundings">What was around it when it was captured; null if it must be captured again.</param>
+    private record struct Slot(LevelProbe? Probe, bool Captured, i32? Surroundings);
+
+    private readonly Slot[] _slots = new Slot[MaxProbes];
+
+    /// <summary>The used slots by descending priority.</summary>
+    private readonly List<i32> _order = [];
+
+    private IReadOnlyList<LevelLight> _lights = [];
+
+    /// <summary>Something changed somewhere, so each probe has to look whether it is near.</summary>
+    private bool _lookAround;
     private i32 _staticSignature;
     private (Vector3 ToSun, Vector3 Sunlight)? _skySignature;
 
@@ -276,7 +290,7 @@ internal sealed class ProbePipeline : IDisposable
             _downsampleGroups[m] = shaders.Downsample.CreateBindGroup0(device, _downsampleLayout,
                 _scratchMipArrays[m], _scratchMipArrays[m + 1]);
 
-        WriteHeader(loader.Gpu.Queue, 0);
+        WriteHeader(loader.Gpu.Queue);
 
         (BindGroupLayout, ComputePipeline) CreateCompute(string label, BindGroupLayout layout,
             Func<Device, BindGroupLayout, string, PipelineLayout> createLayout, ShaderModule module, string entryPoint)
@@ -299,28 +313,43 @@ internal sealed class ProbePipeline : IDisposable
     public TextureView ReflectionArrayView { get; }
 
     /// <summary>Probes still waiting to be captured (used by headless shots to wait for convergence).</summary>
-    public i32 Waiting => Math.Max(0, _probes.Count - _capturedCount);
+    public i32 Waiting => _lookAround ? _order.Count : _order.Count(slot => _slots[slot].Surroundings is null);
 
-    public i32 ActiveCount => _capturedCount;
-
-    /// <summary>Configures the probes for the current level, sorted by descending priority.</summary>
-    public void SetProbes(Queue queue, IReadOnlyList<LevelProbe>? probes)
+    /// <summary>
+    /// Sets the probes of the current level; of too many, those with the highest priority. Probes that were there before
+    /// stay as they are.
+    /// </summary>
+    /// <param name="lights">Of the level; a probe is captured again when one near it changes.</param>
+    public void SetProbes(Queue queue, IReadOnlyList<LevelProbe>? probes, IReadOnlyList<LevelLight>? lights)
     {
-        _probes.Clear();
-        _capturedCount = 0;
-        if (probes is { Count: > 0 })
+        List<LevelProbe> wanted = [.. (probes ?? []).Distinct().OrderByDescending(probe => probe.Priority).Take(MaxProbes)];
+        for (var i = 0; i < _slots.Length; i++)
+            if (_slots[i].Probe is { } probe && !wanted.Contains(probe)) _slots[i] = default;
+
+        _order.Clear();
+        foreach (var probe in wanted)
         {
-            foreach (var probe in probes.OrderByDescending(p => p.Priority).Take(MaxProbes))
-                _probes.Add(probe);
+            var slot = Array.FindIndex(_slots, used => used.Probe == probe);
+            if (slot < 0)
+            {
+                slot = Array.FindIndex(_slots, free => free.Probe is null);
+                _slots[slot] = new Slot(probe, false, null);
+                WriteProbeGeometry(queue, slot, probe);
+            }
+
+            _order.Add(slot);
         }
 
-        WriteHeader(queue, 0);
-        for (var i = 0; i < _probes.Count; i++)
-            WriteProbeGeometry(queue, i, _probes[i]);
+        _lights = lights ?? [];
+        _lookAround = true;
+        WriteHeader(queue);
     }
 
     /// <summary>Marks all probes dirty so they recapture (e.g. after lighting changes).</summary>
-    public void Invalidate() => _capturedCount = 0;
+    public void Invalidate()
+    {
+        foreach (ref var slot in _slots.AsSpan()) slot.Surroundings = null;
+    }
 
     /// <summary>
     /// Captures at most one pending probe per frame once static geometry finishes uploading.
@@ -340,27 +369,56 @@ internal sealed class ProbePipeline : IDisposable
         LightShadowPipeline lightShadows,
         GpuTimer? timer)
     {
-        if (_probes.Count == 0) return;
+        if (_order.Count == 0)
+        {
+            _lookAround = false;
+            return;
+        }
 
         var staticSig = SunShadowPipeline.StaticSignature(staticDraws, drawPending);
         var sunlight = skyLight.Enabled ? Sun.ColorAboveAir * Math.Max(skyLight.Brightness, 0f) : Vector3.Zero;
         var skySig = (sun.ToSun, sunlight);
-        if (staticSig != _staticSignature || _skySignature != skySig)
-        {
-            _staticSignature = staticSig;
-            _skySignature = skySig;
-            _capturedCount = 0;
-        }
+        if (_skySignature != skySig) Invalidate();
+        _lookAround |= staticSig != _staticSignature;
+        (_staticSignature, _skySignature) = (staticSig, skySig);
 
         // Wait until meshes and textures finish uploading before baking room probes, unless everything is already ready.
         if (streaming) return;
-        if (_capturedCount >= _probes.Count) return;
+        if (_lookAround)
+        {
+            _lookAround = false;
+            foreach (var used in _order)
+                if (_slots[used].Surroundings != SurroundingsOf(_slots[used].Probe!, staticDraws, drawPending)) _slots[used].Surroundings = null;
+        }
 
-        var index = _capturedCount;
-        CaptureProbe(queue, index, _probes[index], staticDraws, drawPending, sceneLights, sun, ambientColor,
+        var next = _order.FindIndex(used => _slots[used].Surroundings is null);
+        if (next < 0) return;
+        ref var slot = ref _slots[_order[next]];
+        CaptureProbe(queue, _order[next], slot.Probe!, staticDraws, drawPending, sceneLights, sun, ambientColor,
             sunShadows, sky, lightShadows, timer);
-        _capturedCount++;
-        WriteHeader(queue, (u32)_capturedCount);
+        slot.Surroundings = SurroundingsOf(slot.Probe!, staticDraws, drawPending);
+        if (slot.Captured) return;
+        slot.Captured = true;
+        WriteHeader(queue);
+    }
+
+    /// <summary>A fingerprint of the draws and lights that a capture of the probe has in it.</summary>
+    private i32 SurroundingsOf(LevelProbe probe, IReadOnlyList<PbrInstancedMeshBuffer> staticDraws, bool drawPending)
+    {
+        var hash = new HashCode();
+        foreach (var draw in staticDraws)
+            if (IsCaptured(probe, draw, drawPending)) SunShadowPipeline.AddSignature(ref hash, draw);
+        foreach (var light in _lights)
+            if (Vector3.Distance(light.Position, probe.Position) <= CaptureFar + light.Radius) hash.Add(light);
+        return hash.ToHashCode();
+    }
+
+    private static bool IsCaptured(LevelProbe probe, PbrInstancedMeshBuffer draw, bool drawPending)
+    {
+        if (draw.Transparent || (draw.MeshPending && !drawPending)) return false;
+        if (draw.WorldBounds is not var (from, to)) return true;
+        var (min, max) = (probe.Position - new Vector3(CaptureFar), probe.Position + new Vector3(CaptureFar));
+        return min.X <= to.X && from.X <= max.X && min.Y <= to.Y && from.Y <= max.Y && min.Z <= to.Z && from.Z <= max.Z;
     }
 
     private void CaptureProbe(
@@ -444,12 +502,7 @@ internal sealed class ProbePipeline : IDisposable
             var draws = _probeView.Draws;
             draws.Clear();
             foreach (var draw in staticDraws)
-            {
-                if (draw.Transparent || (draw.MeshPending && !drawPending)) continue;
-                if (draw.WorldBounds is var (from, to) && !Overlap(probe.Position - reach, probe.Position + reach, from, to))
-                    continue;
-                draws.Add(draw, opaqueTextures: true);
-            }
+                if (IsCaptured(probe, draw, drawPending)) draws.Add(draw, opaqueTextures: true);
 
             _meshlets.Cull(commands, queue, _probeView, Frustum.Box(probe.Position - reach, probe.Position + reach),
                 new Vector4(probe.Position, 1), LodScale.CubeFace(CaptureSize, TexelError), null, null);
@@ -511,9 +564,6 @@ internal sealed class ProbePipeline : IDisposable
             foreach (var g in prefilterGroups) if (g is not null) _loader.Retire(g);
         }
 
-        static bool Overlap(Vector3 min, Vector3 max, Vector3 from, Vector3 to) =>
-            min.X <= to.X && from.X <= max.X && min.Y <= to.Y && from.Y <= max.Y && min.Z <= to.Z && from.Z <= max.Z;
-
         static void DispatchCube(ComputePassEncoder pass, u32 size)
         {
             var groups = (size + WorkgroupSize - 1) / WorkgroupSize;
@@ -521,9 +571,13 @@ internal sealed class ProbePipeline : IDisposable
         }
     }
 
-    private void WriteHeader(Queue queue, u32 count)
+    /// <summary>Which slots are drawn with, in which order; see <c>ProbeCommon.ProbeSlot</c>.</summary>
+    private void WriteHeader(Queue queue)
     {
-        Span<u32> header = [count, 0, 0, 0];
+        var (count, order) = (0, 0ul);
+        foreach (var slot in _order)
+            if (_slots[slot].Captured) order |= (u64)slot << (4 * count++);
+        Span<u32> header = [(u32)count, (u32)order, (u32)(order >> 32), 0];
         queue.WriteBuffer(ProbesBuffer, 0, header);
     }
 

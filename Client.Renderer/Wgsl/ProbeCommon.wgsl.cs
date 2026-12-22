@@ -15,6 +15,12 @@ using static BuiltIn;
 [GenerateWgsl]
 public static partial class ProbeCommon
 {
+    /// <summary>Where the <paramref name="i"/>th probe by priority is, in <see cref="ProbesBuffer"/> and in the cube array.</summary>
+    public static u32 ProbeSlot(u32 order0, u32 order1, u32 i)
+    {
+        return extractBits(select(order0, order1, i >= 8u), (i & 7u) * 4u, 4u);
+    }
+
     /// <summary>Smooth inward blend weight in [0, 1] for <paramref name="worldPos"/> inside <paramref name="probe"/>'s OBB.</summary>
     public static f32 ProbeWeight(ProbeData probe, vec3 worldPos)
     {

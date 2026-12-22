@@ -1,4 +1,6 @@
 ﻿using System.Numerics;
+using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using System.Threading.Channels;
 using Common.Assets;
 using Common.Ecs;
@@ -47,7 +49,7 @@ public sealed record LevelLoadStatus(string Level, AssetId Root, LevelLoadPhase 
 /// asset server configured) no level loads.
 /// </summary>
 [ExcludeFromInterception]
-public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource? assetSource = null,
+public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource? assetSource = null,
     AssetResources? sharedAssets = null)
 {
     private const u32 TextureBits = PbrMaterials.BaseColorBit | PbrMaterials.NormalBit |
@@ -67,7 +69,10 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     /// <summary>What the renderer draws. Replaced as a whole, from any thread; changed in place only between frames.</summary>
     public RenderableInstanceCollection RenderableInstances => Volatile.Read(ref _instances);
 
-    /// <summary>Environment, lights, probes, zones, and sub-levels of the loaded level; null for procedural/empty scenes.</summary>
+    /// <summary>
+    /// Environment, lights, probes, zones, and sub-levels of the loaded level, with the lights, probes and zones of the
+    /// levels streamed into it; null for procedural/empty scenes.
+    /// </summary>
     public LevelRenderData? CurrentLevelData => Volatile.Read(ref _levelData);
 
     public u64 Version => Volatile.Read(ref _version);
@@ -81,8 +86,12 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     /// <summary>Meshes and textures of the current level that have not swapped in yet.</summary>
     public i32 PendingUploads => Volatile.Read(ref _pendingUploads);
 
-    /// <summary>Whether meshes or textures of the level, or the finest levels of any mesh, are still to come.</summary>
-    public bool IsStreaming => PendingUploads > 0 || _assets is { PendingDetails: > 0 };
+    /// <summary>
+    /// Whether meshes or textures of the level, levels it streams near the camera, or the finest levels of any mesh are
+    /// still to come.
+    /// </summary>
+    public bool IsStreaming => PendingUploads > 0 || _assets is { PendingDetails: > 0 } ||
+                               Volatile.Read(ref _streamed) is { IsStreaming: true };
 
     /// <summary>Draws meshes that are still uploading as the built-in cube stretched to each instance's bounds.</summary>
     public bool DrawPendingMeshes { get; set; } = true;
@@ -137,8 +146,11 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     /// is disposed in the Retire stage after the frame, followed by a trim that frees the asset resources only the old
     /// one used.
     /// </summary>
-    private void Replace(RenderableInstanceCollection next, LevelRenderData? levelData)
+    /// <param name="streamed">What is streamed into it; ends what was streamed into the level before, unless that is the same.</param>
+    private void Replace(RenderableInstanceCollection next, LevelRenderData? levelData, StreamedLevels? streamed = null)
     {
+        var streamedBefore = Interlocked.Exchange(ref _streamed, streamed);
+        if (streamedBefore != streamed) streamedBefore?.End();
         Volatile.Write(ref _levelData, levelData);
         var old = Interlocked.Exchange(ref _instances, next);
         Interlocked.Increment(ref _version);
@@ -255,7 +267,8 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
             var uploadCount = level.MeshUsers.Count + level.TextureUsers.Count;
             Volatile.Write(ref _pendingUploads, uploadCount);
-            Replace(CreateCollection(level), levelData);
+            var collection = CreateCollection(level);
+            Replace(collection, levelData, new StreamedLevels(this, root, collection, levelData));
             loaded = new LoadedLevel(closure, false);
             status = status with
             {
@@ -323,19 +336,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
             var levelData = assets.Level(entries[closure.Root]);
             level = CreateStaticScene(assets, levelData.Geometry, entries);
             var next = level;
-            await Task.WhenAll(
-            [
-                .. next.MeshUsers.Select(async users =>
-                {
-                    using var mesh = await assets.MeshAsync(entries[users.Key], token);
-                    SetMesh(users.Value, mesh);
-                }),
-                .. next.TextureUsers.Select(async users =>
-                {
-                    using var texture = await assets.TextureAsync(entries[users.Key], token);
-                    lock (next) SetTexture(users.Value, texture);
-                }),
-            ]);
+            if (await FillAsync(assets, next, entries, token) is [var failure, ..]) ExceptionDispatchInfo.Throw(failure);
 
             var changes = closure.Assets.Except(current.Closure.Assets, SameContent.Instance).Count();
             level = null;
@@ -347,7 +348,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
                     return;
                 }
 
-                Replace(CreateCollection(next), levelData);
+                var collection = CreateCollection(next);
+                var streamed = _streamed;
+                Replace(collection, streamed?.MoveTo(collection, levelData) ?? levelData, streamed);
                 var duration = Stopwatch.GetElapsedTime(heardAt);
                 AssetLevel = new LevelLoadStatus(levelName, closure.Root, LevelLoadPhase.Loaded, heardAt)
                 {
@@ -405,8 +408,9 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     /// mesh swaps in. The material uniform keeps its texture bits cleared until the texture arrives, so the shader
     /// uses the factors.
     /// </summary>
+    /// <param name="firstObject">Its draws' object ids come after this one.</param>
     private StaticSceneDraws CreateStaticScene(AssetResources assets, StaticScene level,
-        Dictionary<AssetId, AssetEntry> entries)
+        Dictionary<AssetId, AssetEntry> entries, u32 firstObject = 0)
     {
         Dictionary<AssetId, MaterialData> materials = [];
         Dictionary<AssetId, u32> materialIndex = [];
@@ -428,7 +432,7 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
 
                 var label = entries[meshId].Name;
                 var uniform = PbrMaterials.ToUniform(material, materialIndex[materialId],
-                    PbrMaterials.LevelObject | (u32)buffers.Count + 1);
+                    PbrMaterials.LevelObject | firstObject + (u32)buffers.Count + 1);
                 uniform.TextureFlags &= ~TextureBits;
                 var buffer = new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Clone(label), uniform)
                 {
@@ -498,6 +502,39 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     private static Matrix4x4 PlaceholderBox(Vector3 min, Vector3 max) =>
         Matrix4x4.CreateScale(Vector3.Max((max - min) / 2, new Vector3(0.005f))) *
         Matrix4x4.CreateTranslation((min + max) / 2);
+
+    /// <summary>Loads every mesh and texture into draws that nothing draws yet, and returns what failed; those keep their fallback.</summary>
+    private static async Task<IReadOnlyList<Exception>> FillAsync(AssetResources assets, StaticSceneDraws level,
+        Dictionary<AssetId, AssetEntry> entries, CancellationToken token)
+    {
+        ConcurrentQueue<Exception> failures = new();
+        await Task.WhenAll(
+        [
+            .. level.MeshUsers.Select(users => TryAsync(async () =>
+            {
+                using var mesh = await assets.MeshAsync(entries[users.Key], token);
+                SetMesh(users.Value, mesh);
+            })),
+            .. level.TextureUsers.Select(users => TryAsync(async () =>
+            {
+                using var texture = await assets.TextureAsync(entries[users.Key], token);
+                lock (level) SetTexture(users.Value, texture);
+            })),
+        ]);
+        return [.. failures];
+
+        async Task TryAsync(Func<Task> load)
+        {
+            try
+            {
+                await load();
+            }
+            catch (Exception e) when (!token.IsCancellationRequested)
+            {
+                failures.Enqueue(e);
+            }
+        }
+    }
 
     /// <summary>
     /// Requests every mesh and texture before awaiting any, so the upload queue sees the whole level and its pacing

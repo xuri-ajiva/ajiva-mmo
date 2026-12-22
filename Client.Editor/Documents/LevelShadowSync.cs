@@ -141,7 +141,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
             ZonesApply ? [.. _zones] : [], []));
     }
 
-    /// <summary>Hands the scene new data only when something in it changed: the renderer captures all probes again then.</summary>
+    /// <summary>Hands the scene new data only when something in it changed: the renderer looks at all probes again then.</summary>
     private void Publish(LevelRenderData data)
     {
         if (shadow.Scene.CurrentLevelData is { } shown && shown.Environment == data.Environment &&

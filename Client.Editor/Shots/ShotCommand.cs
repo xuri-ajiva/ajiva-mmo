@@ -430,7 +430,7 @@ internal static class ShotCommand
                                    renderer.PendingEntityAssets || scene.IsStreaming;
                         if (busy)
                         {
-                            if (renderer.PendingEntityAssets) await Task.Delay(1);
+                            if (renderer.PendingEntityAssets || scene.IsStreaming) await Task.Delay(1);
                             settle = 0;
                             continue;
                         }
