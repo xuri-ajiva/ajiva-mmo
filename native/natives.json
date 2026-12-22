@@ -76,6 +76,30 @@
           "symbols": [ "webgpu_dawn.pdb", "ajiva_dawn_shim.pdb" ]
         }
       }
+    },
+    "meshopt": {
+      "package": "Ajiva.Native.MeshOpt",
+      "upstreamVersion": "1.3.0",
+      "description": "Levels of detail from meshoptimizer, behind a C API, for the asset cooker.",
+      "git": "https://github.com/zeux/meshoptimizer",
+      "rev": "9e1f07b159d3cb777f1c67ed31fc11fd117986f4",
+      "sidecar": "meshopt",
+      "packageConfig": "release",
+      "configs": {
+        "release": {
+          "flags": [ "CMAKE_BUILD_TYPE=Release" ]
+        },
+        "debug": {
+          "flags": [ "CMAKE_BUILD_TYPE=RelWithDebInfo" ]
+        }
+      },
+      "rids": {
+        "win-x64": {
+          "flags": [ "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" ],
+          "outputs": [ "ajiva_meshopt.dll" ],
+          "symbols": [ "ajiva_meshopt.pdb" ]
+        }
+      }
     }
   }
 }

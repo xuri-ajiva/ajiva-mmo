@@ -60,4 +60,31 @@
     </ItemGroup>
     <Message Importance="high" Text="$(MSBuildProjectName): using local dawn from $(_AjivaNativeDawnDir)" />
   </Target>
+
+  <!-- meshopt: AjivaNativeMeshopt empty or 'package' uses Ajiva.Native.MeshOpt; a config name (release, debug)
+       uses that local build from $(AjivaNativeRoot); any other value is a directory with the built files. -->
+  <PropertyGroup Condition="'$(AjivaNativeMeshopt)' != '' And '$(AjivaNativeMeshopt)' != 'package'">
+    <_AjivaNativeMeshoptDir Condition="$([System.IO.Path]::IsPathRooted('$(AjivaNativeMeshopt)'))">$([MSBuild]::NormalizeDirectory('$(AjivaNativeMeshopt)'))</_AjivaNativeMeshoptDir>
+    <_AjivaNativeMeshoptDir Condition="'$(_AjivaNativeMeshoptDir)' == ''">$([MSBuild]::NormalizeDirectory('$(AjivaNativeRoot)', 'meshopt', 'build', '$(_AjivaNativeRid)', '$(AjivaNativeMeshopt)'))</_AjivaNativeMeshoptDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_AjivaNativeMeshoptDir)' != ''">
+    <PackageReference Update="Ajiva.Native.MeshOpt" ExcludeAssets="native" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_AjivaNativeMeshoptDir)' != '' And '$(_AjivaNativeRid)' == 'win-x64'">
+    <_AjivaNativeMeshoptFile Include="$(_AjivaNativeMeshoptDir)ajiva_meshopt.dll" Required="true" />
+    <_AjivaNativeMeshoptFile Include="$(_AjivaNativeMeshoptDir)ajiva_meshopt.pdb" Required="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_AjivaNativeMeshoptDir)' != ''">
+    <Watch Include="@(_AjivaNativeMeshoptFile)" />
+  </ItemGroup>
+  <Target Name="_UseAjivaNativeMeshoptLocalBuild" BeforeTargets="AssignTargetPaths"
+          Condition="'$(_AjivaNativeMeshoptDir)' != '' And '@(PackageReference->WithMetadataValue('Identity', 'Ajiva.Native.MeshOpt'))' != ''">
+    <Error Condition="'%(_AjivaNativeMeshoptFile.Required)' == 'true' And !Exists('%(_AjivaNativeMeshoptFile.FullPath)')"
+           Text="AjivaNativeMeshopt=$(AjivaNativeMeshopt) needs %(_AjivaNativeMeshoptFile.FullPath). Build it with: dotnet run native/build.cs -- meshopt --config &lt;config&gt;" />
+    <ItemGroup>
+      <None Include="@(_AjivaNativeMeshoptFile)" Condition="Exists('%(FullPath)')" Link="%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+    <Message Importance="high" Text="$(MSBuildProjectName): using local meshopt from $(_AjivaNativeMeshoptDir)" />
+  </Target>
 </Project>
