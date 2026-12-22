@@ -43,6 +43,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private bool _draggingNode;
     private string _newTagInput = "";
     private bool _openSaveAsModal;
+    private bool _openPrefabInPrefab;
     private string _saveAsName = "";
     private bool _openLiveSpawnModal;
     private string _liveSpawnRef = "";
@@ -409,6 +410,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         DrawSaveAsModal();
         DrawLiveSpawnModal();
+        DrawPrefabInPrefabPopup();
         _modelPicker.Render(_browser.ContainsAsset);
     }
 
@@ -484,6 +486,15 @@ internal sealed class EditorDocumentManager : IEditorWidget
         ImGui.EndPopup();
     }
 
+    private void DrawPrefabInPrefabPopup()
+    {
+        if (_openPrefabInPrefab) ImGui.OpenPopup("Prefab in a prefab");
+        _openPrefabInPrefab = false;
+        if (!ImGui.BeginPopup("Prefab in a prefab")) return;
+        ImGui.Text("A prefab can't contain another prefab. Put both into a level instead.");
+        ImGui.EndPopup();
+    }
+
     private void DrawLiveSpawnModal()
     {
         if (_openLiveSpawnModal)
@@ -533,13 +544,18 @@ internal sealed class EditorDocumentManager : IEditorWidget
 
         if (_prefabs.TryGetValue(world, out var p))
         {
+            if (type == AssetType.Prefab)
+            {
+                _openPrefabInPrefab = true;
+                return;
+            }
+
             string? pickedAutoMat = null;
             void PlacePrefabMesh(string meshRef)
             {
                 var node = p.Doc.AddNode(-1, DroppedAsset.NameOf(reference, _browser.NameOf));
                 p.Doc.SetLocalTransform(node, worldPos, Quaternion.Identity, Vector3.One);
-                if (type == AssetType.Mesh)
-                    node.Components["Renderable"] = new JsonObject { ["Mesh"] = meshRef, ["Material"] = pickedAutoMat ?? "" };
+                node.Components["Renderable"] = new JsonObject { ["Mesh"] = meshRef, ["Material"] = pickedAutoMat ?? "" };
                 SyncPrefab(p.Doc, p.Sync, world);
                 _workspace.Selection.SelectDocumentNode(world, node.Id);
                 world.Name = p.Doc.DisplayName + "*";
