@@ -211,6 +211,20 @@ public sealed class AssetServerTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Followers_only_hear_of_assets_that_differ()
+    {
+        var (one, two) = (Store(Bytes(100, 1)), Store(Bytes(100, 2)));
+        _catalogs.Publish(new AssetCatalog(1, [Entry("same", one), Entry("differs", one)]));
+        await ConnectAsync();
+        Proxy<IAssetCatalog>().FollowRevisions(true);
+
+        Proxy<IAssetPublish>().Publish(1, 1, [Entry("same", one), Entry("differs", two), Entry("new", one)], []);
+
+        var notified = Assert.IsType<FakeClient.RevisionReceived>(await _client.NextCatalogEvent(Token));
+        Assert.Equal([AssetId.FromKey("differs"), AssetId.FromKey("new")], notified.Changed);
+    }
+
+    [Fact]
     public async Task A_publish_on_a_stale_revision_is_rejected()
     {
         _catalogs.Publish(new AssetCatalog(1, []));

@@ -31,6 +31,7 @@ public sealed class AssetServer(IBlobStore blobs, CatalogStore catalogs, ILogger
     public AssetCatalog Publish(u64 baseRevision, IReadOnlyList<AssetEntry> upserts, IReadOnlyList<AssetId> removals)
     {
         AssetCatalog catalog;
+        AssetId[] changed;
         lock (_publishLock)
         {
             if (Catalogs.LatestRevision != baseRevision)
@@ -54,11 +55,16 @@ public sealed class AssetServer(IBlobStore blobs, CatalogStore catalogs, ILogger
             catalog = new AssetCatalog(baseRevision + 1,
                 [.. latest?.Entries.Where(entry => !replaced.Contains(entry.Id)) ?? [], .. upserts]);
             Catalogs.Publish(catalog);
+            changed =
+            [
+                .. upserts.Where(entry => latest?.TryGet(entry.Id, out var before) != true || !entry.HasSameContent(before!))
+                    .Select(entry => entry.Id),
+                .. removals,
+            ];
         }
 
-        AssetId[] changed = [.. upserts.Select(entry => entry.Id), .. removals];
-        logger.LogInformation("Published revision {Revision}: {Upserts} assets added or replaced, {Removals} removed",
-            catalog.Revision, upserts.Count, removals.Count);
+        logger.LogInformation("Published revision {Revision}: {Changed} of {Upserts} assets are new or differ, {Removals} removed",
+            catalog.Revision, changed.Length - removals.Count, upserts.Count, removals.Count);
 
         AssetServerSession[] followers;
         lock (_followersLock) followers = [.. _followers];

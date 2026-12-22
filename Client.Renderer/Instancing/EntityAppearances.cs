@@ -249,8 +249,7 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
         foreach (var (key, appearance) in _appearances)
         {
             if (key.Mesh.IsEmpty || key.Material.IsEmpty) continue;
-            var affected = appearance.Look?.IsAffectedBy(changed)
-                           ?? (changed is null || changed.Contains(key.Mesh) || changed.Contains(key.Material));
+            var affected = appearance.Look?.IsAffectedBy(changed) ?? true;
             if (appearance.Loading) appearance.ReloadSince ??= heardAt;
             else if (affected) StartLoad(key, appearance, heardAt);
         }
