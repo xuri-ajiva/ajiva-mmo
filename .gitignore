@@ -4,6 +4,7 @@
 bin/
 obj/
 Logs/
+Client/Cache/
 *.dll
 *.pdb
 bench/

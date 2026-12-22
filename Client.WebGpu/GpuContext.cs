@@ -113,6 +113,7 @@ public sealed class GpuContext : IDisposable
                     DefaultQueue = new QueueDescriptor { Label = "MainQueue" },
                     EnabledToggles = enabledToggles,
                     DisabledToggles = disabledToggles,
+                    BlobCache = OpenPipelineCache(options, logger),
                     DeviceLostCallback = context.OnDeviceLost,
                     UncapturedErrorCallback = context.OnUncapturedError,
                 })
@@ -145,6 +146,22 @@ public sealed class GpuContext : IDisposable
 
         Adapter.Dispose();
         Instance.Dispose();
+    }
+
+    private static PipelineCacheFolder? OpenPipelineCache(GpuOptions options, ILogger logger)
+    {
+        if (OperatingSystem.IsBrowser() || options.PipelineCacheFolder is not { Length: > 0 } folder) return null;
+        try
+        {
+            var cache = new PipelineCacheFolder(folder, logger);
+            cache.Trim(options.MaxPipelineCacheBytes);
+            return cache;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(e, "No pipeline cache in {Folder}; every start compiles all pipelines", folder);
+            return null;
+        }
     }
 
     private void LogAdapter()

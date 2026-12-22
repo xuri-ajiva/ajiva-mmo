@@ -45,6 +45,15 @@ public sealed record class GpuOptions
     /// <summary>Breaks into an attached debugger on uncaptured GPU errors, at the call that caused them.</summary>
     public bool BreakOnGpuError { get; init; } = true;
 
+    /// <summary>
+    /// Where compiled shaders and pipelines are kept between runs (<see cref="WebGpu.PipelineCacheFolder"/>). Without it
+    /// every start compiles all of them, which takes seconds. Ignored in browser builds; the browser has its own cache.
+    /// </summary>
+    public string? PipelineCacheFolder { get; init; }
+
+    /// <summary>How large <see cref="PipelineCacheFolder"/> may be at startup; the least recently used entries go first.</summary>
+    public i64 MaxPipelineCacheBytes { get; init; } = 256L << 20;
+
     /// <summary>Upper bound for adapter and device requests at startup.</summary>
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
