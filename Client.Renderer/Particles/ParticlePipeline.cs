@@ -68,6 +68,7 @@ internal sealed class ParticlePipeline : IDisposable
     private readonly RenderPipeline _solidPipeline, _renderPipeline;
 
     private readonly AjivaBuffer<ParticleEmitUniforms> _emitBatchUniforms, _emitSubUniforms;
+    private ParticleSystem? _simulated;
     private readonly AjivaBuffer<ParticleSimUniforms> _simUniforms;
     private readonly AjivaBuffer<ParticleLightUniforms> _lightUniforms;
     private readonly AjivaBuffer<ParticleTypeGpu> _typesBuffer;
@@ -432,10 +433,13 @@ internal sealed class ParticlePipeline : IDisposable
             return;
         }
 
-        var reset = system.ConsumeResetRequested();
+        // The pool and the types on the GPU are those of the world shown last.
+        var switched = !ReferenceEquals(_simulated, system);
+        _simulated = system;
+        var reset = system.ConsumeResetRequested() | switched;
         EnsurePool(queue, system.MaxParticles, reset);
 
-        if (system.ConsumeTypesDirty(out var gpuTypes))
+        if (system.ConsumeTypesDirty(out var gpuTypes) | switched)
             _typesBuffer.QueuedWrite(gpuTypes, queue);
 
         if (!_gBuffer.TryGetForwardPassViews(out _, out _, out _, out var depthTarget))

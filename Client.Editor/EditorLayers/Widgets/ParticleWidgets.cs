@@ -2,6 +2,7 @@ using System.Numerics;
 using Client.Renderer.Particles;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Renderers;
+using Common.Ecs;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.EditorLayers.Widgets;

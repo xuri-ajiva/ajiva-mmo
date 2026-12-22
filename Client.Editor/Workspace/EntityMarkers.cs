@@ -19,6 +19,7 @@ public sealed class EntityMarkers
 
     private static readonly u32 Color = ImGui.ColorConvertFloat4ToU32(new Vector4(0.85f, 0.85f, 0.9f, 0.85f));
     private static readonly u32 LightColor = ImGui.ColorConvertFloat4ToU32(new Vector4(1, 0.85f, 0.4f, 0.9f));
+    private static readonly u32 EmitterColor = ImGui.ColorConvertFloat4ToU32(new Vector4(1, 0.5f, 0.75f, 0.9f));
     private static readonly u32 Outline = ImGui.ColorConvertFloat4ToU32(new Vector4(0, 0, 0, 0.7f));
 
     private readonly List<EntityId> _undrawn = [];
@@ -34,7 +35,7 @@ public sealed class EntityMarkers
         {
             if (!TryPlace(world.World, screen, entity, out var at, out _)) continue;
             draw.AddCircleFilled(at, 5.5f, Outline);
-            draw.AddCircleFilled(at, 4, world.World.PointLight.Has(entity) ? LightColor : Color);
+            draw.AddCircleFilled(at, 4, world.World.Emitter.Has(entity) ? EmitterColor : world.World.PointLight.Has(entity) ? LightColor : Color);
         }
     }
 

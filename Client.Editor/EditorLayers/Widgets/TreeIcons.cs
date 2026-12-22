@@ -49,6 +49,7 @@ public static class TreeIcons
         if (ecs.IsOwnEntity(entity) || (bodies.TryGet(entity, out var body) && body.Shape == ColliderShape.Capsule)) return TreeIcon.Player;
         if (ecs.Store<Destructible>().Has(entity)) return TreeIcon.Structure;
         if (ecs.Store<LoosePart>().Has(entity)) return TreeIcon.Piece;
+        if (ecs.Emitter.Has(entity)) return TreeIcon.Emitter;
         if (ecs.PointLight.Has(entity)) return TreeIcon.Light;
         if (ecs.Animator.Has(entity)) return TreeIcon.Animated;
         if (bodies.Has(entity)) return TreeIcon.Body;
@@ -81,6 +82,7 @@ public static class TreeIcons
         var components = names.Select(name => name[(name.LastIndexOf('.') + 1)..]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (components.Contains(nameof(PlayerInput))) return TreeIcon.Player;
         if (components.Contains(nameof(Destructible))) return TreeIcon.Structure;
+        if (components.Contains(nameof(Emitter))) return TreeIcon.Emitter;
         if (components.Contains(nameof(PointLight))) return TreeIcon.Light;
         if (components.Contains(nameof(Animator))) return TreeIcon.Animated;
         if (components.Contains(nameof(RigidBody))) return TreeIcon.Body;

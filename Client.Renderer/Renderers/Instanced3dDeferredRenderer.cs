@@ -451,6 +451,7 @@ public class Instanced3dDeferredRenderer(
         draws.CopyTo(DynamicInstances.Meshes, built);
         _extrasDrawn = draws.Count - built;
         draws.Tint();
+        ActiveWorld.Emitters.Update(info.DeltaTime);
 
         UpdateScene(target.Queue, DynamicInstances);
         _renderBuilder.EvaluateAnimations(info, _skinningPipeline!);

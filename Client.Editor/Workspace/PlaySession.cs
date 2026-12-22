@@ -43,6 +43,7 @@ public sealed class PlaySession : IGravityGunTarget, IDisposable
         if (level is not null) _physics.SetStaticWorld(level.Colliders, level.Volumes);
         else _physics.SetStaticWorld([GroundUnderBodies()]);
         if (_camera is not null) _camera.CanWalk = true;
+        world.Emitters.Restart();
     }
 
     public bool Paused { get; set; }

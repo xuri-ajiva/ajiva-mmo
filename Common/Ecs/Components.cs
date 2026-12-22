@@ -185,6 +185,57 @@ public partial struct PointLight
     public bool CastShadows;
 }
 
+public enum ParticleEffectKind : u8
+{
+    Sparks,
+    Smoke,
+    Fire,
+    Magic,
+    Fountain,
+    Leaves,
+    Fireworks,
+    Explosion,
+    LaserBeam,
+    WallDebris,
+}
+
+public enum EmitterMode : u8
+{
+    /// <summary>Emits for as long as it is on.</summary>
+    Continuous,
+
+    /// <summary>One burst when it is activated.</summary>
+    Once,
+
+    Off,
+}
+
+/// <summary>
+/// Emits particles where the entity is; only clients run it. It is activated when a client first gets the entity, and
+/// again by every change to this component, such as from <see cref="EmitterMode.Off"/> to another mode.
+/// </summary>
+/// <remarks>
+/// A client that comes to see the entity later activates it then. If <see cref="EmitterMode.Once"/> shows an event, such
+/// as an explosion, turn it off or delete the entity once it is over.
+/// </remarks>
+[EcsComponent(Storage = ComponentStorage.Sparse, Sync = ComponentSync.Clients | ComponentSync.Workers)]
+public partial struct Emitter
+{
+    /// <summary>Sparks, laser beams and debris go along the entity's up axis; the others go where they do in nature.</summary>
+    public ParticleEffectKind Effect;
+
+    public EmitterMode Mode;
+
+    /// <summary>Seconds from being activated to the first particle.</summary>
+    public f32 Delay;
+
+    /// <summary>Size and amount; 0 is the same as 1. The entity's own <see cref="Ecs.Scale"/> doesn't count.</summary>
+    public f32 Scale;
+
+    /// <summary>From the entity's position, turned with it.</summary>
+    public Vector3 Offset;
+}
+
 /// <summary>Drives skeletal animation playback and optional cross-fade blending on an entity.</summary>
 [EcsComponent(Storage = ComponentStorage.Sparse, Sync = ComponentSync.Clients | ComponentSync.Workers)]
 public partial struct Animator

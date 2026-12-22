@@ -272,6 +272,18 @@ public static class ComponentInspector
         }
 
         if (clrType == typeof(Scale)) return new JsonObject { ["Value"] = PrefabDocument.WriteVec3(Vector3.One) };
+        if (clrType == typeof(Emitter))
+        {
+            return new JsonObject
+            {
+                ["Effect"] = nameof(ParticleEffectKind.Fire),
+                ["Mode"] = nameof(EmitterMode.Continuous),
+                ["Delay"] = 0f,
+                ["Scale"] = 1f,
+                ["Offset"] = PrefabDocument.WriteVec3(Vector3.Zero),
+            };
+        }
+
         if (clrType == typeof(PointLight))
         {
             return new JsonObject

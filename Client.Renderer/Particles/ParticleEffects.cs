@@ -1,23 +1,9 @@
 using System.Numerics;
 using Client.Wgsl;
+using Common.Ecs;
 using GlmSharp;
 
 namespace Client.Renderer.Particles;
-
-/// <summary>Built-in particle effect presets.</summary>
-public enum ParticleEffectKind
-{
-    Sparks,
-    Smoke,
-    Fire,
-    Magic,
-    Fountain,
-    Leaves,
-    Fireworks,
-    Explosion,
-    LaserBeam,
-    WallDebris,
-}
 
 /// <summary>Default particle type table and effect presets (sparks, smoke, fire, magic, fountain, leaves, fireworks, explosion, laser, debris).</summary>
 public static class ParticleEffects
@@ -372,6 +358,10 @@ public static class ParticleEffects
         (DebrisKind.Glass, _) => TypeDebrisGlass,
         _ => TypeDebrisRock,
     };
+
+    /// <summary>Whether an effect goes in the direction it is given, instead of always up or down.</summary>
+    public static bool IsDirected(ParticleEffectKind kind) =>
+        kind is ParticleEffectKind.Sparks or ParticleEffectKind.LaserBeam or ParticleEffectKind.WallDebris;
 
     /// <summary>Spawns an immediate burst for the given preset.</summary>
     public static void SpawnBurst(ParticleSystem system, ParticleEffectKind kind, Vector3 position, Vector3 direction,

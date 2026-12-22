@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Client.Wgsl;
+using Common.Ecs;
 using GlmSharp;
 
 namespace Client.Renderer.Particles;
@@ -56,6 +57,9 @@ public sealed class ParticleSystem
     public u32 MaxParticles { get; set; } = DefaultMaxParticles;
     public bool ReadStats { get; set; }
     public ParticleStats? LatestStats { get; internal set; }
+
+    /// <summary>How often <see cref="Clear"/> was called, for whoever adds emitters and should add them again.</summary>
+    internal u32 Clears { get; private set; }
 
     public i32 EmitterCount => _emitters.Count;
     public IReadOnlyList<(u64 Id, ParticleEmitter Emitter)> Emitters => _emitters;
@@ -113,6 +117,7 @@ public sealed class ParticleSystem
         _pendingStirs.Clear();
         _flashLights.Clear();
         _resetRequested = true;
+        Clears++;
     }
 
     /// <summary>Spawns a one-shot burst of a built-in preset.</summary>
@@ -186,9 +191,12 @@ public sealed class ParticleSystem
         _flashLights.Add(new ParticleFlashLight(position, color, radius, lifetime));
     }
 
+    /// <summary>How much time passes for particles in a frame.</summary>
+    internal f32 Scaled(f32 deltaTime) => Paused ? 0f : Math.Max(deltaTime, 0f) * Math.Max(TimeScale, 0f);
+
     internal ReadOnlySpan<ParticleFlashLight> StepFlashLights(f32 deltaTime)
     {
-        var dt = Paused ? 0f : Math.Max(deltaTime, 0f) * Math.Max(TimeScale, 0f);
+        var dt = Scaled(deltaTime);
         _lightTime += dt;
         _frameLights.Clear();
         if (!Enabled || !FlashLights) return [];
@@ -239,7 +247,7 @@ public sealed class ParticleSystem
     internal u32 CollectFrameWork(f32 deltaTime, out ReadOnlySpan<ParticleEmitBatch> batches,
         out ReadOnlySpan<ParticleStirImpulse> stirs)
     {
-        var dt = Paused ? 0f : Math.Max(deltaTime, 0f) * Math.Max(TimeScale, 0f);
+        var dt = Scaled(deltaTime);
         if (dt > 0f)
         {
             for (var i = _emitters.Count - 1; i >= 0; i--)

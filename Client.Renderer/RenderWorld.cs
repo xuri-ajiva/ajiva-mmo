@@ -32,6 +32,9 @@ public sealed class RenderWorld(
     public ParticleSystem Particles { get; } = particles ?? new ParticleSystem();
     public RenderableInstanceCollection DynamicInstances { get; } = new();
 
+    /// <summary>The emitters that entities have, in <see cref="Particles"/>.</summary>
+    public EntityEmitters Emitters => field ??= new EntityEmitters(World, Particles);
+
     /// <summary>What draws entities besides <see cref="RenderBuilder"/>.</summary>
     public IReadOnlyList<IEntityDrawSource> DrawSources { get; } = drawSources ?? [];
 

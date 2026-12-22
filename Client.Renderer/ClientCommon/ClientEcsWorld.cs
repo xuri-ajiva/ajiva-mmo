@@ -15,6 +15,7 @@ public class NClientEcsWorld : EcsWorld
         Renderable = Dense<Renderable>();
         PointLight = Sparse<PointLight>();
         Animator = Sparse<Animator>();
+        Emitter = Sparse<Emitter>();
     }
 
     public DenseStore<NetState> NetState { get; }
@@ -24,6 +25,7 @@ public class NClientEcsWorld : EcsWorld
     public DenseStore<Renderable> Renderable { get; }
     public SparseStore<PointLight> PointLight { get; }
     public SparseStore<Animator> Animator { get; }
+    public SparseStore<Emitter> Emitter { get; }
     public SpacialGrid? Grid { get; private set; }
 
     /// <summary>This client's own player entity per server, reported via <c>IWorldStream.OwnEntity</c>.</summary>
