@@ -167,6 +167,9 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Shadows of point lights, not with deferred; read every frame.</summary>
     public LightShadows LightShadows { get; set; } = new();
 
+    /// <summary>How coarse meshes may get; read every frame.</summary>
+    public MeshDetail MeshDetail { get; set; } = new();
+
     /// <summary>Light shadow maps drawn in the last frame, and those still waiting for their turn.</summary>
     public (i32 Drawn, i32 Waiting) LightShadowMaps =>
         _lightShadowPipeline is { } shadows ? (shadows.Drawn, shadows.Waiting) : default;
@@ -615,7 +618,8 @@ public class Instanced3dDeferredRenderer(
     {
         // An editor's world has its level as entities. They are captured where they are when the draws last changed.
         var surroundings = ActiveWorld.IsLive ? _sceneRenderCollection!.Meshes : DynamicInstances.Meshes;
-        _probePipeline?.Update(queue, surroundings, _scene.DrawPendingMeshes, _scene.PendingUploads,
+        if (_probePipeline is { } probes) probes.TexelError = MeshDetail.ShadowTexelError;
+        _probePipeline?.Update(queue, surroundings, _scene.DrawPendingMeshes, _scene.IsStreaming,
             _sceneLights, Sun, SkyLight, AmbientColor, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
     }
 
@@ -627,11 +631,9 @@ public class Instanced3dDeferredRenderer(
         _sceneLights.Scatter(ExtraLights, _sceneRenderCollection!.Meshes);
         var shadows = _lightShadowPipeline!;
         var settings = RenderPath == RenderPath.Deferred ? LightShadows with { Enabled = false } : LightShadows;
-        // M22 is 1 / tan of half the vertical field of view.
-        var pixelsPerRadian = sceneViewport.Height * _view.ProjectionMatrix.M22 / 2;
         var view = new Frustum(_view.ViewProjectionMatrix);
-        shadows.Update(settings, _sceneLights.Points, _sceneRenderCollection.Meshes, _scene.DrawPendingMeshes,
-            DynamicInstances.Meshes, view, _view.Position, pixelsPerRadian,
+        shadows.Update(settings, MeshDetail.ShadowTexelError, _sceneLights.Points, _sceneRenderCollection.Meshes, _scene.DrawPendingMeshes,
+            DynamicInstances.Meshes, view, _view.Position, PixelsPerRadian(_view, sceneViewport),
             info.DeltaTime);
         var lights = _sceneLights.Build(Sun, shadows, view);
         var hasGpuParticleLights = Particles.Enabled && Particles.ParticleLights &&
@@ -649,6 +651,14 @@ public class Instanced3dDeferredRenderer(
             copy.FinishAndSubmit(queue);
         }
     }
+
+    /// <summary>In the middle of the picture.</summary>
+    private static f32 PixelsPerRadian(in CameraView view, Extent3D sceneViewport) =>
+        // M22 is 1 / tan of half the vertical field of view.
+        sceneViewport.Height * view.ProjectionMatrix.M22 / 2;
+
+    private f32 CameraLodScale(Extent3D sceneViewport) =>
+        LodScale.Perspective(PixelsPerRadian(_cullView, sceneViewport), MeshDetail.PixelError);
 
     private void PrepareLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
@@ -739,7 +749,7 @@ public class Instanced3dDeferredRenderer(
         var drawPending = _scene.DrawPendingMeshes;
         // The deferred lighting has no shadows, so transparent meshes get none there either.
         var settings = RenderPath == RenderPath.Deferred ? SunShadows with { Enabled = false } : SunShadows;
-        shadows.Prepare(queue, settings, _view.ViewMatrix, _view.ProjectionMatrix, sun, staticMeshes,
+        shadows.Prepare(queue, settings, MeshDetail.ShadowTexelError, _view.ViewMatrix, _view.ProjectionMatrix, sun, staticMeshes,
             drawPending, DynamicInstances.Meshes);
         if (shadows.CascadeCount == 0) return;
 
@@ -779,7 +789,7 @@ public class Instanced3dDeferredRenderer(
         draws.Clear();
         foreach (var draw in _cameraDraws.Draws) draws.Add(draw, opaqueTextures: true);
         _meshletPipeline!.Cull(commands, queue, _cameraView, new Frustum(_cullView.ViewProjectionMatrix),
-            new Vector4(_cullView.Position, 1), CullsHidden ? (sceneViewport.Width, sceneViewport.Height) : null,
+            new Vector4(_cullView.Position, 1), CameraLodScale(sceneViewport), CullsHidden ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
     }
 
@@ -824,7 +834,7 @@ public class Instanced3dDeferredRenderer(
         draws.Clear();
         foreach (var draw in _cameraDraws.Transparent) draws.Add(draw, opaqueTextures: true);
         _meshletPipeline!.Cull(commands, queue, _transparentView, new Frustum(_cullView.ViewProjectionMatrix),
-            new Vector4(_cullView.Position, 1), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
+            new Vector4(_cullView.Position, 1), CameraLodScale(sceneViewport), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
         _transparentPipeline!.Draw(commands, _transparentView, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!,
             _fogPipeline!, _probePipeline!, GpuTimer?.Pass(RenderPassNames.Transparent));

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Client.Renderer.Resources;
+using Common.Assets;
 using GlmSharp;
 using Xunit;
 
@@ -41,7 +42,7 @@ public sealed class MeshletBuilderTests
 
         Assert.Equal(Triangles(indices), Triangles(Unpack(mesh)));
         Assert.True(mesh.Meshlets.Length > 1);
-        Assert.All(mesh.Meshlets, meshlet => Assert.InRange(meshlet.TriangleCount, 1u, (uint)MeshletBuilder.MaxTriangles));
+        Assert.All(mesh.Meshlets, meshlet => Assert.InRange(meshlet.TriangleCount, 1u, (uint)MeshletPacker.MaxTriangles));
     }
 
     [Fact]
@@ -71,9 +72,9 @@ public sealed class MeshletBuilderTests
             var first = 0;
             foreach (var meshlet in mesh.Meshlets)
             {
-                var toMeshlet = ToVector(meshlet.Center) - eye;
+                var toMeshlet = meshlet.Center - eye;
                 // The test of MeshletCullShader.
-                var rejects = Vector3.Dot(toMeshlet, ToVector(meshlet.ConeAxis)) >=
+                var rejects = Vector3.Dot(toMeshlet, meshlet.ConeAxis) >=
                               meshlet.ConeCutoff * toMeshlet.Length() + meshlet.Radius;
                 if (rejects)
                 {
@@ -108,7 +109,7 @@ public sealed class MeshletBuilderTests
             var meshlet = mesh.Meshlets[i];
             var end = i + 1 < mesh.Meshlets.Length ? mesh.Meshlets[i + 1].FirstVertex : (uint)mesh.Vertices.Length;
             foreach (var vertex in mesh.Vertices.AsSpan((int)meshlet.FirstVertex, (int)(end - meshlet.FirstVertex)))
-                Assert.InRange(Vector3.Distance(ToVector(meshlet.Center), ToVector(vertices[vertex].Position)), 0,
+                Assert.InRange(Vector3.Distance(meshlet.Center, ToVector(vertices[vertex].Position)), 0,
                     meshlet.Radius + 1e-4f);
         }
     }

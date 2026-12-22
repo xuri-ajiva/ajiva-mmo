@@ -23,27 +23,52 @@ public partial struct ViewUniforms(
     u32 chunkCapacity,
     u32 meshletCapacity,
     u32 triangleCapacity,
-    u32 padding0,
+    // See LodScale.
+    f32 lodScale,
     u32 padding1,
     u32 padding2
 );
 
+/// <summary>See <see cref="Common.Assets.CookedMeshlet"/>, which must have the same layout.</summary>
 [GenerateWgsl]
 public partial struct Meshlet(
     vec3 center,
     f32 radius,
-    // Around the triangles' normals; see MeshletBuilder.
     vec3 coneAxis,
     f32 coneCutoff,
     u32 firstVertex,
     u32 firstTriangle,
     u32 triangleCount,
-    u32 padding0
+    u32 level,
+    vec3 lodCenter,
+    f32 lodRadius,
+    vec3 parentCenter,
+    f32 parentRadius,
+    f32 error,
+    f32 parentError,
+    u32 padding0,
+    u32 padding1
 );
 
 [GenerateWgsl]
 public partial struct MeshletsBuffer(
     Meshlet[] items
+);
+
+/// <summary>See <see cref="Common.Assets.CookedMeshletRun"/>, which must have the same layout.</summary>
+[GenerateWgsl]
+public partial struct MeshletRun(
+    vec3 center,
+    f32 radius,
+    u32 firstMeshlet,
+    u32 meshletCount,
+    f32 minError,
+    f32 maxParentError
+);
+
+[GenerateWgsl]
+public partial struct MeshletRunsBuffer(
+    MeshletRun[] items
 );
 
 [GenerateWgsl]
@@ -52,7 +77,9 @@ public partial struct Chunk(
     u32 firstMeshlet,
     u32 meshletCount,
     // The top bit marks double-sided materials.
-    u32 bucket
+    u32 bucket,
+    // What the whole instance may be off by, in object space; negative if each meshlet decides for itself.
+    f32 allowedError
 );
 
 [GenerateWgsl]

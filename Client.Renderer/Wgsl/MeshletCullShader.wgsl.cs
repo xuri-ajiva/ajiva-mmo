@@ -10,9 +10,10 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Second step of drawing a view's meshlets: lists those of each chunk from <see cref="InstanceCullShader"/> that are
-/// in view and don't show only their back, and counts their triangles per bucket. Those last frame's depth hides are
-/// set aside for <see cref="HiddenMeshletShader"/>, which looks again once this frame has a depth.
+/// Second step of drawing a view's meshlets: lists those of each chunk from <see cref="InstanceCullShader"/> that have
+/// the right level of detail, are in view and don't show only their back, and counts their triangles per bucket. Those
+/// last frame's depth hides are set aside for <see cref="HiddenMeshletShader"/>, which looks again once this frame has
+/// a depth.
 /// </summary>
 [GenerateShader]
 [WgslImport(typeof(ViewUniforms))]
@@ -89,6 +90,24 @@ public partial class MeshletCullShader
         return dot(toMeshlet, meshlet.ConeAxis) >= meshlet.ConeCutoff * length(toMeshlet) + meshlet.Radius;
     }
 
+    /// <summary>
+    /// Whether the errors of its own group go unseen, but not those of the group that would replace it. All meshlets of
+    /// a group and those made from it test the same sphere and error, so they agree.
+    /// </summary>
+    private bool HasRightLevel(mat4 transform, Meshlet meshlet, f32 allowedError)
+    {
+        if (allowedError >= 0.0f)
+        {
+            return meshlet.Error <= allowedError && allowedError < meshlet.ParentError;
+        }
+
+        var scale = ShaderCommon.WorldSphere(transform, meshlet.LodCenter, 1.0f).w;
+        var own = ShaderCommon.WorldSphere(transform, meshlet.LodCenter, meshlet.LodRadius);
+        var parent = ShaderCommon.WorldSphere(transform, meshlet.ParentCenter, meshlet.ParentRadius);
+        return CullCommon.Unseen(ubView, own, meshlet.Error * scale) &&
+               !CullCommon.Unseen(ubView, parent, meshlet.ParentError * scale);
+    }
+
     [ComputeShader]
     [WorkgroupSize(64)]
     public void main([Builtin("workgroup_id")] uvec3 group, [Builtin("local_invocation_index")] u32 local)
@@ -106,7 +125,8 @@ public partial class MeshletCullShader
                 var i = instances.Items[chunk.Instance];
                 var transform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
                 var sphere = ShaderCommon.WorldSphere(transform, meshlet.Center, meshlet.Radius);
-                if (CullCommon.InView(ubView, sphere) && ((chunk.Bucket & doubleSided) != 0u || !ShowsOnlyBack(transform, meshlet)))
+                if (HasRightLevel(transform, meshlet, chunk.AllowedError) && CullCommon.InView(ubView, sphere) &&
+                    ((chunk.Bucket & doubleSided) != 0u || !ShowsOnlyBack(transform, meshlet)))
                 {
                     if (OcclusionCommon.IsHidden(ubOccluders, uDepthPyramid, sphere))
                     {

@@ -39,6 +39,7 @@ internal sealed class LightShadowPipeline : IDisposable
     private LightShadowPool? _pool; // Null while shadows are off.
     private LightShadows? _settings;
     private i32 _staticSignature;
+    private f32 _texelError;
 
     /// <param name="materials">Supplies the scene buffers and material textures (groups 1 and 2).</param>
     /// <param name="meshlets">Culls the casters of each face.</param>
@@ -83,7 +84,8 @@ internal sealed class LightShadowPipeline : IDisposable
     }
 
     /// <summary>Chooses this frame's shadows; <see cref="Apply"/> and <see cref="Draw"/> follow.</summary>
-    public void Update(LightShadows settings, ReadOnlySpan<ShadowLight> lights,
+    /// <param name="texelError">See <see cref="MeshDetail"/>.</param>
+    public void Update(LightShadows settings, f32 texelError, ReadOnlySpan<ShadowLight> lights,
         IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
         IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters, in Frustum view, Vector3 cameraPosition,
         f32 pixelsPerRadian, f32 deltaTime)
@@ -92,8 +94,8 @@ internal sealed class LightShadowPipeline : IDisposable
         if (_pool is null) return;
 
         var signature = SunShadowPipeline.StaticSignature(staticCasters, drawPending);
-        if (signature != _staticSignature) _pool.InvalidateAll();
-        _staticSignature = signature;
+        if (signature != _staticSignature || texelError != _texelError) _pool.InvalidateAll();
+        (_staticSignature, _texelError) = (signature, texelError);
         _pool.Invalidate(_motion.Update(dynamicCasters));
         _pool.Update(lights, view, cameraPosition, pixelsPerRadian, deltaTime);
     }
@@ -153,7 +155,8 @@ internal sealed class LightShadowPipeline : IDisposable
         AddCasters(draws, staticCasters, drawPending, position - reach, position + reach);
         AddCasters(draws, dynamicCasters, drawPending: true, position - reach, position + reach);
         _meshlets.Cull(commands, queue, cube.View, Frustum.Box(position - reach, position + reach),
-            new Vector4(position, 1), null, draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.LightShadows));
+            new Vector4(position, 1), LodScale.CubeFace(_maps[draw.Slot.Class].FaceSize, _texelError), null,
+            draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.LightShadows));
 
         for (var face = 0; face < CubeFaces.Count; face++)
         {

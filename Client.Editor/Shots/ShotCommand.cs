@@ -421,7 +421,7 @@ internal static class ShotCommand
                     {
                         Frame(shot);
                         var busy = renderer.LightShadowMaps.Waiting > 0 || renderer.PendingProbes > 0 ||
-                                   renderer.PendingEntityAssets || scene.PendingUploads > 0;
+                                   renderer.PendingEntityAssets || scene.IsStreaming;
                         if (busy)
                         {
                             if (renderer.PendingEntityAssets) await Task.Delay(1);
@@ -514,7 +514,7 @@ internal static class ShotCommand
                     case { Phase: LevelLoadPhase.Failed } failed:
                         logger.LogError("Level {Level} failed to load: {Error}", level, failed.Error);
                         return false;
-                    case { Phase: LevelLoadPhase.Loaded } when scene.PendingUploads == 0:
+                    case { Phase: LevelLoadPhase.Loaded } when !scene.IsStreaming:
                         logger.LogInformation("Level {Level} loaded in {Seconds:F1} s", level,
                             time.Elapsed.TotalSeconds);
                         return true;

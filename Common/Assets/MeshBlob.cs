@@ -1,58 +1,93 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Common.Assets;
 
-public enum IndexFormat : u8
-{
-    Uint16 = 1,
-    Uint32 = 2,
-}
-
 /// <summary>
 /// Header of a cooked render mesh: this header, then <see cref="VertexCount"/> vertices in the layout
-/// <see cref="LayoutHash"/> names (<see cref="VertexLayout"/>), then the indices, padded to a multiple of 4 bytes.
-/// Both parts upload to GPU buffers as they are; the client never repacks.
+/// <see cref="LayoutHash"/> names (<see cref="VertexLayout"/>), then the lists of a <see cref="MeshletMesh"/>:
+/// meshlets, runs, their vertices and their triangles.
 /// </summary>
+/// <remarks>
+/// A large mesh is stored in two blobs of this format. The first has its coarse levels and is drawable alone, with an
+/// error of <see cref="FinestError"/>. The second (<see cref="DetailVariant"/>) has the rest, and each of its lists
+/// continues that of the first.
+/// </remarks>
+/// <param name="MostDrawn">See <see cref="MeshletMesh"/>; the second blob has the number for both.</param>
+/// <param name="FinestError">0 in the last blob of a mesh.</param>
+/// <param name="Radius">Of a sphere around the mesh, centred on its bounds.</param>
+/// <param name="DetailHash">
+/// Part of the hash of the second blob, or 0 if there is none. With it the first, by which clients know the mesh, changes
+/// whenever the second does.
+/// </param>
 public readonly record struct MeshBlobHeader(
     u64 LayoutHash,
     u32 Stride,
     u32 VertexCount,
-    u32 IndexCount,
-    IndexFormat IndexFormat,
+    u32 MeshletCount,
+    u32 RunCount,
+    u32 MeshletVertexCount,
+    u32 TriangleCount,
+    u32 MostDrawn,
+    f32 FinestError,
     Vector3 BoundsMin,
-    Vector3 BoundsMax)
+    Vector3 BoundsMax,
+    f32 Radius,
+    u64 DetailHash)
 {
     /// <summary>"AMSH" little-endian.</summary>
     public const u32 Magic = 0x48534D41;
 
-    public const u16 Version = 1;
+    public const u16 Version = 2;
 
-    /// <summary>Magic, version, index format, padding, layout hash, stride, vertex and index count, bounds.</summary>
-    public const i32 Size = 4 + 2 + 1 + 1 + 8 + 4 + 4 + 4 + 6 * 4;
+    /// <summary>Magic, version, padding, layout hash, stride, six counts, error, bounds, radius, detail hash.</summary>
+    public const i32 Size = 4 + 2 + 2 + 8 + 4 + 6 * 4 + 4 + 6 * 4 + 4 + 8;
+
+    /// <summary>The <see cref="AssetBlob.Variant"/> of the second blob of a mesh whose first has the layout's hash.</summary>
+    public static u64 DetailVariant(u64 layoutHash) => ~layoutHash;
 
     public u64 VertexBytes => (u64)Stride * VertexCount;
-    public u64 IndexBytes => (u64)IndexCount * (IndexFormat == IndexFormat.Uint16 ? 2u : 4u);
-
-    /// <summary>Index bytes rounded up to 4, as WebGPU buffer writes require.</summary>
-    public u64 PaddedIndexBytes => (IndexBytes + 3) & ~3ul;
 
     public u64 VertexOffset => Size;
-    public u64 IndexOffset => VertexOffset + VertexBytes;
-    public u64 BlobBytes => IndexOffset + PaddedIndexBytes;
+    public u64 MeshletOffset => VertexOffset + VertexBytes;
+    public u64 RunOffset => MeshletOffset + (u64)MeshletCount * (u64)Unsafe.SizeOf<CookedMeshlet>();
+    public u64 MeshletVertexOffset => RunOffset + (u64)RunCount * (u64)Unsafe.SizeOf<CookedMeshletRun>();
+    public u64 TriangleOffset => MeshletVertexOffset + (u64)MeshletVertexCount * sizeof(u32);
+    public u64 BlobBytes => TriangleOffset + (u64)TriangleCount * sizeof(u32);
+
+    public ReadOnlySpan<u8> Vertices(ReadOnlySpan<u8> blob) => blob[(i32)VertexOffset..(i32)MeshletOffset];
+
+    public ReadOnlySpan<CookedMeshlet> Meshlets(ReadOnlySpan<u8> blob) =>
+        MemoryMarshal.Cast<u8, CookedMeshlet>(blob[(i32)MeshletOffset..(i32)RunOffset]);
+
+    public ReadOnlySpan<CookedMeshletRun> Runs(ReadOnlySpan<u8> blob) =>
+        MemoryMarshal.Cast<u8, CookedMeshletRun>(blob[(i32)RunOffset..(i32)MeshletVertexOffset]);
+
+    public ReadOnlySpan<u32> MeshletVertices(ReadOnlySpan<u8> blob) =>
+        MemoryMarshal.Cast<u8, u32>(blob[(i32)MeshletVertexOffset..(i32)TriangleOffset]);
+
+    public ReadOnlySpan<u32> Triangles(ReadOnlySpan<u8> blob) =>
+        MemoryMarshal.Cast<u8, u32>(blob[(i32)TriangleOffset..(i32)BlobBytes]);
 
     public void Write(Span<u8> destination)
     {
         BinaryPrimitives.WriteUInt32LittleEndian(destination, Magic);
-        BinaryPrimitives.WriteUInt16LittleEndian(destination[4..], Version);
-        destination[6] = (u8)IndexFormat;
-        destination[7] = 0;
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[4..], Version);
         BinaryPrimitives.WriteUInt64LittleEndian(destination[8..], LayoutHash);
         BinaryPrimitives.WriteUInt32LittleEndian(destination[16..], Stride);
         BinaryPrimitives.WriteUInt32LittleEndian(destination[20..], VertexCount);
-        BinaryPrimitives.WriteUInt32LittleEndian(destination[24..], IndexCount);
-        BlobIO.WriteVector3(destination[28..], BoundsMin);
-        BlobIO.WriteVector3(destination[40..], BoundsMax);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[24..], MeshletCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[28..], RunCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[32..], MeshletVertexCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[36..], TriangleCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[40..], MostDrawn);
+        BinaryPrimitives.WriteSingleLittleEndian(destination[44..], FinestError);
+        BlobIO.WriteVector3(destination[48..], BoundsMin);
+        BlobIO.WriteVector3(destination[60..], BoundsMax);
+        BinaryPrimitives.WriteSingleLittleEndian(destination[72..], Radius);
+        BinaryPrimitives.WriteUInt64LittleEndian(destination[76..], DetailHash);
     }
 
     public static MeshBlobHeader Read(ReadOnlySpan<u8> source, u64 blobLength)
@@ -60,21 +95,24 @@ public readonly record struct MeshBlobHeader(
         if (source.Length < Size || BinaryPrimitives.ReadUInt32LittleEndian(source) != Magic)
             throw new InvalidDataException("Not a mesh blob.");
         if (BinaryPrimitives.ReadUInt16LittleEndian(source[4..]) is var version && version != Version)
-            throw new InvalidDataException($"Mesh blob version {version}, expected {Version}.");
+            throw new InvalidDataException($"Mesh blob version {version}, expected {Version}. Cook the mesh again.");
 
         var header = new MeshBlobHeader(
             BinaryPrimitives.ReadUInt64LittleEndian(source[8..]),
             BinaryPrimitives.ReadUInt32LittleEndian(source[16..]),
             BinaryPrimitives.ReadUInt32LittleEndian(source[20..]),
             BinaryPrimitives.ReadUInt32LittleEndian(source[24..]),
-            (IndexFormat)source[6],
-            BlobIO.ReadVector3(source[28..]),
-            BlobIO.ReadVector3(source[40..]));
+            BinaryPrimitives.ReadUInt32LittleEndian(source[28..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(source[32..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(source[36..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(source[40..]),
+            BinaryPrimitives.ReadSingleLittleEndian(source[44..]),
+            BlobIO.ReadVector3(source[48..]),
+            BlobIO.ReadVector3(source[60..]),
+            BinaryPrimitives.ReadSingleLittleEndian(source[72..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(source[76..]));
 
-        if (header.IndexFormat is not (IndexFormat.Uint16 or IndexFormat.Uint32))
-            throw new InvalidDataException($"Unknown index format {(u8)header.IndexFormat}.");
-        if (header.Stride == 0 || header.IndexCount % 3 != 0)
-            throw new InvalidDataException("Mesh blob has no stride or an incomplete triangle.");
+        if (header.Stride == 0) throw new InvalidDataException("Mesh blob has no stride.");
         if (header.BlobBytes != blobLength)
             throw new InvalidDataException($"Mesh blob is {blobLength} bytes, its header describes {header.BlobBytes}.");
         return header;

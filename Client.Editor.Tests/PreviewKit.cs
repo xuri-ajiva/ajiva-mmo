@@ -65,7 +65,7 @@ internal sealed class PreviewKit : IDisposable
 
     /// <summary>A draw of a box, which can't reach a GPU.</summary>
     public PbrInstancedMeshBuffer Draw(Vector3 halfExtents, params IEnumerable<Matrix4x4> instances) =>
-        new(new PbrMesh(new PbrMeshData(_loader, "Box", new MeshGeometry(default, default, default, 0, Vector3.Zero,
+        new(new PbrMesh(new PbrMeshData(_loader, "Box", new MeshGeometry(default, default, default, default, 0, Vector3.Zero,
             halfExtents.Length(), halfExtents))), default, instances.Select(at =>
         {
             var instance = new SceneInstance();

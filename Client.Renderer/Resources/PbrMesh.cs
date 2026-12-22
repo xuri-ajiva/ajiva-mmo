@@ -4,8 +4,10 @@ using Common.Assets;
 namespace Client.Renderer.Resources;
 
 /// <summary>Where a mesh lies in <see cref="SceneBuffers"/>, and a sphere and a box around it, both with the same centre, in object space.</summary>
+/// <param name="MostDrawn">The most triangles that are drawn at once, see <see cref="MeshletMesh"/>.</param>
+/// <param name="Deforms">Whether its vertices move, so that only the sphere around all of it can be trusted.</param>
 public readonly record struct MeshGeometry(GeometryRange Vertices, GeometryRange MeshletData, GeometryRange Meshlets,
-    u32 TriangleCount, Vector3 Center, f32 Radius, Vector3 HalfExtents);
+    GeometryRange Runs, u32 MostDrawn, Vector3 Center, f32 Radius, Vector3 HalfExtents, bool Deforms = false);
 
 /// <summary>A run of elements in one of the <see cref="SceneBuffers"/>.</summary>
 public readonly record struct GeometryRange(u32 First, u32 Count);
@@ -31,6 +33,13 @@ public sealed class PbrMeshData(ResourceManager loader, string label, MeshGeomet
     /// <summary>Updates the coarse object-space bounding sphere (used for animated meshes whose pose changes each frame).</summary>
     public void UpdateBounds(Vector3 center, f32 radius) =>
         Geometry = Geometry with { Center = center, Radius = radius };
+
+    /// <summary>Takes over a finer upload of the same mesh. Only between frames.</summary>
+    public void Replace(MeshGeometry geometry)
+    {
+        Loader.SceneBuffers.Free(Geometry);
+        Geometry = geometry;
+    }
 
     protected override void Destroy()
     {

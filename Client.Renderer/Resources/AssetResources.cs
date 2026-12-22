@@ -9,7 +9,6 @@ using GlmSharp;
 using Interception;
 using MemoryPack;
 using WebGpuSharp;
-using IndexFormat = Common.Assets.IndexFormat;
 
 namespace Client.Renderer.Resources;
 
@@ -38,10 +37,18 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     private readonly Dictionary<BlobHash, Task<Cached<PbrMesh>>> _meshes = [];
 
     /// <param name="Asset">The asset it was first loaded for.</param>
-    private sealed record Cached<T>(AssetId Asset, T Resource, u64 GpuBytes) where T : IGpuResourceHandle;
+    private sealed record Cached<T>(AssetId Asset, T Resource, u64 GpuBytes) where T : IGpuResourceHandle
+    {
+        public u64 GpuBytes { get; set; } = GpuBytes;
+    }
+
+    private i32 _pendingDetails;
 
     public IAssetSource Source { get; } = source;
     public MaterialPreviews Previews { get; } = new();
+
+    /// <summary>Meshes that are there, but still without their finest levels.</summary>
+    public i32 PendingDetails => Volatile.Read(ref _pendingDetails);
 
     /// <summary>Accepts the blobs this renderer draws: render blobs, skin blobs, and meshes in the G-buffer layout.</summary>
     public static bool IsRenderBlob(AssetBlob blob) =>
@@ -249,15 +256,9 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     private async Task<Cached<PbrMesh>> UploadMeshAsync(AssetEntry entry,
         AssetBlob blob, CancellationToken token)
     {
-        var layout = SceneVertex.Layout;
-        if (!Source.Blobs.Contains(blob.Hash))
-            await Source.FetchAsync([blob.Hash], token);
-        using var bytes = PooledBlob.Read(Source.Blobs, blob);
-        var header = MeshBlobHeader.Read(bytes.Span, blob.Size);
-        if (header.LayoutHash != layout.Hash || header.Stride != layout.Stride)
-            throw new InvalidDataException($"Mesh {entry.Name} was cooked for another vertex layout.");
-
-        var meshlets = BuildMeshlets(header, bytes);
+        using var bytes = await ReadAsync(blob, token);
+        var header = ReadMeshHeader(entry, blob, bytes);
+        var meshlets = Meshlets(header, bytes);
         MeshSkinData? skinData = null;
         SkinVertex[]? skinVertices = null;
         MeshletMesh? meshletTemplate = null;
@@ -286,13 +287,13 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             }
 
             // Preserve unmutated meshlet topology before SceneBuffers.Upload rewrites offsets in-place.
-            meshletTemplate = new MeshletMesh([.. meshlets.Meshlets], [.. meshlets.Vertices], [.. meshlets.Triangles],
-                meshlets.Center, meshlets.Radius, meshlets.HalfExtents);
+            meshletTemplate = meshlets with
+            {
+                Meshlets = [.. meshlets.Meshlets], Runs = [.. meshlets.Runs], Vertices = [.. meshlets.Vertices],
+            };
         }
 
-        var gpuBytes = header.VertexBytes + (u64)(meshlets.Vertices.Length + meshlets.Triangles.Length) * sizeof(u32) +
-                       (u64)meshlets.Meshlets.Length * (u64)Unsafe.SizeOf<Meshlet>() +
-                       (u64)(skinVertices?.Length ?? 0) * (u64)Unsafe.SizeOf<SkinVertex>();
+        var gpuBytes = header.BlobBytes + (u64)(skinVertices?.Length ?? 0) * (u64)Unsafe.SizeOf<SkinVertex>();
         var mesh = await uploads.Upload(entry.Name, gpuBytes, () =>
         {
             SkinnedMeshInfo? skinInfo = null;
@@ -304,29 +305,87 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
 
             return loader.CreatePbrMesh(entry.Name, Vertices(header, bytes), meshlets, skinInfo);
         }, token);
-        return new Cached<PbrMesh>(entry.Id, mesh, gpuBytes);
+        var cached = new Cached<PbrMesh>(entry.Id, mesh, gpuBytes);
+        if (header.DetailHash != 0) _ = AddDetailAsync(entry, blob, cached);
+        return cached;
     }
 
-    private static ReadOnlySpan<SceneVertex> Vertices(MeshBlobHeader header, PooledBlob bytes) =>
-        MemoryMarshal.Cast<u8, SceneVertex>(bytes.Span.Slice((i32)header.VertexOffset, (i32)header.VertexBytes));
-
-    private static MeshletMesh BuildMeshlets(MeshBlobHeader header, PooledBlob bytes)
+    /// <summary>Replaces the coarse levels of a mesh stored in two blobs with all of them. Failing leaves it coarse.</summary>
+    private async Task AddDetailAsync(AssetEntry entry, AssetBlob coarseBlob, Cached<PbrMesh> cached)
     {
-        var indexBytes = bytes.Span.Slice((i32)header.IndexOffset, (i32)header.IndexBytes);
-        if (header.IndexFormat != IndexFormat.Uint16)
-            return MeshletBuilder.Build(Vertices(header, bytes), MemoryMarshal.Cast<u8, u32>(indexBytes));
-
-        var narrow = MemoryMarshal.Cast<u8, u16>(indexBytes);
-        var rented = ArrayPool<u32>.Shared.Rent(narrow.Length);
+        Interlocked.Increment(ref _pendingDetails);
+        using var mesh = cached.Resource.Reference();
         try
         {
-            for (var i = 0; i < narrow.Length; i++) rented[i] = narrow[i];
-            return MeshletBuilder.Build(Vertices(header, bytes), rented.AsSpan(0, narrow.Length));
+            var detailBlob = entry.Blobs.First(blob => blob.Variant == MeshBlobHeader.DetailVariant(SceneVertex.Layout.Hash));
+            using var coarseBytes = await ReadAsync(coarseBlob, CancellationToken.None);
+            using var detailBytes = await ReadAsync(detailBlob, CancellationToken.None);
+            var coarse = ReadMeshHeader(entry, coarseBlob, coarseBytes);
+            var detail = ReadMeshHeader(entry, detailBlob, detailBytes);
+            var meshlets = Meshlets(detail, detailBytes, coarse, coarseBytes);
+            var gpuBytes = coarse.BlobBytes + detail.BlobBytes;
+            var geometry = await uploads.Upload(entry.Name, gpuBytes, () => loader.SceneBuffers.Upload(
+                Vertices(coarse, coarseBytes), Vertices(detail, detailBytes), meshlets));
+            var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            loader.AfterFrame(() =>
+            {
+                mesh.Data.Replace(geometry);
+                replaced.SetResult();
+            });
+            await replaced.Task;
+            cached.GpuBytes = gpuBytes;
+        }
+        catch (Exception e)
+        {
+            loader.Logger.LogWarning(e, "Mesh {Mesh} stays coarse", entry.Name);
         }
         finally
         {
-            ArrayPool<u32>.Shared.Return(rented);
+            Interlocked.Decrement(ref _pendingDetails);
         }
+    }
+
+    private async Task<PooledBlob> ReadAsync(AssetBlob blob, CancellationToken token)
+    {
+        if (!Source.Blobs.Contains(blob.Hash)) await Source.FetchAsync([blob.Hash], token);
+        return PooledBlob.Read(Source.Blobs, blob);
+    }
+
+    private static MeshBlobHeader ReadMeshHeader(AssetEntry entry, AssetBlob blob, PooledBlob bytes)
+    {
+        var header = MeshBlobHeader.Read(bytes.Span, blob.Size);
+        var layout = SceneVertex.Layout;
+        return header.LayoutHash == layout.Hash && header.Stride == layout.Stride
+            ? header
+            : throw new InvalidDataException($"Mesh {entry.Name} was cooked for another vertex layout.");
+    }
+
+    private static ReadOnlySpan<SceneVertex> Vertices(MeshBlobHeader header, PooledBlob bytes) =>
+        MemoryMarshal.Cast<u8, SceneVertex>(header.Vertices(bytes.Span));
+
+    /// <summary>The meshlets of a mesh's first blob.</summary>
+    private static MeshletMesh Meshlets(MeshBlobHeader header, PooledBlob bytes)
+    {
+        var mesh = Meshlets(header, bytes, default, bytes);
+        // Without the finer levels, the finest there are must do at any distance.
+        foreach (ref var meshlet in mesh.Meshlets.AsSpan())
+            if (meshlet.Error <= header.FinestError) meshlet.Error = 0;
+        foreach (ref var run in mesh.Runs.AsSpan())
+            if (run.MinError <= header.FinestError) run.MinError = 0;
+        return mesh;
+    }
+
+    /// <summary>The meshlets of a mesh's last blob after those of the first, if there are two.</summary>
+    private static MeshletMesh Meshlets(MeshBlobHeader header, PooledBlob bytes, MeshBlobHeader first, PooledBlob firstBytes)
+    {
+        var hasFirst = first != default;
+        return new MeshletMesh(
+            [.. hasFirst ? first.Meshlets(firstBytes.Span) : [], .. header.Meshlets(bytes.Span)],
+            [.. hasFirst ? first.Runs(firstBytes.Span) : [], .. header.Runs(bytes.Span)],
+            [.. hasFirst ? first.MeshletVertices(firstBytes.Span) : [], .. header.MeshletVertices(bytes.Span)],
+            [.. hasFirst ? first.Triangles(firstBytes.Span) : [], .. header.Triangles(bytes.Span)],
+            header.MostDrawn, (header.BoundsMin + header.BoundsMax) / 2, header.Radius,
+            (header.BoundsMax - header.BoundsMin) / 2);
     }
 
     private static AssetBlob MeshBlob(AssetEntry entry)

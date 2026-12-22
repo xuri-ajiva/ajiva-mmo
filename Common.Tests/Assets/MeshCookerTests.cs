@@ -46,11 +46,11 @@ public sealed class MeshCookerTests
     [Fact]
     public void Vertices_are_written_in_the_shader_layout()
     {
-        var blob = MeshCooker.CookRender(Triangle(), PbrLayout);
+        var (blob, detail) = MeshCooker.CookRender(Triangle(), PbrLayout);
 
+        Assert.Null(detail);
         var header = MeshBlobHeader.Read(blob, (u64)blob.Length);
-        Assert.Equal((PbrLayout.Hash, 60u, 3u, 3u, IndexFormat.Uint16), (header.LayoutHash, header.Stride,
-            header.VertexCount, header.IndexCount, header.IndexFormat));
+        Assert.Equal((PbrLayout.Hash, 60u, 3u), (header.LayoutHash, header.Stride, header.VertexCount));
         Assert.Equal(new Vector3(0, 0, -2), header.BoundsMin);
         Assert.Equal(new Vector3(2, 1, 0), header.BoundsMax);
 
@@ -61,7 +61,6 @@ public sealed class MeshCookerTests
         Assert.Equal(1f, F32(blob, second + 32)); // normal.y
         Assert.Equal(1f, F32(blob, second + 44)); // missing tangent: +X
         Assert.Equal(1f, F32(blob, second + 56)); // handedness
-        Assert.Equal(8u, header.PaddedIndexBytes); // 3 u16 indices padded to 4 bytes
     }
 
     [Fact]
@@ -74,7 +73,7 @@ public sealed class MeshCookerTests
             new("Tex0Coord", VertexElementFormat.Float16x2, 12),
         ]);
 
-        var blob = MeshCooker.CookRender(Triangle(), layout);
+        var blob = MeshCooker.CookRender(Triangle(), layout).Coarse;
 
         var second = MeshBlobHeader.Size + 16;
         Assert.Equal([0, 127, 0, 0], blob.AsSpan(second + 8, 4).ToArray());
@@ -82,17 +81,56 @@ public sealed class MeshCookerTests
     }
 
     [Fact]
-    public void Large_meshes_get_32_bit_indices()
+    public void Meshlets_are_stored_with_the_vertices()
     {
-        var mesh = Triangle(70_000);
-        var blob = MeshCooker.CookRender(new MeshSource
-        {
-            Name = mesh.Name, Positions = mesh.Positions, Normals = mesh.Normals, Indices = [0, 1, 69_999],
-        }, PbrLayout);
-
+        var blob = MeshCooker.CookRender(Triangle(), PbrLayout).Coarse;
         var header = MeshBlobHeader.Read(blob, (u64)blob.Length);
-        Assert.Equal(IndexFormat.Uint32, header.IndexFormat);
-        Assert.Equal(69_999u, BinaryPrimitives.ReadUInt32LittleEndian(blob.AsSpan((i32)header.IndexOffset + 8)));
+
+        var meshlet = Assert.Single(header.Meshlets(blob).ToArray());
+        Assert.Equal((1u, 0u, 0f), (meshlet.TriangleCount, meshlet.Level, meshlet.Error));
+        Assert.Equal((0u, 1u), (header.Runs(blob)[0].FirstMeshlet, header.Runs(blob)[0].MeshletCount));
+        Assert.Equal([0u, 1u, 2u], header.MeshletVertices(blob).ToArray());
+        Assert.Equal([0u | 1 << 8 | 2 << 16], header.Triangles(blob).ToArray());
+    }
+
+    [Fact]
+    public void A_large_mesh_is_stored_in_two_blobs_that_continue_each_other()
+    {
+        var mesh = MeshLevelsTests.BumpyBall(120);
+        var (coarse, detail) = MeshCooker.CookRender(mesh, PbrLayout);
+
+        Assert.NotNull(detail);
+        var first = MeshBlobHeader.Read(coarse, (u64)coarse.Length);
+        var second = MeshBlobHeader.Read(detail, (u64)detail.Length);
+        Assert.True(coarse.Length < detail.Length / 2, $"{coarse.Length} and {detail.Length} bytes");
+        Assert.True(first.FinestError > 0);
+        Assert.Equal(0, second.FinestError);
+        Assert.Equal((u32)mesh.Positions.Length, first.VertexCount + second.VertexCount);
+        Assert.All(first.MeshletVertices(coarse).ToArray(), vertex => Assert.InRange(vertex, 0u, first.VertexCount - 1));
+        Assert.True(first.MostDrawn < second.MostDrawn / 4);
+
+        // The original triangles, by where their corners are.
+        var whole = new MeshletMesh([.. first.Meshlets(coarse), .. second.Meshlets(detail)], [],
+            [.. first.MeshletVertices(coarse), .. second.MeshletVertices(detail)],
+            [.. first.Triangles(coarse), .. second.Triangles(detail)], second.MostDrawn, default, 0, default);
+        u8[] vertices = [.. first.Vertices(coarse), .. second.Vertices(detail)];
+        var finest = MeshLevelsTests.Triangles(whole, whole.Meshlets.Where(m => m.Level == 0));
+        Assert.Equal(mesh.Indices.Order().Select(i => mesh.Positions[i]).OrderBy(p => (p.X, p.Y, p.Z)),
+            finest.SelectMany(t => (u32[])[t.A, t.B, t.C]).Select(Position).OrderBy(p => (p.X, p.Y, p.Z)));
+
+        Vector3 Position(u32 vertex) => new(F32(vertices, vertex * 60ul), F32(vertices, vertex * 60ul + 4), F32(vertices, vertex * 60ul + 8));
+    }
+
+    [Fact]
+    public void The_first_blob_changes_with_the_second()
+    {
+        var mesh = MeshLevelsTests.BumpyBall(120);
+        var before = MeshCooker.CookRender(mesh, PbrLayout);
+        mesh.TexCoords1![^1000] = new Vector2(5, 5);
+        var after = MeshCooker.CookRender(mesh, PbrLayout);
+
+        Assert.NotEqual(before.Detail!, after.Detail!);
+        Assert.NotEqual(before.Coarse, after.Coarse); // Clients know a mesh by its first blob.
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Common.Assets;
 
 namespace Server.Common.Assets.Cooking;
@@ -32,39 +33,80 @@ public sealed class MeshSource
 /// </summary>
 public static class MeshCooker
 {
-    public static u8[] CookRender(MeshSource mesh, VertexLayout layout)
+    /// <summary>A mesh is stored in two blobs from this size on, if its coarse levels are much smaller.</summary>
+    private const i32 SplitBytes = 256 * 1024;
+
+    /// <summary>The render mesh with its levels of detail, in one or two blobs; see <see cref="MeshBlobHeader"/>.</summary>
+    public static (u8[] Coarse, u8[]? Detail) CookRender(MeshSource mesh, VertexLayout layout)
     {
         Validate(mesh);
         var writers = layout.Elements.Select(element => (element, Source(mesh, element.Semantic))).ToArray();
+        var bytes = (i64)mesh.Positions.Length * layout.Stride + (i64)mesh.Indices.Length * sizeof(u32);
+        // Skin weights are a blob of their own, in the order of the vertices.
+        var levels = MeshLevels.Build(mesh, split: bytes >= SplitBytes && mesh.Skin is null);
+        var meshlets = levels.Mesh;
 
-        var vertexCount = (u32)mesh.Positions.Length;
-        var indexFormat = vertexCount <= 65536 ? IndexFormat.Uint16 : IndexFormat.Uint32;
+        // The vertices of the coarse levels come first. Vertices no triangle uses stay, at the end.
+        var order = new i32[mesh.Positions.Length];
+        var places = new i32[order.Length];
+        Array.Fill(places, -1);
+        var ordered = 0;
+        if (levels.DetailMeshlet == meshlets.Meshlets.Length)
+        {
+            for (var v = 0; v < order.Length; v++) order[v] = places[v] = v;
+        }
+        else
+        {
+            foreach (var vertex in meshlets.Vertices)
+                if (places[vertex] < 0) (places[vertex], order[ordered]) = (ordered++, (i32)vertex);
+            for (var v = 0; v < places.Length; v++)
+                if (places[v] < 0) (places[v], order[ordered]) = (ordered++, v);
+            foreach (ref var vertex in meshlets.Vertices.AsSpan()) vertex = (u32)places[vertex];
+        }
+
         var (min, max) = Bounds(mesh.Positions);
-        var header = new MeshBlobHeader(layout.Hash, layout.Stride, vertexCount, (u32)mesh.Indices.Length, indexFormat,
-            min, max);
+        var end = new Part(order.Length, meshlets.Meshlets.Length, meshlets.Runs.Length, meshlets.Vertices.Length,
+            meshlets.Triangles.Length);
+        if (levels.DetailMeshlet == end.Meshlets) return (Write(default, end, meshlets.MostDrawn, 0, 0), null);
 
-        var blob = new u8[header.BlobBytes];
-        header.Write(blob);
+        var detail = meshlets.Meshlets[levels.DetailMeshlet];
+        var coarseVertices = meshlets.Vertices.AsSpan(0, (i32)detail.FirstVertex);
+        var middle = new Part((i32)coarseVertices.Max() + 1, levels.DetailMeshlet,
+            meshlets.Runs.Count(run => run.FirstMeshlet < levels.DetailMeshlet), (i32)detail.FirstVertex, (i32)detail.FirstTriangle);
+        var coarseDrawn = meshlets.Meshlets.Take(middle.Meshlets).Where(m => m.Error <= levels.CoarseError)
+            .Sum(m => (i64)m.TriangleCount);
+        var detailBlob = Write(middle, end, meshlets.MostDrawn, 0, 0);
+        return (Write(default, middle, (u32)coarseDrawn, levels.CoarseError, BlobHash.Compute(detailBlob).W0), detailBlob);
 
-        var vertices = blob.AsSpan((i32)header.VertexOffset, (i32)header.VertexBytes);
-        for (var v = 0; v < vertexCount; v++)
+        u8[] Write(Part from, Part to, u32 mostDrawn, f32 finestError, u64 detailHash)
         {
-            var vertex = vertices.Slice(v * (i32)layout.Stride, (i32)layout.Stride);
-            foreach (var (element, source) in writers)
-                WriteElement(vertex[(i32)element.Offset..], element.Format, source(v));
-        }
+            var header = new MeshBlobHeader(layout.Hash, layout.Stride, (u32)(to.Vertices - from.Vertices),
+                (u32)(to.Meshlets - from.Meshlets), (u32)(to.Runs - from.Runs),
+                (u32)(to.MeshletVertices - from.MeshletVertices), (u32)(to.Triangles - from.Triangles), mostDrawn,
+                finestError, min, max, meshlets.Radius, detailHash);
+            var blob = new u8[header.BlobBytes];
+            header.Write(blob);
+            var vertices = blob.AsSpan((i32)header.VertexOffset, (i32)header.VertexBytes);
+            for (var v = from.Vertices; v < to.Vertices; v++)
+            {
+                var vertex = vertices.Slice((v - from.Vertices) * (i32)layout.Stride, (i32)layout.Stride);
+                foreach (var (element, source) in writers)
+                    WriteElement(vertex[(i32)element.Offset..], element.Format, source(order[v]));
+            }
 
-        var indices = blob.AsSpan((i32)header.IndexOffset, (i32)header.IndexBytes);
-        for (var i = 0; i < mesh.Indices.Length; i++)
-        {
-            if (indexFormat == IndexFormat.Uint16)
-                BinaryPrimitives.WriteUInt16LittleEndian(indices[(i * 2)..], (u16)mesh.Indices[i]);
-            else
-                BinaryPrimitives.WriteUInt32LittleEndian(indices[(i * 4)..], mesh.Indices[i]);
-        }
+            Copy(meshlets.Meshlets, from.Meshlets, to.Meshlets, header.MeshletOffset);
+            Copy(meshlets.Runs, from.Runs, to.Runs, header.RunOffset);
+            Copy(meshlets.Vertices, from.MeshletVertices, to.MeshletVertices, header.MeshletVertexOffset);
+            Copy(meshlets.Triangles, from.Triangles, to.Triangles, header.TriangleOffset);
+            return blob;
 
-        return blob;
+            void Copy<T>(T[] list, i32 first, i32 last, u64 offset) where T : unmanaged =>
+                MemoryMarshal.AsBytes(list.AsSpan(first..last)).CopyTo(blob.AsSpan((i32)offset));
+        }
     }
+
+    /// <summary>A place in each list of a mesh.</summary>
+    private readonly record struct Part(i32 Vertices, i32 Meshlets, i32 Runs, i32 MeshletVertices, i32 Triangles);
 
     public static u8[] CookCollision(MeshSource mesh)
     {

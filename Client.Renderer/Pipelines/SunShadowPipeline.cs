@@ -67,6 +67,7 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly bool[] _staticValid = new bool[ShadowCascades.MaxCount];
     private readonly u32[] _staleFrames = new u32[ShadowCascades.MaxCount];
     private i32 _staticSignature;
+    private f32 _texelError;
     // The same for the glass layers, which hold static and dynamic glass alike.
     private readonly bool[] _glassValid = new bool[ShadowCascades.MaxCount];
     private i32 _glassSignature;
@@ -215,6 +216,7 @@ public sealed class SunShadowPipeline : IDisposable
         foreach (var mesh in meshes)
         {
             hash.Add(mesh.Mesh.Data);
+            hash.Add(mesh.Mesh.Geometry.Meshlets); // Another range once the finer levels are there.
             hash.Add(mesh.MeshPending);
             hash.Add(mesh.DoubleSided);
             hash.Add(mesh.Textures);
@@ -242,13 +244,16 @@ public sealed class SunShadowPipeline : IDisposable
         _glassSignature = 0;
     }
 
+    /// <param name="texelError">See <see cref="MeshDetail"/>.</param>
     /// <param name="drawPending">Whether static casters whose mesh is still a placeholder cast too.</param>
-    public void Prepare(Queue queue, SunShadows settings, Matrix4x4 view, Matrix4x4 projection,
+    public void Prepare(Queue queue, SunShadows settings, f32 texelError, Matrix4x4 view, Matrix4x4 projection,
         (u32 Index, Vector3 Direction)? light, IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
         IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters)
     {
         var staticSignature = StaticSignature(staticCasters, drawPending);
         EnsureMaps(Math.Clamp(settings.MapSize, 256u, 8192u));
+        if (texelError != _texelError) Invalidate();
+        _texelError = texelError;
         if (staticSignature != _staticSignature)
         {
             Array.Clear(_staticValid);
@@ -466,7 +471,8 @@ public sealed class SunShadowPipeline : IDisposable
     {
         // Casters between the light and the cascade still cast into it.
         var frustum = new Frustum(_cascades[cascade].ViewProjection).WithoutNear();
-        _meshlets.Cull(commands, queue, view, frustum, new Vector4(_cascades[cascade].Direction, 0), null,
+        _meshlets.Cull(commands, queue, view, frustum, new Vector4(_cascades[cascade].Direction, 0),
+            LodScale.Orthographic(_cascades[cascade].TexelWorldSize, _texelError), null,
             view.Draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.SunShadows));
     }
 
