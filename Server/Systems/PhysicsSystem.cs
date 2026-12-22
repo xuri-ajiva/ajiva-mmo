@@ -307,7 +307,11 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         _ecs.EndStep();
     }
 
-    /// <remarks>One that went to another worker in the meantime is no longer known here, and stays there.</remarks>
+    /// <remarks>
+    /// One that went to another worker in the meantime is no longer known here, and stays there. Of a prefab that lies
+    /// across a border every worker creates the entities on its side: none has to be handed over to a worker that
+    /// may be about to clear its world for the same level.
+    /// </remarks>
     private void ReplaceLevelEntities(string level, LevelEntities next, bool cleared)
     {
         if (!cleared && next.Content.SetEquals(_levelContent)) return;
@@ -316,10 +320,8 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         _levelContent = next.Content;
         foreach (var (spawn, prefab) in next.Spawns)
         {
-            _world.ChunkFor(new Position(spawn.Position), out var outside);
-            if (outside) continue;
             foreach (var entity in PrefabSpawner.Spawn(_world, prefab, spawn.Position, spawn.Rotation, _world.GroupAt(spawn.Position),
-                         spawn.Scale, spawn.Components))
+                         spawn.Scale, spawn.Components, wanted: InRegion))
             {
                 _world.Place(entity);
                 _levelEntities.Add(entity);
@@ -327,6 +329,12 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         }
 
         _logger.LogInformation("Level {Level} starts with {Entities} entities in this region", level, _levelEntities.Count);
+
+        bool InRegion(Position position)
+        {
+            _world.ChunkFor(position, out var outside);
+            return !outside;
+        }
     }
 
     private void ClearOwnedEntities()

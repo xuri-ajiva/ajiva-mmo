@@ -271,6 +271,41 @@ public sealed class PhysicsSystemTests
         }
     }
 
+    /// <summary>
+    /// A prefab across a border is whole after a level switch that clears the world, although the workers are done
+    /// loading at different times.
+    /// </summary>
+    [Fact]
+    public void A_prefab_across_a_border_is_whole_whoever_loads_first()
+    {
+        var grid = new SpacialGridInfo(new ChunkCoord(16, 16, 16, 1));
+        var nothing = new LevelColliderSet([], 0, 0);
+        var east = new Scenes.SceneWorker(0, new HyperAreaCoord(new ChunkCoord(0, -10, -10, 0), new ChunkExtent(10, 20, 20, 1)), grid, nothing);
+        var west = new Scenes.SceneWorker(1, new HyperAreaCoord(new ChunkCoord(-10, -10, -10, 0), new ChunkExtent(10, 20, 20, 1)), grid, nothing);
+        var prefab = new PrefabData([Stone(-1, 0), Stone(0, 1.9f), Stone(0, -1.9f)]);
+        var level = new LevelEntities([(new LevelSpawn("Fountain", default, Vector3.Zero, Quaternion.Identity, Vector3.One, []), prefab)],
+            new HashSet<BlobHash> { BlobHash.Compute([1]) }, new HashSet<AssetId>(), []);
+
+        foreach (var worker in (Scenes.SceneWorker[])[east, west, west, east])
+        {
+            worker.Physics.UseLevel(nothing, clearEntities: true, entities: level);
+            worker.Physics.Step(Dt);
+        }
+
+        Assert.Equal([0, 1.9f], Places(east));
+        Assert.Equal([-1.9f], Places(west));
+        Assert.Empty(east.World.Strays);
+
+        static PrefabEntity Stone(i32 parent, f32 x) => new(parent, [PrefabComponent.Of(new Position(new Vector3(x, 0, 0)))]);
+
+        static IEnumerable<f32> Places(Scenes.SceneWorker worker)
+        {
+            List<f32> places = [];
+            foreach (var entity in worker.World.Query(worker.World.Position)) places.Add(worker.World.Position.Get(entity).Value.X);
+            return places.Order();
+        }
+    }
+
     private static List<EntityId> Changed(ComponentStore store, u32 version)
     {
         var changed = new List<EntityId>();

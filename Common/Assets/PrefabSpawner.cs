@@ -39,19 +39,24 @@ public static class PrefabSpawner
     /// <param name="group">See <see cref="EcsWorld.CreateEntity"/>.</param>
     /// <param name="scale">Of the whole prefab; null for one.</param>
     /// <param name="overrides">Set on the first entity after its own components, which they replace.</param>
+    /// <param name="wanted">Takes where an entity would be; those it refuses are left out of the world and the result. Null takes all.</param>
     public static EntityId[] Spawn(EcsWorld world, PrefabData prefab, Vector3 position, Quaternion rotation,
-        EntityGroup group = default, Vector3? scale = null, IReadOnlyList<PrefabComponent>? overrides = null)
+        EntityGroup group = default, Vector3? scale = null, IReadOnlyList<PrefabComponent>? overrides = null,
+        Func<Position, bool>? wanted = null)
     {
-        var entities = new EntityId[prefab.Entities.Count];
-        for (var i = 0; i < entities.Length; i++)
+        var places = Places(prefab, position, rotation, scale ?? Vector3.One);
+        List<EntityId> entities = [with(places.Length)];
+        for (var i = 0; i < places.Length; i++)
         {
-            var entity = entities[i] = world.CreateEntity(group);
+            if (wanted?.Invoke(places[i].Position) == false) continue;
+            var entity = world.CreateEntity(group);
             SetComponents(world, entity, prefab.Entities[i].Components);
             if (i == 0 && overrides is not null) SetComponents(world, entity, overrides);
+            SetPlace(world, entity, places[i]);
+            entities.Add(entity);
         }
 
-        Place(world, prefab, entities, position, rotation, scale ?? Vector3.One);
-        return entities;
+        return [.. entities];
     }
 
     /// <summary>
@@ -61,8 +66,24 @@ public static class PrefabSpawner
     public static void Place(EcsWorld world, PrefabData prefab, ReadOnlySpan<EntityId> entities, Vector3 position,
         Quaternion rotation, Vector3 scale)
     {
-        var placements = new (Vector3 Position, Quaternion Rotation)[entities.Length];
-        for (var i = 0; i < entities.Length; i++)
+        var places = Places(prefab, position, rotation, scale);
+        for (var i = 0; i < entities.Length; i++) SetPlace(world, entities[i], places[i]);
+    }
+
+    private static void SetPlace(EcsWorld world, EntityId entity, in (Position Position, Rotation Rotation, Scale Scale) place)
+    {
+        world.Store<Position>().Set(entity, place.Position);
+        world.Store<Rotation>().Set(entity, place.Rotation);
+        world.Store<Scale>().Set(entity, place.Scale);
+    }
+
+    /// <summary>Where each of the prefab's entities is in the world.</summary>
+    private static (Position Position, Rotation Rotation, Scale Scale)[] Places(PrefabData prefab, Vector3 position,
+        Quaternion rotation, Vector3 scale)
+    {
+        var placements = new (Vector3 Position, Quaternion Rotation)[prefab.Entities.Count];
+        var places = new (Position, Rotation, Scale)[placements.Length];
+        for (var i = 0; i < places.Length; i++)
         {
             var source = prefab.Entities[i];
             (Vector3 Position, Quaternion Rotation) parent =
@@ -70,13 +91,11 @@ public static class PrefabSpawner
             var (local, localRotation, localScale) = PlaceOf(source.Components);
             placements[i] = (parent.Position + Vector3.Transform(local.Value, parent.Rotation),
                 parent.Rotation * localRotation);
-            world.Store<Position>().Set(entities[i], local with
-            {
-                Value = position + Vector3.Transform(placements[i].Position * scale, rotation),
-            });
-            world.Store<Rotation>().Set(entities[i], new Rotation(rotation * placements[i].Rotation));
-            world.Store<Scale>().Set(entities[i], new Scale { Value = localScale * scale });
+            places[i] = (local with { Value = position + Vector3.Transform(placements[i].Position * scale, rotation) },
+                new Rotation(rotation * placements[i].Rotation), new Scale { Value = localScale * scale });
         }
+
+        return places;
     }
 
     /// <summary>Where components put an entity relative to its parent.</summary>
