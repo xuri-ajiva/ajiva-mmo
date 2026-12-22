@@ -83,6 +83,9 @@ public abstract class ComponentType
     /// <inheritdoc cref="FromData"/>
     public abstract void Set(EcsWorld world, EntityId entity, ReadOnlySpan<u8> data);
 
+    /// <summary>The entity's component, boxed, or null if it has none.</summary>
+    public abstract object? Get(EcsWorld world, EntityId entity);
+
     /// <summary>Bytes of one value as <paramref name="audience"/> gets it, or 0 if every value has its own length.</summary>
     internal abstract i32 ValueSize(ComponentSync audience);
 
@@ -134,6 +137,9 @@ public class ComponentType<T>(ComponentScope scope, ComponentStorage storage, Co
 
     public override void Set(EcsWorld world, EntityId entity, ReadOnlySpan<u8> data) =>
         ((ComponentStore<T>)world.Store(this)).Set(entity, Read(data));
+
+    public override object? Get(EcsWorld world, EntityId entity) =>
+        world.FindStore(this) is ComponentStore<T> store && store.TryGet(entity, out var component) ? component : null;
 
     /// <inheritdoc cref="FromData"/>
     [UnconditionalSuppressMessage("Trimming", "IL2091",

@@ -33,6 +33,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     private readonly ILogger _logger;
     private readonly PlayMode _play;
     private readonly LiveGravityGunTarget _liveBodies;
+    private readonly LiveEntityInspector _liveEntities;
     private u64 _lastCatalogRevision;
     private i32? _previewVersion;
     private string _dragMergeKey = "";
@@ -54,6 +55,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         EditorWorkspace workspace,
         SceneTreePanel sceneTree,
         InspectorPanel inspector,
+        LiveEntityInspector liveEntities,
         SourcePublisher publisher,
         ManagementClient management,
         AssetBrowserWidgets browser,
@@ -63,6 +65,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
         _logger = logger;
         _play = new PlayMode(logger);
         _liveBodies = liveBodies;
+        _liveEntities = liveEntities;
         _workspace = workspace;
         _publisher = publisher;
         _management = management;
@@ -145,7 +148,7 @@ internal sealed class EditorDocumentManager : IEditorWidget
     /// <summary>Shows what the selected node looks like in the material panel.</summary>
     private void OpenSelectedMaterial()
     {
-        if (_workspace.Materials is { } materials) (materials.Active, materials.PanelOpen) = (null, true);
+        _workspace.Materials?.ShowSelected();
     }
 
     private void OpenMaterialButton(string id)
@@ -173,10 +176,13 @@ internal sealed class EditorDocumentManager : IEditorWidget
         return File.Exists(file) ? file : null;
     }
 
-    /// <summary>The materials that the node selected in the shown document uses, and may use another for.</summary>
+    /// <summary>The materials that the selected entity or the node selected in the shown document uses, and may use another for.</summary>
     public IReadOnlyList<MaterialSlot> SelectedMaterials()
     {
         var world = _workspace.ActiveWorld;
+        if (world.IsLive)
+            return _workspace.Selection.Kind == SelectionKind.LiveEntity &&
+                   _liveEntities.MaterialOf(_workspace.Selection.LiveEntity) is { } used ? [used] : [];
         if (!ReferenceEquals(_workspace.Selection.DocumentWorld, world) || _workspace.Selection.DocumentNodeId is not { } id) return [];
         if (_prefabs.TryGetValue(world, out var prefab) && prefab.Doc.Nodes.Find(node => node.Id == id) is { } part)
             return MaterialSlot.Of(prefab.Doc, part, () =>

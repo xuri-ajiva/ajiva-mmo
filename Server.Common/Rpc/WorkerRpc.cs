@@ -11,10 +11,10 @@ namespace Server.Common.Rpc;
 // Worker <-> worker (IBorder) is at the end; the design is in docs/physics-plan.md, "P10 + P11 design".
 
 /// <summary>
-/// Served by workers to <c>Management</c> peers: spawn a prefab on several workers at the same tick. The worker
-/// answers on <see cref="ISpawnCoordinator"/> on the same connection.
+/// Served by workers to <c>Management</c> peers: spawn a prefab on several workers at the same tick, and change what
+/// is there. The worker answers a spawn on <see cref="ISpawnCoordinator"/> on the same connection.
 /// </summary>
-[RpcSystem("worker.spawn", 2)]
+[RpcSystem("worker.spawn", 3)]
 public interface IWorkerSpawn : IRpcSystem
 {
     /// <summary>
@@ -30,6 +30,16 @@ public interface IWorkerSpawn : IRpcSystem
 
     /// <summary>Forget a prepared transaction, for example because another worker failed.</summary>
     void Abort(TransactionId transaction);
+
+    /// <summary>
+    /// Gives one of the worker's own entities a component, or replaces the one it has. What <c>LiveEdits</c> rules out,
+    /// and an entity that is gone by now, is only logged: the caller sees what the entity has in the world stream.
+    /// </summary>
+    /// <param name="data">The component as <see cref="ComponentType.ToData"/> writes it.</param>
+    void SetComponent(EntityId entity, ComponentTypeId component, ReadOnlySpan<u8> data);
+
+    /// <summary>Takes a component from one of the worker's own entities; as for <see cref="SetComponent"/>.</summary>
+    void RemoveComponent(EntityId entity, ComponentTypeId component);
 }
 
 /// <summary>Implemented by tools that spawn (the editor); called by workers after <see cref="IWorkerSpawn.Prepare"/>.</summary>

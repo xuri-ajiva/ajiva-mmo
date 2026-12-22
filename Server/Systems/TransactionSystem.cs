@@ -1,9 +1,11 @@
 ﻿using System.Diagnostics;
 using System.Numerics;
 using Common;
+using Common.Ecs;
 using Common.Networking.Rpc;
 using Common.Systems;
 using Server.Core;
+using Server.Management;
 using Server.Management.Transactions;
 using Server.Common.Core;
 using Server.Common.Management.Transactions;
@@ -14,7 +16,7 @@ namespace Server.Systems;
 
 /// <summary>
 /// Runs transactions that several workers execute on the same tick; today only spawns requested through
-/// <see cref="IWorkerSpawn"/>.
+/// <see cref="IWorkerSpawn"/>. Its edits of single entities (<see cref="LiveEntityEdits"/>) happen as they arrive.
 /// </summary>
 /// <remarks>
 /// <see cref="IWorkerSpawn"/> calls arrive from <see cref="ManagementSystem.Tick"/> on the tick thread under the
@@ -100,6 +102,19 @@ public class TransactionSystem(
         pending.Cancellation.Dispose();
         metrics.Transaction(TransactionOutcome.Aborted);
         logger.LogInformation("Aborted transaction {TransactionId}", transaction);
+    }
+
+    public void SetComponent(EntityId entity, ComponentTypeId component, ReadOnlySpan<u8> data) =>
+        LogRefused(entity, component, LiveEntityEdits.Set(world, entity, component, data));
+
+    public void RemoveComponent(EntityId entity, ComponentTypeId component) =>
+        LogRefused(entity, component, LiveEntityEdits.Remove(world, entity, component));
+
+    private void LogRefused(EntityId entity, ComponentTypeId component, string? reason)
+    {
+        if (reason is not null)
+            logger.LogWarning("Not changing the {Component} of {Entity}: {Reason}",
+                ComponentTypes.Find(component)?.Name ?? component.ToString(), entity, reason);
     }
 
     public void Tick(UpdateInfo info)

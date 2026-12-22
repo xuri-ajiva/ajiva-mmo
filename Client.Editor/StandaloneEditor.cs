@@ -90,6 +90,7 @@ builder.Services.AddScoped<CameraWidgets>();
 // Unified 6-panel editor shell (plus Viewport in ViewPortRenderer).
 builder.Services.AddScoped<SceneTreePanel>();
 builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<SceneTreePanel>());
+builder.Services.AddScoped<LiveEntityInspector>();
 builder.Services.AddScoped<InspectorPanel>();
 builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<InspectorPanel>());
 builder.Services.AddScoped<IEditorWidget, AssetHubPanel>();

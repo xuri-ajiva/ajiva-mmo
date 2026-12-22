@@ -27,6 +27,9 @@ public sealed class MaterialLibrary(PreviewAssets assets, MaterialPreviews previ
 
     public bool PanelOpen { get; set; }
 
+    /// <summary>Opens the panel on the material of what is selected.</summary>
+    public void ShowSelected() => (Active, PanelOpen) = (null, true);
+
     /// <summary>Tells which of the names a model part may have been cooked under is in the catalog.</summary>
     public Func<AssetId, bool>? CatalogContains { get; set; }
 

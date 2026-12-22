@@ -51,7 +51,7 @@ public static class ComponentInspector
             }
 
             ImGui.PushID(compName);
-            changed |= DrawStructFields(type.ClrType, compObj, documentFilePath, onAsyncChange, openMaterial);
+            changed |= DrawFields(type.ClrType, compObj, documentFilePath, onAsyncChange, openMaterial);
             ImGui.PopID();
         }
 
@@ -84,7 +84,8 @@ public static class ComponentInspector
         return changed;
     }
 
-    private static bool DrawStructFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj, string? documentFilePath, Action? onAsyncChange, Action? openMaterial)
+    /// <summary>Draws the fields of one component; see <see cref="Draw"/>.</summary>
+    internal static bool DrawFields([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType, JsonObject obj, string? documentFilePath, Action? onAsyncChange, Action? openMaterial)
     {
         var changed = false;
         foreach (var field in clrType.GetFields(BindingFlags.Public | BindingFlags.Instance))
@@ -213,6 +214,50 @@ public static class ComponentInspector
         return false;
     }
 
+    /// <summary>Whether <see cref="DrawFields"/> has a widget for everything in the component.</summary>
+    internal static bool CanEdit([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType) =>
+        Members(clrType).All(member => member.Type == typeof(f32) || member.Type == typeof(i32) || member.Type == typeof(u32) ||
+                                       member.Type == typeof(u16) || member.Type == typeof(u8) || member.Type == typeof(bool) ||
+                                       member.Type == typeof(Vector3) || member.Type == typeof(Quaternion) ||
+                                       member.Type == typeof(AssetId) || member.Type.IsEnum);
+
+    /// <summary>A component as <see cref="DrawFields"/> edits it. Members it has no widget for are left out.</summary>
+    /// <param name="nameOf">What to call an asset, instead of by its id.</param>
+    internal static JsonObject ToJson(object component, Func<AssetId, string?> nameOf)
+    {
+        var obj = new JsonObject();
+        foreach (var (name, _, read) in Members(component.GetType()))
+        {
+            JsonNode? value = read(component) switch
+            {
+                f32 number => number,
+                i32 number => number,
+                u32 number => (i32)Math.Min(number, i32.MaxValue),
+                u16 number => (i32)number,
+                u8 number => (i32)number,
+                bool flag => flag,
+                Vector3 vector => PrefabDocument.WriteVec3(vector),
+                Quaternion rotation => PrefabDocument.WriteQuat(rotation),
+                AssetId id => id == default ? "" : nameOf(id) ?? id.ToString(),
+                Enum choice => choice.ToString(),
+                _ => null,
+            };
+            if (value is not null) obj[name] = value;
+        }
+
+        return obj;
+    }
+
+    /// <summary>The members a component is made of, as <see cref="DrawFields"/> shows them.</summary>
+    internal static IEnumerable<(string Name, Type Type, Func<object, object?> Read)> Members([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType) =>
+    [
+        .. clrType.GetFields(BindingFlags.Public | BindingFlags.Instance)
+            .Select(field => (field.Name, field.FieldType, (Func<object, object?>)field.GetValue)),
+        .. clrType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(property => property.CanRead && property.CanWrite && property.GetIndexParameters().Length == 0)
+            .Select(property => (property.Name, property.PropertyType, (Func<object, object?>)property.GetValue)),
+    ];
+
     public static JsonObject CreateDefaultJson([DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] Type clrType)
     {
         if (clrType == typeof(RigidBody))
@@ -223,6 +268,19 @@ public static class ComponentInspector
                 ["Shape"] = "Box",
                 ["Size"] = PrefabDocument.WriteVec3(new Vector3(0.5f)),
                 ["Material"] = "Wood",
+            };
+        }
+
+        if (clrType == typeof(Scale)) return new JsonObject { ["Value"] = PrefabDocument.WriteVec3(Vector3.One) };
+        if (clrType == typeof(PointLight))
+        {
+            return new JsonObject
+            {
+                ["Color"] = PrefabDocument.WriteVec3(Vector3.One),
+                ["Intensity"] = 10f,
+                ["Radius"] = 8f,
+                ["Offset"] = PrefabDocument.WriteVec3(Vector3.Zero),
+                ["CastShadows"] = false,
             };
         }
 

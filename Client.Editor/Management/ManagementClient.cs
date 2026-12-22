@@ -4,6 +4,7 @@ using Client.Game;
 using Client.Networking;
 using Common;
 using Common.Config;
+using Common.Ecs;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
@@ -246,6 +247,36 @@ public sealed class ManagementClient(
         // The worker fills an area with a grid; one smaller than its spacing holds a single point.
         Spawn(prefab, revision, [(owner, position, position + Vector3.One)], 2);
         return null;
+    }
+
+    /// <summary>Whether there is a connection to change <paramref name="server"/>'s entities. Render thread only.</summary>
+    public bool CanEdit(ServerId server) => _servers.GetValueOrDefault(server)?.Spawn is not null;
+
+    /// <summary>
+    /// Asks the server that has <paramref name="entity"/> to give it <paramref name="component"/>, a boxed
+    /// <paramref name="type"/>, instead of the one it has, if any. Render thread only.
+    /// </summary>
+    /// <returns>False if there is no connection to it.</returns>
+    public bool SetComponent(NetEntId entity, ComponentType type, object component) =>
+        TryEdit(entity, worker => worker.SetComponent(entity.Entity, type.Id, type.ToData(component)));
+
+    /// <summary>As <see cref="SetComponent"/>, but takes the component away.</summary>
+    public bool RemoveComponent(NetEntId entity, ComponentType type) =>
+        TryEdit(entity, worker => worker.RemoveComponent(entity.Entity, type.Id));
+
+    private bool TryEdit(NetEntId entity, Action<IWorkerSpawn> edit)
+    {
+        if (_servers.GetValueOrDefault(entity.Server)?.Spawn is not { } worker) return false;
+        try
+        {
+            edit(worker);
+            return true;
+        }
+        catch (RpcException e)
+        {
+            logger.LogWarning(e, "Could not send a change of {Entity}", entity);
+            return false;
+        }
     }
 
     private void Spawn(AssetId prefab, u64 revision, List<(PerServerManagementWorker Server, Vector3 Min, Vector3 Max)> targets,
