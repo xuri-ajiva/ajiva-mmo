@@ -625,6 +625,9 @@ public class Instanced3dDeferredRenderer(
         for (var i = 0; i < _lightMaps.Count; i++)
             if (_detailWalk.ChangesFor(firstLight + i) != DetailChanges.None) lights.Invalidate(_lightMaps[i].Light.Id);
         details.Update();
+        if (SurfaceView != SurfaceView.Loaded) return;
+        _detailWalk.Mark(_sceneRenderCollection.Meshes);
+        _detailWalk.Mark(DynamicInstances.Meshes);
     }
 
     /// <summary>Applies the loaded level's lights, probes, and base environment once whenever <see cref="Scene.CurrentLevelData"/> changes.</summary>

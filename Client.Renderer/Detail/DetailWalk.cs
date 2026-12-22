@@ -21,6 +21,18 @@ public enum DetailViewKind
     TintedShadow,
 }
 
+/// <summary>
+/// What <see cref="SurfaceView.Loaded"/> shows, in bits of <see cref="PbrMaterial.TextureFlags"/> that nothing else uses:
+/// 0 if there is nothing to load or drop, <see cref="Complete"/> plus how many steps are missing, or <see cref="Spare"/>.
+/// </summary>
+internal static class LoadedDetail
+{
+    public const i32 Shift = 16;
+    public const u32 Mask = 15u << Shift;
+    public const u32 Complete = 1, Spare = 15;
+    public const i32 MostMissing = 4;
+}
+
 /// <summary>What of a shadow map is out of date.</summary>
 [Flags]
 public enum DetailChanges
@@ -131,6 +143,31 @@ public sealed class DetailWalk
         }
 
         static Vector3 Row(f32 x, f32 y, f32 z) => new(x, y, z);
+    }
+
+    /// <summary>Notes on the draws' materials what is loaded of them, for <see cref="SurfaceView.Loaded"/>.</summary>
+    public void Mark(IReadOnlyList<PbrInstancedMeshBuffer> draws)
+    {
+        foreach (var draw in draws)
+        {
+            ListTextures(draw);
+            if (draw.Mesh.Data.Detail is { Steps.Length: > 0 } mesh) _textures.Add((mesh, 0));
+            var (missing, spare) = (draw.MeshPending ? LoadedDetail.MostMissing : 0, false);
+            foreach (var (part, _) in _textures)
+            {
+                missing = Math.Max(missing, part.Wanted - part.Loaded);
+                spare |= part.Loaded > part.Wanted;
+            }
+
+            var state = missing > 0 ? LoadedDetail.Complete + (u32)Math.Min(missing, LoadedDetail.MostMissing)
+                : spare ? LoadedDetail.Spare
+                : _textures.Count > 0 ? LoadedDetail.Complete : 0;
+            ref var flags = ref draw.Material.TextureFlags;
+            var marked = flags & ~LoadedDetail.Mask | state << LoadedDetail.Shift;
+            if (marked == flags) continue;
+            flags = marked;
+            draw.WriteMaterial();
+        }
     }
 
     /// <summary>Lists the draw's textures that can get finer, with how much of the surface each takes up once.</summary>

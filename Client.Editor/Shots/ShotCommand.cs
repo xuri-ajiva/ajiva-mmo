@@ -689,7 +689,7 @@ internal static class ShotCommand
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
 /// <param name="MeshDetail">For example <c>{ "pixelError": 0 }</c> for all triangles; the renderer's default when left out.</param>
 /// <param name="GpuMemory">For meshes and textures, in megabytes; the renderer's default when left out.</param>
-/// <param name="SurfaceView"><c>Levels</c>, <c>Meshlets</c> or <c>Triangles</c> colors surfaces by those.</param>
+/// <param name="SurfaceView"><c>Levels</c>, <c>Meshlets</c>, <c>Triangles</c> or <c>Loaded</c> colors surfaces by those.</param>
 /// <param name="ExtraLights">Lights strewn over the level besides its own.</param>
 /// <param name="Colliders">Shows what the level collides with, as lines.</param>
 /// <param name="Volumes">Shows its triggers and mood zones, as lines.</param>

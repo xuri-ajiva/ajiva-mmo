@@ -300,7 +300,7 @@ public partial class PbrForwardShader
 
         if (ubScene.SurfaceView != 0u)
         {
-            emissive = SurfaceDebug.Glow(ubScene.SurfaceView, visibleMeshlets.Items[v.Index >> 8], v.Index & 255u,
+            emissive = SurfaceDebug.Glow(ubScene.SurfaceView, visibleMeshlets.Items[v.Index >> 8], v.Index & 255u, flags,
                 dot(geometricNormal, normalize(ubScene.CameraPosition - v.WorldPosition.xyz)));
             baseColor = vec4(vec3(0.0f), baseColor.a);
             metallic = 0.0f;

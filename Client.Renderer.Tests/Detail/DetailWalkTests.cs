@@ -77,6 +77,32 @@ public sealed class DetailWalkTests
     }
 
     [Fact]
+    public async Task Materials_say_what_is_missing_and_shadows_dont_care()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        using var draw = Draw(gpu, AlphaMode.Mask, At(5));
+        draw.WorldBounds = (new Vector3(4), new Vector3(6));
+        draw.Write();
+        PbrInstancedMeshBuffer[] draws = [draw];
+        var statics = new StaticDraws(shaded: true);
+        statics.Update(draws, true, out _);
+
+        Assert.Equal(LoadedDetail.Complete, Marked());
+        _normal.Sight = 1000;
+        new DetailPlan().Decide([_mesh, _color, _normal], 0, 0, []);
+        Assert.Equal(LoadedDetail.Complete + 1, Marked());
+        Assert.True(statics.Update(draws, true, out var changed));
+        Assert.Equal(0, changed.Length);
+
+        uint Marked()
+        {
+            new DetailWalk().Mark([draw]);
+            Assert.Equal(PbrMaterials.BaseColorBit | PbrMaterials.NormalBit, draw.Material.TextureFlags & ~LoadedDetail.Mask);
+            return (draw.Material.TextureFlags & LoadedDetail.Mask) >> LoadedDetail.Shift;
+        }
+    }
+
+    [Fact]
     public async Task Static_draws_report_where_they_changed_but_not_that_they_got_finer()
     {
         await using var gpu = await TestGpu.StartAsync();

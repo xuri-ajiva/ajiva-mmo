@@ -23,7 +23,7 @@ public sealed class RenderSettingsWidgets(
     private static readonly Vector4 Muted = new(.6f, .6f, .6f, 1f);
     private static readonly u32[] MapSizes = [1024, 2048, 4096];
     private static readonly string[] MapSizeLabels = ["1024", "2048", "4096"];
-    private static readonly string[] SurfaceViewLabels = ["Shading", "Level of detail", "Meshlet", "Triangle"];
+    private static readonly string[] SurfaceViewLabels = ["Shading", "Level of detail", "Meshlet", "Triangle", "Loaded detail"];
 
     // How much each new reading moves a displayed time; low enough that the numbers can be read.
     private const double Smoothing = 0.1;
@@ -156,7 +156,9 @@ public sealed class RenderSettingsWidgets(
         var view = (i32)renderer.SurfaceView;
         if (ImGui.Combo("Color by", ref view, SurfaceViewLabels, SurfaceViewLabels.Length))
             renderer.SurfaceView = (SurfaceView)view;
-        Tooltip("Levels go from red for the original over green to violet for the coarsest.");
+        Tooltip(renderer.SurfaceView == SurfaceView.Loaded
+            ? "Green has all that shows, yellow to red lacks detail, blue has more than would show."
+            : "Levels go from red for the original over green to violet for the coarsest.");
         PassTimes(RenderPassNames.GeometryCulling, RenderPassNames.DepthPyramid);
         var (kept, culled) = renderer.CameraDraws;
         ImGui.TextColored(Muted, $"  Meshes: {kept}, {culled} outside the view");
