@@ -1,5 +1,7 @@
 using System.Numerics;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text;
 using Client.Renderer.Instancing;
 using Client.Renderer.Resources;
 using Client.WebGpu;
@@ -81,9 +83,9 @@ public sealed class LiveUpdateTests : IAsyncLifetime
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     /// <summary>Cooks the model with Red's red channel at <paramref name="red"/> and publishes it.</summary>
-    private void Publish(string red)
+    private void Publish(string red, string model = Model)
     {
-        File.WriteAllText(Path.Combine(_folder, "model.obj"), Model);
+        File.WriteAllText(Path.Combine(_folder, "model.obj"), model);
         File.WriteAllText(Path.Combine(_folder, "model.mtl"), $"newmtl Red\nKd {red} 0 0\nnewmtl Blue\nKd 0 0 1\n");
         var session = new CookSession(_source.Blobs);
         new ModelCooker(session, new SourceFiles(_folder), null, NullLogger.Instance).Cook(
@@ -133,6 +135,31 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         Assert.Equal([0f, 0.5f], DrawnRed());
         Assert.Equal(meshes, _scene.RenderableInstances.Meshes.Select(draw => draw.Mesh.Data).ToHashSet());
         Assert.All(_scene.RenderableInstances.Meshes, draw => Assert.False(draw.MeshPending));
+    }
+
+    [Fact]
+    public async Task A_large_mesh_shows_coarse_until_its_second_blob_is_there()
+    {
+        var (positions, triangles) = MeshletBuilderTests.Sphere(120);
+        var obj = new StringBuilder("mtllib model.mtl\nusemtl Red\no Ball\n");
+        foreach (var vertex in positions)
+            obj.AppendLine(CultureInfo.InvariantCulture, $"v {vertex.Position.x} {vertex.Position.y} {vertex.Position.z}");
+        foreach (var corners in triangles.Chunk(3))
+            obj.AppendLine(CultureInfo.InvariantCulture, $"f {corners[0] + 1} {corners[1] + 1} {corners[2] + 1}");
+        Publish("1", obj.ToString());
+        _scene.LoadLevel("test");
+        await FramesUntilAsync(() => LevelIsAt(1));
+
+        var draw = Assert.Single(_scene.RenderableInstances.Meshes);
+        var coarse = draw.Mesh.Geometry;
+        Assert.InRange(coarse.MostDrawn, 1u, (uint)triangles.Length / 3 / 2);
+        Assert.True(_scene.IsStreaming, "The second blob arrived before the level was shown.");
+
+        await FramesUntilAsync(() => !_scene.IsStreaming);
+
+        Assert.Same(draw, Assert.Single(_scene.RenderableInstances.Meshes));
+        Assert.NotEqual(coarse.Meshlets, draw.Mesh.Geometry.Meshlets);
+        Assert.InRange(draw.Mesh.Geometry.MostDrawn, (uint)triangles.Length / 3 * 9 / 10, (uint)triangles.Length / 3);
     }
 
     [Fact]

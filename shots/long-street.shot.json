@@ -1,0 +1,8 @@
+{
+  // For levels of detail; add "surfaceView": "Levels" or "meshDetail": { "pixelError": 0 } to compare.
+  "level": "long-street",
+  "cameras": [
+    { "name": "street-along", "position": [0, 1.8, 2], "yaw": -90, "pitch": -2 },
+    { "name": "street-above", "position": [0, 30, 20], "yaw": -90, "pitch": -20 }
+  ]
+}
