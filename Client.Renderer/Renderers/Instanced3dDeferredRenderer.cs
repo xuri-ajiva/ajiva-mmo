@@ -176,7 +176,18 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How coarse meshes may get; read every frame.</summary>
     public MeshDetail MeshDetail { get; set; } = new();
-    public SurfaceView SurfaceView { get; set; }
+
+    /// <summary>What colors surfaces. The colors glow, so changing it drops the light that built up from the last ones.</summary>
+    public SurfaceView SurfaceView
+    {
+        get;
+        set
+        {
+            if (field == value) return;
+            field = value;
+            CutCamera();
+        }
+    }
 
     /// <summary>Light shadow maps drawn in the last frame, and those still waiting for their turn.</summary>
     public (i32 Drawn, i32 Waiting) LightShadowMaps =>

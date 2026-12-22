@@ -100,9 +100,10 @@ public sealed class AssetInventory(AssetClient client, ILogger logger)
     internal static AssetStatus StatusOf(AssetEntry entry, IReadOnlySet<BlobHash> loaded,
         IReadOnlySet<BlobHash> downloading, Func<BlobHash, bool> isCached)
     {
-        // A client downloads only what it draws, so a missing collision blob doesn't make a mesh remote. Assets without
-        // a render blob, such as prefabs, count with everything they have.
-        var blobs = entry.Blobs.Where(AssetResources.IsRenderBlob).ToList();
+        // A client downloads only what it draws, so a missing collision blob doesn't make a mesh remote; the blobs with
+        // its finest detail, which load last, do count. Assets without a render blob, such as prefabs, count with
+        // everything they have.
+        var blobs = entry.Blobs.Where(blob => (blob.Channel & AssetChannels.Render) != 0).ToList();
         if (blobs.Count == 0) blobs = [.. entry.Blobs];
         var availability =
             blobs.Any(blob => loaded.Contains(blob.Hash)) ? AssetAvailability.Loaded
