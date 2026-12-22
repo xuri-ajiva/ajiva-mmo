@@ -287,7 +287,8 @@ public sealed partial record LevelVolumeEffects(
 public sealed partial record LevelCollisionData(
     IReadOnlyList<PhysicsMaterialData> Materials,
     IReadOnlyList<LevelColliderInstance> Instances,
-    IReadOnlyList<LevelTriggerVolume> Triggers);
+    IReadOnlyList<LevelTriggerVolume> Triggers,
+    IReadOnlyList<LevelSubLevel>? SubLevels = null);
 
 /// <summary>A placed prefab or inline ECS entity spawned by the worker owning its region.</summary>
 /// <param name="CastShadows">False turns off the shadows of all its entities, whatever the prefab says.</param>

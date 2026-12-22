@@ -17,11 +17,11 @@ namespace Client.Game;
 /// asleep, hits something, changes chunk) and as a correction every few seconds; the renderer glides to those.
 /// </summary>
 /// <remarks>
-/// The static world is the collision of the level the <see cref="Scene"/> shows, loaded in the background; until then,
-/// or without an asset server, a flat ground at y = 0 stands in, like on the workers. Bodies the server put to sleep
-/// stay where the server has them (<see cref="EcsPhysics.HoldBodiesAtRest"/>). Bodies farther than
-/// <see cref="SimulationChunks"/> chunks from the camera only move on along their last velocity (P6): the client has
-/// chunks up to 16 away, so what it simulates never touches what it doesn't have.
+/// The static world is the collision of the level the <see cref="Scene"/> shows (<see cref="ClientLevelColliders"/>),
+/// loaded in the background; until then, or without an asset server, a flat ground at y = 0 stands in, like on the
+/// workers. Bodies the server put to sleep stay where the server has them (<see cref="EcsPhysics.HoldBodiesAtRest"/>).
+/// Bodies farther than <see cref="SimulationChunks"/> chunks from the camera only move on along their last velocity (P6):
+/// the client has chunks up to 16 away, so what it simulates never touches what it doesn't have.
 /// </remarks>
 [ExcludeFromInterception]
 public sealed class ClientPhysicsSystem : IHostedService, IDisposable
@@ -46,16 +46,12 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private readonly ICamera _camera;
     private readonly ILogger<ClientPhysicsSystem> _logger;
     private readonly PeriodicUpdater? _updater;
-    private readonly IAssetSource? _assets;
+    private readonly ClientLevelColliders? _level;
     private readonly EcsPhysics _physics;
     private readonly ClientDestruction? _destruction;
     private readonly WalkingPlayer? _player;
     private readonly PoseSmoothing _smoothing = new();
     private PeriodicUpdater.UpdateHandle? _updateHandle;
-    private CancellationTokenSource? _levelLoad;
-    private string? _levelName;
-    private u64 _levelRevision;
-    private LevelColliderSet? _pendingLevel;
     private u64 _tick;
 
     public ClientPhysicsSystem(NClientEcsWorld world, ClientNetworkManager network, Scene scene, ICamera camera,
@@ -68,7 +64,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         _camera = camera;
         _logger = logger;
         _updater = updater;
-        _assets = assets;
+        _level = assets is null ? null : new ClientLevelColliders(assets, logger);
         _physics = new EcsPhysics(world, world.DeletedBodies, logger)
         {
             HoldBodiesAtRest = true,
@@ -112,26 +108,32 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         _network.GameLogic.OnOwnEntityChanged -= _physics.RebuildBody;
         _updateHandle?.Dispose();
         _updateHandle = null;
-        _levelLoad?.Cancel();
+        _level?.Dispose();
     }
 
     public void Update(UpdateInfo info)
     {
-        FollowLevel();
+        if (_world.Grid is { } grid)
+        {
+            var chunk = grid.GridInfo.ChunkSize;
+            _physics.SimulationRadius = SimulationChunks * (f32)Math.Max(chunk.X, chunk.Z);
+        }
+
+        if (_scene.AssetLevel is { } shown) _level?.SetLevel(shown.Level);
+        var level = _level?.Update(_camera.View.Position, _physics.SimulationRadius);
         using var sync = _world.Sync.EnterScope();
-        TakeLevel();
+        if (level is not null) TakeLevel(level);
         StepBodies();
         // At the pace of the picture, not of the ticks, so that walking is smooth.
         if (_player?.Exists == true) _player.Step(Physics, MathF.Min(info.DeltaTime, 0.1f));
     }
 
-    private void TakeLevel()
+    private void TakeLevel(LevelColliderSet level)
     {
-        if (Interlocked.Exchange(ref _pendingLevel, null) is not { } level) return;
         var triangles = _physics.SetStaticWorld(level.Colliders, level.Volumes);
         Level = level;
         _logger.LogInformation("Level {Level} collides: {Colliders} meshes, {Triangles} triangles",
-            _levelName, level.Colliders.Count, triangles);
+            _level?.LevelName, level.Colliders.Count, triangles);
     }
 
     /// <summary>Catches up with the cluster's ticks; without a connection there are none, and no bodies.</summary>
@@ -149,11 +151,6 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         var deltaTime = (f32)schedule.Interval.TotalSeconds;
 
         _physics.Focus = _camera.View.Position;
-        if (_world.Grid is { } grid)
-        {
-            var chunk = grid.GridInfo.ChunkSize;
-            _physics.SimulationRadius = SimulationChunks * (f32)Math.Max(chunk.X, chunk.Z);
-        }
 
         // What arrived since the last step describes the start of LatestStateTick; this world is at _tick.
         var stateTick = _network.GameLogic.LatestStateTick;
@@ -172,32 +169,5 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         // Only after a tick: the draws are interpolated from one tick's poses to the next, so publishing the same poses
         // again on a frame without a tick would restart that and stall the parts.
         if (stepped) _destruction?.AfterStep(_smoothing);
-    }
-
-    /// <summary>Loads the collision of the level the scene shows, when that changes or republishes.</summary>
-    private void FollowLevel()
-    {
-        var status = _scene.AssetLevel;
-        if (status is null || _assets is null) return;
-        if (status.Level == _levelName && status.Revision == _levelRevision) return;
-        var name = _levelName = status.Level;
-        _levelRevision = status.Revision;
-        _levelLoad?.Cancel();
-        var load = _levelLoad = new CancellationTokenSource();
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                Volatile.Write(ref _pendingLevel, await LevelColliders.LoadAsync(_assets, name, token: load.Token));
-            }
-            catch (OperationCanceledException) when (load.IsCancellationRequested)
-            {
-            }
-            catch (Exception e)
-            {
-                _logger.LogWarning(e, "Level {Level} has no collision here: it could not be loaded; a flat ground stands in",
-                    name);
-            }
-        }, CancellationToken.None);
     }
 }

@@ -195,12 +195,15 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         try
         {
             var (min, max) = RegionBounds(_config, margin: 1);
-            var level = await LevelColliders.LoadAsync(assets, levelName,
-                (lower, upper) => lower.X <= max.X && upper.X >= min.X && lower.Z <= max.Y && upper.Z >= min.Y, token);
-            var entities = await LoadEntitiesAsync(levelName, assets, token);
+            var level = await LevelColliders.LoadAsync(assets, levelName, InRegion, token);
+            foreach (var problem in level.Problems) _logger.LogError("Level {Level} has no collision in {Problem}", levelName, problem);
+            var entities = await LoadEntitiesAsync(levelName, assets, InRegion, token);
             if (token.IsCancellationRequested) return;
             lock (_levelLock) _loadedAssets = level.ClosureAssets.Union(entities?.Assets ?? new HashSet<AssetId>()).ToHashSet();
             UseLevel(level, levelName, clearEntities, entities);
+
+            bool InRegion(Vector3 lower, Vector3 upper) =>
+                lower.X <= max.X && upper.X >= min.X && lower.Z <= max.Y && upper.Z >= min.Y;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -212,11 +215,12 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     }
 
     /// <returns>Null if they can't be loaded; the level is there without them then.</returns>
-    private async Task<LevelEntities?> LoadEntitiesAsync(string levelName, IAssetSource assets, CancellationToken token)
+    private async Task<LevelEntities?> LoadEntitiesAsync(string levelName, IAssetSource assets,
+        Func<Vector3, Vector3, bool> inRegion, CancellationToken token)
     {
         try
         {
-            var entities = await LevelEntities.LoadAsync(assets, levelName, token);
+            var entities = await LevelEntities.LoadAsync(assets, levelName, inRegion, token);
             foreach (var problem in entities.Problems) _logger.LogError("Level {Level} starts without {Problem}", levelName, problem);
             return entities;
         }

@@ -22,7 +22,7 @@ public sealed class LevelCookerTests
         new("Tangent", VertexElementFormat.Float32x4, 44),
     ]);
 
-    private sealed class ProjectKit : IDisposable
+    internal sealed class ProjectKit : IDisposable
     {
         private readonly string _root = Path.Combine(Path.GetTempPath(), "ajiva-level-" + Guid.NewGuid().ToString("N"));
         public string ProjectRoot { get; }

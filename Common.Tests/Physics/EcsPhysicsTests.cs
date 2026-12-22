@@ -9,6 +9,35 @@ namespace Common.Tests.Physics;
 
 public class EcsPhysicsTests
 {
+    [Fact]
+    public void Static_bodies_stay_when_others_come_and_go()
+    {
+        var world = new EcsWorld(EcsSide.Client);
+        var physics = new EcsPhysics(world, world.DeletedBodies, NullLogger.Instance);
+        var (floor, wall, roof) = (Box(0), Box(20), Box(40));
+        physics.SetStaticWorld([floor, wall]);
+        var first = Bodies();
+        Assert.Equal(2, first.Count);
+
+        physics.SetStaticWorld([roof, floor]);
+        var second = Bodies();
+        Assert.Equal(2, second.Count);
+        Assert.Single(first.Intersect(second));
+
+        physics.SetStaticWorld([]);
+        Assert.Empty(Bodies());
+
+        StaticCollider Box(float x) => new(ConvexHull.Box(new Vector3(1)), new RigidTransform(new Vector3(x, 0, 0), Quaternion.Identity),
+            SurfaceMaterials.Get(SurfaceMaterial.Stone), "box");
+
+        List<BodyId> Bodies()
+        {
+            List<BodyId> found = [];
+            physics.Physics.Find(Aabb.Around(Vector3.Zero, new Vector3(100)), found);
+            return found;
+        }
+    }
+
     /// <summary>
     /// A received state is led on by its velocities, which are the mass centre's: a body spinning in place about a centre
     /// far from its origin (a loose part in a structure's frame) stays in place, rather than swinging around its origin.

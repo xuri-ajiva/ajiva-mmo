@@ -31,7 +31,10 @@ public sealed class LevelCooker(
     public const string LevelSuffix = ".level.json";
     private const string PrefabSuffix = ".prefab.json";
 
-    /// <summary>How far a streamed sub-level reaches, in its own space, and when it loads, unless its node says so.</summary>
+    /// <summary>
+    /// How far a streamed sub-level reaches, in its own space, unless its node says so or it is cooked from a file, which
+    /// tells.
+    /// </summary>
     public static readonly Vector3 DefaultSubLevelMin = new(-16, -8, -16), DefaultSubLevelMax = new(16, 16, 16);
 
     public const f32 DefaultLoadDistance = 150;
@@ -53,6 +56,7 @@ public sealed class LevelCooker(
     };
 
     private readonly Dictionary<string, AssetId> _cookedLevels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<AssetId, (Vector3 Min, Vector3 Max)> _levelBounds = [];
     private readonly HashSet<string> _activeLevels = new(StringComparer.OrdinalIgnoreCase);
     private readonly PrefabCooker _prefabCooker = prefabs ?? new PrefabCooker(session, known, models);
     private readonly TagRegistry _tags = tags ?? TagRegistry.Empty;
@@ -101,10 +105,11 @@ public sealed class LevelCooker(
         var staticScene = new StaticScene(context.StaticInstances,
             [.. context.MeshBounds.Select(pair => new StaticMeshBounds(pair.Key, pair.Value.Min, pair.Value.Max))]);
         var renderData = new LevelRenderData(staticScene, environment, context.Lights, context.Probes, context.Zones, context.SubLevels);
-        var collisionData = new LevelCollisionData(context.PhysicsMaterials, context.Colliders, context.Triggers);
+        var collisionData = new LevelCollisionData(context.PhysicsMaterials, context.Colliders, context.Triggers, context.SubLevels);
         var logicData = new LevelLogicData(context.Spawns, context.Markers, context.Scripts, context.Preload, context.SubLevels);
 
         var id = AssetId.FromKey($"{key}/level");
+        if (BoundsOf(context) is { } bounds) _levelBounds[id] = bounds;
         session.Add(new AssetEntry(id, AssetType.Level, key,
             [
                 session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(renderData)),
@@ -113,6 +118,25 @@ public sealed class LevelCooker(
             ],
             [.. context.Dependencies.Select(pair => new AssetDependency(pair.Key, pair.Value))]));
         return id;
+    }
+
+    /// <summary>Around all a level shows, collides with, starts with and streams; null if that is nothing.</summary>
+    private static (Vector3 Min, Vector3 Max)? BoundsOf(WalkContext level)
+    {
+        IReadOnlyList<(Vector3 Min, Vector3 Max)> boxes =
+        [
+            .. level.StaticInstances.Select(mesh => ModelCooker.TransformBounds(level.MeshBounds[mesh.Mesh], mesh.Transform)),
+            .. level.Colliders.Select(collider => (collider.BoundsMin, collider.BoundsMax)),
+            .. level.Triggers.Select(trigger => new LevelPlacement(trigger.Position, trigger.Rotation, trigger.Size)
+                .Place(new Vector3(-0.5f), new Vector3(0.5f))),
+            .. level.Lights.Select(light => (light.Position, light.Position)),
+            .. level.Spawns.Select(spawn => (spawn.Position, spawn.Position)),
+            .. level.SubLevels.Select(inner => new LevelPlacement(inner.Position, inner.Rotation, inner.Scale)
+                .Place(inner.BoundsMin, inner.BoundsMax)),
+        ];
+        return boxes.Count == 0
+            ? null
+            : (boxes.Select(box => box.Min).Aggregate(Vector3.Min), boxes.Select(box => box.Max).Aggregate(Vector3.Max));
     }
 
     /// <summary>
@@ -479,8 +503,9 @@ public sealed class LevelCooker(
             lods.Add(new LevelSubLevelLod(lod.Distance, SoftLevel(expanded, ctx.Directory)));
         }
 
-        var boundsMin = ToVector3(sub.BoundsMin, DefaultSubLevelMin, $"{nodeContext}.sublevel.boundsMin");
-        var boundsMax = ToVector3(sub.BoundsMax, DefaultSubLevelMax, $"{nodeContext}.sublevel.boundsMax");
+        var (reachMin, reachMax) = _levelBounds.GetValueOrDefault(subId, (DefaultSubLevelMin, DefaultSubLevelMax));
+        var boundsMin = ToVector3(sub.BoundsMin, reachMin, $"{nodeContext}.sublevel.boundsMin");
+        var boundsMax = ToVector3(sub.BoundsMax, reachMax, $"{nodeContext}.sublevel.boundsMax");
         var loadDistance = sub.LoadDistance ?? DefaultLoadDistance;
         var unloadDistance = sub.UnloadDistance ?? loadDistance * 1.2f;
         ctx.SubLevels.Add(new LevelSubLevel(

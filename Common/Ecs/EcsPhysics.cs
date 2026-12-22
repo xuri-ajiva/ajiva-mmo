@@ -41,7 +41,7 @@ public sealed class EcsPhysics
     private readonly ComponentStore<Scale> _scale;
     private readonly ComponentStore<Velocity> _velocity;
     private readonly Dictionary<(ColliderShape, Vector3), Shape> _shapes = [];
-    private readonly List<BodyId> _staticBodies = [];
+    private readonly Dictionary<StaticCollider, BodyId> _staticBodies = [];
 
     /// <summary>Changes after this version are looked at in the next <see cref="SyncIn"/>.</summary>
     private u32 _seenVersion;
@@ -129,26 +129,33 @@ public sealed class EcsPhysics
 
     /// <summary>
     /// Replaces the static world (level geometry, a stand-in ground) with <paramref name="colliders"/>, and its volumes.
+    /// Colliders that were there before, with the same <see cref="StaticCollider.Shape"/> object, keep their bodies, so
+    /// what rests on them isn't woken when a level streams in somewhere else.
     /// </summary>
     /// <returns>Triangles in the new static world.</returns>
     public i32 SetStaticWorld(IReadOnlyList<StaticCollider> colliders, IReadOnlyList<PhysicsVolume>? volumes = null)
     {
         Physics.SetVolumes(volumes ?? []);
-        foreach (var body in _staticBodies)
+        var wanted = colliders.ToHashSet();
+        foreach (var (collider, body) in _staticBodies)
+        {
+            if (wanted.Contains(collider)) continue;
             if (Physics.IsValid(body)) Physics.DestroyBody(body); // wakes what rested on it
-        _staticBodies.Clear();
+            _staticBodies.Remove(collider);
+        }
 
         var triangles = 0;
-        foreach (var collider in colliders)
+        foreach (var collider in wanted)
         {
-            _staticBodies.Add(Physics.CreateBody(new BodyDesc(collider.Shape)
+            if (collider.Shape is TriangleMeshShape mesh) triangles += mesh.TriangleCount;
+            if (_staticBodies.ContainsKey(collider)) continue;
+            _staticBodies.Add(collider, Physics.CreateBody(new BodyDesc(collider.Shape)
             {
                 Type = BodyType.Static,
                 Position = collider.Transform.Position,
                 Rotation = collider.Transform.Rotation,
                 Material = collider.Material,
             }));
-            if (collider.Shape is TriangleMeshShape mesh) triangles += mesh.TriangleCount;
         }
 
         return triangles;

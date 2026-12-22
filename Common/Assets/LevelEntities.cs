@@ -11,26 +11,54 @@ namespace Common.Assets;
 public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData Prefab)> Spawns, IReadOnlySet<BlobHash> Content,
     IReadOnlySet<AssetId> Assets, IReadOnlyList<string> Problems)
 {
+    /// <summary>Those of a level and of all levels it streams.</summary>
+    /// <param name="wanted">Takes the world bounds (min, max) of a streamed level; null takes all.</param>
     /// <exception cref="AssetLoadException">The level can't be loaded.</exception>
     /// <exception cref="InvalidDataException">The asset isn't a level, or its logic blob is broken.</exception>
-    public static async Task<LevelEntities> LoadAsync(IAssetSource assets, string levelName, CancellationToken token = default)
+    public static async Task<LevelEntities> LoadAsync(IAssetSource assets, string levelName,
+        Func<Vector3, Vector3, bool>? wanted = null, CancellationToken token = default)
     {
         var root = LevelColliders.LevelAssetId(levelName);
-        var closure = await assets.LoadAsync(root, 0, AssetChannels.Logic, token: token);
-        var level = closure.Assets.First(asset => asset.Id == root);
-        if (level.Type != AssetType.Level) throw new InvalidDataException($"Asset {levelName} ({root}) is not a level.");
-
         HashSet<BlobHash> content = [];
-        HashSet<AssetId> read = [root];
+        HashSet<AssetId> read = [];
         List<(LevelSpawn, PrefabData)> spawns = [];
         List<string> problems = [];
-        var logic = level.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Logic) != 0);
-        if (logic.Hash == default) return new LevelEntities(spawns, content, read, problems);
-
-        content.Add(logic.Hash);
-        var data = await PrefabAssets.ReadAsync<LevelLogicData>(assets, level, logic, token);
         Dictionary<AssetId, PrefabData> prefabs = [];
-        foreach (var spawn in data.Spawns)
+        Queue<StreamedLevel> streamed = new(await LoadOneAsync(null));
+        while (streamed.TryDequeue(out var next))
+        {
+            var (min, max) = next.WorldBounds;
+            if (wanted?.Invoke(min, max) == false) continue;
+            try
+            {
+                foreach (var inner in await LoadOneAsync(next)) streamed.Enqueue(inner);
+            }
+            catch (Exception e) when (e is AssetLoadException or InvalidDataException)
+            {
+                problems.Add($"{next.Name}: {e.Message}");
+            }
+        }
+
+        return new LevelEntities(spawns, content, read, problems);
+
+        async Task<IReadOnlyList<StreamedLevel>> LoadOneAsync(StreamedLevel? place)
+        {
+            var id = place?.Level ?? root;
+            read.Add(id);
+            var closure = await assets.LoadAsync(id, 0, AssetChannels.Logic, token: token);
+            var level = closure.Assets.First(asset => asset.Id == id);
+            if (level.Type != AssetType.Level) throw new InvalidDataException($"Asset {level.Name} ({id}) is not a level.");
+            var logic = level.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Logic) != 0);
+            if (logic.Hash == default) return [];
+
+            content.Add(logic.Hash);
+            var data = await PrefabAssets.ReadAsync<LevelLogicData>(assets, level, logic, token);
+            foreach (var spawn in data.Spawns)
+                await AddSpawnAsync(place is null ? spawn : place.Placement.Place(spawn) with { Name = $"{place.Name}/{spawn.Name}" });
+            return StreamedLevel.In(data.SubLevels, root, place);
+        }
+
+        async Task AddSpawnAsync(LevelSpawn spawn)
         {
             try
             {
@@ -39,7 +67,7 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
                     var single = new PrefabData([new PrefabEntity(-1, spawn.Components)]);
                     PrefabSpawner.Validate(single);
                     Add(spawn with { Components = [] }, single);
-                    continue;
+                    return;
                 }
 
                 if (!prefabs.TryGetValue(spawn.Prefab, out var prefab))
@@ -57,8 +85,6 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
                 problems.Add($"{spawn.Name}: {e.Message}");
             }
         }
-
-        return new LevelEntities(spawns, content, read, problems);
 
         void Add(LevelSpawn spawn, PrefabData prefab) => spawns.Add(spawn.CastShadows
             ? (spawn, prefab)
