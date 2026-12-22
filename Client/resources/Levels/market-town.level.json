@@ -1,0 +1,65 @@
+// A small walled town, 64 m wide: eight houses around a square with a fountain. The open world streams it in twice.
+// Houses and street lamps are levels of their own, embedded from Parts/.
+{
+  "assets": {
+    "cube": "../Props/cube.obj",
+    "shapes": "../Props/shapes.obj",
+    "stone": "../Props/shapes.obj#material/Stone",
+    "fountain": "../Props/fountain.prefab.json",
+    "planter": "../Props/planter.prefab.json",
+    "crates": "../Props/crate-stack.prefab.json",
+    "curtain-blue": "../Props/curtain-blue.prefab.json",
+    "curtain-red": "../Props/curtain-red.prefab.json",
+    "cobbles": "../Materials/cobbles.material.json",
+    "roof-tiles": "../Materials/roof-tiles.material.json"
+  },
+
+  "physicsMaterials": {
+    "stone": { "density": 2500, "friction": 0.75, "restitution": 0.05, "bondStrength": 700 }
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 17.2, "sunriseHeading": 30 },
+    "sky": { "enabled": true, "brightness": 1 },
+    "autoExposure": { "enabled": true }
+  },
+
+  "nodes": [
+    { "name": "Paving", "position": [0, -0.1, 0], "scale": [64, 0.2, 64], "mesh": "@cube#mesh/Cube", "material": "@cobbles", "physics": {"body": "static", "material": "stone"} },
+    // The town wall, with a gate in each side.
+    { "name": "WallN", "rotation": [0, 0, 0], "children": [{"name": "Left", "position": [-18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Right", "position": [18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Arch", "position": [0, 4.4, -31.5], "scale": [9.2, 1.2, 1.2], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Tower", "position": [-31.5, 3.5, -31.5], "scale": [4, 7, 4], "mesh": "@shapes#mesh/Pillar", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "TowerRoof", "position": [-31.5, 8.4, -31.5], "scale": [5.4, 2.8, 5.4], "mesh": "@shapes#mesh/Pyramid", "material": "@roof-tiles", "physics": {"body": "static", "material": "stone"}}] },
+    { "name": "WallE", "rotation": [90, 0, 0], "children": [{"name": "Left", "position": [-18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Right", "position": [18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Arch", "position": [0, 4.4, -31.5], "scale": [9.2, 1.2, 1.2], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Tower", "position": [-31.5, 3.5, -31.5], "scale": [4, 7, 4], "mesh": "@shapes#mesh/Pillar", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "TowerRoof", "position": [-31.5, 8.4, -31.5], "scale": [5.4, 2.8, 5.4], "mesh": "@shapes#mesh/Pyramid", "material": "@roof-tiles", "physics": {"body": "static", "material": "stone"}}] },
+    { "name": "WallS", "rotation": [180, 0, 0], "children": [{"name": "Left", "position": [-18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Right", "position": [18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Arch", "position": [0, 4.4, -31.5], "scale": [9.2, 1.2, 1.2], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Tower", "position": [-31.5, 3.5, -31.5], "scale": [4, 7, 4], "mesh": "@shapes#mesh/Pillar", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "TowerRoof", "position": [-31.5, 8.4, -31.5], "scale": [5.4, 2.8, 5.4], "mesh": "@shapes#mesh/Pyramid", "material": "@roof-tiles", "physics": {"body": "static", "material": "stone"}}] },
+    { "name": "WallW", "rotation": [270, 0, 0], "children": [{"name": "Left", "position": [-18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Right", "position": [18, 2.5, -31.5], "scale": [27, 5, 1], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Arch", "position": [0, 4.4, -31.5], "scale": [9.2, 1.2, 1.2], "mesh": "@cube#mesh/Cube", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "Tower", "position": [-31.5, 3.5, -31.5], "scale": [4, 7, 4], "mesh": "@shapes#mesh/Pillar", "material": "@stone", "physics": {"body": "static", "material": "stone"}}, {"name": "TowerRoof", "position": [-31.5, 8.4, -31.5], "scale": [5.4, 2.8, 5.4], "mesh": "@shapes#mesh/Pyramid", "material": "@roof-tiles", "physics": {"body": "static", "material": "stone"}}] },
+    // Houses around the square, doors towards it.
+    { "name": "House1", "position": [-15, 0, -22], "rotation": [0, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    { "name": "House2", "position": [15, 0, -22], "rotation": [0, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    { "name": "House3", "position": [-22, 0, -10], "rotation": [90, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    { "name": "House4", "position": [22, 0, -10], "rotation": [270, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    { "name": "House5", "position": [-22, 0, 10], "rotation": [90, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    { "name": "House6", "position": [22, 0, 10], "rotation": [270, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    { "name": "House7", "position": [-15, 0, 22], "rotation": [180, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    { "name": "House8", "position": [15, 0, 22], "rotation": [180, 0, 0], "sublevel": {"level": "Parts/house.level.json", "embedded": true} },
+    // The square.
+    { "name": "Fountain", "prefab": "@fountain", "channels": "actor" },
+    { "name": "Lamp1", "position": [-7, 0, -7], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Lamp2", "position": [7, 0, -7], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Lamp3", "position": [7, 0, 7], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Lamp4", "position": [-7, 0, 7], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Lamp5", "position": [0, 0, -26], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Lamp6", "position": [0, 0, 26], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Lamp7", "position": [-27, 0, 0], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Lamp8", "position": [27, 0, 0], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
+    { "name": "Planter1", "position": [-4.5, 0, -4.5], "prefab": "@planter", "channels": "solid", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Planter2", "position": [4.5, 0, -4.5], "prefab": "@planter", "channels": "solid", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Planter3", "position": [4.5, 0, 4.5], "prefab": "@planter", "channels": "solid", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Planter4", "position": [-4.5, 0, 4.5], "prefab": "@planter", "channels": "solid", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Crates1", "position": [-11, 0.5, -12], "rotation": [20, 0, 0], "prefab": "@crates", "channels": "actor", "tags": ["destructible"] },
+    { "name": "Crates2", "position": [12, 0.5, -13], "rotation": [70, 0, 0], "prefab": "@crates", "channels": "actor", "tags": ["destructible"] },
+    { "name": "Crates3", "position": [11, 0.5, 13], "rotation": [10, 0, 0], "prefab": "@crates", "channels": "actor", "tags": ["destructible"] },
+    { "name": "Crates4", "position": [-12, 0.5, 14], "rotation": [45, 0, 0], "prefab": "@crates", "channels": "actor", "tags": ["destructible"] },
+    { "name": "GateCurtain1", "position": [-8, 1.2, -30.9], "prefab": "@curtain-blue", "channels": "visual" },
+    { "name": "GateCurtain2", "position": [8, 1.2, -30.9], "prefab": "@curtain-red", "channels": "visual" },
+    { "name": "PlayerSpawn", "position": [0, 1, 12], "marker": "player_spawn", "tags": ["player_spawn"] }
+  ]
+}

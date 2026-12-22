@@ -1,0 +1,2 @@
+// For the bulbs of lamps: it glows, the light around it comes from a light node.
+{ "baseColor": [0.3, 1, 0.4, 1], "emissive": [0.3, 1, 0.4], "emissiveStrength": 9 }

@@ -1,0 +1,2 @@
+// Grey paving of streets and squares.
+{ "baseColor": [0.33, 0.32, 0.31, 1], "roughness": 0.85 }

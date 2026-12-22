@@ -1,0 +1,8 @@
+// A round clay pot with flowers, 75 cm high; it stands on the spawn point.
+{
+  "entities": [
+    { "components": {"Position": {"Value": [0, 0, 0]}} },
+    { "parent": 0, "components": {"Position": {"Value": [0, 0.28, 0]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "RigidBody": {"Type": "Static", "Shape": "Box", "Size": [25.97, 28.17, 25.99], "Material": "Stone"}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/2/sponza_01", "Material": "../SponzaAtrium/sponza.obj#material/vase_round"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0.02, 0.6, 0.04]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/1/sponza_01", "Material": "../SponzaAtrium/sponza.obj#material/Material__57"}} }
+  ]
+}

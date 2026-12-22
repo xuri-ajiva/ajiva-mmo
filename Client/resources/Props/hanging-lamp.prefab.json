@@ -1,0 +1,15 @@
+// Sponza's hanging bowl on its chains and hook, with a fire in it; the hook's wall is at -z, the bowl 1.1 m below it.
+{
+  "entities": [
+    { "components": {"Position": {"Value": [0, 0, 0]}, "PointLight": {"Color": [1, 0.55, 0.22], "Intensity": 7, "Radius": 9, "Offset": [0, -0.8, 0.1], "CastShadows": true}, "Emitter": {"Effect": "Fire", "Mode": "Continuous", "Scale": 0.25, "Offset": [0, -0.95, 0.09]}} },
+    { "parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_338", "Material": "../SponzaAtrium/sponza.obj#material/vase_hanging"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0, -0.96, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_334", "Material": "../SponzaAtrium/sponza.obj#material/vase_hanging"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0, -1.1, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_335", "Material": "../SponzaAtrium/sponza.obj#material/vase_hanging"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0.28, -0.87, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_336", "Material": "../SponzaAtrium/sponza.obj#material/vase_hanging"}} },
+    { "parent": 0, "components": {"Position": {"Value": [-0.27, -0.87, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_337", "Material": "../SponzaAtrium/sponza.obj#material/vase_hanging"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0.13, -0.38, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_330", "Material": "../SponzaAtrium/sponza.obj#material/chain"}} },
+    { "parent": 0, "components": {"Position": {"Value": [-0.12, -0.38, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_331", "Material": "../SponzaAtrium/sponza.obj#material/chain"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0.13, -0.38, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_332", "Material": "../SponzaAtrium/sponza.obj#material/chain"}} },
+    { "parent": 0, "components": {"Position": {"Value": [-0.11, -0.38, 0.09]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_333", "Material": "../SponzaAtrium/sponza.obj#material/chain"}} }
+  ]
+}

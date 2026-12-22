@@ -1,0 +1,18 @@
+// A lamp post with its light, to embed into levels.
+{
+  "assets": {
+    "post": "../../Props/lamp-post.prefab.json",
+    "shapes": "../../Props/shapes.obj",
+    "glow-warm": "../../Materials/glow-warm.material.json"
+  },
+
+  "physicsMaterials": {
+    "stone": { "density": 2500, "friction": 0.75, "restitution": 0.05, "bondStrength": 700 }
+  },
+
+  "nodes": [
+    { "name": "Post", "prefab": "@post", "channels": "solid", "tags": ["lantern"], "physics": {"body": "static", "material": "stone"} },
+    { "name": "Bulb", "position": [0, 2.85, 0], "scale": [0.52, 0.52, 0.52], "mesh": "@shapes#mesh/Orb", "material": "@glow-warm", "channels": "visual", "castShadows": false },
+    { "name": "Light", "position": [0, 2.85, 0], "light": {"color": [1, 0.6, 0.27], "intensity": 9, "radius": 14, "castShadows": true}, "tags": ["lantern"] }
+  ]
+}

@@ -1,0 +1,8 @@
+// Sponza's lion on its shield, 2.7 m high and centered on the spawn point; it looks along -x, the wall is at +x.
+{
+  "entities": [
+    { "components": {"Position": {"Value": [0, 0, 0]}} },
+    { "parent": 0, "components": {"Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/386/sponza_377", "Material": "../SponzaAtrium/sponza.obj#material/Material__298"}} },
+    { "parent": 0, "components": {"Position": {"Value": [-0.26, -0.02, -0.01]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/385/sponza_377", "Material": "../SponzaAtrium/sponza.obj#material/Material__25"}} }
+  ]
+}

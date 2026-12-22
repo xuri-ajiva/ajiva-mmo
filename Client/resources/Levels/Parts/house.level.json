@@ -1,0 +1,43 @@
+// A house with one room, 7 x 6 m, to embed into levels. The door is at +z.
+{
+  "assets": {
+    "cube": "../../Props/cube.obj",
+    "shapes": "../../Props/shapes.obj",
+    "pot": "../../Props/flower-pot.prefab.json",
+    "plaster": "../../Materials/plaster.material.json",
+    "roof-tiles": "../../Materials/roof-tiles.material.json",
+    "timber": "../../Materials/timber.material.json",
+    "glow-warm": "../../Materials/glow-warm.material.json"
+  },
+
+  "physicsMaterials": {
+    "stone": { "density": 2500, "friction": 0.75, "restitution": 0.05, "bondStrength": 700 }
+  },
+
+  "nodes": [
+    { "name": "Floor", "position": [0, 0, 0], "scale": [7, 0.1, 6], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Back", "position": [0, 1.6, -2.9], "scale": [7, 3.2, 0.2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "FrontLeft", "position": [-2.1, 1.6, 2.9], "scale": [2.8, 3.2, 0.2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "FrontRight", "position": [2.1, 1.6, 2.9], "scale": [2.8, 3.2, 0.2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "FrontTop", "position": [0, 2.75, 2.9], "scale": [1.4, 0.9, 0.2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "LeftLow", "position": [-3.4, 0.5, 0], "scale": [0.2, 1, 5.6], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "LeftHigh", "position": [-3.4, 2.7, 0], "scale": [0.2, 1, 5.6], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "LeftBack", "position": [-3.4, 1.6, -1.8], "scale": [0.2, 1.2, 2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "LeftFront", "position": [-3.4, 1.6, 1.8], "scale": [0.2, 1.2, 2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "RightLow", "position": [3.4, 0.5, 0], "scale": [0.2, 1, 5.6], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "RightHigh", "position": [3.4, 2.7, 0], "scale": [0.2, 1, 5.6], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "RightBack", "position": [3.4, 1.6, -1.8], "scale": [0.2, 1.2, 2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "RightFront", "position": [3.4, 1.6, 1.8], "scale": [0.2, 1.2, 2], "mesh": "@cube#mesh/Cube", "material": "@plaster", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Roof", "position": [0, 4.4, 0], "scale": [8.2, 2.4, 7.2], "mesh": "@shapes#mesh/Pyramid", "material": "@roof-tiles", "physics": {"body": "static", "material": "stone"} },
+    { "name": "DoorPostLeft", "position": [-0.78, 1.15, 2.95], "scale": [0.16, 2.3, 0.34], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
+    { "name": "DoorPostRight", "position": [0.78, 1.15, 2.95], "scale": [0.16, 2.3, 0.34], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
+    { "name": "DoorBeam", "position": [0, 2.36, 2.95], "scale": [1.9, 0.18, 0.36], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
+    { "name": "TableTop", "position": [-1.6, 0.82, -1.2], "scale": [1.8, 0.08, 1], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
+    { "name": "TableFoot", "position": [-1.6, 0.42, -1.2], "scale": [0.3, 0.75, 0.5], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Bed", "position": [2.2, 0.3, -1.7], "scale": [1.5, 0.5, 2.1], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
+    { "name": "Flowers", "position": [1.5, 0.05, 3.45], "prefab": "@pot", "channels": "visual" },
+    { "name": "Bulb", "position": [0, 2.75, 0], "scale": [0.22, 0.22, 0.22], "mesh": "@shapes#mesh/Orb", "material": "@glow-warm", "channels": "visual", "castShadows": false },
+    { "name": "Light", "position": [0, 2.7, 0], "light": {"color": [1, 0.66, 0.36], "intensity": 6, "radius": 8, "castShadows": true} },
+    { "name": "Room", "position": [0, 1.6, 0], "probe": {"size": [6.6, 3.2, 5.6], "blendDistance": 0.4} }
+  ]
+}

@@ -1,0 +1,8 @@
+// A leafy bush, about 1 m high.
+{
+  "entities": [
+    { "components": {"Position": {"Value": [0, 0, 0]}} },
+    { "parent": 0, "components": {"Position": {"Value": [0, 0.5, 0]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_278", "Material": "../SponzaAtrium/sponza.obj#material/leaf"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0.35, 0.42, 0.2]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_277", "Material": "../SponzaAtrium/sponza.obj#material/leaf"}} }
+  ]
+}

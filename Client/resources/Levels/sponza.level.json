@@ -1,0 +1,30 @@
+// Crytek's Sponza atrium. Its model is in centimetres.
+// The lights are in the four hanging bowls.
+{
+  "assets": {
+    "atrium": "../SponzaAtrium/sponza.obj"
+  },
+
+  "physicsMaterials": {
+    "stone": { "density": 2500, "friction": 0.75, "restitution": 0.05, "bondStrength": 700 }
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 11.6, "sunriseHeading": 0 },
+    "sky": { "enabled": true, "brightness": 1 },
+    "autoExposure": { "enabled": true },
+    "bloom": { "enabled": true, "strength": 0.04 }
+  },
+
+  "nodes": [
+    { "name": "Atrium", "scale": [0.01, 0.01, 0.01], "model": "@atrium", "tags": ["indoor", "courtyard", "anchor"], "physics": {"body": "static", "material": "stone", "anchor": true} },
+    { "name": "Bowl1", "position": [4.87, 1.37, -2.2], "light": {"color": [1, 0.55, 0.22], "intensity": 5, "radius": 8, "castShadows": true, "motion": {"kind": "flicker", "speed": 4, "phase": 0, "intensityAmplitude": 0.12}}, "tags": ["lantern"] },
+    { "name": "Bowl2", "position": [-6.19, 1.37, -2.2], "light": {"color": [1, 0.55, 0.22], "intensity": 5, "radius": 8, "castShadows": true, "motion": {"kind": "flicker", "speed": 4, "phase": 1.7, "intensityAmplitude": 0.12}}, "tags": ["lantern"] },
+    { "name": "Bowl3", "position": [-6.19, 1.37, 1.43], "light": {"color": [1, 0.55, 0.22], "intensity": 5, "radius": 8, "castShadows": true, "motion": {"kind": "flicker", "speed": 4, "phase": 3.4, "intensityAmplitude": 0.12}}, "tags": ["lantern"] },
+    { "name": "Bowl4", "position": [4.88, 1.37, 1.43], "light": {"color": [1, 0.55, 0.22], "intensity": 5, "radius": 8, "castShadows": true, "motion": {"kind": "flicker", "speed": 4, "phase": 5.1, "intensityAmplitude": 0.12}}, "tags": ["lantern"] },
+    { "name": "Court", "position": [-0.6, 6, -0.4], "probe": {"size": [20, 14, 6], "blendDistance": 1, "priority": 1} },
+    { "name": "AisleSouth", "position": [-0.6, 2, 3.7], "probe": {"size": [27, 4, 3.6], "blendDistance": 0.6} },
+    { "name": "AisleNorth", "position": [-0.6, 2, -4.5], "probe": {"size": [27, 4, 3.6], "blendDistance": 0.6} },
+    { "name": "PlayerSpawn", "position": [-0.6, 1, -0.4], "marker": "player_spawn", "tags": ["player_spawn"] }
+  ]
+}

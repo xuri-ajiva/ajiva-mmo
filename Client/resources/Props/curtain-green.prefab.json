@@ -1,0 +1,10 @@
+// A curtain, 2.9 m wide and high, on its rod; the floor is at the spawn point and the wall behind it at -z.
+{
+  "entities": [
+    { "components": {"Position": {"Value": [0, 0, 0]}} },
+    { "parent": 0, "components": {"Position": {"Value": [0, 1.42, 0.05]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_322", "Material": "../SponzaAtrium/sponza.obj#material/fabric_f"}} },
+    { "parent": 0, "components": {"Position": {"Value": [0, 2.82, 0]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_291", "Material": "../SponzaAtrium/sponza.obj#material/flagpole"}} },
+    { "parent": 0, "components": {"Position": {"Value": [1.41, 2.85, 0]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_290", "Material": "../SponzaAtrium/sponza.obj#material/flagpole"}} },
+    { "parent": 0, "components": {"Position": {"Value": [-1.41, 2.85, 0]}, "Scale": {"Value": [0.01, 0.01, 0.01]}, "Renderable": {"Mesh": "../SponzaAtrium/sponza.obj#mesh/sponza_292", "Material": "../SponzaAtrium/sponza.obj#material/flagpole"}} }
+  ]
+}

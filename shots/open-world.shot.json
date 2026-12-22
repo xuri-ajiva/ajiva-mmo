@@ -1,0 +1,11 @@
+{
+  // The big world: its plaza, and cities that are streamed in; run with: Client.Editor shot shots/open-world.shot.json --store <store>
+  "level": "open-world",
+  "cameras": [
+    { "name": "world-plaza", "position": [0, 5, 24], "yaw": -90, "pitch": -8 },
+    { "name": "world-town", "position": [24, 22, -262], "yaw": -125, "pitch": -30 },
+    { "name": "world-temple", "position": [-203, 5, -203], "yaw": -135, "pitch": -12 },
+    { "name": "world-sponza", "position": [290, 1.8, -0.4], "yaw": 0, "pitch": 5 },
+    { "name": "world-street", "position": [210, 3, 210], "yaw": 45, "pitch": 0 }
+  ]
+}
