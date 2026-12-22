@@ -44,6 +44,7 @@ using static BuiltIn;
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(SkyDiffuseCommon))]
 [WgslImport(typeof(FogCommon))]
@@ -61,7 +62,8 @@ public partial class PbrForwardShader
         u32 materialIndex,
         u32 objectId,
         u32 instanceId,
-        vec4 highlightColor
+        vec4 highlightColor,
+        u32 index
     );
 
     public partial struct LitTarget(
@@ -185,7 +187,8 @@ public partial class PbrForwardShader
             i.MaterialIndex,
             materials.Items[i.MaterialIndex].ObjectId,
             i.IndexInDraw,
-            i.HighlightColor
+            i.HighlightColor,
+            index
         );
     }
 
@@ -293,6 +296,15 @@ public partial class PbrForwardShader
         if (ShaderCommon.HasTexture(flags, TEX_EMISSIVE))
         {
             emissive = emissive * emissiveTexel.rgb;
+        }
+
+        if (ubScene.SurfaceView != 0u)
+        {
+            emissive = SurfaceDebug.Glow(ubScene.SurfaceView, visibleMeshlets.Items[v.Index >> 8], v.Index & 255u,
+                dot(geometricNormal, normalize(ubScene.CameraPosition - v.WorldPosition.xyz)));
+            baseColor = vec4(vec3(0.0f), baseColor.a);
+            metallic = 0.0f;
+            roughness = 1.0f;
         }
 
         // Selection highlight.

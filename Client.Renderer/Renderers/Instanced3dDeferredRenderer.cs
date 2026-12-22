@@ -176,6 +176,7 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How coarse meshes may get; read every frame.</summary>
     public MeshDetail MeshDetail { get; set; } = new();
+    public SurfaceView SurfaceView { get; set; }
 
     /// <summary>Light shadow maps drawn in the last frame, and those still waiting for their turn.</summary>
     public (i32 Drawn, i32 Waiting) LightShadowMaps =>
@@ -545,7 +546,8 @@ public class Instanced3dDeferredRenderer(
             ViewRef = _view.ViewMatrix,
             ProjectionRef = _view.ProjectionMatrix,
             CameraPositionRef = _view.Position,
-            Time = info.TotalTime
+            Time = info.TotalTime,
+            SurfaceView = (u32)SurfaceView,
         });
         GizmoUniform.ViewRef = _view.ViewMatrix;
         GizmoUniform.ProjectionRef = _view.ProjectionMatrix;
@@ -671,7 +673,7 @@ public class Instanced3dDeferredRenderer(
     private void PrepareLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
         _forwardPipeline!.CullLights(queue, _view.ViewMatrix, _view.ProjectionMatrix, _view.Position,
-            info.TotalTime, AmbientColor, sceneViewport, _lightsBuffer.Ensure(0), _totalLightCount,
+            info.TotalTime, AmbientColor, SurfaceView, sceneViewport, _lightsBuffer.Ensure(0), _totalLightCount,
             GpuTimer?.Pass(RenderPassNames.LightCulling));
         DrawSunShadows(queue);
         using var commands = CreateEncoder("LightShadow_Encoder");

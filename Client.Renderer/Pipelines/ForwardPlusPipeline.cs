@@ -210,7 +210,8 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>Writes this frame's camera and light uniforms and sorts the lights into clusters.</summary>
     /// <param name="lights">Holds <paramref name="lightCount"/> <see cref="LightData"/>.</param>
     public void CullLights(Queue queue, Matrix4x4 view, Matrix4x4 projection, Vector3 cameraPosition, f32 time,
-        Vector3 ambientColor, Extent3D viewport, Buffer lights, u32 lightCount, PassTimestampWrites? timestamps)
+        Vector3 ambientColor, SurfaceView surfaceView, Extent3D viewport, Buffer lights, u32 lightCount,
+        PassTimestampWrites? timestamps)
     {
         var scene = new SceneUniform
         {
@@ -224,6 +225,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             SliceNear = SliceNear,
             ViewportSize = new vec2(viewport.Width, viewport.Height),
             SliceFar = SliceFar,
+            SurfaceView = (u32)surfaceView,
         };
         queue.WriteBuffer(_sceneUniforms.Buffer, _sceneUniforms.OffsetBytes,
             new ReadOnlySpan<SceneUniform>(ref scene));

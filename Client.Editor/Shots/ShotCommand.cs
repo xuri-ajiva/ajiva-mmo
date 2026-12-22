@@ -289,6 +289,7 @@ internal static class ShotCommand
         private readonly Sun _sun = renderer.Sun;
         private readonly SkyLight _skyLight = renderer.SkyLight;
         private readonly SunShadows _sunShadows = renderer.SunShadows;
+        private readonly MeshDetail _meshDetail = renderer.MeshDetail;
 
         private readonly RenderWorld _world = renderer.ActiveWorld;
 
@@ -341,6 +342,8 @@ internal static class ShotCommand
             renderer.Sun = _sun;
             renderer.SkyLight = _skyLight;
             renderer.SunShadows = _sunShadows;
+            renderer.MeshDetail = _meshDetail;
+            renderer.SurfaceView = SurfaceView.Shaded;
             renderer.AmbientColor = Vector3.Zero;
             renderer.Particles.Clear();
             renderer.Particles.Enabled = false;
@@ -371,6 +374,8 @@ internal static class ShotCommand
             if (shot.Sun is { } sun) renderer.Sun = sun;
             if (shot.SkyLight is { } sky) renderer.SkyLight = sky;
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
+            renderer.SurfaceView = shot.SurfaceView;
+            if (shot.MeshDetail is { } detail) renderer.MeshDetail = detail;
             renderer.ExtraLights = shot.ExtraLights;
             renderer.OcclusionCulling = shot.OcclusionCulling;
         }
@@ -672,6 +677,8 @@ internal static class ShotCommand
 /// <param name="Fog">For example <c>{ "density": 0.05, "color": [1, 0.8, 0.9] }</c>; none when left out.</param>
 /// <param name="AutoExposure">For example <c>{ "strength": 1 }</c>; off when left out, so that pictures can be compared.</param>
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
+/// <param name="MeshDetail">For example <c>{ "pixelError": 0 }</c> for all triangles; the renderer's default when left out.</param>
+/// <param name="SurfaceView"><c>Levels</c>, <c>Meshlets</c> or <c>Triangles</c> colors surfaces by those.</param>
 /// <param name="ExtraLights">Lights strewn over the level besides its own.</param>
 /// <param name="Colliders">Shows what the level collides with, as lines.</param>
 /// <param name="Volumes">Shows its triggers and mood zones, as lines.</param>
@@ -683,7 +690,8 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     Sun? Sun = null, SkyLight? SkyLight = null,
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
     AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
-    bool Colliders = false, bool Volumes = false, string? Document = null)
+    bool Colliders = false, bool Volumes = false, string? Document = null, MeshDetail? MeshDetail = null,
+    SurfaceView SurfaceView = SurfaceView.Shaded)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -694,6 +702,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
         {
             new JsonStringEnumConverter<ToneMapper>(),
             new JsonStringEnumConverter<RenderPath>(),
+            new JsonStringEnumConverter<SurfaceView>(),
             new JsonStringEnumConverter<ParticleEffectKind>(),
             new VectorConverter(),
         },

@@ -78,7 +78,7 @@ public partial class HiddenMeshletShader
                     var bucket = hidden.Bucket & (doubleSided - 1u);
                     var triangle = atomicAdd(ref counts.Items[firstBucketCount + bucket], meshlet.TriangleCount);
                     visibleMeshlets.Items[slot] = new VisibleMeshlet(hidden.Instance, meshlet.FirstVertex,
-                        meshlet.FirstTriangle, meshlet.TriangleCount, bucket, triangle);
+                        meshlet.FirstTriangle, meshlet.TriangleCount, bucket, triangle, meshlet.Level);
                 }
             }
         }
