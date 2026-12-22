@@ -44,7 +44,6 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     private bool _draggingNode;
     private string _newTagInput = "";
     private bool _openSaveAsModal;
-    private bool _openPrefabInPrefab;
     private string _saveAsName = "";
     private bool _openLiveSpawnModal;
     private string _liveSpawnRef = "";
@@ -107,6 +106,15 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     {
         if (_play.Stop(world)) sync.Clear();
         sync.Sync(doc, _browser.ContainsAsset);
+    }
+
+    /// <summary>Shows every document again that doesn't play, for when something they contain changed.</summary>
+    private void SyncAll()
+    {
+        foreach (var (world, (doc, sync)) in _prefabs)
+            if (!_play.IsActive(world)) SyncPrefab(doc, sync, world);
+        foreach (var (world, (doc, sync)) in _levels)
+            if (!_play.IsActive(world)) SyncLevel(doc, sync, world);
     }
 
     private IGravityGunTarget? GravityGunTargetOf(RenderWorld world) => world.IsLive
@@ -211,12 +219,30 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
             : null;
     }
 
-    private static string? PrefabFileOf(LevelDocument doc, LevelNode node)
+    private static string? PrefabFileOf(LevelDocument doc, LevelNode node) => SourceFileOf(node.Prefab, doc.FilePath, "Levels", doc.Assets);
+
+    /// <summary>The file a document names, or null if it names none that exists.</summary>
+    private static string? SourceFileOf(string? reference, string? documentPath, string unsavedFolder, Dictionary<string, string>? aliases)
     {
-        if (string.IsNullOrEmpty(node.Prefab) || AssetPreviewResolver.TryParseDirectId(node.Prefab, out _)) return null;
-        var file = AssetPreviewResolver.SourceFile(node.Prefab,
-            doc.FilePath ?? Path.Combine(EditorPaths.FindResourcesRoot(), "Levels", "unsaved.json"), doc.Assets);
+        if (string.IsNullOrEmpty(reference) || AssetPreviewResolver.TryParseDirectId(reference, out _)) return null;
+        var file = AssetPreviewResolver.SourceFile(reference,
+            documentPath ?? Path.Combine(EditorPaths.FindResourcesRoot(), unsavedFolder, "unsaved.json"), aliases);
         return File.Exists(file) ? file : null;
+    }
+
+    private void DrawOpenPrefab(string? file)
+    {
+        if (file is null) return;
+        if (ImGui.SmallButton("Open prefab##open_pfb")) OpenPrefab(file);
+        ImGui.SetItemTooltip("Edit the prefab, also what it looks like, in a tab of its own");
+    }
+
+    private static void DrawProblem(string? problem)
+    {
+        if (problem is null) return;
+        ImGui.PushStyleColor(ImGuiCol.Text, ProblemColor);
+        ImGui.TextWrapped(problem);
+        ImGui.PopStyleColor();
     }
 
     /// <summary>The materials that the selected entity or the node selected in the shown document uses, and may use another for.</summary>
@@ -357,7 +383,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     private void AttachPrefab(PrefabDocument doc)
     {
         PrefabShadowSync sync = null!;
-        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, preview: world => sync = new PrefabShadowSync(world, _workspace.Materials));
+        var shadow = _workspace.CreateShadowWorld(doc.DisplayName, preview: world => sync = new PrefabShadowSync(world, _workspace.Assets, _workspace.Materials));
         SyncPrefab(doc, sync, shadow);
         _prefabs[shadow] = (doc, sync);
         if (doc.Nodes.Count > 0)
@@ -429,18 +455,17 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         {
             _lastCatalogRevision = _browser.CatalogRevision;
             _workspace.Assets?.Refresh();
-            foreach (var (w, (doc, sync)) in _prefabs)
-                if (!_play.IsActive(w)) SyncPrefab(doc, sync, w);
+            foreach (var (_, sync) in _prefabs.Values) sync.ForgetPrefabs();
             foreach (var (_, sync) in _levels.Values) sync.ForgetPrefabs();
             _previewVersion = null;
         }
 
-        // Models arrive in the background, and a level shows what is there.
-        if (_workspace.Assets is { } assets && _previewVersion != assets.Version)
+        // Models and prefabs arrive in the background, and documents show what is there.
+        var version = _workspace.Assets?.Version ?? 0;
+        if (_previewVersion != version)
         {
-            _previewVersion = assets.Version;
-            foreach (var (w, (doc, sync)) in _levels)
-                if (!_play.IsActive(w)) SyncLevel(doc, sync, w);
+            _previewVersion = version;
+            SyncAll();
         }
 
         _workspace.Materials?.Update();
@@ -452,7 +477,6 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
 
         DrawSaveAsModal();
         DrawLiveSpawnModal();
-        DrawPrefabInPrefabPopup();
         _unsaved.Render();
         _modelPicker.Render(_browser.ContainsAsset);
     }
@@ -525,15 +549,6 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         ImGui.EndPopup();
     }
 
-    private void DrawPrefabInPrefabPopup()
-    {
-        if (_openPrefabInPrefab) ImGui.OpenPopup("Prefab in a prefab");
-        _openPrefabInPrefab = false;
-        if (!ImGui.BeginPopup("Prefab in a prefab")) return;
-        ImGui.Text("A prefab can't contain another prefab. Put both into a level instead.");
-        ImGui.EndPopup();
-    }
-
     private void DrawLiveSpawnModal()
     {
         if (_openLiveSpawnModal)
@@ -585,7 +600,12 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         {
             if (type == AssetType.Prefab)
             {
-                _openPrefabInPrefab = true;
+                var part = p.Doc.AddNode(-1, DroppedAsset.NameOf(reference, _browser.NameOf));
+                part.Prefab = DroppedAsset.ReferenceFrom(p.Doc.FilePath, "Props", DroppedAsset.FileOf(reference, type, _browser.NameOf));
+                p.Doc.SetLocalTransform(part, worldPos, Quaternion.Identity, Vector3.One);
+                SyncPrefab(p.Doc, p.Sync, world);
+                _workspace.Selection.SelectDocumentNode(world, part.Id);
+                world.Name = p.Doc.DisplayName + "*";
                 return;
             }
 
@@ -648,12 +668,14 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         {
             prefab.Doc.Save();
             world.Name = prefab.Doc.DisplayName;
+            SyncAll();
             return true;
         }
 
         if (!_levels.TryGetValue(world, out var level) || level.Doc.FilePath is null) return false;
         level.Doc.Save();
         world.Name = level.Doc.DisplayName;
+        SyncAll();
         return true;
     }
 
@@ -819,6 +841,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         }
 
         var node = doc.Nodes[idx];
+        DrawProblem(sync.ProblemOf(nodeId));
         var name = node.Name;
         if (ImGui.InputText("Name", ref name, 128))
             node.Name = name;
@@ -850,8 +873,16 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
             world.Name = doc.DisplayName + (doc.Dirty ? "*" : "");
         }
 
-        ImGui.SeparatorText("Components");
         var assets = new AssetFields(doc.FilePath, "Props", _browser, Changed) { OpenMaterial = OpenSelectedMaterial };
+        var contained = node.Prefab ?? "";
+        if (AssetField.Draw("Prefab", ref contained, AssetType.Prefab, null, assets, picked => node.Prefab = picked))
+        {
+            node.Prefab = NullIfEmpty(contained);
+            Changed();
+        }
+
+        DrawOpenPrefab(SourceFileOf(node.Prefab, doc.FilePath, "Props", null));
+        ImGui.SeparatorText(string.IsNullOrEmpty(node.Prefab) ? "Components" : "Components instead of the prefab's");
         if (ComponentInspector.Draw(node.Components, assets)) Changed();
 
         void Changed()
@@ -1083,13 +1114,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
             return;
         }
 
-        if (sync.ProblemOf(nodeId) is { } problem)
-        {
-            ImGui.PushStyleColor(ImGuiCol.Text, ProblemColor);
-            ImGui.TextWrapped(problem);
-            ImGui.PopStyleColor();
-        }
-
+        DrawProblem(sync.ProblemOf(nodeId));
         var name = node.Name;
         if (ImGui.InputText("Name", ref name, 128))
         {
@@ -1173,11 +1198,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
             Changed();
         }
 
-        if (PrefabFileOf(doc, node) is { } prefabFile)
-        {
-            if (ImGui.SmallButton("Open prefab##lvl_pfb")) OpenPrefab(prefabFile);
-            ImGui.SetItemTooltip("Edit the prefab, also what it looks like, in a tab of its own");
-        }
+        DrawOpenPrefab(PrefabFileOf(doc, node));
 
         if (drawn || !string.IsNullOrEmpty(node.Model) || !string.IsNullOrEmpty(node.Prefab))
         {

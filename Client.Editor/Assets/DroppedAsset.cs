@@ -1,6 +1,7 @@
 using Client.Editor.Documents;
 using Client.Editor.Workspace;
 using Common.Assets;
+using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.Assets;
 
@@ -39,6 +40,20 @@ internal static class DroppedAsset
         for (var next = 2; level.Assets.ContainsKey(free) || level.Preload.ContainsKey(free); next++) free = $"{wanted}-{next}";
         level.Assets[free] = target;
         return $"@{free}{part}";
+    }
+
+    /// <summary>
+    /// The project's file that a published prefab or level was cooked from, by its path from the resources folder, or
+    /// what was dropped if there is none. A cook follows the changes of a file, and not those of the catalog.
+    /// </summary>
+    public static string FileOf(string dropped, AssetType type, Func<AssetId, string?> nameOf)
+    {
+        if (!AssetPreviewResolver.TryParseDirectId(dropped, out var id) || nameOf(id) is not { Length: > 0 } key) return dropped;
+        var resources = EditorPaths.FindResourcesRoot();
+        var suffix = type == AssetType.Level ? LevelCooker.LevelSuffix : PrefabCooker.Suffix;
+        var file = Directory.EnumerateFiles(resources, "*" + suffix, SearchOption.AllDirectories)
+            .FirstOrDefault(file => AssetPreviewResolver.DefaultKey(file).Equals(key, StringComparison.OrdinalIgnoreCase));
+        return file is null ? dropped : Path.GetRelativePath(resources, file).Replace('\\', '/');
     }
 
     /// <summary>What to call a node that is made of the asset.</summary>

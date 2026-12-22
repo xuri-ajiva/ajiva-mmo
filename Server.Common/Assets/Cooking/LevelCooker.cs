@@ -16,6 +16,7 @@ namespace Server.Common.Assets.Cooking;
 /// <see cref="LevelCollisionData"/> (<see cref="AssetChannels.Collision"/>), and
 /// <see cref="LevelLogicData"/> (<see cref="AssetChannels.Logic"/>).
 /// </summary>
+/// <param name="prefabs">Cooks the prefabs that levels place, if others are cooked in the same session.</param>
 [RequiresUnreferencedCode("Reads ECS components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads ECS components through reflection-based System.Text.Json; editor tooling only.")]
 public sealed class LevelCooker(
@@ -24,7 +25,8 @@ public sealed class LevelCooker(
     ModelSources? models = null,
     TagRegistry? tags = null,
     bool allowNewTags = false,
-    ILogger? logger = null)
+    ILogger? logger = null,
+    PrefabCooker? prefabs = null)
 {
     public const string LevelSuffix = ".level.json";
     private const string PrefabSuffix = ".prefab.json";
@@ -45,10 +47,9 @@ public sealed class LevelCooker(
         },
     };
 
-    private readonly Dictionary<string, (AssetId Id, PrefabData Data)> _cookedPrefabs = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, CookedLevel> _cookedSubLevels = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _activeLevels = new(StringComparer.OrdinalIgnoreCase);
-    private readonly PrefabCooker _prefabCooker = new(session, known, models);
+    private readonly PrefabCooker _prefabCooker = prefabs ?? new PrefabCooker(session, known, models);
     private readonly TagRegistry _tags = tags ?? TagRegistry.Empty;
 
     private sealed record CookedLevel(AssetId Id, LevelRenderData Render, LevelCollisionData Collision, LevelLogicData Logic);
@@ -317,7 +318,7 @@ public sealed class LevelCooker(
         if (node.Prefab is { Length: > 0 } prefabRef)
         {
             var channels = explicitChannels ?? LevelChannelPreset.Actor.ToChannels();
-            var (prefabId, prefabData) = ResolvePrefab(prefabRef, ctx.LevelKey, ctx.Directory, ctx.Aliases, nodeContext);
+            var prefabId = ResolvePrefab(prefabRef, ctx.LevelKey, ctx.Directory, ctx.Aliases, nodeContext);
             var overrides = PrefabCooker.ReadComponents(node.Overrides ?? node.Components, nodeContext, ctx.ComponentOptions);
 
             if ((channels & AssetChannels.Logic) != 0)
@@ -330,10 +331,10 @@ public sealed class LevelCooker(
             }
             else
             {
-                if (prefabData is null)
+                if (!session.Contains(prefabId))
                     throw new InvalidDataException(
-                        $"{nodeContext}: prefab '{prefabRef}' cannot be baked statically because its PrefabData is not in this cook session.");
-                BakePrefabStatic(prefabData, worldMatrix, channels, bodyKind, materialIndex, anchor, castShadows, validatedTags, ctx);
+                        $"{nodeContext}: prefab '{prefabRef}' cannot be baked statically because it is not cooked in this session; name its file.");
+                BakePrefabStatic(_prefabCooker.DataOf(prefabId), worldMatrix, channels, bodyKind, materialIndex, anchor, castShadows, validatedTags, ctx);
             }
         }
         else if (node.Components is { Count: > 0 })
@@ -685,7 +686,7 @@ public sealed class LevelCooker(
             : throw new InvalidDataException($"{context}: material '{reference}' resolved to {type}, expected Material.");
     }
 
-    private (AssetId Id, PrefabData? Data) ResolvePrefab(
+    private AssetId ResolvePrefab(
         string reference, string levelKey, string? directory, Dictionary<string, string> aliases, string context)
     {
         var expanded = ExpandAlias(reference, aliases, context);
@@ -697,21 +698,13 @@ public sealed class LevelCooker(
             var full = Path.GetFullPath(Path.Combine(directory, expanded));
             if (!File.Exists(full))
                 throw new InvalidDataException($"{context}: prefab file '{expanded}' does not exist.");
-            if (_cookedPrefabs.TryGetValue(full, out var cached)) return cached;
-
-            var prefabKey = Path.GetFileName(full)[..^PrefabSuffix.Length].ToLowerInvariant();
-            var id = _prefabCooker.Cook(full, prefabKey);
-            var entry = session.Entries.Single(e => e.Id == id);
-            var blob = entry.Blobs.Single(b => (b.Channel & AssetChannels.Logic) != 0);
-            var data = MemoryPackSerializer.Deserialize<PrefabData>(ReadBlob(session.Store, blob))
-                       ?? throw new InvalidDataException($"{context}: cooked prefab '{prefabKey}' is empty.");
-            return _cookedPrefabs[full] = (id, data);
+            return _prefabCooker.Cook(full, Path.GetFileName(full)[..^PrefabSuffix.Length].ToLowerInvariant());
         }
 
         var existingId = ResolveAsset(reference, levelKey, directory, aliases, out var type);
         if (type != AssetType.Prefab)
             throw new InvalidDataException($"{context}: prefab '{reference}' resolved to {type}, expected Prefab.");
-        return (existingId, null);
+        return existingId;
     }
 
     private CookedLevel CookSubLevelFile(
@@ -778,9 +771,8 @@ public sealed class LevelCooker(
         // Prefab file: "../Props/lamp-post.prefab.json"
         if (expanded.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            var (prefabId, _) = ResolvePrefab(expanded, levelKey, directory, aliases, $"Level {levelKey}");
             type = AssetType.Prefab;
-            return prefabId;
+            return ResolvePrefab(expanded, levelKey, directory, aliases, $"Level {levelKey}");
         }
 
         // Sub-level file: "room.level.json"
@@ -1065,15 +1057,6 @@ public sealed class LevelCooker(
         [var x, var y, var z, var w] => Quaternion.Normalize(new Quaternion(x, y, z, w)),
         _ => throw new InvalidDataException($"{context}: expected 3 Euler degrees [yaw, pitch, roll] or 4 quaternion numbers."),
     };
-
-    private static u8[] ReadBlob(IBlobStore store, AssetBlob blob)
-    {
-        using var stream = store.OpenRead(blob.Hash)
-                           ?? throw new InvalidDataException($"Blob {blob.Hash} is missing from the store.");
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
-        return bytes;
-    }
 
     // --- JSON source DTOs ---
 

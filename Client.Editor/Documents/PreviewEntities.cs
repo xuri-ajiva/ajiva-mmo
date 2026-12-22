@@ -1,3 +1,4 @@
+using System.Numerics;
 using Common.Assets;
 using Common.Ecs;
 
@@ -47,6 +48,24 @@ internal sealed class PreviewEntities(EcsWorld world)
         PrefabSpawner.SetComponents(world, entity,
             [.. components.Where(component => !before.Any(old => old.Type == component.Type && old.Data.AsSpan().SequenceEqual(component.Data)))]);
         return entity;
+    }
+
+    /// <summary>Entities for all of a prefab at a place. The world has to be locked.</summary>
+    /// <param name="overrides">Replace the components of the first entity.</param>
+    /// <param name="shown">Changes what an entity shows of its components; null for all of them.</param>
+    public EntityId[] Take(string node, PrefabData prefab, IReadOnlyList<PrefabComponent> overrides, Vector3 position, Quaternion rotation,
+        Vector3 scale, Func<IReadOnlyList<PrefabComponent>, IReadOnlyList<PrefabComponent>>? shown = null)
+    {
+        var entities = new EntityId[prefab.Entities.Count];
+        for (var i = 0; i < entities.Length; i++)
+        {
+            var components = prefab.Entities[i].Components;
+            if (i == 0) components = PrefabComponent.Replace(components, overrides);
+            entities[i] = Take(node, shown is null ? components : shown(components));
+        }
+
+        PrefabSpawner.Place(world, prefab, entities, position, rotation, scale);
+        return entities;
     }
 
     /// <summary>Deletes what wasn't taken since <see cref="Begin"/>.</summary>

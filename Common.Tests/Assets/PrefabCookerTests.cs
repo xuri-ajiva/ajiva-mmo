@@ -117,17 +117,70 @@ public sealed class PrefabCookerTests
             File.WriteAllText(Path.Combine(_parent, "outside.obj"), box);
         }
 
-        public AssetId Cook(CookSession session, string json, bool withModels = true)
+        public void Write(string file, string json) => File.WriteAllText(Path.Combine(Folder, file), json);
+
+        public AssetId Cook(CookSession session, string json, bool withModels = true,
+            Func<AssetId, (AssetEntry, PrefabData)>? published = null)
         {
             var models = withModels
                 ? new ModelSources(session, new SourceFiles(Folder), null, new ModelCookOptions("", Layout),
                     NullLogger.Instance)
                 : null;
-            return new PrefabCooker(session, Known, models)
+            return new PrefabCooker(session, Known, models, published)
                 .Cook(new MemoryStream(Encoding.UTF8.GetBytes(json)), "kit-prefab", Folder);
         }
 
         public void Dispose() => Directory.Delete(_parent, recursive: true);
+    }
+
+    [Fact]
+    public void A_prefab_can_contain_the_files_of_others()
+    {
+        using var kit = new Kit();
+        kit.Write("lamp.prefab.json", """{ "entities": [ { "components": { "Renderable": { "Mesh": "box.obj#mesh/Box", "Material": "box.obj#material/Red" } } } ] }""");
+        kit.Write("post.prefab.json", """{ "entities": [ {}, { "parent": 0, "prefab": "lamp.prefab.json", "components": { "Position": { "Value": [0, 3, 0] } } } ] }""");
+        var session = new CookSession(new MemoryBlobStore());
+        var id = kit.Cook(session, """{ "entities": [ { "prefab": "post.prefab.json" }, { "parent": 0, "prefab": "lamp.prefab.json" } ] }""");
+
+        var entry = Assert.Single(session.Entries, entry => entry.Type == AssetType.Prefab);
+        Assert.Equal(id, entry.Id);
+        Assert.Equal([AssetId.FromKey("kit/box/material/Red"), AssetId.FromKey("kit/box/mesh/0/Box")],
+            entry.Dependencies.Select(dependency => dependency.Id).OrderBy(asset => asset != AssetId.FromKey("kit/box/material/Red")));
+        using var blob = session.Store.OpenRead(entry.Blobs[0].Hash)!;
+        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(ReadAll(blob))!;
+        Assert.Equal([-1, 0, 0], prefab.Entities.Select(entity => entity.Parent));
+        Assert.Equal(new Vector3(0, 3, 0), PrefabSpawner.LocalPlace(prefab.Entities[1].Components).Position);
+        Assert.Contains(prefab.Entities[2].Components, component => component.Type == Renderable.ComponentTypeId);
+    }
+
+    [Fact]
+    public void A_prefab_can_contain_a_published_one()
+    {
+        using var kit = new Kit();
+        var lamp = AssetId.FromKey("lamp/prefab");
+        var data = new PrefabData([new(-1, [PrefabComponent.Of(new Renderable { Mesh = Mesh })])]);
+        Known[lamp] = AssetType.Prefab;
+        var session = new CookSession(new MemoryBlobStore());
+        var source = $$"""{ "entities": [ { "prefab": "{{lamp}}" } ] }""";
+        kit.Cook(session, source, published: id => (new AssetEntry(id, AssetType.Prefab, "lamp", [], [new(Mesh, AssetChannels.Render)]), data));
+        Assert.Equal([new AssetDependency(Mesh, AssetChannels.Render)], Assert.Single(session.Entries).Dependencies);
+
+        Assert.Throws<InvalidDataException>(() => kit.Cook(new CookSession(new MemoryBlobStore()), source));
+    }
+
+    [Fact]
+    public void A_prefab_that_contains_itself_does_not_cook()
+    {
+        using var kit = new Kit();
+        kit.Write("a.prefab.json", """{ "entities": [ { "prefab": "b.prefab.json" } ] }""");
+        kit.Write("b.prefab.json", """{ "entities": [ { "prefab": "a.prefab.json" } ] }""");
+        var error = Assert.Throws<InvalidDataException>(() =>
+            kit.Cook(new CookSession(new MemoryBlobStore()), """{ "entities": [ { "prefab": "a.prefab.json" } ] }"""));
+        Assert.Contains("contains itself", error.Message);
+        Assert.Throws<InvalidDataException>(() =>
+            kit.Cook(new CookSession(new MemoryBlobStore()), """{ "entities": [ { "prefab": "kit-prefab/prefab" } ] }"""));
+        Assert.Throws<InvalidDataException>(() =>
+            kit.Cook(new CookSession(new MemoryBlobStore()), """{ "entities": [ { "prefab": "missing.prefab.json" } ] }"""));
     }
 
     [Fact]

@@ -22,6 +22,9 @@ internal abstract class CookTarget : IAsyncDisposable
     /// <summary>The published assets prefabs may refer to by key, and their types.</summary>
     public abstract IReadOnlyDictionary<AssetId, AssetType> Known { get; }
 
+    /// <summary>Reads what is published.</summary>
+    public abstract IAssetSource Assets { get; }
+
     /// <returns>The new revision and where it went, for the log.</returns>
     public abstract Task<(u64 Revision, string Where)> PublishAsync(CookSession session, CancellationToken token);
 
@@ -51,10 +54,12 @@ internal sealed class StoreCookTarget : CookTarget
         _blobs = new DiskBlobStore(folder);
         _catalogs = new CatalogStore(_blobs, _blobs.Root);
         _previous = _catalogs.Latest;
+        Assets = new StoreAssetSource(folder);
         Known = _previous?.Entries.ToDictionary(entry => entry.Id, entry => entry.Type) ?? new Dictionary<AssetId, AssetType>();
     }
 
     public override IBlobStore Blobs => _blobs;
+    public override IAssetSource Assets { get; }
     public override IReadOnlyDictionary<AssetId, AssetType> Known { get; }
 
     public override Task<(u64 Revision, string Where)> PublishAsync(CookSession session, CancellationToken token)
@@ -95,9 +100,11 @@ internal sealed class ServerCookTarget : CookTarget
         _link = link;
         _address = address;
         _publisher = services.GetRequiredService<AssetPublisher>();
+        Assets = services.GetRequiredService<AssetClient>();
     }
 
     public override IBlobStore Blobs { get; } = new MemoryBlobStore();
+    public override IAssetSource Assets { get; }
     public override IReadOnlyDictionary<AssetId, AssetType> Known => _known;
 
     /// <exception cref="CookTargetException">No token key, or the server is unreachable.</exception>

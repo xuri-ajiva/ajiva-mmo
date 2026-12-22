@@ -29,6 +29,12 @@ public readonly partial record struct PrefabComponent(ComponentTypeId Type, u8[]
     public static PrefabComponent Of<T>(in T component) where T : struct, IEcsComponent<T> =>
         new(T.ComponentTypeId, ComponentTypes.Get<T>().ToData(component));
 
+    /// <summary><paramref name="components"/> with <paramref name="replacing"/> instead of those of the same types.</summary>
+    public static IReadOnlyList<PrefabComponent> Replace(IReadOnlyList<PrefabComponent> components, IReadOnlyList<PrefabComponent> replacing) =>
+        replacing.Count == 0
+            ? components
+            : [.. components.Where(old => replacing.All(component => component.Type != old.Type)), .. replacing];
+
     /// <summary>The components with <see cref="Renderable.Shadows"/> off.</summary>
     public static IReadOnlyList<PrefabComponent> WithoutShadows(IReadOnlyList<PrefabComponent> components) =>
     [

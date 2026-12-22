@@ -67,19 +67,7 @@ public static class PrefabSpawner
             var source = prefab.Entities[i];
             (Vector3 Position, Quaternion Rotation) parent =
                 source.Parent < 0 ? (Vector3.Zero, Quaternion.Identity) : placements[source.Parent];
-            var local = new Position(Vector3.Zero);
-            var localRotation = Quaternion.Identity;
-            var localScale = Vector3.One;
-            foreach (var component in source.Components)
-            {
-                if (component.Type == Position.ComponentTypeId)
-                    local = ComponentTypes.Get<Position>().Read(component.Data);
-                else if (component.Type == Rotation.ComponentTypeId)
-                    localRotation = ComponentTypes.Get<Rotation>().Read(component.Data).Value;
-                else if (component.Type == Scale.ComponentTypeId)
-                    localScale = ComponentTypes.Get<Scale>().Read(component.Data).Value;
-            }
-
+            var (local, localRotation, localScale) = PlaceOf(source.Components);
             placements[i] = (parent.Position + Vector3.Transform(local.Value, parent.Rotation),
                 parent.Rotation * localRotation);
             world.Store<Position>().Set(entities[i], local with
@@ -89,6 +77,31 @@ public static class PrefabSpawner
             world.Store<Rotation>().Set(entities[i], new Rotation(rotation * placements[i].Rotation));
             world.Store<Scale>().Set(entities[i], new Scale { Value = localScale * scale });
         }
+    }
+
+    /// <summary>Where components put an entity relative to its parent.</summary>
+    public static (Vector3 Position, Quaternion Rotation, Vector3 Scale) LocalPlace(IReadOnlyList<PrefabComponent> components)
+    {
+        var (position, rotation, scale) = PlaceOf(components);
+        return (position.Value, rotation, scale);
+    }
+
+    private static (Position Position, Quaternion Rotation, Vector3 Scale) PlaceOf(IReadOnlyList<PrefabComponent> components)
+    {
+        var position = new Position(Vector3.Zero);
+        var rotation = Quaternion.Identity;
+        var scale = Vector3.One;
+        foreach (var component in components)
+        {
+            if (component.Type == Position.ComponentTypeId)
+                position = ComponentTypes.Get<Position>().Read(component.Data);
+            else if (component.Type == Rotation.ComponentTypeId)
+                rotation = ComponentTypes.Get<Rotation>().Read(component.Data).Value;
+            else if (component.Type == Scale.ComponentTypeId)
+                scale = ComponentTypes.Get<Scale>().Read(component.Data).Value;
+        }
+
+        return (position, rotation, scale);
     }
 
     /// <summary>Sets every component but the entity's place, skipping those that don't exist on the world's side.</summary>

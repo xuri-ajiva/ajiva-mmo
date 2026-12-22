@@ -63,8 +63,9 @@ public static class TreeIcons
     }
 
     /// <summary>The same for an entity in a document, by the names of its components.</summary>
-    public static TreeIcon Of(PrefabNode node, bool hasChildren) => OfComponents(node.Components.Keys) ??
-        (hasChildren ? TreeIcon.Group : TreeIcon.Entity);
+    public static TreeIcon Of(PrefabNode node, bool hasChildren) => !string.IsNullOrEmpty(node.Prefab)
+        ? TreeIcon.Prefab
+        : OfComponents(node.Components.Keys) ?? (hasChildren ? TreeIcon.Group : TreeIcon.Entity);
 
     public static TreeIcon Of(LevelNode node)
     {

@@ -16,6 +16,12 @@ public sealed class PrefabNode
     public string Name { get; set; } = "Entity";
     public i32 Parent { get; set; } = -1;
 
+    /// <summary>
+    /// The prefab the entity stands for: a file relative to this one's, or one of the catalog. The entity's place is
+    /// that of the whole prefab then, and its other components replace those of the prefab's first entity.
+    /// </summary>
+    public string? Prefab { get; set; }
+
     /// <summary>Component name -> JSON object preserving raw asset ref strings (e.g. <c>cube.obj#mesh/Cube</c>).</summary>
     public Dictionary<string, JsonObject> Components { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
@@ -75,6 +81,7 @@ public sealed class PrefabDocument
                 {
                     Name = i == 0 ? "Root" : $"Entity {i}",
                     Parent = obj["parent"]?.GetValue<i32>() ?? -1,
+                    Prefab = obj["prefab"]?.GetValue<string>(),
                 };
 
                 if (obj["components"] is JsonObject comps)
@@ -102,11 +109,13 @@ public sealed class PrefabDocument
             var obj = new JsonObject();
             if (node.Parent >= 0)
                 obj["parent"] = node.Parent;
+            if (!string.IsNullOrEmpty(node.Prefab))
+                obj["prefab"] = node.Prefab;
 
             var comps = new JsonObject();
             foreach (var (name, data) in node.Components)
                 comps[name] = data.DeepClone();
-            obj["components"] = comps;
+            if (comps.Count > 0 || string.IsNullOrEmpty(node.Prefab)) obj["components"] = comps;
             entities.Add(obj);
         }
 
@@ -125,13 +134,15 @@ public sealed class PrefabDocument
     }
 
     /// <summary>What a cook makes of the document as it is now.</summary>
+    /// <param name="nested">What is in a prefab that this one contains; null leaves it out.</param>
     /// <exception cref="InvalidDataException">It wouldn't cook.</exception>
     [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
     [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
-    public PrefabData ToData(ComponentReader components)
+    public PrefabData ToData(ComponentReader components, Func<string, PrefabData?> nested)
     {
-        var data = new PrefabData([.. Nodes.Select(node => new PrefabEntity(node.Parent,
-            components.Read(node.Components.Select(component => KeyValuePair.Create(component.Key, (JsonNode?)component.Value)), node.Name)))]);
+        var data = PrefabNesting.Flatten([.. Nodes.Select(node => new PrefabPart(node.Parent,
+            components.Read(node.Components.Select(component => KeyValuePair.Create(component.Key, (JsonNode?)component.Value)), node.Name),
+            string.IsNullOrEmpty(node.Prefab) ? null : nested(node.Prefab)))]);
         PrefabSpawner.Validate(data);
         return data;
     }
@@ -163,6 +174,7 @@ public sealed class PrefabDocument
         {
             Name = src.Name + " Copy",
             Parent = src.Parent,
+            Prefab = src.Prefab,
         };
         foreach (var (k, v) in src.Components)
             copy.Components[k] = v.DeepClone().AsObject();

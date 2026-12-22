@@ -21,6 +21,8 @@ internal static class SourceCook
     private const string PrefabSuffix = ".prefab.json";
     private const string LevelSuffix = LevelCooker.LevelSuffix;
 
+    private static readonly TimeSpan LoadTimeout = TimeSpan.FromSeconds(30);
+
     public static bool IsPrefabFile(string path) => path.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase);
     public static bool IsLevelFile(string path) => path.EndsWith(LevelSuffix, StringComparison.OrdinalIgnoreCase);
 
@@ -67,10 +69,11 @@ internal static class SourceCook
     }
 
     /// <param name="known">The published assets prefabs and levels may refer to by key, and their types.</param>
+    /// <param name="published">Reads one of the published prefabs, for prefabs that contain it.</param>
     /// <returns>What was cooked, for logs.</returns>
     /// <exception cref="InvalidDataException">A source is missing or malformed. The session is incomplete then.</exception>
     public static string Cook(CookSession session, SourceCookInput input, IReadOnlyDictionary<AssetId, AssetType> known,
-        ILogger logger)
+        Func<AssetId, (AssetEntry Entry, PrefabData Prefab)> published, ILogger logger)
     {
         var folder = Directory.Exists(input.Path);
         if (!folder && !File.Exists(input.Path)) throw new InvalidDataException($"{input.Path} does not exist.");
@@ -93,11 +96,13 @@ internal static class SourceCook
 
         if (!folder && IsMaterialFile(input.Path)) return $"{models.CookMaterial(input.Path, null)} ({Path.GetFileName(input.Path)})";
 
+        var prefabCooker = new PrefabCooker(session, known, models, published);
+
         if (!folder && IsLevelFile(input.Path))
         {
             var key = input.Key ?? LevelKey(input.Path);
             var tagRegistry = ResolveTags(Path.GetDirectoryName(Path.GetFullPath(input.Path))!, source, logger);
-            var cooker = new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger);
+            var cooker = new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger, prefabCooker);
             var id = cooker.Cook(input.Path, key);
             logger.LogInformation("Level {Key}: {Id}", key, id);
             return $"{id} ({key})";
@@ -121,7 +126,6 @@ internal static class SourceCook
             throw new InvalidDataException($"Several levels would get the key {duplicateLevel.Key}: " +
                                            $"{string.Join(", ", duplicateLevel.Select(level => level.Path))}");
 
-        var prefabCooker = new PrefabCooker(session, known, models);
         foreach (var (path, key) in prefabs)
         {
             try
@@ -137,7 +141,7 @@ internal static class SourceCook
         if (levels.Count > 0)
         {
             var tagRegistry = ResolveTags(Path.GetFullPath(input.Path), source, logger);
-            var levelCooker = new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger);
+            var levelCooker = new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger, prefabCooker);
             foreach (var (path, key) in levels)
             {
                 try
@@ -160,6 +164,28 @@ internal static class SourceCook
             _ => $"{prefabs.Count} prefabs, {levels.Count} levels",
         };
     }
+
+    /// <summary>
+    /// Reads prefabs for <see cref="Cook"/>, which is not async: it runs on a thread of its own, which waits here.
+    /// </summary>
+    public static Func<AssetId, (AssetEntry Entry, PrefabData Prefab)> PublishedFrom(IAssetSource assets, CancellationToken token) => id =>
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(LoadTimeout);
+        try
+        {
+            var (entry, _, prefab) = PrefabAssets.LoadAsync(assets, id, 0, timeout.Token).GetAwaiter().GetResult();
+            return (entry, prefab);
+        }
+        catch (AssetLoadException e)
+        {
+            throw new InvalidDataException(e.Message, e);
+        }
+        catch (OperationCanceledException e) when (!token.IsCancellationRequested)
+        {
+            throw new InvalidDataException($"The published prefab {id} did not arrive within {LoadTimeout.TotalSeconds:F0} s.", e);
+        }
+    };
 
     private static ModelCookOptions ModelOptions(SourceCookInput input, string key) => new(key,
         SceneVertex.Layout, input.Scale,

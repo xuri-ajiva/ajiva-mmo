@@ -28,15 +28,12 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
 {
     private static readonly StaticScene NoGeometry = new([], []);
 
-    private const string PrefabSuffix = ".prefab.json";
-
     /// <summary>What <see cref="LevelCooker.ReadFeatures"/> looks at.</summary>
     private static readonly string[] FeatureKeys = ["light", "probe", "zone", "trigger"];
 
     private readonly PreviewEntities _entities = new(shadow.World);
     private readonly Dictionary<(AssetId Mesh, AssetId Material, ShadowCasting Shadows), PrefabComponent[]> _looks = [];
-    private readonly Dictionary<string, PrefabSource> _prefabs = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<AssetId, PrefabSource> _catalogPrefabs = [];
+    private readonly PreviewPrefabs _prefabs = new(assets);
     private readonly Dictionary<string, string> _problems = [];
     private readonly List<PreviewShape> _shapes = [];
     private readonly List<LevelColliderInstance> _colliders = [];
@@ -90,7 +87,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     public string? LevelProblem { get; private set; }
 
     /// <summary>Reads prefabs again on the next <see cref="Sync"/>, such as when the catalog has new parts for them.</summary>
-    public void ForgetPrefabs() => _prefabs.Clear();
+    public void ForgetPrefabs() => _prefabs.Forget();
 
     /// <summary>Removes every entity, so that the next <see cref="Sync"/> puts all of them where the document says.</summary>
     public void Clear()
@@ -301,7 +298,8 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
 
     private void ShowPrefab(LevelNode node, in Placement at, AssetChannels? channels, (PhysicsBodyKind Kind, i32 Material) body, Context context)
     {
-        if (PrefabOf(node, context) is not { } prefab) return; // it is on its way
+        var name = AssetPreviewResolver.ExpandAlias(node.Prefab!.Trim(), context.Doc.Assets);
+        if (_prefabs.Find(name, context.Path, context.ResolveIn) is not { } prefab) return; // it is on its way
 
         // The server makes entities of it, unless its channels bake it into the level.
         var spawned = channels is not { } set || (set & AssetChannels.Logic) != 0;
@@ -313,66 +311,8 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         }
 
         var overrides = (node.Extras.GetValueOrDefault("overrides") ?? node.Extras.GetValueOrDefault("components")) as JsonObject;
-        var entities = new EntityId[prefab.Data.Entities.Count];
-        for (var i = 0; i < entities.Length; i++)
-        {
-            var components = prefab.Data.Entities[i].Components;
-            if (i == 0 && overrides is { Count: > 0 })
-            {
-                var replaced = context.Components.Read(overrides, node.Name);
-                components = [.. components.Where(old => replaced.All(component => component.Type != old.Type)), .. replaced];
-            }
-
-            entities[i] = _entities.Take(node.Id, WithShadowsOf(node, components));
-        }
-
-        PrefabSpawner.Place(shadow.World, prefab.Data, entities, at.Position, at.Rotation, at.Scale);
-    }
-
-    /// <summary>What a cook bakes of a prefab into the level: its meshes, relative to the node.</summary>
-    private static List<(Renderable Look, Matrix4x4 Transform)> Bake(PrefabData prefab)
-    {
-        List<(Renderable, Matrix4x4)> baked = [];
-        var scratch = new EcsWorld(EcsSide.Client);
-        var entities = PrefabSpawner.Spawn(scratch, prefab, Vector3.Zero, Quaternion.Identity);
-        for (var i = 0; i < entities.Length; i++)
-        {
-            if (!scratch.Store<Renderable>().TryGet(entities[i], out var look) || look.Mesh.IsEmpty) continue;
-            baked.Add((look, Matrix4x4.CreateScale(scratch.Store<Scale>().Get(entities[i]).Value) *
-                             Matrix4x4.CreateFromQuaternion(scratch.Store<Rotation>().Get(entities[i]).Value) *
-                             Matrix4x4.CreateTranslation(scratch.Store<Position>().Get(entities[i]).Value)));
-        }
-
-        return baked;
-    }
-
-    /// <summary>The prefab a node names, by its file or as the catalog has it, or null while that loads.</summary>
-    /// <exception cref="InvalidDataException">There is no such prefab.</exception>
-    private PrefabSource? PrefabOf(LevelNode node, Context context)
-    {
-        var name = AssetPreviewResolver.ExpandAlias(node.Prefab!.Trim(), context.Doc.Assets);
-        if (name.EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase))
-        {
-            var path = AssetPreviewResolver.ResolveFilePath(name, context.Path)!;
-            return File.Exists(path) ? Prefab(path, context) : throw new InvalidDataException($"There is no prefab file {path}.");
-        }
-
-        var id = context.Resolve(name);
-        string? problem = null;
-        if (assets?.Prefab(id, out problem) is not { } data)
-            return problem is null ? null : throw new InvalidDataException($"The prefab {name} can't be shown: {problem}");
-        if (_catalogPrefabs.TryGetValue(id, out var known) && ReferenceEquals(known.Data, data)) return known;
-        return _catalogPrefabs[id] = new PrefabSource(default, data, Bake(data), null);
-    }
-
-    private PrefabSource Prefab(string path, Context context)
-    {
-        var written = File.GetLastWriteTimeUtc(path);
-        if (_prefabs.TryGetValue(path, out var known) && known.Written == written) return known;
-        var components = known?.Components ??
-                         new ComponentReader(context.ResolverFor(path));
-        var data = PrefabDocument.Load(path).ToData(components);
-        return _prefabs[path] = new PrefabSource(written, data, Bake(data), components);
+        _entities.Take(node.Id, prefab.Data, overrides is { Count: > 0 } ? context.Components.Read(overrides, node.Name) : [],
+            at.Position, at.Rotation, at.Scale, components => WithShadowsOf(node, components));
     }
 
     private void ShowFeatures(LevelNode node, in LevelNodeFeatures features)
@@ -443,9 +383,6 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         foreach (var shape in _shapes) shape.AddLines(lines, around, shape.Node == SelectedNode);
     }
 
-    private sealed record PrefabSource(DateTime Written, PrefabData Data,
-        List<(Renderable Look, Matrix4x4 Transform)> Baked, ComponentReader? Components);
-
     /// <summary>A sync's document and what its references mean.</summary>
     private sealed class Context(LevelDocument doc, string path, MaterialLibrary? materials, Func<AssetId, bool>? catalogContains)
     {
@@ -459,7 +396,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         public AssetId Resolve(string reference) => Resolve(reference, path, doc.Assets);
 
         /// <summary>For the references of a file the level uses.</summary>
-        public Func<string, AssetId> ResolverFor(string file) => reference => Resolve(reference, file, null);
+        public AssetId ResolveIn(string reference, string file) => Resolve(reference, file, null);
 
         private AssetId Resolve(string reference, string file, Dictionary<string, string>? aliases) => materials is null
             ? AssetPreviewResolver.Resolve(reference, file, aliases, catalogContains)

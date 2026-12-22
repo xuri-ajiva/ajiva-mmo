@@ -58,7 +58,7 @@ public sealed class LevelDocumentTests
         LevelDocument.CreateEmpty().Save(path);
 
         var session = new CookSession(new MemoryBlobStore());
-        SourceCook.Cook(session, new SourceCookInput(path), new Dictionary<AssetId, AssetType>(), NullLogger.Instance);
+        SourceCook.Cook(session, new SourceCookInput(path), new Dictionary<AssetId, AssetType>(), _ => throw new InvalidOperationException("Nothing is published."), NullLogger.Instance);
 
         Assert.Contains(session.Entries, entry => entry.Id == AssetId.FromKey("new/level"));
     }

@@ -73,7 +73,8 @@ internal static class CookCommand
         {
             try
             {
-                cooked = SourceCook.Cook(session, options.Input, target.Known, logger);
+                cooked = SourceCook.Cook(session, options.Input, target.Known,
+                    SourceCook.PublishedFrom(target.Assets, CancellationToken.None), logger);
             }
             catch (InvalidDataException e)
             {

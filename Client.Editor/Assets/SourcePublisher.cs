@@ -143,7 +143,8 @@ internal sealed class SourcePublisher(
             var listing = await assets.ListAsync(AssetType.None, token: token);
             var known = listing.Assets.ToDictionary(asset => asset.Id, asset => asset.Type);
             var session = new CookSession(new MemoryBlobStore());
-            var cooked = await Task.Run(() => SourceCook.Cook(session, request.Input, known, logger), token);
+            var cooked = await Task.Run(() => SourceCook.Cook(session, request.Input, known,
+                SourceCook.PublishedFrom(assets, token), logger), token);
             var changed = session.Entries.Count(entry =>
                 !_published.TryGetValue(entry.Id, out var before) || !entry.HasSameContent(before));
             if (request.FromWatch && changed == 0) return;
