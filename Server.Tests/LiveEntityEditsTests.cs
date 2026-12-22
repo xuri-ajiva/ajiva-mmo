@@ -61,6 +61,23 @@ public sealed class LiveEntityEditsTests
     }
 
     [Fact]
+    public void A_deleted_entity_leaves_its_chunk_but_players_and_mirrors_stay()
+    {
+        var chunk = _world.Grid.GetChunkData(_world.Spacial.Get(_entity).CurrentChunk);
+        Assert.Null(LiveEntityEdits.Delete(_world, _entity));
+        Assert.False(_world.IsAlive(_entity));
+        Assert.Equal(0, chunk.Entities.Length);
+        Assert.NotNull(LiveEntityEdits.Delete(_world, _entity));
+
+        var (player, mirror) = (Spawn(), Spawn());
+        _world.Players.Add(player);
+        _world.Mirrors.Add(mirror);
+        Assert.NotNull(LiveEntityEdits.Delete(_world, player));
+        Assert.NotNull(LiveEntityEdits.Delete(_world, mirror));
+        Assert.True(_world.IsAlive(player) && _world.IsAlive(mirror));
+    }
+
+    [Fact]
     public void What_isnt_the_tools_to_change_stays()
     {
         Assert.NotNull(Remove<Position>(_entity));

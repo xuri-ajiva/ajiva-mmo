@@ -14,7 +14,7 @@ namespace Server.Common.Rpc;
 /// Served by workers to <c>Management</c> peers: spawn a prefab on several workers at the same tick, and change what
 /// is there. The worker answers a spawn on <see cref="ISpawnCoordinator"/> on the same connection.
 /// </summary>
-[RpcSystem("worker.spawn", 3)]
+[RpcSystem("worker.spawn", 4)]
 public interface IWorkerSpawn : IRpcSystem
 {
     /// <summary>
@@ -40,6 +40,9 @@ public interface IWorkerSpawn : IRpcSystem
 
     /// <summary>Takes a component from one of the worker's own entities; as for <see cref="SetComponent"/>.</summary>
     void RemoveComponent(EntityId entity, ComponentTypeId component);
+
+    /// <summary>Deletes one of the worker's own entities, unless it is a player's; as for <see cref="SetComponent"/>.</summary>
+    void DeleteEntity(EntityId entity);
 }
 
 /// <summary>Implemented by tools that spawn (the editor); called by workers after <see cref="IWorkerSpawn.Prepare"/>.</summary>

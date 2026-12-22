@@ -33,6 +33,15 @@ public static class LiveEntityEdits
         return world.FindStore(type)?.Remove(entity) == true ? null : $"It has no {type.Name}.";
     }
 
+    /// <inheritdoc cref="Set"/>
+    public static string? Delete(NServerEcs world, EntityId entity)
+    {
+        if (WhyNotEdit(world, entity) is { } reason) return reason;
+        if (world.Players.Contains(entity)) return "It is a player.";
+        world.DeleteEntity(entity);
+        return null;
+    }
+
     private static string? WhyNotEdit(NServerEcs world, EntityId entity)
     {
         if (!world.IsAlive(entity)) return "It doesn't exist (any more).";

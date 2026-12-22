@@ -264,6 +264,10 @@ public sealed class ManagementClient(
     public bool RemoveComponent(NetEntId entity, ComponentType type) =>
         TryEdit(entity, worker => worker.RemoveComponent(entity.Entity, type.Id));
 
+    /// <summary>Asks the server that has <paramref name="entity"/> to delete it. Render thread only.</summary>
+    /// <returns>False if there is no connection to it.</returns>
+    public bool DeleteEntity(NetEntId entity) => TryEdit(entity, worker => worker.DeleteEntity(entity.Entity));
+
     private bool TryEdit(NetEntId entity, Action<IWorkerSpawn> edit)
     {
         if (_servers.GetValueOrDefault(entity.Server)?.Spawn is not { } worker) return false;

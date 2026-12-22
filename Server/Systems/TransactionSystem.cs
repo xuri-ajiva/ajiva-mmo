@@ -110,6 +110,12 @@ public class TransactionSystem(
     public void RemoveComponent(EntityId entity, ComponentTypeId component) =>
         LogRefused(entity, component, LiveEntityEdits.Remove(world, entity, component));
 
+    public void DeleteEntity(EntityId entity)
+    {
+        if (LiveEntityEdits.Delete(world, entity) is { } reason)
+            logger.LogWarning("Not deleting {Entity}: {Reason}", entity, reason);
+    }
+
     private void LogRefused(EntityId entity, ComponentTypeId component, string? reason)
     {
         if (reason is not null)
