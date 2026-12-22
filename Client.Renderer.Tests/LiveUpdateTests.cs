@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Numerics;
 using System.Diagnostics;
 using System.Globalization;
@@ -199,6 +200,7 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         _scene.Assets.Details.Budget = ulong.MaxValue;
         await LookAsync(width);
         await AssertShowsAsync(0);
+        Assert.All(entry.Blobs, blob => Assert.Equal(blob.Variant == 0, _source.Blobs.Contains(blob.Hash)));
 
         async Task AssertShowsAsync(uint from)
         {
@@ -343,11 +345,14 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         }
     }
 
-    /// <summary>An in-memory catalog that tells followers about every publish at once.</summary>
+    /// <summary>
+    /// An in-memory catalog that tells followers about every publish at once, and gets released blobs back when asked to.
+    /// </summary>
     private sealed class Source : IAssetSource
     {
         private readonly Lock _lock = new();
         private readonly List<IAssetRevisionListener> _followers = [];
+        private readonly ConcurrentDictionary<BlobHash, byte[]> _released = [];
         private AssetCatalog? _catalog;
 
         public IBlobStore Blobs { get; } = new MemoryBlobStore();
@@ -364,6 +369,26 @@ public sealed class LiveUpdateTests : IAsyncLifetime
 
             foreach (var follower in followers)
                 follower.OnRevision(catalog.Revision, session.Entries.Select(entry => entry.Id).ToHashSet());
+        }
+
+        public void Release(BlobHash blob)
+        {
+            if (!Blobs.TryGetBytes(blob, out var bytes)) return;
+            _released[blob] = bytes.ToArray();
+            Blobs.Delete(blob);
+        }
+
+        public Task FetchAsync(IEnumerable<BlobHash> blobs, CancellationToken token = default)
+        {
+            foreach (var blob in blobs)
+            {
+                if (!_released.TryRemove(blob, out var bytes)) continue;
+                using var writer = Blobs.OpenWrite(blob);
+                writer.Write(bytes);
+                writer.Commit();
+            }
+
+            return Task.CompletedTask;
         }
 
         public Task<AssetClosure> LoadAsync(AssetId root, ulong revision, AssetChannels channels,

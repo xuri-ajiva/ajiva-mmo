@@ -25,6 +25,9 @@ public sealed class AssetCache
 
     public IBlobStore Blobs { get; }
 
+    /// <summary>Whether what it adds takes up memory rather than disk space.</summary>
+    public bool IsInMemory => _closureFolder is null;
+
     /// <summary>A cache that lives only in memory.</summary>
     public static AssetCache InMemory() => new(new MemoryBlobStore(), null);
 

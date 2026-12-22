@@ -237,7 +237,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             try
             {
                 for (var i = 0u; i < added.Length; i++)
-                    added[i] = await assets.ReadAsync(header.LargeMip(Entry.Blobs, first + i), CancellationToken.None);
+                    added[i] = await assets.ReadDetailAsync(header.LargeMip(Entry.Blobs, first + i));
                 var (created, view) = await assets.Uploads.Upload(Entry.Name, Bytes(target) - Math.Min(Bytes(target), Bytes(Loaded)), () =>
                 {
                     var created = assets.CreateTexture(Entry.Name, header, first);
@@ -388,7 +388,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             else
             {
                 var blob = DetailBlob(Entry);
-                using var bytes = await assets.ReadAsync(blob, CancellationToken.None);
+                using var bytes = await assets.ReadDetailAsync(blob);
                 var detail = ReadMeshHeader(Entry, blob, bytes);
                 var meshlets = Meshlets(detail, bytes, header, firstBytes);
                 geometry = await assets.Uploads.Upload(Entry.Name, Bytes(1), () =>
@@ -403,6 +403,24 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     {
         if (!Source.Blobs.Contains(blob.Hash)) await Source.FetchAsync([blob.Hash], token);
         return PooledBlob.Read(Source.Blobs, blob);
+    }
+
+    /// <summary>Like <see cref="ReadAsync"/>, for the large parts: once on the GPU they needn't be in memory too.</summary>
+    private async Task<PooledBlob> ReadDetailAsync(AssetBlob blob)
+    {
+        for (var attempt = 1;; attempt++)
+        {
+            try
+            {
+                var bytes = await ReadAsync(blob, CancellationToken.None);
+                Source.Release(blob.Hash);
+                return bytes;
+            }
+            catch (AssetLoadException) when (attempt < 4 && !Source.Blobs.Contains(blob.Hash))
+            {
+                // An asset with the same part released it in between.
+            }
+        }
     }
 
     private static MeshBlobHeader ReadMeshHeader(AssetEntry entry, AssetBlob blob, PooledBlob bytes)

@@ -25,6 +25,11 @@ public interface IAssetSource
     Task FetchAsync(IEnumerable<BlobHash> blobs, CancellationToken token = default) => Task.CompletedTask;
 
     /// <summary>
+    /// Says that a blob isn't needed soon, so that it needn't take up memory: <see cref="FetchAsync"/> gets it again.
+    /// </summary>
+    void Release(BlobHash blob) { }
+
+    /// <summary>
     /// Tells <paramref name="listener"/> about every new revision from now on, until <see cref="Unfollow"/>. A call
     /// already running can still arrive after that.
     /// </summary>
