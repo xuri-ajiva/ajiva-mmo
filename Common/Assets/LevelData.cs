@@ -77,30 +77,35 @@ public sealed partial record LevelEnvironment(
     LevelAutoExposure? AutoExposure = null,
     LevelBloom? Bloom = null,
     LevelIndirectLighting? IndirectLighting = null,
-    Vector3? AmbientColor = null);
+    [property: PaddingFree<Vector3>] Vector3? AmbientColor = null);
 
 [MemoryPackable]
-public sealed partial record LevelSun(f32? TimeOfDay = null, f32? SunriseHeading = null);
+public sealed partial record LevelSun(
+    [property: PaddingFree<f32>] f32? TimeOfDay = null,
+    [property: PaddingFree<f32>] f32? SunriseHeading = null);
 
 [MemoryPackable]
-public sealed partial record LevelSky(bool? Enabled = null, f32? Brightness = null, AssetId Cubemap = default);
+public sealed partial record LevelSky(
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? Brightness = null,
+    AssetId Cubemap = default);
 
 [MemoryPackable]
 public sealed partial record LevelFog(
-    bool? Enabled = null,
-    f32? Density = null,
-    f32? Height = null,
-    f32? Falloff = null,
-    Vector3? Color = null,
-    f32? Anisotropy = null,
-    f32? Distance = null,
-    f32? SunStrength = null,
-    f32? LampStrength = null,
-    f32? SkyStrength = null,
-    f32? StartDistance = null,
-    f32? FadeDistance = null,
-    f32? TemporalBlend = null,
-    f32? BeamSaturation = null);
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? Density = null,
+    [property: PaddingFree<f32>] f32? Height = null,
+    [property: PaddingFree<f32>] f32? Falloff = null,
+    [property: PaddingFree<Vector3>] Vector3? Color = null,
+    [property: PaddingFree<f32>] f32? Anisotropy = null,
+    [property: PaddingFree<f32>] f32? Distance = null,
+    [property: PaddingFree<f32>] f32? SunStrength = null,
+    [property: PaddingFree<f32>] f32? LampStrength = null,
+    [property: PaddingFree<f32>] f32? SkyStrength = null,
+    [property: PaddingFree<f32>] f32? StartDistance = null,
+    [property: PaddingFree<f32>] f32? FadeDistance = null,
+    [property: PaddingFree<f32>] f32? TemporalBlend = null,
+    [property: PaddingFree<f32>] f32? BeamSaturation = null);
 
 public enum LevelToneMapper : u8
 {
@@ -110,37 +115,39 @@ public enum LevelToneMapper : u8
 }
 
 [MemoryPackable]
-public sealed partial record LevelColorGrading(f32? Exposure = null, LevelToneMapper? ToneMapper = null);
+public sealed partial record LevelColorGrading(
+    [property: PaddingFree<f32>] f32? Exposure = null,
+    [property: PaddingFree<LevelToneMapper>] LevelToneMapper? ToneMapper = null);
 
 [MemoryPackable]
 public sealed partial record LevelAutoExposure(
-    bool? Enabled = null,
-    f32? Strength = null,
-    f32? Compensation = null,
-    f32? Least = null,
-    f32? Most = null,
-    f32? BrightenSeconds = null,
-    f32? DarkenSeconds = null);
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? Strength = null,
+    [property: PaddingFree<f32>] f32? Compensation = null,
+    [property: PaddingFree<f32>] f32? Least = null,
+    [property: PaddingFree<f32>] f32? Most = null,
+    [property: PaddingFree<f32>] f32? BrightenSeconds = null,
+    [property: PaddingFree<f32>] f32? DarkenSeconds = null);
 
 [MemoryPackable]
 public sealed partial record LevelBloom(
-    bool? Enabled = null,
-    f32? Strength = null,
-    f32? Threshold = null,
-    f32? Knee = null,
-    f32? Spread = null,
-    i32? Levels = null,
-    f32? Damping = null);
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? Strength = null,
+    [property: PaddingFree<f32>] f32? Threshold = null,
+    [property: PaddingFree<f32>] f32? Knee = null,
+    [property: PaddingFree<f32>] f32? Spread = null,
+    [property: PaddingFree<i32>] i32? Levels = null,
+    [property: PaddingFree<f32>] f32? Damping = null);
 
 [MemoryPackable]
 public sealed partial record LevelIndirectLighting(
-    bool? Enabled = null,
-    f32? Radius = null,
-    f32? Thickness = null,
-    u32? SliceCount = null,
-    u32? StepCount = null,
-    f32? AoStrength = null,
-    f32? IndirectStrength = null);
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? Radius = null,
+    [property: PaddingFree<f32>] f32? Thickness = null,
+    [property: PaddingFree<u32>] u32? SliceCount = null,
+    [property: PaddingFree<u32>] u32? StepCount = null,
+    [property: PaddingFree<f32>] f32? AoStrength = null,
+    [property: PaddingFree<f32>] f32? IndirectStrength = null);
 
 public enum LevelLightKind : u8
 {
@@ -276,9 +283,9 @@ public sealed partial record LevelTriggerVolume(
 /// <param name="Priority">Where volumes overlap, the higher one decides.</param>
 [MemoryPackable]
 public sealed partial record LevelVolumeEffects(
-    Vector3? Gravity = null,
-    Vector3? Wind = null,
-    f32? Drag = null,
+    [property: PaddingFree<Vector3>] Vector3? Gravity = null,
+    [property: PaddingFree<Vector3>] Vector3? Wind = null,
+    [property: PaddingFree<f32>] f32? Drag = null,
     bool Delete = false,
     i32 Priority = 0);
 
