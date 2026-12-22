@@ -8,10 +8,17 @@ namespace Common.Assets;
 /// </summary>
 /// <param name="Variant">
 /// Which variant this is, 0 when there is only one. Its meaning depends on the asset type: a mesh's vertex layout
-/// hash, later a texture's platform format.
+/// hash, or which mip of a texture.
 /// </param>
+/// <param name="Hash">Of the bytes as stored.</param>
+/// <param name="Size">Bytes as stored and transferred.</param>
+/// <param name="UnpackedSize">Bytes of what is packed in it, or 0 if it is stored as it is. See <see cref="BlobContent"/>.</param>
 [MemoryPackable]
-public readonly partial record struct AssetBlob(AssetChannels Channel, u64 Variant, BlobHash Hash, u64 Size);
+public readonly partial record struct AssetBlob(AssetChannels Channel, u64 Variant, BlobHash Hash, u64 Size, u64 UnpackedSize = 0)
+{
+    [MemoryPackIgnore] public bool IsPacked => UnpackedSize != 0;
+    [MemoryPackIgnore] public u64 ContentSize => IsPacked ? UnpackedSize : Size;
+}
 
 /// <summary>An asset another asset needs, and for which channels it needs it.</summary>
 [MemoryPackable]

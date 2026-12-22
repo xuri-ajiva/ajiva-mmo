@@ -9,4 +9,10 @@ public enum SurfaceView : u32
     Levels,
     Meshlets,
     Triangles,
+
+    /// <summary>
+    /// Colored by what is loaded: green has all that shows, yellow to red lacks one or more steps of its mesh or a texture,
+    /// blue has more than would show, and grey can't have more or less.
+    /// </summary>
+    Loaded,
 }

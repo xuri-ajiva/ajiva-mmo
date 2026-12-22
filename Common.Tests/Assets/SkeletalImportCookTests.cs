@@ -86,25 +86,15 @@ public sealed class SkeletalImportCookTests
             var meshEntry = session.Entries.Single(e => e.Id == meshId);
             Assert.Equal(AssetType.Mesh, meshEntry.Type);
             var skinBlob = meshEntry.Blobs.Single(b => b.Variant == MeshSkinData.BlobVariant);
-            using (var stream = session.Store.OpenRead(skinBlob.Hash)!)
-            {
-                var bytes = new u8[skinBlob.Size];
-                stream.ReadExactly(bytes);
-                var cookedSkin = MemoryPackSerializer.Deserialize<MeshSkinData>(bytes)!;
-                Assert.Equal(skin.VertexCount, cookedSkin.VertexCount);
-                Assert.Equal(skin.Skeleton.Bones.Count, cookedSkin.Skeleton.Bones.Count);
-            }
+            var cookedSkin = MemoryPackSerializer.Deserialize<MeshSkinData>(BlobContent.Read(session.Store, skinBlob))!;
+            Assert.Equal(skin.VertexCount, cookedSkin.VertexCount);
+            Assert.Equal(skin.Skeleton.Bones.Count, cookedSkin.Skeleton.Bones.Count);
 
             var waveEntry = session.Entries.Single(e => e.Id == waveId);
             Assert.Equal(AssetType.SkeletalAnimation, waveEntry.Type);
-            using (var stream = session.Store.OpenRead(waveEntry.Blobs[0].Hash)!)
-            {
-                var bytes = new u8[waveEntry.Blobs[0].Size];
-                stream.ReadExactly(bytes);
-                var cookedClip = MemoryPackSerializer.Deserialize<AnimationClipData>(bytes)!;
-                Assert.Equal("Wave", cookedClip.Name);
-                Assert.True(cookedClip.Channels.Count >= 3);
-            }
+            var cookedClip = MemoryPackSerializer.Deserialize<AnimationClipData>(BlobContent.Read(session.Store, waveEntry.Blobs[0]))!;
+            Assert.Equal("Wave", cookedClip.Name);
+            Assert.True(cookedClip.Channels.Count >= 3);
 
             Assert.NotEqual(idleId, waveId);
         }

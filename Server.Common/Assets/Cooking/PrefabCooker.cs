@@ -106,10 +106,8 @@ public sealed class PrefabCooker(
         if (session.Entries.FirstOrDefault(entry => entry.Id == id) is { } cooked)
         {
             if (cooked.Type != AssetType.Prefab) throw new InvalidDataException($"{reference} is a {cooked.Type}, not a prefab.");
-            using var stream = session.Store.OpenRead(cooked.Blobs.Single(blob => blob.Channel == AssetChannels.Logic).Hash)!;
-            using var bytes = new MemoryStream();
-            stream.CopyTo(bytes);
-            return Of(cooked, MemoryPackSerializer.Deserialize<PrefabData>(bytes.ToArray())!);
+            var blob = cooked.Blobs.Single(blob => blob.Channel == AssetChannels.Logic);
+            return Of(cooked, MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))!);
         }
 
         if (!known.TryGetValue(id, out var type))

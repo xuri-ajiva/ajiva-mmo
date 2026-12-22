@@ -10,7 +10,7 @@ namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
 /// Shows one cooked texture with the colors it was stored with. Holds its GPU resource until <see cref="Clear"/>;
-/// a texture the scene draws is shared, not uploaded again. Render thread only.
+/// a texture the scene draws is shared, not uploaded again. All its mips are loaded meanwhile. Render thread only.
 /// </summary>
 internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDisposable
 {
@@ -22,6 +22,9 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
 
     /// <summary>The view shown: all mips, or <see cref="_mip"/> alone, in the display format.</summary>
     private TextureView? _view;
+
+    private AjivaTexture? _texture;
+    private u64 _shownVersion;
 
     private i32 _mip = AutomaticMip;
 
@@ -41,7 +44,9 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
         }
 
         var texture = _load.Result;
-        if (_view is null)
+        if (_texture is null) texture.Data.Detail?.WantedWhole += 1;
+        _texture = texture;
+        if (_view is null || _shownVersion != texture.Version)
             ShowMip(texture, header);
 
         ImGui.SetNextItemWidth(160);
@@ -62,16 +67,19 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
 
     private void ShowMip(AjivaTexture texture, TextureBlobHeader header)
     {
-        _view?.Dispose();
+        if (_view is not null) loader.Retire(_view);
+        _shownVersion = texture.Version;
         var allMips = _mip == AutomaticMip;
+        // Larger ones may still be on their way.
+        var missing = header.MipCount - texture.MipLevels;
         _view = texture.Texture.CreateView(new TextureViewDescriptor
         {
             Label = allMips ? $"{texture.Name} - Preview" : $"{texture.Name} - Preview mip {_mip}",
             Format = CookedTexture.Formats(header.Format).Display,
             Dimension = TextureViewDimension.D2,
             Aspect = TextureAspect.All,
-            BaseMipLevel = allMips ? 0 : (u32)_mip,
-            MipLevelCount = allMips ? header.MipCount : 1,
+            BaseMipLevel = allMips ? 0 : Math.Max((u32)_mip, missing) - missing,
+            MipLevelCount = allMips ? texture.MipLevels : 1,
             BaseArrayLayer = 0,
             ArrayLayerCount = 1,
         });
@@ -85,6 +93,8 @@ internal sealed class TexturePreview(Scene scene, ResourceManager loader) : IDis
         _mip = AutomaticMip;
         _view?.Dispose();
         _view = null;
+        _texture?.Data.Detail?.WantedWhole -= 1;
+        _texture = null;
         _cancel.Cancel();
         _cancel.Dispose();
         _cancel = new CancellationTokenSource();

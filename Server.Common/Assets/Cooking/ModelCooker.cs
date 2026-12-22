@@ -70,7 +70,7 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         var level = AssetId.FromKey($"{options.KeyPrefix}/level");
         StaticMeshBounds[] bounds = [.. model.Instances.Select(instance => instance.Mesh).Distinct().Select(index =>
         {
-            var (min, max) = MeshCooker.Bounds(model.Meshes[index].Positions);
+            var (min, max) = MeshCooker.Bounds(model.Meshes[index]);
             return new StaticMeshBounds(meshes[index], min, max);
         })];
         var staticScene = new StaticScene(instances, bounds);
@@ -169,7 +169,8 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
     private MaterialData FromModel(ImportedMaterial material, string modelDirectory, ModelCookOptions options)
     {
         logger.LogInformation("Material {Material}: no Unity material, using the model's", material.Name);
-        var baseColor = Texture(material.BaseColorTexture, modelDirectory, TextureKind.Color, options);
+        var baseColor = Texture(material.BaseColorTexture, modelDirectory, TextureKind.Color,
+            material.Transparent ? CutAt(options, null) : options);
         // Formats like OBJ carry no alpha mode or sidedness; a base colour with cut-outs is foliage or a fence card,
         // seen from both sides.
         var cutout = _cutoutTextures.Contains(baseColor);
@@ -192,7 +193,8 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         var data = MaterialData.Default with
         {
             BaseColorFactor = material.BaseColor,
-            BaseColorTexture = Texture(material.BaseColorMap, null, TextureKind.Color, options),
+            BaseColorTexture = Texture(material.BaseColorMap, null, TextureKind.Color, CutAt(options,
+                material.AlphaCutoffEnabled ? material.AlphaCutoff : material.Transparent ? null : TextureCookOptions.Default.AlphaCutoff)),
             MetallicFactor = material.Metallic,
             RoughnessFactor = 1 - material.Smoothness,
             NormalTexture = Texture(material.NormalMap, null, TextureKind.Normal, options),
@@ -222,6 +224,9 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         };
     }
 
+    private static ModelCookOptions CutAt(ModelCookOptions options, f32? alphaCutoff) =>
+        options with { Textures = (options.Textures ?? TextureCookOptions.Default) with { AlphaCutoff = alphaCutoff } };
+
     private AssetId Texture(string? path, string? relativeTo, TextureKind kind, ModelCookOptions options)
     {
         if (path is null) return default;
@@ -239,9 +244,18 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         CookTextureFile(files.Resolve(path, relativeTo)
                         ?? throw new InvalidDataException($"Texture '{path}' not found below '{files.Root}'."), kind, options);
 
-    private AssetId CookTextureFile(string file, TextureKind kind, ModelCookOptions options) =>
-        CookTexture($"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(file)}#{kind}", file, kind,
-            options, _ => { });
+    private AssetId CookTextureFile(string file, TextureKind kind, ModelCookOptions options)
+    {
+        var alpha = (options.Textures ?? TextureCookOptions.Default).AlphaCutoff switch
+        {
+            _ when kind != TextureKind.Color => "",
+            null => "(blended)",
+            var cutoff when cutoff == TextureCookOptions.Default.AlphaCutoff => "",
+            { } cutoff => FormattableString.Invariant($"({cutoff})"),
+        };
+        return CookTexture($"{options.TextureKeyPrefix ?? options.KeyPrefix}/texture/{files.Relative(file)}#{kind}{alpha}",
+            file, kind, options, _ => { });
+    }
 
     private void CheckObjMaterialLibraries(string modelPath, string modelDirectory, ModelCookOptions options)
     {
@@ -289,11 +303,10 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
         var (rgba, width, height) = TextureCooker.Decode(file);
         transform(rgba);
         if (kind == TextureKind.Color && TextureCooker.HasCutout(rgba)) _cutoutTextures.Add(id);
-        var blob = TextureCooker.Cook(rgba, width, height, kind, options.Textures);
-        session.Add(new AssetEntry(id, AssetType.Texture, files.Relative(file),
-            [session.WriteBlob(AssetChannels.Render, 0, blob)], []));
+        var texture = TextureCooker.Cook(rgba, width, height, kind, options.Textures);
+        session.Add(new AssetEntry(id, AssetType.Texture, files.Relative(file), texture.Write(session), []));
         logger.LogInformation("Texture {File} ({Kind}, {Width}x{Height}): {Bytes} bytes", files.Relative(file), kind,
-            width, height, blob.Length);
+            width, height, texture.Bytes);
         return id;
     }
 }

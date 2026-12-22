@@ -21,7 +21,7 @@ public static unsafe class MeshLevels
     // Simplifying a flat patch has no error at all. Giving it some keeps the original for a view that allows none.
     private const f32 LeastErrorPerRadius = 1e-7f;
 
-    private const i32 AttributeFloats = 5; // Normal and texture coordinates.
+    private const i32 AttributeFloats = 7; // Normal and two sets of texture coordinates.
 
     private static readonly Lazy<bool> AbiChecked = new(() => MeshOpt.AbiVersionOfLibrary() == MeshOpt.AbiVersion
         ? true
@@ -33,12 +33,15 @@ public static unsafe class MeshLevels
     public static Result Build(MeshSource mesh, bool split = false)
     {
         _ = AbiChecked.Value;
+        // A copy of the first set would only make its errors count twice.
+        var hasSecondSet = mesh.TexCoords1 is { } second && !second.AsSpan().SequenceEqual(mesh.TexCoords0);
         var attributes = new f32[mesh.Positions.Length * AttributeFloats];
         for (var v = 0; v < mesh.Positions.Length; v++)
         {
             var target = attributes.AsSpan(v * AttributeFloats);
             mesh.Normals?[v].CopyTo(target);
             mesh.TexCoords0?[v].CopyTo(target[3..]);
+            if (hasSecondSet) mesh.TexCoords1![v].CopyTo(target[5..]);
         }
 
         MeshOpt.Hierarchy* hierarchy;

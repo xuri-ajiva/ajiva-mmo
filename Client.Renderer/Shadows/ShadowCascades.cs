@@ -50,11 +50,12 @@ public static class ShadowCascades
     /// <param name="projection">A symmetric perspective projection (System.Numerics, depth 0 to 1).</param>
     /// <param name="lightDirection">The direction the light travels, toward the scene.</param>
     /// <param name="valid">Optional per-cascade cache validity; invalid cascades always place immediately.</param>
+    /// <param name="outdated">Optional: cascades to redraw when their turn comes, even if they still hold their slice.</param>
     /// <param name="staleFrames">Optional per-cascade wait counters updated in place to prevent starvation.</param>
     /// <exception cref="ArgumentException">The view matrix can't be inverted or the light direction is zero.</exception>
     public static i32 Update(Matrix4x4 view, Matrix4x4 projection, Vector3 lightDirection, SunShadows settings,
         Span<ShadowCascade> cascades, Span<bool> placed,
-        ReadOnlySpan<bool> valid = default, Span<u32> staleFrames = default)
+        ReadOnlySpan<bool> valid = default, ReadOnlySpan<bool> outdated = default, Span<u32> staleFrames = default)
     {
         if (!Matrix4x4.Invert(view, out var inverseView))
             throw new ArgumentException("The view matrix can't be inverted.", nameof(view));
@@ -94,7 +95,7 @@ public static class ShadowCascades
             radii[i] = radius;
 
             var hasCache = cascades[i].MapSize == mapSize && (valid.IsEmpty || (i < valid.Length && valid[i]));
-            if (hasCache && Holds(cascades[i], direction, mapSize, far, radius, centre))
+            if (hasCache && (i >= outdated.Length || !outdated[i]) && Holds(cascades[i], direction, mapSize, far, radius, centre))
             {
                 placed[i] = false;
                 if (i < staleFrames.Length) staleFrames[i] = 0;

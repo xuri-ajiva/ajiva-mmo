@@ -118,9 +118,7 @@ public sealed class LevelCookerTests
     private static T ReadBlob<T>(CookSession session, AssetEntry entry, AssetChannels channel)
     {
         var blob = entry.Blobs.Single(b => (b.Channel & channel) != 0);
-        using var stream = session.Store.OpenRead(blob.Hash)!;
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
+        var bytes = BlobContent.Read(session.Store, blob);
         return MemoryPackSerializer.Deserialize<T>(bytes)!;
     }
 

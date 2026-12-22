@@ -55,8 +55,7 @@ public sealed class PrefabCookerTests
             ],
             entry.Dependencies.OrderBy(d => d.Id == Material));
 
-        using var reader = session.Store.OpenRead(blob.Hash)!;
-        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(ReadAll(reader))!;
+        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))!;
         Assert.Equal(-1, prefab.Entities[0].Parent);
         Assert.Equal(0, prefab.Entities[1].Parent);
         var renderable = prefab.Entities[0].Components.Single(c => c.Type == Renderable.ComponentTypeId);
@@ -73,13 +72,6 @@ public sealed class PrefabCookerTests
         Assert.Equal(new Position(Vector3.UnitY) { Level = 2 }, ComponentTypes.Get<Position>().Read(position.Data));
         var rotation = prefab.Entities[1].Components.Single(c => c.Type == Rotation.ComponentTypeId);
         Assert.Equal(Quaternion.Identity, ComponentTypes.Get<Rotation>().Read(rotation.Data).Value);
-    }
-
-    private static u8[] ReadAll(Stream stream)
-    {
-        using var copy = new MemoryStream();
-        stream.CopyTo(copy);
-        return copy.ToArray();
     }
 
     private static readonly VertexLayout Layout = new(60,
@@ -134,6 +126,22 @@ public sealed class PrefabCookerTests
     }
 
     [Fact]
+    public void A_prefab_that_is_stored_packed_can_be_contained_in_another()
+    {
+        var session = new CookSession(new MemoryBlobStore());
+        var cooker = new PrefabCooker(session, Known);
+        var row = cooker.Cook(Json($$"""{ "entities": [ {{string.Join(", ", Enumerable.Repeat("{}", 500))}} ] }"""), "row");
+        Assert.True(Assert.Single(session.Entries).Blobs[0].IsPacked);
+
+        var rows = cooker.Cook(Json($$"""{ "entities": [ { "prefab": "{{row}}" }, { "prefab": "{{row}}" } ] }"""), "rows");
+
+        var blob = session.Entries.Single(entry => entry.Id == rows).Blobs[0];
+        Assert.Equal(1000, MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))!.Entities.Count);
+
+        static MemoryStream Json(string json) => new(Encoding.UTF8.GetBytes(json));
+    }
+
+    [Fact]
     public void A_prefab_can_contain_the_files_of_others()
     {
         using var kit = new Kit();
@@ -146,8 +154,7 @@ public sealed class PrefabCookerTests
         Assert.Equal(id, entry.Id);
         Assert.Equal([AssetId.FromKey("kit/box/material/Red"), AssetId.FromKey("kit/box/mesh/0/Box")],
             entry.Dependencies.Select(dependency => dependency.Id).OrderBy(asset => asset != AssetId.FromKey("kit/box/material/Red")));
-        using var blob = session.Store.OpenRead(entry.Blobs[0].Hash)!;
-        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(ReadAll(blob))!;
+        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, entry.Blobs[0]))!;
         Assert.Equal([-1, 0, 0], prefab.Entities.Select(entity => entity.Parent));
         Assert.Equal(new Vector3(0, 3, 0), PrefabSpawner.LocalPlace(prefab.Entities[1].Components).Position);
         Assert.Contains(prefab.Entities[2].Components, component => component.Type == Renderable.ComponentTypeId);

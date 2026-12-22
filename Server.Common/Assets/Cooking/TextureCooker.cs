@@ -8,7 +8,10 @@ namespace Server.Common.Assets.Cooking;
 /// <summary>What a texture holds; decides its format and how its mips are filtered.</summary>
 public enum TextureKind : u8
 {
-    /// <summary>sRGB colour with alpha (BC7 sRGB). Mips are averaged in linear light with premultiplied alpha.</summary>
+    /// <summary>
+    /// sRGB colour with alpha (BC7 sRGB). Mips are averaged in linear light with premultiplied alpha, and cut-outs keep
+    /// their area (<see cref="TextureCookOptions.AlphaCutoff"/>).
+    /// </summary>
     Color,
 
     /// <summary>Linear data in up to four channels, such as packed masks (BC7 linear).</summary>
@@ -26,16 +29,35 @@ public enum TextureKind : u8
 /// <param name="Bc7UberLevel">0 (fast) to 4 (best quality).</param>
 /// <param name="Mips">Whether to generate a full mip chain.</param>
 /// <param name="MaxResolution">
-/// Caps the longer edge when greater than 0 (preserving aspect ratio, rounded to a multiple of 4). 0 disables the cap.
+/// Caps the longer edge when greater than 0, preserving the aspect ratio. 0 disables the cap.
 /// </param>
-public sealed record TextureCookOptions(i32 Bc7UberLevel = 1, bool Mips = true, i32 MaxResolution = 4096)
+/// <param name="AlphaCutoff">
+/// The alpha below which materials cut a color texture out. Averaging thins out leaves and chains, so the alpha of each
+/// mip is scaled until as much of it is above the cutoff as of the image. Null for textures that are blended.
+/// </param>
+public sealed record TextureCookOptions(i32 Bc7UberLevel = 1, bool Mips = true, i32 MaxResolution = 4096,
+    f32? AlphaCutoff = 0.5f)
 {
     public static TextureCookOptions Default { get; } = new();
 }
 
+/// <summary>The blobs of a texture, see <see cref="TextureBlobHeader"/>.</summary>
+/// <param name="First">The header and the small mips.</param>
+/// <param name="LargeMips">Largest first.</param>
+public sealed record TextureBlobs(u8[] First, u8[][] LargeMips)
+{
+    public i64 Bytes => First.Length + LargeMips.Sum(mip => (i64)mip.Length);
+
+    public IReadOnlyList<AssetBlob> Write(CookSession session) =>
+    [
+        session.WriteBlob(AssetChannels.Render, 0, First),
+        .. LargeMips.Select((mip, level) => session.WriteBlob(AssetChannels.Render, TextureBlobHeader.MipVariant((u32)level), mip)),
+    ];
+}
+
 /// <summary>
-/// Turns RGBA8 images into texture blobs (<see cref="TextureBlobHeader"/>): sizes rounded up to multiples of 4,
-/// a full mip chain, every level block compressed.
+/// Turns RGBA8 images into textures (<see cref="TextureBlobHeader"/>): sizes rounded up to what splitting them needs, a
+/// full mip chain, every level block compressed.
 /// </summary>
 public static class TextureCooker
 {
@@ -142,14 +164,14 @@ public static class TextureCooker
         return cut * 1000L > texels;
     }
 
-    public static u8[] CookFile(string path, TextureKind kind, TextureCookOptions? options = null)
+    public static TextureBlobs CookFile(string path, TextureKind kind, TextureCookOptions? options = null)
     {
         var (rgba, width, height) = Decode(path);
         return Cook(rgba, width, height, kind, options);
     }
 
     /// <param name="rgba">width * height RGBA8 texels, rows top to bottom.</param>
-    public static u8[] Cook(ReadOnlySpan<u8> rgba, i32 width, i32 height, TextureKind kind,
+    public static TextureBlobs Cook(ReadOnlySpan<u8> rgba, i32 width, i32 height, TextureKind kind,
         TextureCookOptions? options = null)
     {
         options ??= TextureCookOptions.Default;
@@ -160,46 +182,112 @@ public static class TextureCooker
             throw new ArgumentException($"Expected {width * height * 4} bytes for {width}x{height} RGBA8.", nameof(rgba));
 
         var level = ToLinear(rgba, width, height, kind);
-        var (curWidth, curHeight) = (width, height);
-        if (options.MaxResolution > 0 && (curWidth > options.MaxResolution || curHeight > options.MaxResolution))
-        {
-            while (curWidth >= options.MaxResolution * 2 || curHeight >= options.MaxResolution * 2)
-                (level, curWidth, curHeight) = Downsample(level, curWidth, curHeight);
+        var (levelWidth, levelHeight) = (width, height);
+        var limit = options.MaxResolution > 0 ? options.MaxResolution : i32.MaxValue;
+        while (Math.Max(levelWidth, levelHeight) / 2 >= limit)
+            (level, levelWidth, levelHeight) = Downsample(level, levelWidth, levelHeight);
 
-            if (curWidth > options.MaxResolution || curHeight > options.MaxResolution)
-            {
-                var scale = (f64)options.MaxResolution / Math.Max(curWidth, curHeight);
-                var maxAligned = Math.Max(4, options.MaxResolution & ~3);
-                var targetWidth = Math.Clamp(((i32)Math.Round(curWidth * scale) + 2) & ~3, 4, maxAligned);
-                var targetHeight = Math.Clamp(((i32)Math.Round(curHeight * scale) + 2) & ~3, 4, maxAligned);
-                level = Resample(level, curWidth, curHeight, targetWidth, targetHeight);
-                (curWidth, curHeight) = (targetWidth, targetHeight);
-            }
-        }
-
-        var (cookedWidth, cookedHeight) = ((curWidth + 3) & ~3, (curHeight + 3) & ~3);
-        if ((cookedWidth, cookedHeight) != (curWidth, curHeight))
-            level = Resample(level, curWidth, curHeight, cookedWidth, cookedHeight);
+        var (cookedWidth, cookedHeight, largeMips) = SizeOf(levelWidth, levelHeight, limit, options.Mips);
+        if ((cookedWidth, cookedHeight) != (levelWidth, levelHeight))
+            level = Resample(level, levelWidth, levelHeight, cookedWidth, cookedHeight);
+        (levelWidth, levelHeight) = (cookedWidth, cookedHeight);
 
         var header = new TextureBlobHeader(FormatOf(kind), (u32)cookedWidth, (u32)cookedHeight,
-            options.Mips ? TextureBlobHeader.FullMipCount((u32)cookedWidth, (u32)cookedHeight) : 1);
-        var blob = new u8[header.BlobBytes];
-        header.Write(blob);
-
-        var (levelWidth, levelHeight) = (cookedWidth, cookedHeight);
+            options.Mips ? TextureBlobHeader.FullMipCount((u32)cookedWidth, (u32)cookedHeight) : 1, largeMips);
+        var first = new u8[header.BlobBytes];
+        var large = new u8[largeMips][];
+        var cutoff = kind == TextureKind.Color && HasCutout(rgba) ? options.AlphaCutoff : null;
+        var coverage = cutoff is { } cut ? Coverage(level, levelWidth, levelHeight, cut, 1) : 0;
         var texels = new u8[levelWidth * levelHeight * 4];
         for (u32 mip = 0; mip < header.MipCount; mip++)
         {
             var bytes = texels.AsSpan(0, levelWidth * levelHeight * 4);
-            ToBytes(level, bytes, kind);
-            BcEncoder.Encode(header.Format, bytes, levelWidth, levelHeight,
-                blob.AsSpan((i32)header.MipOffset(mip), (i32)header.MipBytes(mip)), options.Bc7UberLevel);
+            var alphaScale = mip > 0 && cutoff is { } c ? ScaleToCoverage(level, levelWidth, levelHeight, c, coverage) : 1;
+            ToBytes(level, bytes, kind, alphaScale);
+            var encoded = mip < largeMips
+                ? large[mip] = new u8[header.MipBytes(mip)]
+                : first.AsSpan((i32)header.MipOffset(mip), (i32)header.MipBytes(mip));
+            BcEncoder.Encode(header.Format, bytes, levelWidth, levelHeight, encoded, options.Bc7UberLevel);
 
             if (mip + 1 < header.MipCount)
                 (level, levelWidth, levelHeight) = Downsample(level, levelWidth, levelHeight);
         }
 
-        return blob;
+        (header with { LargeMipsHash = HashOf(large) }).Write(first);
+        return new TextureBlobs(first, large);
+    }
+
+    /// <summary>The size an image is cooked in, and how many of its mips are large.</summary>
+    private static (i32 Width, i32 Height, u32 LargeMips) SizeOf(i32 width, i32 height, i32 limit, bool mips)
+    {
+        var scale = Math.Min(1, (f64)limit / Math.Max(width, height));
+        var largeMips = mips ? TextureBlobHeader.LargeMipsOf((u32)Math.Min(limit, Math.Max(width, height))) : 0;
+        var step = (i32)TextureBlobHeader.SizeStep(largeMips);
+        return (Round(width), Round(height), largeMips);
+
+        i32 Round(i32 edge)
+        {
+            var up = ((i32)Math.Round(edge * scale) + step - 1) / step * step;
+            return up <= limit ? up : Math.Max(step, limit / step * step);
+        }
+    }
+
+    private static u64 HashOf(u8[][] mips)
+    {
+        if (mips.Length == 0) return 0;
+        var hashes = new u8[mips.Length * BlobHash.Size];
+        for (var i = 0; i < mips.Length; i++) BlobHash.Compute(mips[i]).CopyTo(hashes.AsSpan(i * BlobHash.Size));
+        return BlobHash.Compute(hashes).W0;
+    }
+
+    /// <summary>
+    /// The factor for the alpha of a mip that leaves <paramref name="coverage"/> of it above <paramref name="cutoff"/>.
+    /// 1 if nothing or everything is above, because then there is no shape to keep.
+    /// </summary>
+    private static f32 ScaleToCoverage(Vector4[] level, i32 width, i32 height, f32 cutoff, f64 coverage)
+    {
+        if (coverage is 0 or 1) return 1;
+        var (low, high) = (0f, 8f);
+        for (var i = 0; i < 12; i++)
+        {
+            var scale = (low + high) / 2;
+            if (Coverage(level, width, height, cutoff, scale) < coverage) low = scale;
+            else high = scale;
+        }
+
+        return high;
+    }
+
+    /// <summary>How much of a repeating texture is above the cutoff where it is drawn, between its texels too.</summary>
+    private static f64 Coverage(Vector4[] level, i32 width, i32 height, f32 cutoff, f32 alphaScale)
+    {
+        const i32 samples = 4;
+        var covered = 0L;
+        Parallel.For(0, height, () => 0L, (y, _, count) =>
+        {
+            var row = y * width;
+            var below = (y + 1) % height * width;
+            for (var x = 0; x < width; x++)
+            {
+                var right = x + 1 == width ? 0 : x + 1;
+                var (a, b) = (Alpha(row + x), Alpha(row + right));
+                var (c, d) = (Alpha(below + x), Alpha(below + right));
+                if (Math.Min(Math.Min(a, b), Math.Min(c, d)) >= cutoff) count += samples * samples;
+                else if (Math.Max(Math.Max(a, b), Math.Max(c, d)) >= cutoff)
+                    for (var sy = 0; sy < samples; sy++)
+                    {
+                        var fy = (sy + 0.5f) / samples;
+                        var (left, end) = (a + (c - a) * fy, b + (d - b) * fy);
+                        for (var sx = 0; sx < samples; sx++)
+                            if (left + (end - left) * ((sx + 0.5f) / samples) >= cutoff) count++;
+                    }
+            }
+
+            return count;
+        }, count => Interlocked.Add(ref covered, count));
+        return covered / (f64)((i64)width * height * samples * samples);
+
+        f32 Alpha(i32 index) => Math.Min(1, level[index].W * alphaScale);
     }
 
     /// <summary>Texels in the space mips are averaged in: see <see cref="TextureKind"/>.</summary>
@@ -224,7 +312,7 @@ public static class TextureCooker
         static Vector4 Premultiply(Vector4 c) => new(c.X * c.W, c.Y * c.W, c.Z * c.W, c.W);
     }
 
-    private static void ToBytes(Vector4[] texels, Span<u8> rgba, TextureKind kind)
+    private static void ToBytes(Vector4[] texels, Span<u8> rgba, TextureKind kind, f32 alphaScale)
     {
         for (var i = 0; i < texels.Length; i++)
         {
@@ -238,7 +326,7 @@ public static class TextureCooker
                     destination[0] = LinearToSrgb(color.X);
                     destination[1] = LinearToSrgb(color.Y);
                     destination[2] = LinearToSrgb(color.Z);
-                    destination[3] = Unorm8(alpha);
+                    destination[3] = Unorm8(alpha * alphaScale);
                     break;
                 case TextureKind.Normal:
                     var normal = UnitNormal(new Vector3(value.X, value.Y, value.Z)) * 0.5f + new Vector3(0.5f);
@@ -277,7 +365,7 @@ public static class TextureCooker
         return (target, targetWidth, targetHeight);
     }
 
-    /// <summary>Bilinear resize, used to round a texture's size up to a multiple of 4.</summary>
+    /// <summary>Bilinear resize, used to round a texture's size.</summary>
     private static Vector4[] Resample(Vector4[] source, i32 width, i32 height, i32 targetWidth, i32 targetHeight)
     {
         var target = new Vector4[targetWidth * targetHeight];

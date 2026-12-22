@@ -299,7 +299,7 @@ public partial class PbrMaterialShader
 
         if (ubScene.SurfaceView != 0u)
         {
-            color = SurfaceDebug.Glow(ubScene.SurfaceView, meshlet, index & 255u,
+            color = SurfaceDebug.Glow(ubScene.SurfaceView, meshlet, index & 255u, flags,
                 dot(geometricNormal, normalize(ubScene.CameraPosition - P)));
             baseColor = vec4(vec3(0.0f), baseColor.a);
             metallic = 0.0f;

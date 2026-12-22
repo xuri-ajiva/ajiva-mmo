@@ -52,7 +52,7 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
             if (logic.Hash == default) return [];
 
             content.Add(logic.Hash);
-            var data = await PrefabAssets.ReadAsync<LevelLogicData>(assets, level, logic, token);
+            var data = PrefabAssets.Read<LevelLogicData>(assets, level, logic);
             foreach (var spawn in data.Spawns)
                 await AddSpawnAsync(place is null ? spawn : place.Placement.Place(spawn) with { Name = $"{place.Name}/{spawn.Name}" });
             return StreamedLevel.In(data.SubLevels, root, place);

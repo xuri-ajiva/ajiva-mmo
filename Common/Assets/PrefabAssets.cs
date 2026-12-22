@@ -18,18 +18,13 @@ public static class PrefabAssets
         var blob = entry.Blobs.SingleOrDefault(blob => blob.Channel == AssetChannels.Logic);
         if (blob.Hash == default)
             throw new InvalidDataException($"Prefab {entry.Name} has no logic blob.");
-        var prefab = await ReadAsync<PrefabData>(assets, entry, blob, token);
+        var prefab = Read<PrefabData>(assets, entry, blob);
         PrefabSpawner.Validate(prefab);
         return (entry, blob.Hash, prefab);
     }
 
     /// <summary>Reads a blob that is in the cache.</summary>
-    internal static async Task<T> ReadAsync<T>(IAssetSource assets, AssetEntry entry, AssetBlob blob, CancellationToken token)
-    {
-        await using var stream = assets.Blobs.OpenRead(blob.Hash)
-                                 ?? throw new AssetLoadException($"Blob {blob.Hash} of {entry.Name} is not in the cache.");
-        var bytes = new u8[blob.Size];
-        await stream.ReadExactlyAsync(bytes, token);
-        return MemoryPackSerializer.Deserialize<T>(bytes) ?? throw new InvalidDataException($"{entry.Name} is empty.");
-    }
+    internal static T Read<T>(IAssetSource assets, AssetEntry entry, AssetBlob blob) =>
+        MemoryPackSerializer.Deserialize<T>(BlobContent.Read(assets.Blobs, blob))
+        ?? throw new InvalidDataException($"{entry.Name} is empty.");
 }

@@ -71,6 +71,7 @@ public class AssetWidgets(
         RenderLevel();
         RenderUploads();
         RenderDownloads();
+        RenderMemory();
         RenderResources();
         RenderBuiltIns();
     }
@@ -258,6 +259,36 @@ public class AssetWidgets(
 
         if (_stats.QueuedBlobs > _downloads.Length)
             ImGui.Text($"... and {_stats.QueuedBlobs - _downloads.Length} more");
+    }
+
+    private void RenderMemory()
+    {
+        if (scene.Assets?.Details is not { } details || !ImGui.CollapsingHeader("GPU memory", ImGuiTreeNodeFlags.DefaultOpen)) return;
+
+        u64 textures = 0, meshes = 0;
+        foreach (var resource in _resources)
+        {
+            if (resource.Kind == AssetResourceKind.Texture) textures += resource.GpuBytes;
+            else meshes += resource.GpuBytes;
+        }
+
+        var used = textures + meshes;
+        ImGui.ProgressBar((f32)used / Math.Max(1, details.Budget), new Vector2(-1, 0),
+            $"{FormatBytes(used)} of {FormatBytes(details.Budget)}");
+        ImGui.Text($"Textures: {FormatBytes(textures)}   Meshes: {FormatBytes(meshes)}");
+        var state = details.State;
+        if (state.Refused > 0)
+            ImGui.TextColored(Bad, $"{state.Refused} parts that show don't fit: {FormatBytes(state.RefusedBytes)}");
+        else if (state.Waiting > 0)
+            ImGui.TextColored(Busy, $"Loading {state.Waiting} parts: {FormatBytes(state.WaitingBytes)}");
+        else
+            ImGui.TextColored(Good, "Everything that shows is loaded.");
+
+        var megabytes = (i32)(details.Budget >> 20);
+        if (ImGui.SliderInt("Budget (MiB)", ref megabytes, 16, 8192, "%d", ImGuiSliderFlags.Logarithmic | ImGuiSliderFlags.AlwaysClamp))
+            details.Budget = (u64)megabytes << 20;
+        ImGui.SetItemTooltip("For meshes and textures, until the editor closes. Assets:GpuMemory sets it for good.\n" +
+                             "Render Settings > Color by > Loaded detail shows what is missing where.");
     }
 
     private void RenderResources()

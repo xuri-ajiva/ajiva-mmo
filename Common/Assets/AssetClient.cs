@@ -262,6 +262,11 @@ public sealed class AssetClient(AssetCache cache, ILogger<AssetClient> logger)
         return Task.WhenAll(waits).WaitAsync(token);
     }
 
+    public void Release(BlobHash blob)
+    {
+        if (Cache.IsInMemory) Cache.Blobs.Delete(blob);
+    }
+
     /// <summary>
     /// Resolves the closure and fetches its blobs that <paramref name="select"/> accepts (all by default, for example
     /// to skip mesh variants for other vertex layouts).

@@ -141,6 +141,17 @@ internal class SceneLights
         return LightData;
     }
 
+    /// <summary>Whether a light that <see cref="BuildForProbe"/> would list is still coming on.</summary>
+    public bool AnyComingOn(LightShadowPipeline shadows, Vector3 center, f32 reach)
+    {
+        foreach (var point in _allPoints)
+            if (point.CastShadows && Reaches(point.Position, point.Radius, center, reach) && shadows.IsComingOn(point.Id)) return true;
+        return false;
+    }
+
+    private static bool Reaches(Vector3 position, f32 radius, Vector3 center, f32 reach) =>
+        Vector3.DistanceSquared(position, center) <= (reach + radius) * (reach + radius);
+
     /// <summary>Builds lights for a reflection probe capture (sun + every point light reaching the probe sphere).</summary>
     public ReadOnlySpan<LightData> BuildForProbe(Sun sun, LightShadowPipeline shadows, Vector3 center, f32 reach)
     {
@@ -154,8 +165,7 @@ internal class SceneLights
         for (var i = 0; i < _allPoints.Count; i++)
         {
             var point = _allPoints[i];
-            var maxDist = reach + point.Radius;
-            if (Vector3.DistanceSquared(point.Position, center) > maxDist * maxDist) continue;
+            if (!Reaches(point.Position, point.Radius, center, reach)) continue;
             var light = new LightData
             {
                 Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),

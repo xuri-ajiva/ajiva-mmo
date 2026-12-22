@@ -122,6 +122,66 @@ public sealed class MeshCookerTests
     }
 
     [Fact]
+    public void Vertices_without_triangles_do_not_count_for_the_bounds()
+    {
+        var mesh = Square(1, new Vector2(1, 1));
+        var header = Header(new MeshSource
+        {
+            Name = "stray", Positions = [.. mesh.Positions, new Vector3(100)], Normals = [.. mesh.Normals!, Vector3.UnitY],
+            TexCoords0 = [.. mesh.TexCoords0!, default], Indices = mesh.Indices,
+        });
+
+        Assert.Equal(new Vector3(1, 0, 1), header.BoundsMax);
+        Assert.Equal(MathF.Sqrt(0.5f), header.Radius, 1e-5f);
+    }
+
+    [Theory]
+    [InlineData(1, 1, 1, 1)]
+    [InlineData(4, 1, 1, 0.25)] // four units wide and still one texture
+    [InlineData(1, 3, 3, 3)] // three textures on one unit
+    [InlineData(1, 3, 1, 2.236)] // stretched one way: between both, and not below the root mean square
+    public void The_texture_density_says_how_much_texture_a_unit_covers(f32 size, f32 u, f32 v, f32 expected)
+    {
+        var header = Header(Square(size, new Vector2(u, v)));
+
+        Assert.Equal(expected, header.TextureDensity.X, 0.001f);
+        Assert.Equal(header.TextureDensity.X, header.TextureDensity.Y);
+    }
+
+    [Fact]
+    public void A_few_stretched_or_plain_triangles_do_not_change_the_texture_density()
+    {
+        var square = Square(1, new Vector2(2, 2));
+        var mesh = new MeshSource
+        {
+            Name = "stretched",
+            Positions = [.. square.Positions, new Vector3(0, 0, 0), new Vector3(0.05f, 0, 0), new Vector3(0, 0, 0.05f)],
+            Normals = [.. square.Normals!, Vector3.UnitY, Vector3.UnitY, Vector3.UnitY],
+            TexCoords0 = [.. square.TexCoords0!, new Vector2(0, 0), new Vector2(0.001f, 0), new Vector2(0, 0.001f)],
+            TexCoords1 = [.. Enumerable.Repeat(new Vector2(0.5f), 7)],
+            Indices = [.. square.Indices, 4, 6, 5],
+        };
+
+        var header = Header(mesh);
+
+        Assert.Equal(2, header.TextureDensity.X, 0.001f);
+        Assert.Equal(0, header.TextureDensity.Y);
+    }
+
+    private static MeshBlobHeader Header(MeshSource mesh)
+    {
+        var blob = MeshCooker.CookRender(mesh, PbrLayout).Coarse;
+        return MeshBlobHeader.Read(blob, (u64)blob.Length);
+    }
+
+    private static MeshSource Square(f32 size, Vector2 texture) => new()
+    {
+        Name = "square", Positions = [default, new Vector3(size, 0, 0), new Vector3(size, 0, size), new Vector3(0, 0, size)],
+        Normals = [.. Enumerable.Repeat(Vector3.UnitY, 4)],
+        TexCoords0 = [default, new Vector2(texture.X, 0), texture, new Vector2(0, texture.Y)], Indices = [0, 2, 1, 0, 3, 2],
+    };
+
+    [Fact]
     public void The_first_blob_changes_with_the_second()
     {
         var mesh = MeshLevelsTests.BumpyBall(120);

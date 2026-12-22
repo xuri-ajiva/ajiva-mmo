@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Client.Renderer.Detail;
 using Client.WebGpu;
 using Client.Wgsl;
 using Common.Assets;
@@ -28,27 +29,24 @@ public readonly record struct AssetResourceInfo(AssetId Id, BlobHash Blob, strin
 /// <see cref="Dispose"/>.
 /// Blobs are read and parsed on the thread pool; the GPU part goes through the <see cref="GpuUploadQueue"/>, which
 /// decides when it runs. Concurrent requests for one blob share its load. Thread-safe.
+/// A resource counts as loaded once it can be drawn; its finer levels of detail and larger mips come and go with
+/// <see cref="Details"/>.
 /// </summary>
 [ExcludeFromInterception]
-public sealed class AssetResources(ResourceManager loader, IAssetSource source, GpuUploadQueue uploads) : IDisposable
+public sealed class AssetResources(ResourceManager loader, IAssetSource source, GpuUploadQueue uploads,
+    AssetClientConfiguration? configuration = null) : IDisposable
 {
     private readonly Lock _lock = new();
     private readonly Dictionary<BlobHash, Task<Cached<AjivaTexture>>> _textures = [];
     private readonly Dictionary<BlobHash, Task<Cached<PbrMesh>>> _meshes = [];
 
-    /// <param name="Asset">The asset it was first loaded for.</param>
-    private sealed record Cached<T>(AssetId Asset, T Resource, u64 GpuBytes) where T : IGpuResourceHandle
-    {
-        public u64 GpuBytes { get; set; } = GpuBytes;
-    }
-
-    private i32 _pendingDetails;
+    /// <param name="Asset">What of it is loaded, for the asset it was first loaded for.</param>
+    private sealed record Cached<T>(StreamedAsset Asset, T Resource) where T : IGpuResourceHandle;
 
     public IAssetSource Source { get; } = source;
     public MaterialPreviews Previews { get; } = new();
 
-    /// <summary>Meshes that are there, but still without their finest levels.</summary>
-    public i32 PendingDetails => Volatile.Read(ref _pendingDetails);
+    public DetailStreamer Details { get; } = new(loader, configuration?.GpuMemory is { } megabytes ? (u64)megabytes << 20 : null);
 
     /// <summary>Accepts the blobs this renderer draws: render blobs, skin blobs, and meshes in the G-buffer layout.</summary>
     public static bool IsRenderBlob(AssetBlob blob) =>
@@ -103,8 +101,8 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
                 {
                     if (!load.IsCompletedSuccessfully) continue;
                     var cached = load.Result;
-                    result.Add(new AssetResourceInfo(cached.Asset, blob, cached.Resource.Name, kind,
-                        cached.Resource.References - 1, cached.GpuBytes));
+                    result.Add(new AssetResourceInfo(cached.Asset.Entry.Id, blob, cached.Resource.Name, kind,
+                        cached.Resource.References - 1, cached.Asset.Bytes(cached.Asset.Loaded)));
                 }
             }
         }
@@ -162,7 +160,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             Task<Cached<TCached>>? load;
             lock (_lock)
             {
-                if (!cache.TryGetValue(blob, out load)) cache[blob] = load = Task.Run(upload, CancellationToken.None);
+                if (!cache.TryGetValue(blob, out load)) cache[blob] = load = Task.Run(() => Details.FirstAsync(upload), CancellationToken.None);
             }
 
             Cached<TCached> cached;
@@ -193,65 +191,117 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     private async Task<Cached<AjivaTexture>> UploadTextureAsync(AssetEntry entry, AssetBlob blob,
         CancellationToken token)
     {
-        if (!Source.Blobs.Contains(blob.Hash))
-            await Source.FetchAsync([blob.Hash], token);
-        using var bytes = PooledBlob.Read(Source.Blobs, blob);
-        var header = TextureBlobHeader.Read(bytes.Span, blob.Size);
-        var gpuBytes = header.MipOffset(header.MipCount) - header.MipOffset(0);
-        var texture = await uploads.Upload(entry.Name, gpuBytes, () => CreateTexture(entry.Name, header, bytes), token);
-        return new Cached<AjivaTexture>(entry.Id, texture, gpuBytes);
+        using var bytes = await ReadAsync(blob, token);
+        var header = TextureBlobHeader.Read(bytes.Span, blob.ContentSize);
+        var texture = await uploads.Upload(entry.Name, header.BytesFrom(header.LargeMips), () =>
+        {
+            var (gpuTexture, view) = CreateTexture(entry.Name, header, header.LargeMips);
+            for (var level = header.LargeMips; level < header.MipCount; level++)
+                WriteMip(gpuTexture, header, header.LargeMips, level,
+                    bytes.Span.Slice((i32)header.MipOffset(level), (i32)header.MipBytes(level)));
+            return AjivaTexture.FromData(new TextureData(loader, entry.Name, gpuTexture, view, SizeOf(header, header.LargeMips),
+                TextureAspect.All, header.MipCount - header.LargeMips));
+        }, token);
+        var streamed = new StreamedTexture(this, entry, header, texture.Data);
+        texture.Data.Detail = streamed;
+        Details.Add(streamed);
+        return new Cached<AjivaTexture>(streamed, texture);
     }
 
-    private AjivaTexture CreateTexture(string name, TextureBlobHeader header, PooledBlob bytes)
+    /// <summary>A texture whose larger mips come and go.</summary>
+    [ExcludeFromInterception]
+    private sealed class StreamedTexture(AssetResources assets, AssetEntry entry, TextureBlobHeader header, TextureData data)
+        : StreamedAsset(entry, header.BytesFrom(header.LargeMips), Steps(header))
+    {
+        protected internal override bool IsGone => data.IsDisposed;
+        protected internal override IDisposable Keep() => AjivaTexture.FromData(data);
+
+        /// <summary>
+        /// A step for each large mip, smallest first. Without it, a pixel shows more than a texel once the next smaller
+        /// mip's texels, of this part of the texture, look larger than one.
+        /// </summary>
+        private static DetailStep[] Steps(TextureBlobHeader header)
+        {
+            var steps = new DetailStep[header.LargeMips];
+            for (var level = 0u; level < header.LargeMips; level++)
+                steps[header.LargeMips - 1 - level] = new DetailStep(
+                    (2u << (i32)level) / (f32)Math.Min(header.Width, header.Height), header.MipBytes(level));
+            return steps;
+        }
+
+        /// <remarks>WebGPU can't add a mip to a texture, so this makes another and copies the mips that both have.</remarks>
+        protected internal override async Task<Action> PrepareAsync(i32 target)
+        {
+            var (had, first) = (header.LargeMips - (u32)Loaded, header.LargeMips - (u32)target);
+            var added = new PooledBlob[had > first ? had - first : 0];
+            try
+            {
+                for (var i = 0u; i < added.Length; i++)
+                    added[i] = await assets.ReadDetailAsync(header.LargeMip(Entry.Blobs, first + i));
+                var (created, view) = await assets.Uploads.Upload(Entry.Name, Bytes(target) - Math.Min(Bytes(target), Bytes(Loaded)), () =>
+                {
+                    var created = assets.CreateTexture(Entry.Name, header, first);
+                    for (var i = 0u; i < added.Length; i++)
+                        assets.WriteMip(created.Texture, header, first, first + i, added[i].Span);
+                    using var commands = assets.Device.CreateCommandEncoder();
+                    for (var level = Math.Max(had, first); level < header.MipCount; level++)
+                        commands.CopyTextureToTexture(
+                            new TexelCopyTextureInfo { Texture = data.Texture, MipLevel = level - had },
+                            new TexelCopyTextureInfo { Texture = created.Texture, MipLevel = level - first },
+                            CookedTexture.CopyExtent(header, level));
+                    commands.FinishAndSubmit(assets.Queue);
+                    return created;
+                });
+                return () => data.Replace(created, view, SizeOf(header, first), header.MipCount - first);
+            }
+            finally
+            {
+                foreach (var mip in added) mip.Dispose();
+            }
+        }
+    }
+
+    private GpuUploadQueue Uploads => uploads;
+    private SceneBuffers Buffers => loader.SceneBuffers;
+    private Device Device => loader.Gpu.Device;
+    private Queue Queue => loader.Gpu.Queue;
+
+    private static Extent3D SizeOf(TextureBlobHeader header, u32 firstLevel) =>
+        new(TextureBlobHeader.MipWidth(header.Width, firstLevel), TextureBlobHeader.MipHeight(header.Height, firstLevel), 1);
+
+    /// <summary>An empty texture for the levels of <paramref name="header"/> from <paramref name="firstLevel"/> on.</summary>
+    private (Texture Texture, TextureView View) CreateTexture(string name, TextureBlobHeader header, u32 firstLevel)
     {
         var (storage, display) = CookedTexture.Formats(header.Format);
-        var texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
+        var texture = Device.CreateTexture(new TextureDescriptor
         {
             Label = name,
-            Usage = TextureUsage.TextureBinding | TextureUsage.CopyDst,
+            Usage = TextureUsage.TextureBinding | TextureUsage.CopyDst | (header.LargeMips > 0 ? TextureUsage.CopySrc : 0),
             Dimension = TextureDimension.D2,
-            Size = new Extent3D(header.Width, header.Height, 1),
+            Size = SizeOf(header, firstLevel),
             Format = storage,
-            MipLevelCount = header.MipCount,
+            MipLevelCount = header.MipCount - firstLevel,
             SampleCount = 1,
             ViewFormats = storage == display ? [] : [display],
         });
-        TextureView textureView;
-        try
+        return (texture, texture.CreateView(new TextureViewDescriptor
         {
-            for (var level = 0u; level < header.MipCount; level++)
-            {
-                var data = bytes.Span.Slice((i32)header.MipOffset(level),
-                    (i32)header.MipBytes(level));
-                loader.Gpu.Queue.WriteTexture(
-                    new TexelCopyTextureInfo { Texture = texture, MipLevel = level, Aspect = TextureAspect.All },
-                    data,
-                    new TexelCopyBufferLayout { BytesPerRow = header.BytesPerRow(level), RowsPerImage = header.RowCount(level) },
-                    CookedTexture.CopyExtent(header, level));
-            }
-
-            textureView = texture.CreateView(new TextureViewDescriptor
-            {
-                Label = $"{name} - View",
-                Format = storage,
-                Dimension = TextureViewDimension.D2,
-                Aspect = TextureAspect.All,
-                BaseMipLevel = 0,
-                MipLevelCount = header.MipCount,
-                BaseArrayLayer = 0,
-                ArrayLayerCount = 1,
-            });
-        }
-        catch
-        {
-            texture.Destroy();
-            texture.Dispose();
-            throw;
-        }
-
-        return AjivaTexture.FromData(new TextureData(loader, name, texture, textureView,
-            new Extent3D(header.Width, header.Height, 1), TextureAspect.All, header.MipCount));
+            Label = $"{name} - View",
+            Format = storage,
+            Dimension = TextureViewDimension.D2,
+            Aspect = TextureAspect.All,
+            BaseMipLevel = 0,
+            MipLevelCount = header.MipCount - firstLevel,
+            BaseArrayLayer = 0,
+            ArrayLayerCount = 1,
+        }));
     }
+
+    private void WriteMip(Texture texture, TextureBlobHeader header, u32 firstLevel, u32 level, ReadOnlySpan<u8> data) =>
+        Queue.WriteTexture(
+            new TexelCopyTextureInfo { Texture = texture, MipLevel = level - firstLevel, Aspect = TextureAspect.All }, data,
+            new TexelCopyBufferLayout { BytesPerRow = header.BytesPerRow(level), RowsPerImage = header.RowCount(level) },
+            CookedTexture.CopyExtent(header, level));
 
     private async Task<Cached<PbrMesh>> UploadMeshAsync(AssetEntry entry,
         AssetBlob blob, CancellationToken token)
@@ -303,45 +353,49 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
                 skinInfo = new SkinnedMeshInfo(skinData.Skeleton, skinRange, meshletTemplate);
             }
 
-            return loader.CreatePbrMesh(entry.Name, Vertices(header, bytes), meshlets, skinInfo);
+            return loader.CreatePbrMesh(entry.Name, Vertices(header, bytes), meshlets, skinInfo, header.TextureDensity);
         }, token);
-        var cached = new Cached<PbrMesh>(entry.Id, mesh, gpuBytes);
-        if (header.DetailHash != 0) _ = AddDetailAsync(entry, blob, cached);
-        return cached;
+        var streamed = new StreamedMesh(this, entry, blob, gpuBytes, header, mesh.Data);
+        mesh.Data.Detail = streamed;
+        Details.Add(streamed);
+        return new Cached<PbrMesh>(streamed, mesh);
     }
 
-    /// <summary>Replaces the coarse levels of a mesh stored in two blobs with all of them. Failing leaves it coarse.</summary>
-    private async Task AddDetailAsync(AssetEntry entry, AssetBlob coarseBlob, Cached<PbrMesh> cached)
+    /// <summary>A mesh whose finer levels, if they are a blob of their own, come and go.</summary>
+    [ExcludeFromInterception]
+    private sealed class StreamedMesh(AssetResources assets, AssetEntry entry, AssetBlob first, u64 firstBytes,
+        MeshBlobHeader header, PbrMeshData data) : StreamedAsset(entry, firstBytes, Steps(entry, header))
     {
-        Interlocked.Increment(ref _pendingDetails);
-        using var mesh = cached.Resource.Reference();
-        try
+        protected internal override bool IsGone => data.IsDisposed;
+        protected internal override IDisposable Keep() => new PbrMesh(data);
+
+        private static DetailStep[] Steps(AssetEntry entry, MeshBlobHeader header) =>
+            header.DetailHash == 0 ? [] : [new DetailStep(header.FinestError, DetailBlob(entry).ContentSize)];
+
+        private static AssetBlob DetailBlob(AssetEntry entry) =>
+            entry.Blobs.First(blob => blob.Variant == MeshBlobHeader.DetailVariant(SceneVertex.Layout.Hash));
+
+        protected internal override async Task<Action> PrepareAsync(i32 target)
         {
-            var detailBlob = entry.Blobs.First(blob => blob.Variant == MeshBlobHeader.DetailVariant(SceneVertex.Layout.Hash));
-            using var coarseBytes = await ReadAsync(coarseBlob, CancellationToken.None);
-            using var detailBytes = await ReadAsync(detailBlob, CancellationToken.None);
-            var coarse = ReadMeshHeader(entry, coarseBlob, coarseBytes);
-            var detail = ReadMeshHeader(entry, detailBlob, detailBytes);
-            var meshlets = Meshlets(detail, detailBytes, coarse, coarseBytes);
-            var gpuBytes = coarse.BlobBytes + detail.BlobBytes;
-            var geometry = await uploads.Upload(entry.Name, gpuBytes, () => loader.SceneBuffers.Upload(
-                Vertices(coarse, coarseBytes), Vertices(detail, detailBytes), meshlets));
-            var replaced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            loader.AfterFrame(() =>
+            using var firstBytes = await assets.ReadAsync(first, CancellationToken.None);
+            MeshGeometry geometry;
+            if (target == 0)
             {
-                mesh.Data.Replace(geometry);
-                replaced.SetResult();
-            });
-            await replaced.Task;
-            cached.GpuBytes = gpuBytes;
-        }
-        catch (Exception e)
-        {
-            loader.Logger.LogWarning(e, "Mesh {Mesh} stays coarse", entry.Name);
-        }
-        finally
-        {
-            Interlocked.Decrement(ref _pendingDetails);
+                var meshlets = Meshlets(header, firstBytes);
+                geometry = await assets.Uploads.Upload(Entry.Name, Bytes(0), () =>
+                    assets.Buffers.Upload(Vertices(header, firstBytes), meshlets));
+            }
+            else
+            {
+                var blob = DetailBlob(Entry);
+                using var bytes = await assets.ReadDetailAsync(blob);
+                var detail = ReadMeshHeader(Entry, blob, bytes);
+                var meshlets = Meshlets(detail, bytes, header, firstBytes);
+                geometry = await assets.Uploads.Upload(Entry.Name, Bytes(1), () =>
+                    assets.Buffers.Upload(Vertices(header, firstBytes), Vertices(detail, bytes), meshlets));
+            }
+
+            return () => data.Replace(geometry);
         }
     }
 
@@ -351,9 +405,27 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
         return PooledBlob.Read(Source.Blobs, blob);
     }
 
+    /// <summary>Like <see cref="ReadAsync"/>, for the large parts: once on the GPU they needn't be in memory too.</summary>
+    private async Task<PooledBlob> ReadDetailAsync(AssetBlob blob)
+    {
+        for (var attempt = 1;; attempt++)
+        {
+            try
+            {
+                var bytes = await ReadAsync(blob, CancellationToken.None);
+                Source.Release(blob.Hash);
+                return bytes;
+            }
+            catch (AssetLoadException) when (attempt < 4 && !Source.Blobs.Contains(blob.Hash))
+            {
+                // An asset with the same part released it in between.
+            }
+        }
+    }
+
     private static MeshBlobHeader ReadMeshHeader(AssetEntry entry, AssetBlob blob, PooledBlob bytes)
     {
-        var header = MeshBlobHeader.Read(bytes.Span, blob.Size);
+        var header = MeshBlobHeader.Read(bytes.Span, blob.ContentSize);
         var layout = SceneVertex.Layout;
         return header.LayoutHash == layout.Hash && header.Stride == layout.Stride
             ? header
@@ -402,34 +474,23 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             ? blob
             : throw new InvalidDataException($"{entry.Type} {entry.Name} has no render blob.");
 
-    private ReadOnlySpan<u8> ReadAll(AssetBlob blob)
-    {
-        if (Source.Blobs.TryGetBytes(blob.Hash, out var memory))
-            return memory.Span;
-        using var stream = Source.Blobs.OpenRead(blob.Hash)
-                           ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
-        return bytes;
-    }
+    private u8[] ReadAll(AssetBlob blob) => BlobContent.Read(Source.Blobs, blob);
 
-    /// <summary>A whole blob either borrowed from an in-memory store or read into a pooled array.</summary>
+    /// <summary>What is in a blob, either borrowed from an in-memory store or in a pooled array.</summary>
     private readonly struct PooledBlob(u8[]? rented, ReadOnlyMemory<u8> memory) : IDisposable
     {
         public ReadOnlySpan<u8> Span => memory.Span;
 
         public static PooledBlob Read(IBlobStore blobs, AssetBlob blob)
         {
-            if (blobs.TryGetBytes(blob.Hash, out var direct))
+            if (!blob.IsPacked && blobs.TryGetBytes(blob.Hash, out var direct))
                 return new PooledBlob(null, direct);
 
-            using var stream = blobs.OpenRead(blob.Hash)
-                               ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
-            var array = ArrayPool<u8>.Shared.Rent((i32)blob.Size);
+            var array = ArrayPool<u8>.Shared.Rent((i32)blob.ContentSize);
             try
             {
-                stream.ReadExactly(array, 0, (i32)blob.Size);
-                return new PooledBlob(array, array.AsMemory(0, (i32)blob.Size));
+                BlobContent.Read(blobs, blob, array);
+                return new PooledBlob(array, array.AsMemory(0, (i32)blob.ContentSize));
             }
             catch
             {

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Client.Renderer.Culling;
+using Client.Renderer.Detail;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Profiling;
 using Client.Renderer.Resources;
@@ -25,10 +26,10 @@ public readonly record struct ShadowCascadeStats(bool Rendered, i32 Draws, i32 C
 /// </summary>
 /// <remarks>
 /// Static casters are cached: a cascade's static map is drawn again only when the cascade moved (it stays put while
-/// its slice fits its padded box, see <see cref="ShadowCascades.Update"/>), the map was resized, or the static scene
-/// changed (<see cref="StaticSignature"/>). Dynamic casters, when a frame has any, go on a live copy of the static maps,
-/// which the lit pass then samples. While shadows are off the uniforms stay bound and say so, and the lit pass never
-/// samples the maps.
+/// its slice fits its padded box, see <see cref="ShadowCascades.Update"/>), the map was resized, or a static caster in it
+/// changed (<see cref="StaticDraws"/>). A map that only has something out of date stays in use until its turn comes.
+/// Dynamic casters, when a frame has any, go on a live copy of the static maps, which the lit pass then samples. While
+/// shadows are off the uniforms stay bound and say so, and the lit pass never samples the maps.
 /// <para>
 /// Glass goes into color maps of half the size, holding what it lets through. They need no depth test: where an opaque
 /// caster is in the way there is no light to tint. A single height per texel means that something between two panes is
@@ -65,12 +66,13 @@ public sealed class SunShadowPipeline : IDisposable
     private readonly bool[] _placed = new bool[ShadowCascades.MaxCount];
     // Whether each static layer holds the static casters for its cascade's current placement.
     private readonly bool[] _staticValid = new bool[ShadowCascades.MaxCount];
+    // Whether something in it changed since.
+    private readonly bool[] _staticOutdated = new bool[ShadowCascades.MaxCount];
     private readonly u32[] _staleFrames = new u32[ShadowCascades.MaxCount];
-    private i32 _staticSignature;
+    private readonly StaticDraws _staticDraws = new(shaded: false);
     private f32 _texelError;
     // The same for the glass layers, which hold static and dynamic glass alike.
     private readonly bool[] _glassValid = new bool[ShadowCascades.MaxCount];
-    private i32 _glassSignature;
     private readonly bool[] _hadDynamicGlass = new bool[ShadowCascades.MaxCount];
     private u32 _glassCascades; // Bit n: cascade n has glass this frame.
 
@@ -189,7 +191,19 @@ public sealed class SunShadowPipeline : IDisposable
     /// <summary>Cascades in use this frame; 0 while shadows are off.</summary>
     public i32 CascadeCount { get; private set; }
 
+    /// <summary>Cascades whose map is out of date and waits for its turn.</summary>
+    public i32 Waiting => _staleFrames.AsSpan(0, CascadeCount).Length - _staleFrames.AsSpan(0, CascadeCount).Count(0u);
+
+    /// <summary>
+    /// Whether a map doesn't show yet how its static casters changed. Unlike <see cref="Waiting"/>, not because the sun or
+    /// the camera moved.
+    /// </summary>
+    public bool MissesChanges => _staticOutdated.AsSpan(0, CascadeCount).Contains(true);
+
     public ReadOnlySpan<ShadowCascadeStats> Stats => _stats.AsSpan(0, CascadeCount);
+
+    /// <summary>Where the cascades are, nearest first.</summary>
+    public ReadOnlySpan<ShadowCascade> Cascades => _cascades.AsSpan(0, CascadeCount);
 
     /// <summary>The receiver uniforms the lit pass binds as <c>ubShadow</c>.</summary>
     public AjivaBuffer<ShadowUniforms> ReceiverUniforms => _receiverUniforms;
@@ -204,31 +218,21 @@ public sealed class SunShadowPipeline : IDisposable
 
     public Sampler GlassSampler { get; }
 
-    /// <summary>
-    /// A cheap fingerprint of the static casters: which draws there are and anything that changes what they cast
-    /// (their mesh, textures, instances). A different value redraws every cached cascade.
-    /// </summary>
-    public static i32 StaticSignature(IReadOnlyList<PbrInstancedMeshBuffer> meshes, bool drawPending)
+    /// <summary>Has every map drawn again before it is used, such as when switching render worlds.</summary>
+    public void Invalidate()
     {
-        var hash = new HashCode();
-        hash.Add(meshes);
-        hash.Add(drawPending);
-        foreach (var mesh in meshes) AddSignature(ref hash, mesh);
-        return hash.ToHashCode();
+        Array.Clear(_staticValid);
+        Array.Clear(_staleFrames);
+        Array.Clear(_glassValid);
+        Array.Clear(_hadDynamicGlass);
+        _staticDraws.Reset();
     }
 
-    /// <summary>One draw's share of <see cref="StaticSignature"/>.</summary>
-    public static void AddSignature(ref HashCode hash, PbrInstancedMeshBuffer mesh)
+    /// <summary>Has a cascade drawn again when its turn comes.</summary>
+    public void Invalidate(i32 cascade, DetailChanges changes)
     {
-        hash.Add(mesh.Mesh.Data);
-        hash.Add(mesh.Mesh.Geometry.Meshlets); // Another range once the finer levels are there.
-        hash.Add(mesh.MeshPending);
-        hash.Add(mesh.CastsShadows);
-        hash.Add(mesh.DoubleSided);
-        hash.Add(mesh.Textures);
-        hash.Add(mesh.MaterialIndex);
-        hash.Add(mesh.InstanceInfos.Length);
-        hash.Add(mesh.FirstInstance);
+        if ((changes & DetailChanges.Static) != 0) _staticOutdated[cascade] = true;
+        if ((changes & DetailChanges.Glass) != 0) _glassValid[cascade] = false;
     }
 
     /// <summary>
@@ -237,41 +241,39 @@ public sealed class SunShadowPipeline : IDisposable
     /// </summary>
     /// <param name="light">The directional light the shadows follow: its index in the lights buffer and the direction
     /// its light travels; none to turn shadows off.</param>
-    /// <summary>Invalidates all cached static and glass shadow cascades (e.g. when switching render worlds).</summary>
-    public void Invalidate()
-    {
-        Array.Clear(_staticValid);
-        Array.Clear(_staleFrames);
-        Array.Clear(_hadDynamicGlass);
-        _staticSignature = 0;
-        _glassSignature = 0;
-    }
-
     /// <param name="texelError">See <see cref="MeshDetail"/>.</param>
     /// <param name="drawPending">Whether static casters whose mesh is still a placeholder cast too.</param>
     public void Prepare(Queue queue, SunShadows settings, f32 texelError, Matrix4x4 view, Matrix4x4 projection,
         (u32 Index, Vector3 Direction)? light, IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
         IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters)
     {
-        var staticSignature = StaticSignature(staticCasters, drawPending);
         EnsureMaps(Math.Clamp(settings.MapSize, 256u, 8192u));
         if (texelError != _texelError) Invalidate();
         _texelError = texelError;
-        if (staticSignature != _staticSignature)
+        if (!_staticDraws.Update(staticCasters, drawPending, out var changed))
         {
-            Array.Clear(_staticValid);
-            Array.Clear(_staleFrames);
-            _staticSignature = staticSignature;
+            Array.Fill(_staticOutdated, true);
+            Array.Clear(_glassValid);
+        }
+
+        foreach (ref readonly var draw in changed)
+        {
+            for (var i = 0; i < CascadeCount; i++)
+            {
+                if ((draw.Glass ? !_glassValid[i] : _staticOutdated[i]) || !ShadowCascades.Overlaps(_cascades[i], draw.Min, draw.Max)) continue;
+                Invalidate(i, draw.Glass ? DetailChanges.Glass : DetailChanges.Static);
+            }
         }
 
         CascadeCount = settings.Enabled && light is not null
             ? ShadowCascades.Update(view, projection, light.Value.Direction, settings, _cascades, _placed,
-                _staticValid, _staleFrames)
+                _staticValid, _staticOutdated, _staleFrames)
             : 0;
 
         for (var i = 0; i < CascadeCount; i++)
         {
             _stats[i] = new ShadowCascadeStats(_placed[i] || !_staticValid[i], 0, 0);
+            if (_stats[i].Rendered) _staticOutdated[i] = false;
             var caster = new ShadowDepthShader.CasterUniforms { LightViewProjectionRef = _cascades[i].ViewProjection };
             queue.WriteBuffer(_casterUniforms[i].Buffer, _casterUniforms[i].OffsetBytes,
                 new ReadOnlySpan<ShadowDepthShader.CasterUniforms>(ref caster));
@@ -314,13 +316,6 @@ public sealed class SunShadowPipeline : IDisposable
         IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters)
     {
         _glassCascades = 0;
-        var signature = settings.ColoredGlass ? GlassSignature(staticCasters, drawPending) : 0;
-        if (signature != _glassSignature)
-        {
-            Array.Clear(_glassValid);
-            _glassSignature = signature;
-        }
-
         for (var i = 0; i < CascadeCount; i++)
         {
             var draws = _glassViews[i].Draws;
@@ -352,16 +347,6 @@ public sealed class SunShadowPipeline : IDisposable
 
         if (_glassCascades != 0)
             _glass ??= new CascadeMaps(_loader, Math.Max(_mapSize / 2, 1), "Sun Shadow Glass", GlassFormat, TextureUsage.None);
-    }
-
-    /// <summary>Like <see cref="StaticSignature"/>, for the colors of glass.</summary>
-    private static i32 GlassSignature(IReadOnlyList<PbrInstancedMeshBuffer> meshes, bool drawPending)
-    {
-        var hash = new HashCode();
-        hash.Add(StaticSignature(meshes, drawPending));
-        foreach (var mesh in meshes)
-            if (mesh.Transparent) hash.Add(mesh.Material.BaseColorFactorRef);
-        return hash.ToHashCode();
     }
 
     /// <summary>Draws the glass of <paramref name="cascade"/> into its layer, unless that still holds.</summary>

@@ -8,8 +8,9 @@
 #include <algorithm>
 #include <vector>
 
-// Normal (3) and texture coordinates (2).
-constexpr size_t AttributeCount = 5;
+// Normal (3) and two sets of texture coordinates (2 each).
+constexpr size_t AttributeCount = 7;
+constexpr size_t FirstTexture = 3;
 
 // Simplifies with weights that fit the patch. An attribute's error counts as its difference times weight times the
 // patch's extent. For texture coordinates that shall be how far the texture slides over the surface, so that it is
@@ -23,15 +24,13 @@ static size_t simplifyPatch(unsigned int* destination, const unsigned int* indic
     float low[3] = {FLT_MAX, FLT_MAX, FLT_MAX};
     float high[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
     double surface = 0;
-    double texture = 0;
+    double texture[2] = {};
     for (size_t i = 0; i < index_count; i += 3)
     {
         const float* p[3];
-        const float* t[3];
         for (size_t corner = 0; corner < 3; corner++)
         {
             p[corner] = positions + indices[i + corner] * (positions_stride / sizeof(float));
-            t[corner] = attributes + indices[i + corner] * (attributes_stride / sizeof(float)) + 3;
             for (int axis = 0; axis < 3; axis++)
             {
                 low[axis] = std::min(low[axis], p[corner][axis]);
@@ -43,13 +42,21 @@ static size_t simplifyPatch(unsigned int* destination, const unsigned int* indic
         const float b[3] = {p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]};
         const float n[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
         surface += sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-        texture += fabsf((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]));
+        for (size_t set = 0; set < 2; set++)
+        {
+            const float* t[3];
+            for (size_t corner = 0; corner < 3; corner++)
+                t[corner] = attributes + indices[i + corner] * (attributes_stride / sizeof(float)) + FirstTexture + set * 2;
+            texture[set] += fabsf((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]));
+        }
     }
 
     const float extent = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2]});
     float weights[AttributeCount];
     std::copy_n(attribute_weights, AttributeCount, weights);
-    weights[3] = weights[4] = extent > 0 && texture > 0 ? float(sqrt(surface / texture)) / extent : 0;
+    for (size_t set = 0; set < 2; set++)
+        weights[FirstTexture + set * 2] = weights[FirstTexture + set * 2 + 1] =
+            extent > 0 && texture[set] > 0 ? float(sqrt(surface / texture[set])) / extent : 0;
     return meshopt_simplifyWithAttributes(destination, indices, index_count, positions, vertex_count, positions_stride,
         attributes, attributes_stride, weights, AttributeCount, vertex_lock, target_index_count, target_error, options,
         result_error);
@@ -78,7 +85,7 @@ const ajiva_mesh_hierarchy* ajiva_meshopt_build_hierarchy(const float* positions
     uint32_t vertex_count, const uint32_t* indices, uint32_t index_count, uint32_t max_triangles)
 {
     constexpr float Weights[AttributeCount] = {0.5f, 0.5f, 0.5f};
-    constexpr unsigned TextureCoordinates = 1u << 3 | 1u << 4;
+    constexpr unsigned TextureCoordinates = 0b1111u << FirstTexture;
 
     clodMesh mesh = {};
     mesh.indices = indices;

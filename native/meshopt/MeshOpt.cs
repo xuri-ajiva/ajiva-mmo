@@ -10,7 +10,7 @@ internal static unsafe partial class MeshOpt
     public const string Library = "ajiva_meshopt";
 
     /// <summary>AJIVA_MESHOPT_ABI_VERSION of the header these declarations match.</summary>
-    public const uint AbiVersion = 1;
+    public const uint AbiVersion = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     public readonly struct Group

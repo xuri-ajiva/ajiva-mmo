@@ -4,25 +4,25 @@ using Common.Assets;
 namespace Server.Common.Assets;
 
 /// <summary>
-/// Writes cooked textures as DDS files for image tools. DDS stores mips like a texture blob does, so only the header
-/// is replaced; the compressed blocks are copied as they are.
+/// Writes cooked textures as DDS files for image tools. DDS stores all mips one after another, largest first, and each
+/// like a texture blob does, so the compressed blocks are copied as they are.
 /// </summary>
 public static class DdsFile
 {
     /// <summary>Magic, DDS_HEADER and DDS_HEADER_DXT10.</summary>
     public const i32 HeaderSize = 4 + 124 + 20;
 
-    /// <param name="blob">The texture blob, at its start.</param>
-    /// <param name="blobLength">The whole blob's size in bytes.</param>
-    /// <exception cref="InvalidDataException">The blob is not a texture.</exception>
-    public static void Write(Stream blob, u64 blobLength, Stream destination)
+    /// <param name="blobs">Those of the texture; the first has the header.</param>
+    /// <exception cref="InvalidDataException">They are not a texture, or not all of it.</exception>
+    public static void Write(IReadOnlyList<AssetBlob> blobs, Func<AssetBlob, u8[]> read, Stream destination)
     {
-        Span<u8> source = stackalloc u8[TextureBlobHeader.Size];
-        blob.ReadExactly(source);
+        var first = read(blobs[0]);
+        var texture = TextureBlobHeader.Read(first, (u64)first.Length);
         Span<u8> header = stackalloc u8[HeaderSize];
-        WriteHeader(TextureBlobHeader.Read(source, blobLength), header);
+        WriteHeader(texture, header);
         destination.Write(header);
-        blob.CopyTo(destination);
+        for (var level = 0u; level < texture.LargeMips; level++) destination.Write(read(texture.LargeMip(blobs, level)));
+        destination.Write(first.AsSpan(TextureBlobHeader.Size));
     }
 
     private static void WriteHeader(TextureBlobHeader texture, Span<u8> destination)

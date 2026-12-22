@@ -483,17 +483,15 @@ public sealed class AssetBrowserWidgets(
         }
     }
 
-    /// <summary>Writes a texture whose blob is already in the cache to <see cref="ExportFolder"/>.</summary>
+    /// <summary>Writes a texture whose blobs are already in the cache to <see cref="ExportFolder"/>.</summary>
     private string ExportTexture(AssetEntry texture)
     {
-        var blob = texture.Blobs.Single(blob => blob.Channel.HasFlag(AssetChannels.Render));
-        using var source = OpenRead(blob);
         Directory.CreateDirectory(ExportFolder);
         // One image can be several textures, such as masks packed with different ranges; the id tells them apart.
         var name = $"{Path.GetFileNameWithoutExtension(texture.Name)}-{texture.Id.ToString()[..8]}.dds";
         var path = Path.GetFullPath(Path.Combine(ExportFolder, name));
         using var file = File.Create(path);
-        DdsFile.Write(source, blob.Size, file);
+        DdsFile.Write(texture.Blobs, ReadAll, file);
         return path;
     }
 
@@ -561,10 +559,10 @@ public sealed class AssetBrowserWidgets(
                     lines.Add(("Skinned vertices", skin.VertexCount.ToString(CultureInfo.InvariantCulture)));
                     break;
                 case AssetType.Mesh when blob.Channel == AssetChannels.Render:
-                    AddFields(MeshBlobHeader.Read(bytes, blob.Size), "Render ", lines, Name);
+                    AddFields(MeshBlobHeader.Read(bytes, blob.ContentSize), "Render ", lines, Name);
                     break;
                 case AssetType.Mesh when blob.Channel == AssetChannels.Collision:
-                    AddFields(CollisionBlobHeader.Read(bytes, blob.Size), "Collision ", lines, Name);
+                    AddFields(CollisionBlobHeader.Read(bytes, blob.ContentSize), "Collision ", lines, Name);
                     break;
                 case AssetType.SkeletalAnimation:
                     var clip = MemoryPackSerializer.Deserialize<AnimationClipData>(bytes)!;
@@ -573,8 +571,10 @@ public sealed class AssetBrowserWidgets(
                     lines.Add(("Keyframes", clip.Channels.Sum(c => c.Positions.Length + c.Rotations.Length + c.Scales.Length)
                         .ToString(CultureInfo.InvariantCulture)));
                     break;
+                case AssetType.Texture when blob.Variant != 0:
+                    break; // a large mip, which the first blob describes
                 case AssetType.Texture:
-                    texture = TextureBlobHeader.Read(bytes, blob.Size);
+                    texture = TextureBlobHeader.Read(bytes, blob.ContentSize);
                     AddFields(texture, "", lines, Name);
                     break;
                 case AssetType.Shader:
@@ -592,13 +592,7 @@ public sealed class AssetBrowserWidgets(
         return new Detail(lines, source, texture);
     }
 
-    private u8[] ReadAll(AssetBlob blob)
-    {
-        using var stream = OpenRead(blob);
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
-        return bytes;
-    }
+    private u8[] ReadAll(AssetBlob blob) => BlobContent.Read(client.Blobs, blob);
 
     private static string FormatBytes(u64 bytes) => bytes switch
     {
@@ -608,9 +602,6 @@ public sealed class AssetBrowserWidgets(
     };
 
     public void Dispose() => _preview.Dispose();
-
-    private Stream OpenRead(AssetBlob blob) => client.Blobs.OpenRead(blob.Hash)
-        ?? throw new AssetLoadException($"Blob {blob.Hash} is not in the cache.");
 
     private static void DescribePrefab(PrefabData prefab, List<(string, string)> lines, Func<AssetId, string> name)
     {

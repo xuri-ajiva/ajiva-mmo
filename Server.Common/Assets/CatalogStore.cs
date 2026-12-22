@@ -42,6 +42,9 @@ public sealed class CatalogStore
         }
     }
 
+    /// <summary>What a catalog's blob starts with. Changes with the members of <see cref="AssetCatalog"/>.</summary>
+    private static ReadOnlySpan<u8> Format => "ACAT2"u8;
+
     public string Folder { get; }
 
     /// <summary>The oldest that is still there; 1 while nothing has been published.</summary>
@@ -65,7 +68,10 @@ public sealed class CatalogStore
                 ?? throw new InvalidDataException($"Catalog {revision} is blob {hash}, which the store does not have.");
             using var copy = new MemoryStream();
             stream.CopyTo(copy);
-            var catalog = MemoryPackSerializer.Deserialize<AssetCatalog>(copy.GetBuffer().AsSpan(0, (i32)copy.Length))
+            var bytes = copy.GetBuffer().AsSpan(0, (i32)copy.Length);
+            if (!bytes.StartsWith(Format))
+                throw new InvalidDataException($"{Folder} was cooked by another version of the cooker. Cook everything into an empty folder.");
+            var catalog = MemoryPackSerializer.Deserialize<AssetCatalog>(bytes[Format.Length..])
                 ?? throw new InvalidDataException($"Catalog blob {hash} is empty.");
             if (catalog.Revision != revision)
                 throw new InvalidDataException($"Catalog blob {hash} holds revision {catalog.Revision}, not {revision}.");
@@ -105,7 +111,7 @@ public sealed class CatalogStore
                 throw new InvalidOperationException(
                     $"Revision {catalog.Revision} can't follow {LatestRevision}; publish {LatestRevision + 1}.");
 
-            var bytes = MemoryPackSerializer.Serialize(catalog);
+            u8[] bytes = [.. Format, .. MemoryPackSerializer.Serialize(catalog)];
             var hash = BlobHash.Compute(bytes);
             using (var writer = _blobs.OpenWrite(hash))
             {

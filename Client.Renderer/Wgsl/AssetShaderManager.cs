@@ -170,11 +170,7 @@ public sealed class AssetShaderManager(
     private ShaderData Read(AssetEntry entry)
     {
         var blob = entry.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Render) != 0);
-        using var stream = assets.Blobs.OpenRead(blob.Hash)
-                           ?? throw new AssetLoadException($"Blob {blob.Hash} of {entry.Name} is not in the cache.");
-        var bytes = new u8[blob.Size];
-        stream.ReadExactly(bytes);
-        return MemoryPackSerializer.Deserialize<ShaderData>(bytes)
+        return MemoryPackSerializer.Deserialize<ShaderData>(BlobContent.Read(assets.Blobs, blob))
                ?? throw new InvalidDataException($"{entry.Name} holds no shader.");
     }
 }

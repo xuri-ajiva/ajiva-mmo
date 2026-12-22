@@ -53,9 +53,7 @@ internal static class ShotCommand
     private static (Vector3 Min, Vector3 Max) WorldBounds(IBlobStore blobs, AssetEntry level)
     {
         var blob = level.Blobs.First(AssetResources.IsRenderBlob);
-        using var stream = blobs.OpenRead(blob.Hash)
-                           ?? throw new InvalidDataException($"The store has no blob for level {level.Name}.");
-        var levelData = MemoryPackSerializer.Deserialize<LevelRenderData>(ReadAll(stream))
+        var levelData = MemoryPackSerializer.Deserialize<LevelRenderData>(BlobContent.Read(blobs, blob))
                         ?? throw new InvalidDataException($"Level {level.Name} is empty.");
         var scene = levelData.Geometry;
         var meshes = scene.Meshes.ToDictionary(m => m.Mesh);
@@ -73,13 +71,6 @@ internal static class ShotCommand
         }
 
         return (min, max);
-
-        static byte[] ReadAll(Stream stream)
-        {
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            return memory.ToArray();
-        }
     }
 
     /// <summary>How long a level may take to load before the shot gives up.</summary>
@@ -290,6 +281,7 @@ internal static class ShotCommand
         private readonly SkyLight _skyLight = renderer.SkyLight;
         private readonly SunShadows _sunShadows = renderer.SunShadows;
         private readonly MeshDetail _meshDetail = renderer.MeshDetail;
+        private readonly u64 _gpuMemory = scene.Assets!.Details.Budget;
 
         private readonly RenderWorld _world = renderer.ActiveWorld;
 
@@ -302,6 +294,7 @@ internal static class ShotCommand
         {
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
             renderer.Initiallize();
+            renderer.DetailInterval = TimeSpan.Zero; // So that each frame tells whether something is missing.
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
             var tables = new List<string>();
             try
@@ -398,6 +391,8 @@ internal static class ShotCommand
             var entities = new List<EntityId>();
             try
             {
+                scene.Assets!.Details.Budget = shot.GpuMemory is { } megabytes ? (u64)megabytes << 20 : _gpuMemory;
+                Look(shot.Cameras[0]); // What it needs is loaded first.
                 if (shot.Level is { } level && !await LoadAsync(level, shot, logger)) return null;
                 if (shot.Document is { } document && !await ShowAsync(document, logger)) return null;
                 renderer.SyncLevelData();
@@ -410,10 +405,7 @@ internal static class ShotCommand
 
                 foreach (var view in shot.Cameras)
                 {
-                    camera.SetPosition(view.PositionVector);
-                    camera.SetLookDirection(view.Yaw, view.Pitch);
-                    camera.SetFieldOfView(view.Fov ?? FreeCamera.DefaultFieldOfView);
-                    shotView.Observe(view.Observes);
+                    Look(view);
                     renderer.CutCamera();
                     // Re-evaluate mood zones for this camera before applying any per-shot overrides.
                     renderer.ApplyLevelEnvironment = true;
@@ -423,11 +415,19 @@ internal static class ShotCommand
                     // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
                     // bounces once more each frame, and it averages the last frames.
                     var settle = 0;
+                    var time = Stopwatch.StartNew();
                     for (var i = 1; i < MostFrames; i++)
                     {
                         Frame(shot);
+                        if (scene.IsStreaming && time.Elapsed < LoadTimeout)
+                        {
+                            await Task.Delay(1);
+                            (i, settle) = (1, 0);
+                            continue;
+                        }
+
                         var busy = renderer.LightShadowMaps.Waiting > 0 || renderer.PendingProbes > 0 ||
-                                   renderer.PendingEntityAssets || scene.IsStreaming;
+                                   renderer.WaitingSunShadows > 0 || renderer.PendingEntityAssets || scene.IsStreaming;
                         if (busy)
                         {
                             if (renderer.PendingEntityAssets || scene.IsStreaming) await Task.Delay(1);
@@ -452,6 +452,9 @@ internal static class ShotCommand
                     var path = Path.Combine(output, $"{view.Name}.png");
                     image.SavePng(path);
                     logger.LogInformation("Wrote {Path}", path);
+                    var details = scene.Assets!.Details.State;
+                    logger.LogInformation("{Camera} settled after {Milliseconds} ms, with {Megabytes:F1} MB of meshes and textures, {Refused:F1} MB more don't fit",
+                        view.Name, time.ElapsedMilliseconds, details.Bytes / 1048576.0, details.RefusedBytes / 1048576.0);
                     if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, timer, timedFrames), renderer.CameraMeshlets ?? default));
                 }
 
@@ -466,6 +469,14 @@ internal static class ShotCommand
                 renderer.ApplyLevelEnvironment = true;
                 scene.UnloadLevel();
             }
+        }
+
+        private void Look(ShotCamera view)
+        {
+            camera.SetPosition(view.PositionVector);
+            camera.SetLookDirection(view.Yaw, view.Pitch);
+            camera.SetFieldOfView(view.Fov ?? FreeCamera.DefaultFieldOfView);
+            shotView.Observe(view.Observes);
         }
 
         /// <summary>Shows a level document the way the editor does, without cooking it.</summary>
@@ -520,7 +531,7 @@ internal static class ShotCommand
                     case { Phase: LevelLoadPhase.Failed } failed:
                         logger.LogError("Level {Level} failed to load: {Error}", level, failed.Error);
                         return false;
-                    case { Phase: LevelLoadPhase.Loaded } when !scene.IsStreaming:
+                    case { Phase: LevelLoadPhase.Loaded }:
                         logger.LogInformation("Level {Level} loaded in {Seconds:F1} s", level,
                             time.Elapsed.TotalSeconds);
                         return true;
@@ -678,7 +689,8 @@ internal static class ShotCommand
 /// <param name="AutoExposure">For example <c>{ "strength": 1 }</c>; off when left out, so that pictures can be compared.</param>
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
 /// <param name="MeshDetail">For example <c>{ "pixelError": 0 }</c> for all triangles; the renderer's default when left out.</param>
-/// <param name="SurfaceView"><c>Levels</c>, <c>Meshlets</c> or <c>Triangles</c> colors surfaces by those.</param>
+/// <param name="GpuMemory">For meshes and textures, in megabytes; the renderer's default when left out.</param>
+/// <param name="SurfaceView"><c>Levels</c>, <c>Meshlets</c>, <c>Triangles</c> or <c>Loaded</c> colors surfaces by those.</param>
 /// <param name="ExtraLights">Lights strewn over the level besides its own.</param>
 /// <param name="Colliders">Shows what the level collides with, as lines.</param>
 /// <param name="Volumes">Shows its triggers and mood zones, as lines.</param>
@@ -691,7 +703,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
     AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
     bool Colliders = false, bool Volumes = false, string? Document = null, MeshDetail? MeshDetail = null,
-    SurfaceView SurfaceView = SurfaceView.Shaded)
+    SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

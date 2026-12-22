@@ -43,10 +43,15 @@ internal sealed class ProbePipeline : IDisposable
 {
     public const i32 MaxProbes = 16;
 
-    private const u32 CaptureSize = 128, CaptureLevels = 6;
+    public const u32 CaptureSize = 128;
+    private const u32 CaptureLevels = 6;
     private const u32 ReflectionSize = 128, ReflectionLevels = 6; // Matches SkyPipeline.ReflectionLevels (lastSkyLevel = 5)
     private const u32 WorkgroupSize = 8;
-    private const f32 CaptureNear = 0.1f, CaptureFar = 160f;
+    private const f32 CaptureNear = 0.1f;
+
+    /// <summary>How far from a probe there is something in it, along each axis.</summary>
+    public const f32 CaptureFar = 160f;
+
     private const TextureFormat Format = TextureFormat.RGBA16Float;
     private const TextureFormat DepthFormat = TextureFormat.Depth32Float;
     private static readonly u64 HeaderBytes = 16;
@@ -77,20 +82,30 @@ internal sealed class ProbePipeline : IDisposable
     private readonly BindGroup[] _downsampleGroups = new BindGroup[CaptureLevels - 1];
 
     /// <summary>A probe's place in <see cref="ProbesBuffer"/> and in the cube array; free without a probe.</summary>
-    /// <param name="Captured">Has a picture, maybe an old one. Only those are drawn with.</param>
+    /// <param name="Captured">Has a picture, maybe an old or a passing one. Only those are drawn with.</param>
     /// <param name="Surroundings">What was around it when it was captured; null if it must be captured again.</param>
-    private record struct Slot(LevelProbe? Probe, bool Captured, i32? Surroundings);
+    /// <param name="Detail">Whether what it sees is there as finely as it needs.</param>
+    private record struct Slot(LevelProbe? Probe, bool Captured, i32? Surroundings, SeenDetail Detail);
+
+    /// <summary>
+    /// How far finer parts are for a probe to be captured. The first walk that has it tells the loader what it needs; those
+    /// after it see whether that has arrived.
+    /// </summary>
+    private enum SeenDetail { Unknown, Asking, Asked, Sharp }
 
     private readonly Slot[] _slots = new Slot[MaxProbes];
 
     /// <summary>The used slots by descending priority.</summary>
     private readonly List<i32> _order = [];
 
+    /// <summary>The slots in the current walk, see <see cref="BeginLook"/>.</summary>
+    private readonly List<i32> _lookedAt = [];
+
     private IReadOnlyList<LevelLight> _lights = [];
 
     /// <summary>Something changed somewhere, so each probe has to look whether it is near.</summary>
     private bool _lookAround;
-    private i32 _staticSignature;
+    private readonly StaticDraws _staticDraws = new(shaded: true);
     private (Vector3 ToSun, Vector3 Sunlight)? _skySignature;
 
     /// <summary>See <see cref="MeshDetail"/>; used from the next capture on.</summary>
@@ -315,6 +330,43 @@ internal sealed class ProbePipeline : IDisposable
     /// <summary>Probes still waiting to be captured (used by headless shots to wait for convergence).</summary>
     public i32 Waiting => _lookAround ? _order.Count : _order.Count(slot => _slots[slot].Surroundings is null);
 
+    /// <summary>Probes that have a picture and are drawn with.</summary>
+    public i32 ActiveCount => _order.Count(slot => _slots[slot].Captured);
+
+    /// <summary>
+    /// Begins a walk over what the probes to be captured see. Each gets its <see cref="EndLook"/> by its place in the list,
+    /// unless the level's probes changed until then.
+    /// </summary>
+    public void BeginLook(List<Vector3> positions)
+    {
+        positions.Clear();
+        _lookedAt.Clear();
+        foreach (var used in _order)
+        {
+            ref var slot = ref _slots[used];
+            if (slot.Surroundings is not null) continue;
+            if (slot.Detail == SeenDetail.Unknown) slot.Detail = SeenDetail.Asking;
+            _lookedAt.Add(used);
+            positions.Add(slot.Probe!.Position);
+        }
+    }
+
+    /// <summary>How many probes the current walk has.</summary>
+    public i32 LookedAt => _lookedAt.Count;
+
+    /// <param name="isWaiting">Whether finer parts of what the probe sees are on their way.</param>
+    public void EndLook(i32 index, bool isWaiting)
+    {
+        ref var slot = ref _slots[_lookedAt[index]];
+        slot.Detail = slot.Detail switch
+        {
+            // Something changed while the walk was under way.
+            SeenDetail.Unknown => SeenDetail.Unknown,
+            SeenDetail.Asking => SeenDetail.Asked,
+            _ => isWaiting ? SeenDetail.Asked : SeenDetail.Sharp,
+        };
+    }
+
     /// <summary>
     /// Sets the probes of the current level; of too many, those with the highest priority. Probes that were there before
     /// stay as they are.
@@ -333,7 +385,7 @@ internal sealed class ProbePipeline : IDisposable
             if (slot < 0)
             {
                 slot = Array.FindIndex(_slots, free => free.Probe is null);
-                _slots[slot] = new Slot(probe, false, null);
+                _slots[slot] = new Slot(probe, false, null, SeenDetail.Unknown);
                 WriteProbeGeometry(queue, slot, probe);
             }
 
@@ -352,14 +404,19 @@ internal sealed class ProbePipeline : IDisposable
     }
 
     /// <summary>
-    /// Captures at most one pending probe per frame once static geometry finishes uploading.
+    /// Captures at most one pending probe per frame once static geometry finishes uploading. One without a picture gets a
+    /// passing one at once; the one that stays is made when no finer parts of what it sees are on their way, its lights
+    /// have come on, and the sun's shadows show all that is there.
     /// Must run after <see cref="SkyPipeline.Update"/>, <see cref="SunShadowPipeline"/>, and <see cref="LightShadowPipeline"/>.
     /// </summary>
+    /// <param name="uploading">Whether first parts of the level's own meshes and textures are still to come.</param>
+    /// <param name="getsFiner">Whether anything has finer parts, so that there are walks, see <see cref="BeginLook"/>.</param>
     public void Update(
         Queue queue,
         IReadOnlyList<PbrInstancedMeshBuffer> staticDraws,
         bool drawPending,
-        bool streaming,
+        bool uploading,
+        bool getsFiner,
         SceneLights sceneLights,
         Sun sun,
         SkyLight skyLight,
@@ -375,31 +432,46 @@ internal sealed class ProbePipeline : IDisposable
             return;
         }
 
-        var staticSig = SunShadowPipeline.StaticSignature(staticDraws, drawPending);
+        _lookAround |= !_staticDraws.Update(staticDraws, drawPending, out var changes) || !changes.IsEmpty;
         var sunlight = skyLight.Enabled ? Sun.ColorAboveAir * Math.Max(skyLight.Brightness, 0f) : Vector3.Zero;
         var skySig = (sun.ToSun, sunlight);
         if (_skySignature != skySig) Invalidate();
-        _lookAround |= staticSig != _staticSignature;
-        (_staticSignature, _skySignature) = (staticSig, skySig);
+        _skySignature = skySig;
 
-        // Wait until meshes and textures finish uploading before baking room probes, unless everything is already ready.
-        if (streaming) return;
+        if (uploading)
+        {
+            foreach (var used in _order) _slots[used].Detail = SeenDetail.Unknown;
+            return;
+        }
+
         if (_lookAround)
         {
             _lookAround = false;
             foreach (var used in _order)
-                if (_slots[used].Surroundings != SurroundingsOf(_slots[used].Probe!, staticDraws, drawPending)) _slots[used].Surroundings = null;
+            {
+                ref var seen = ref _slots[used];
+                if (seen.Surroundings == SurroundingsOf(seen.Probe!, staticDraws, drawPending)) continue;
+                (seen.Surroundings, seen.Detail) = (null, SeenDetail.Unknown);
+            }
         }
 
-        var next = _order.FindIndex(used => _slots[used].Surroundings is null);
+        var next = _order.FindIndex(used => _slots[used].Surroundings is null && (!_slots[used].Captured || IsReady(_slots[used])));
         if (next < 0) return;
         ref var slot = ref _slots[_order[next]];
         CaptureProbe(queue, _order[next], slot.Probe!, staticDraws, drawPending, sceneLights, sun, ambientColor,
             sunShadows, sky, lightShadows, timer);
-        slot.Surroundings = SurroundingsOf(slot.Probe!, staticDraws, drawPending);
+        if (IsReady(slot))
+        {
+            slot.Surroundings = SurroundingsOf(slot.Probe!, staticDraws, drawPending);
+            slot.Detail = SeenDetail.Unknown; // Nothing keeps it loaded from here on.
+        }
+
         if (slot.Captured) return;
         slot.Captured = true;
         WriteHeader(queue);
+
+        bool IsReady(in Slot slot) => (!getsFiner || slot.Detail == SeenDetail.Sharp) && !sunShadows.MissesChanges &&
+                                      !sceneLights.AnyComingOn(lightShadows, slot.Probe!.Position, CaptureFar);
     }
 
     /// <summary>A fingerprint of the draws and lights that a capture of the probe has in it.</summary>
@@ -407,7 +479,12 @@ internal sealed class ProbePipeline : IDisposable
     {
         var hash = new HashCode();
         foreach (var draw in staticDraws)
-            if (IsCaptured(probe, draw, drawPending)) SunShadowPipeline.AddSignature(ref hash, draw);
+        {
+            if (!IsCaptured(probe, draw, drawPending)) continue;
+            hash.Add(StaticDraws.LookOf(draw, shaded: true));
+            hash.Add(draw.WorldBounds);
+        }
+
         foreach (var light in _lights)
             if (Vector3.Distance(light.Position, probe.Position) <= CaptureFar + light.Radius) hash.Add(light);
         return hash.ToHashCode();

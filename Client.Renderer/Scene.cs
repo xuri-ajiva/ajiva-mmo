@@ -87,10 +87,10 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
     public i32 PendingUploads => Volatile.Read(ref _pendingUploads);
 
     /// <summary>
-    /// Whether meshes or textures of the level, levels it streams near the camera, or the finest levels of any mesh are
-    /// still to come.
+    /// Whether meshes or textures of the level, levels it streams near the camera, or finer parts that would show are still
+    /// to come.
     /// </summary>
-    public bool IsStreaming => PendingUploads > 0 || _assets is { PendingDetails: > 0 } ||
+    public bool IsStreaming => PendingUploads > 0 || _assets is { Details.IsLoading: true } ||
                                Volatile.Read(ref _streamed) is { IsStreaming: true };
 
     /// <summary>Draws meshes that are still uploading as the built-in cube stretched to each instance's bounds.</summary>

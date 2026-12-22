@@ -150,6 +150,15 @@ public sealed class LightShadowPoolTests
         Step(pool, [At(1, 5), At(2, 6.1f), At(3, 30)]);
 
         Assert.Equal([2ul, 3ul], pool.Draws.ToArray().Select(draw => draw.Light.Id));
+
+        pool.Invalidate(new Vector3(-1, 2, -31), new Vector3(1, 3, -29)); // Around the third.
+        Step(pool, [At(1, 5), At(2, 6.1f), At(3, 30)]);
+        Assert.Equal([3ul], pool.Draws.ToArray().Select(draw => draw.Light.Id));
+
+        pool.Invalidate(1);
+        pool.Invalidate(99);
+        Step(pool, [At(1, 5), At(2, 6.1f), At(3, 30)]);
+        Assert.Equal([1ul], pool.Draws.ToArray().Select(draw => draw.Light.Id));
     }
 
     [Fact]

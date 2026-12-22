@@ -32,11 +32,14 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         clientConfiguration ??= new ClientConfiguration();
         services.AddSingleton(clientConfiguration);
 
+        var assetConfiguration = builder.Configuration.GetSection(AssetClientConfiguration.Section)
+                                     .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration();
+
         // Platform and core systems
         services.AddSingleton<AssetResources>(provider =>
             provider.GetService<IAssetSource>() is { } source
                 ? new AssetResources(provider.GetRequiredService<ResourceManager>(), source,
-                    provider.GetRequiredService<GpuUploadQueue>())
+                    provider.GetRequiredService<GpuUploadQueue>(), assetConfiguration)
                 : null!);
         services.AddSingleton<Scene>(provider => new Scene(
             provider.GetRequiredService<ResourceManager>(),
@@ -51,8 +54,6 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddSingleton<ICamera>(provider => provider.GetRequiredService<PlayerCamera>());
 
         // Asset management
-        var assetConfiguration = builder.Configuration.GetSection(AssetClientConfiguration.Section)
-                                     .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration();
         services.AddAssetClient(assetConfiguration);
 
         // Ecs Game Logic

@@ -24,6 +24,13 @@
     <ItemGroup>
         <NativeFileReference Include="$(AjivaEmdawnwebgpuDir)webgpu_dawn.a" />
     </ItemGroup>
+
+    <!-- Unpacks assets (Common's BlobContent). .NET's browser runtime comes with it, but not with the classes around it. -->
+    <Target Name="_AddZstd" AfterTargets="ResolveRuntimePackAssets">
+        <ItemGroup>
+            <NativeFileReference Include="@(ResolvedRuntimePack->'%(PackageDirectory)/runtimes/browser-wasm/native/libzstd.a')" />
+        </ItemGroup>
+    </Target>
     <Target Name="_CheckEmdawnwebgpu" BeforeTargets="Build">
         <Error Condition="!Exists('$(AjivaEmdawnwebgpuDir)webgpu_dawn.a')"
                Text="emdawnwebgpu is missing from $(AjivaEmdawnwebgpuDir). Build it with: pwsh native/emdawnwebgpu.ps1" />

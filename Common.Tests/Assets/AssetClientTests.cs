@@ -18,8 +18,8 @@ public sealed class AssetClientTests : IAsyncDisposable
     private readonly CatalogStore _catalogs;
     private readonly AssetServer _server;
     private readonly CancellationTokenSource _deadline = LinkTestPeer.TestDeadline();
-    private readonly AssetCache _cache;
-    private readonly AssetClient _client;
+    private AssetCache _cache;
+    private AssetClient _client;
     private LinkTestPeer? _serverPeer;
     private LinkTestPeer? _clientPeer;
     private AssetServerSession? _session;
@@ -124,6 +124,24 @@ public sealed class AssetClientTests : IAsyncDisposable
         Assert.Equal(2u, stats.BlobsReceived);
         Assert.Equal(small.Size + large.Size, stats.BytesReceived);
         Assert.Equal(0, stats.QueuedBlobs);
+    }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 2)]
+    public async Task Released_blobs_leave_memory_but_not_the_disk_and_can_be_had_again(bool onDisk, u32 downloads)
+    {
+        if (!onDisk) _client = new AssetClient(_cache = AssetCache.InMemory(), NullLogger<AssetClient>.Instance);
+        var blob = Store(Bytes(1000, 1));
+        await ConnectAsync();
+        await _client.FetchAsync([blob.Hash], Token);
+
+        _client.Release(blob.Hash);
+        Assert.Equal(onDisk, _cache.Blobs.Contains(blob.Hash));
+
+        await _client.FetchAsync([blob.Hash], Token);
+        Assert.True(_cache.Blobs.Contains(blob.Hash));
+        Assert.Equal(downloads, _client.Stats.BlobsReceived);
     }
 
     [Fact]

@@ -103,7 +103,7 @@ public static unsafe class ModelImporter
         {
             var mesh = meshes[i];
             if (mesh.Skin is not null || mesh.Positions.Length == 0) continue; // its bones say where it is
-            var (min, max) = MeshCooker.Bounds(mesh.Positions);
+            var (min, max) = MeshCooker.Bounds(mesh);
             var tolerance = Vector3.Distance(min, max) * 0.1f;
             if (Vector3.Clamp(Vector3.Zero, min, max).Length() <= tolerance) continue;
             var middle = middles[i] = (min + max) / 2;
