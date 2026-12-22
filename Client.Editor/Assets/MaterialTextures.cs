@@ -114,8 +114,8 @@ public sealed class MaterialTextures(IBlobStore blobs, MaterialPreviews previews
 
     private AssetEntry Cook(MaterialTexture texture)
     {
-        var blob = new CookSession(blobs).WriteBlob(AssetChannels.Render, 0, TextureCooker.CookFile(texture.File, texture.Kind, Fast));
-        return new AssetEntry(texture.Id, AssetType.Texture, Path.GetFileName(texture.File), [blob], []);
+        var cooked = TextureCooker.CookFile(texture.File, texture.Kind, Fast).Write(new CookSession(blobs));
+        return new AssetEntry(texture.Id, AssetType.Texture, Path.GetFileName(texture.File), cooked, []);
     }
 
     private static DateTime? WrittenAt(string file) => File.Exists(file) ? File.GetLastWriteTimeUtc(file) : null;

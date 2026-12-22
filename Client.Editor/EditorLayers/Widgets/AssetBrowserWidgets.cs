@@ -483,17 +483,15 @@ public sealed class AssetBrowserWidgets(
         }
     }
 
-    /// <summary>Writes a texture whose blob is already in the cache to <see cref="ExportFolder"/>.</summary>
+    /// <summary>Writes a texture whose blobs are already in the cache to <see cref="ExportFolder"/>.</summary>
     private string ExportTexture(AssetEntry texture)
     {
-        var blob = texture.Blobs.Single(blob => blob.Channel.HasFlag(AssetChannels.Render));
-        using var source = OpenRead(blob);
         Directory.CreateDirectory(ExportFolder);
         // One image can be several textures, such as masks packed with different ranges; the id tells them apart.
         var name = $"{Path.GetFileNameWithoutExtension(texture.Name)}-{texture.Id.ToString()[..8]}.dds";
         var path = Path.GetFullPath(Path.Combine(ExportFolder, name));
         using var file = File.Create(path);
-        DdsFile.Write(source, blob.Size, file);
+        DdsFile.Write(texture.Blobs, OpenRead, file);
         return path;
     }
 
@@ -573,6 +571,8 @@ public sealed class AssetBrowserWidgets(
                     lines.Add(("Keyframes", clip.Channels.Sum(c => c.Positions.Length + c.Rotations.Length + c.Scales.Length)
                         .ToString(CultureInfo.InvariantCulture)));
                     break;
+                case AssetType.Texture when blob.Variant != 0:
+                    break; // a large mip, which the first blob describes
                 case AssetType.Texture:
                     texture = TextureBlobHeader.Read(bytes, blob.Size);
                     AddFields(texture, "", lines, Name);

@@ -197,12 +197,22 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
             await Source.FetchAsync([blob.Hash], token);
         using var bytes = PooledBlob.Read(Source.Blobs, blob);
         var header = TextureBlobHeader.Read(bytes.Span, blob.Size);
-        var gpuBytes = header.MipOffset(header.MipCount) - header.MipOffset(0);
-        var texture = await uploads.Upload(entry.Name, gpuBytes, () => CreateTexture(entry.Name, header, bytes), token);
-        return new Cached<AjivaTexture>(entry.Id, texture, gpuBytes);
+        var gpuBytes = header.BytesFrom(0);
+        var large = new PooledBlob[header.LargeMips];
+        try
+        {
+            for (var level = 0u; level < header.LargeMips; level++)
+                large[level] = await ReadAsync(header.LargeMip(entry.Blobs, level), token);
+            var texture = await uploads.Upload(entry.Name, gpuBytes, () => CreateTexture(entry.Name, header, bytes, large), token);
+            return new Cached<AjivaTexture>(entry.Id, texture, gpuBytes);
+        }
+        finally
+        {
+            foreach (var mip in large) mip.Dispose();
+        }
     }
 
-    private AjivaTexture CreateTexture(string name, TextureBlobHeader header, PooledBlob bytes)
+    private AjivaTexture CreateTexture(string name, TextureBlobHeader header, PooledBlob bytes, PooledBlob[] large)
     {
         var (storage, display) = CookedTexture.Formats(header.Format);
         var texture = loader.Gpu.Device.CreateTexture(new TextureDescriptor
@@ -221,8 +231,9 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
         {
             for (var level = 0u; level < header.MipCount; level++)
             {
-                var data = bytes.Span.Slice((i32)header.MipOffset(level),
-                    (i32)header.MipBytes(level));
+                var data = level < header.LargeMips
+                    ? large[level].Span
+                    : bytes.Span.Slice((i32)header.MipOffset(level), (i32)header.MipBytes(level));
                 loader.Gpu.Queue.WriteTexture(
                     new TexelCopyTextureInfo { Texture = texture, MipLevel = level, Aspect = TextureAspect.All },
                     data,

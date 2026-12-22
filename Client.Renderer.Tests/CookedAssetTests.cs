@@ -74,6 +74,7 @@ public sealed class CookedAssetTests
         Assert.True(AssetResources.IsRenderBlob(new AssetBlob(AssetChannels.Render, layout, hash, 1)));
         Assert.True(AssetResources.IsRenderBlob(new AssetBlob(AssetChannels.Render | AssetChannels.Logic, 0, hash, 1)));
         Assert.False(AssetResources.IsRenderBlob(new AssetBlob(AssetChannels.Render, layout + 1, hash, 1)));
+        Assert.False(AssetResources.IsRenderBlob(new AssetBlob(AssetChannels.Render, TextureBlobHeader.MipVariant(0), hash, 1)));
         Assert.False(AssetResources.IsRenderBlob(new AssetBlob(AssetChannels.Collision, 0, hash, 1)));
     }
 }
