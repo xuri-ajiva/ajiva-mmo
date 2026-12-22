@@ -146,7 +146,8 @@ public partial class MeshletCullShader
                             var bucket = chunk.Bucket & (doubleSided - 1u);
                             var triangle = atomicAdd(ref counts.Items[firstBucketCount + bucket], meshlet.TriangleCount);
                             visibleMeshlets.Items[slot] = new VisibleMeshlet(chunk.Instance, meshlet.FirstVertex,
-                                meshlet.FirstTriangle, meshlet.TriangleCount, bucket, triangle);
+                                meshlet.FirstTriangle, meshlet.TriangleCount, bucket, triangle,
+                                meshlet.Level);
                         }
                     }
                 }

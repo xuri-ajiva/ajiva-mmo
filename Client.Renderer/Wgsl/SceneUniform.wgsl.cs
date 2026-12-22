@@ -19,5 +19,6 @@ public partial struct SceneUniform(
     f32 sliceNear,
     vec2 viewportSize,
     f32 sliceFar,
-    u32 padding0
+    // Client.Renderer.SurfaceView
+    u32 surfaceView
 );

@@ -22,13 +22,19 @@ using static BuiltIn;
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SurfaceDebug))]
 public partial class PbrGBufferShader
 {
     public partial struct SceneUniform(
         mat4 view,
         mat4 projection,
         vec3 cameraPosition,
-        f32 time
+        f32 time,
+        // Client.Renderer.SurfaceView
+        u32 surfaceView,
+        u32 padding0,
+        u32 padding1,
+        u32 padding2
     );
 
     public partial struct Varyings(
@@ -42,7 +48,8 @@ public partial class PbrGBufferShader
         u32 materialIndex,
         u32 objectId,
         u32 instanceId,
-        vec4 highlightColor
+        vec4 highlightColor,
+        u32 index
     );
 
     public partial struct GBufferTargets(
@@ -115,7 +122,8 @@ public partial class PbrGBufferShader
             i.MaterialIndex,
             materials.Items[i.MaterialIndex].ObjectId,
             i.IndexInDraw,
-            i.HighlightColor
+            i.HighlightColor,
+            index
         );
     }
 
@@ -209,6 +217,15 @@ public partial class PbrGBufferShader
         if (ShaderCommon.HasTexture(flags, TEX_EMISSIVE))
         {
             emissive = emissive * emissiveTexel.rgb;
+        }
+
+        if (ubScene.SurfaceView != 0u)
+        {
+            emissive = SurfaceDebug.Glow(ubScene.SurfaceView, visibleMeshlets.Items[v.Index >> 8], v.Index & 255u,
+                dot(normalize(v.WorldNormal), normalize(ubScene.CameraPosition - v.WorldPosition.xyz)));
+            baseColor = vec4(vec3(0.0f), baseColor.a);
+            metallic = 0.0f;
+            roughness = 1.0f;
         }
 
         // Add highlight color to emissive for debugging/selection visualization

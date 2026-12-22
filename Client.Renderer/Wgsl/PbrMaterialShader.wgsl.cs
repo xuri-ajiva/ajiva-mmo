@@ -39,6 +39,7 @@ using static BuiltIn;
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(ProbeCommon))]
 public partial class PbrMaterialShader
@@ -294,6 +295,15 @@ public partial class PbrMaterialShader
         {
             color = color * textureSampleGrad(uEmissiveTexture, uSampler, ShaderCommon.UvFor(flags, TEX_EMISSIVE, uv0, uv1),
                 ShaderCommon.UvFor(flags, TEX_EMISSIVE, uv0Dx, uv1Dx), ShaderCommon.UvFor(flags, TEX_EMISSIVE, uv0Dy, uv1Dy)).rgb;
+        }
+
+        if (ubScene.SurfaceView != 0u)
+        {
+            color = SurfaceDebug.Glow(ubScene.SurfaceView, meshlet, index & 255u,
+                dot(geometricNormal, normalize(ubScene.CameraPosition - P)));
+            baseColor = vec4(vec3(0.0f), baseColor.a);
+            metallic = 0.0f;
+            roughness = 1.0f;
         }
 
         // Selection highlight.

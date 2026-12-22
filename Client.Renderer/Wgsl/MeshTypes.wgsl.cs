@@ -79,7 +79,8 @@ public partial struct VisibleMeshlet(
     u32 triangleCount,
     u32 bucket,
     // Where its triangles start among its bucket's.
-    u32 triangleInBucket
+    u32 triangleInBucket,
+    u32 level
 );
 
 [GenerateWgsl]
