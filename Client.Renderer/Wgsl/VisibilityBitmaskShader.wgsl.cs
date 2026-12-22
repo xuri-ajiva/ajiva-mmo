@@ -26,7 +26,8 @@ using static BuiltIn;
 /// </para>
 /// <para>
 /// Slice angles and step offsets follow a 4x4 texel pattern; <see cref="IndirectDenoiseShader"/> averages 4x4 texels,
-/// which see every angle of the pattern, so the result is smooth without blending frames.
+/// which see every angle of the pattern. Each frame shifts both, and <see cref="IndirectAccumulateShader"/> averages
+/// the frames.
 /// </para>
 /// <para>
 /// Samples lie further apart the further out they are, and a small bright spot between them would light some texels
@@ -58,7 +59,8 @@ public partial class VisibilityBitmaskShader
         f32 previousDepthScale,
         f32 previousDepthOffset,
         u32 hasPreviousDepth,
-        u32 padding0
+        // Counts up, to search elsewhere each frame.
+        u32 frame
     );
 
     public partial struct FullscreenVaryings(
@@ -114,9 +116,8 @@ public partial class VisibilityBitmaskShader
     private f32 ColorLevel(f32 t, f32 sampleDistance, f32 radiusPixels)
     {
         const f32 pi = 3.14159265359f;
-        // Levels finer than that: the denoiser averages 16 texels with samples in between. 0.5 comes closest to a
-        // search with 64 times the samples; 1 leaves faint stripes next to bright spots.
-        const f32 sharpness = 0.5f;
+        // Levels finer than that: the denoiser averages 16 texels with samples in between, over many frames.
+        const f32 sharpness = 2.0f;
         // To the next sample along the slice, and to the next slice.
         var along = 2.0f * t * radiusPixels / f32(ub.StepCount);
         var across = sampleDistance * pi / f32(ub.SliceCount);
@@ -152,8 +153,10 @@ public partial class VisibilityBitmaskShader
         }
 
         var pattern = Bayer4(vec2u(texel) & vec2u(3u));
-        var sliceJitter = (f32(pattern) + 0.5f) / 16.0f;
-        var stepJitter = (f32((pattern * 7u) & 15u) + 0.5f) / 16.0f;
+        // Steps of the golden ratio's two-dimensional kin fill the range evenly, however many frames there are.
+        var shift = vec2(0.7548777f, 0.5698403f) * f32(ub.Frame);
+        var sliceJitter = fract((f32(pattern) + 0.5f) / 16.0f + shift.x);
+        var stepJitter = fract((f32((pattern * 7u) & 15u) + 0.5f) / 16.0f + shift.y);
 
         var visibility = 0.0f;
         var indirect = vec3(0.0f);

@@ -79,12 +79,19 @@ public class Instanced3dDeferredRenderer(
         AutoExposure = new();
         ColorGrading = new();
         AmbientColor = new(0.15f, 0.17f, 0.22f);
-        _fogPipeline?.ResetHistory();
+        CutCamera();
         _exposurePipeline?.ResetHistory();
         _sunShadowPipeline?.Invalidate();
         _lightShadowPipeline?.Invalidate();
         _probePipeline?.Invalidate();
         next.RenderBuilder.RequestReBuild();
+    }
+
+    /// <summary>Keeps the light of the last frames out of the next one, which shows another place.</summary>
+    public void CutCamera()
+    {
+        _fogPipeline?.ResetHistory();
+        _indirectLightPipeline?.ResetHistory();
     }
 
     /// <summary>How many draws of <see cref="RenderWorld.DrawSources"/> were put at the end of the dynamic draws last frame.</summary>
@@ -277,6 +284,7 @@ public class Instanced3dDeferredRenderer(
         var clusterCulling = _shaderManager.GetCurrentShader<IClusterLightCullingShader>();
         var depthPrepass = _shaderManager.GetCurrentShader<IPbrDepthPrepassShader>();
         var visibilityBitmask = _shaderManager.GetCurrentShader<IVisibilityBitmaskShader>();
+        var indirectAccumulate = _shaderManager.GetCurrentShader<IIndirectAccumulateShader>();
         var indirectDenoise = _shaderManager.GetCurrentShader<IIndirectDenoiseShader>();
         var colorDownsample = _shaderManager.GetCurrentShader<IColorDownsampleShader>();
         var shadowDepth = _shaderManager.GetCurrentShader<IShadowDepthShader>();
@@ -330,11 +338,11 @@ public class Instanced3dDeferredRenderer(
             _lightShadowPipeline = new LightShadowPipeline(_loader, shadowDepth, _pbrPipeline, _meshletPipeline);
         }
 
-        if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectDenoise, colorDownsample) != true)
+        if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectAccumulate, indirectDenoise, colorDownsample) != true)
         {
             _indirectLightPipeline?.Dispose();
-            _indirectLightPipeline = new IndirectLightPipeline(_loader, visibilityBitmask, indirectDenoise, colorDownsample,
-                _sceneGBuffer!);
+            _indirectLightPipeline = new IndirectLightPipeline(_loader, visibilityBitmask, indirectAccumulate, indirectDenoise,
+                colorDownsample, _sceneGBuffer!);
         }
 
         var skyShaders = SkyShaders.From(_shaderManager);

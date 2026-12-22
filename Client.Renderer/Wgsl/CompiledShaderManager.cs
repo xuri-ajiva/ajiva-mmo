@@ -53,6 +53,7 @@ public sealed class CompiledShaderManager : IShaderManager
         new PbrDepthPrepassShader(),
         new ShadowDepthShader(),
         new VisibilityBitmaskShader(),
+        new IndirectAccumulateShader(),
         new IndirectDenoiseShader(),
         new PbrGBufferShader(),
         new RmlShader(),

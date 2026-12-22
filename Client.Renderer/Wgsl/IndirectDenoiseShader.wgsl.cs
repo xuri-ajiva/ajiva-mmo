@@ -11,9 +11,9 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Brings <see cref="VisibilityBitmaskShader"/>'s half-resolution output to full resolution and averages 4x4 of its
-/// texels, the size of its noise pattern, so every slice angle of the pattern ends up in each pixel. Each texel
-/// stands for the top-left pixel of its 2x2 block; texels count less the further that pixel's depth and normal are
+/// Brings the half-resolution light of <see cref="IndirectAccumulateShader"/> to full resolution and averages 4x4 of its
+/// texels, the size of the noise pattern, so every slice angle of the pattern ends up in each pixel. Each texel
+/// stands for the top-left pixel of its 2x2 block, and pixels between two texels get a mix of their averages. Texels count less the further that pixel's depth and normal are
 /// from this pixel's, so occlusion doesn't bleed across edges. The strengths are applied after the average.
 /// </summary>
 [GenerateShader]
@@ -35,7 +35,7 @@ public partial class IndirectDenoiseShader
     private DenoiseUniforms ub;
 
     // Half resolution.
-    [Group(0)] private readonly texture_2d<f32> uNoisy = null!;
+    [Group(0)] private readonly texture_2d<f32> uLight = null!;
     [Group(0)] private readonly texture_depth_2d uDepth = null!;
     [Group(0)] private readonly texture_2d<f32> uWorldNormal = null!;
 
@@ -72,15 +72,25 @@ public partial class IndirectDenoiseShader
         var size = vec2i(textureDimensions(uDepth));
         var halfSize = (size + 1) / 2;
         var centreTexel = coord / 2;
+        // How far the pixel is from that texel's, in texels.
+        var between = vec2f(f32(coord.x & 1), f32(coord.y & 1)) * 0.5f;
         var centreDepth = ViewDepth(depth);
         var centreNormal = textureLoad(uWorldNormal, coord, 0).xyz * 2.0f - 1.0f;
 
         var sum = vec4(0.0f);
         var totalWeight = 0.0f;
-        for (var y = -2; y < 2; y++)
+        for (var y = -2; y <= 2; y++)
         {
-            for (var x = -2; x < 2; x++)
+            for (var x = -2; x <= 2; x++)
             {
+                // The average of 4 texels mixed linearly with that of the next 4.
+                var offset = abs(vec2f(f32(x), f32(y)) - between);
+                var share = clamp(vec2(2.5f) - offset, vec2(0.0f), vec2(1.0f));
+                if (share.x * share.y <= 0.0f)
+                {
+                    continue;
+                }
+
                 var texel = clamp(centreTexel + vec2i(x, y), vec2i(0), halfSize - 1);
                 var neighbour = min(texel * 2, size - 1);
                 var neighbourDepth = textureLoad(uDepth, neighbour, 0);
@@ -93,13 +103,13 @@ public partial class IndirectDenoiseShader
                 var depthWeight =
                     max(0.0f, 1.0f - abs(ViewDepth(neighbourDepth) - centreDepth) / (0.05f * centreDepth));
                 var normalWeight = pow(clamp(dot(normal, centreNormal), 0.0f, 1.0f), 8.0f);
-                var weight = depthWeight * normalWeight;
-                sum += textureLoad(uNoisy, texel, 0) * weight;
+                var weight = depthWeight * normalWeight * share.x * share.y;
+                sum += textureLoad(uLight, texel, 0) * weight;
                 totalWeight += weight;
             }
         }
 
-        var result = textureLoad(uNoisy, min(centreTexel, halfSize - 1), 0);
+        var result = textureLoad(uLight, min(centreTexel, halfSize - 1), 0);
         if (totalWeight > 1e-4f)
         {
             result = sum / totalWeight;

@@ -278,7 +278,7 @@ internal static class ShotCommand
         StoreAssetSource store,
         Instanced3dDeferredRenderer renderer)
     {
-        private const int SettleFrames = 8;
+        private const int SettleFrames = 32;
         private const int MostFrames = 500; // To wait for the shadow maps of many lights.
 
         // What the renderer does when a shot file leaves a setting out.
@@ -409,13 +409,14 @@ internal static class ShotCommand
                     camera.SetLookDirection(view.Yaw, view.Pitch);
                     camera.SetFieldOfView(view.Fov ?? FreeCamera.DefaultFieldOfView);
                     shotView.Observe(view.Observes);
+                    renderer.CutCamera();
                     // Re-evaluate mood zones for this camera before applying any per-shot overrides.
                     renderer.ApplyLevelEnvironment = true;
                     renderer.ApplyActiveZones(view.PositionVector);
                     renderer.ApplyLevelEnvironment = false;
                     ApplyOverrides(shot, scene.CurrentLevelData?.Environment is not null);
                     // The first frame builds the draws of new entities. Indirect light reads the frame before, so it
-                    // bounces once more each frame and needs a few to replace the previous camera's light.
+                    // bounces once more each frame, and it averages the last frames.
                     var settle = 0;
                     for (var i = 1; i < MostFrames; i++)
                     {

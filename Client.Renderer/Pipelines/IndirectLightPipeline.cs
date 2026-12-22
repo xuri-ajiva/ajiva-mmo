@@ -11,8 +11,9 @@ namespace Client.Renderer.Pipelines;
 
 /// <summary>
 /// Screen-space ambient occlusion and indirect light between the Forward+ prepass and the lit pass: a visibility
-/// bitmask pass at half resolution (<see cref="VisibilityBitmaskShader"/>) over the prepass depth and normals, then a
-/// denoise that brings it back to full resolution (<see cref="IndirectDenoiseShader"/>). Indirect light comes from the
+/// bitmask pass at half resolution (<see cref="VisibilityBitmaskShader"/>) over the prepass depth and normals, its average
+/// over the last frames (<see cref="IndirectAccumulateShader"/>), then a denoise that brings it back to full resolution
+/// (<see cref="IndirectDenoiseShader"/>). Indirect light comes from the
 /// previous frame's lit color, which is still in the G-buffer's lit-color target until the lit pass resolves over it.
 /// </summary>
 /// <remarks>
@@ -22,24 +23,37 @@ namespace Client.Renderer.Pipelines;
 public sealed class IndirectLightPipeline : IDisposable
 {
     public const TextureFormat ResultFormat = TextureFormat.RGBA16Float;
+    public const TextureFormat FramesFormat = TextureFormat.R16Float;
+
+    /// <summary>How many frames the light is averaged over: a third of a second at 72 frames per second.</summary>
+    private const f32 MaxFrames = 24;
 
     private readonly ResourceManager _loader;
     private readonly GBuffer _gBuffer;
     private readonly IVisibilityBitmaskShader _bitmaskShader;
+    private readonly IIndirectAccumulateShader _accumulateShader;
     private readonly IIndirectDenoiseShader _denoiseShader;
     private readonly ColorPyramid _previousColors;
 
     private readonly RenderPipeline _bitmaskPipeline;
+    private readonly RenderPipeline _accumulatePipeline;
     private readonly RenderPipeline _denoisePipeline;
     private readonly BindGroupLayout _bitmaskLayout;
+    private readonly BindGroupLayout _accumulateLayout;
     private readonly BindGroupLayout _denoiseLayout;
     private readonly AjivaBuffer<VisibilityBitmaskShader.BitmaskUniforms> _bitmaskUniforms;
+    private readonly AjivaBuffer<IndirectAccumulateShader.AccumulateUniforms> _accumulateUniforms;
     private readonly AjivaBuffer<IndirectDenoiseShader.DenoiseUniforms> _denoiseUniforms;
 
     private BindGroup? _bitmaskBindGroup;
     private (TextureView Depth, TextureView Normal, TextureView PrevColor, Sampler PrevSampler, TextureView PrevDepth)? _bitmaskKey;
-    private BindGroup? _denoiseBindGroup;
-    private (TextureView Noisy, TextureView Depth, TextureView Normal)? _denoiseKey;
+
+    // Accumulated light of this and the last frame, which swap every frame. Each has the bind groups that write it and
+    // that show it.
+    private readonly Accumulated[] _accumulated = [new(), new()];
+    private i32 _current;
+    private u32 _frame;
+    private (TextureView Depth, TextureView Normal)? _accumulatedKey;
     private Texture? _noisy;
     private TextureView? _noisyView;
     private Texture? _result;
@@ -53,35 +67,50 @@ public sealed class IndirectLightPipeline : IDisposable
     private (f32 Scale, f32 Offset) _previousDepthParams;
     private bool _hasPreviousDepth;
 
+    private sealed class Accumulated
+    {
+        public Texture? Light, Frames;
+        public TextureView? LightView, FramesView;
+        public BindGroup? Accumulate, Denoise;
+    }
+
     public IndirectLightPipeline(ResourceManager loader, IVisibilityBitmaskShader bitmaskShader,
-        IIndirectDenoiseShader denoiseShader, IColorDownsampleShader downsampleShader, GBuffer gBuffer)
+        IIndirectAccumulateShader accumulateShader, IIndirectDenoiseShader denoiseShader, IColorDownsampleShader downsampleShader, GBuffer gBuffer)
     {
         _loader = loader;
         _gBuffer = gBuffer;
         _bitmaskShader = bitmaskShader;
+        _accumulateShader = accumulateShader;
         _denoiseShader = denoiseShader;
         _previousColors = new ColorPyramid(loader, downsampleShader, "Indirect Light Source");
         var device = loader.Gpu.Device;
 
         _bitmaskLayout = bitmaskShader.CreateBindGroupLayout0(device);
+        _accumulateLayout = accumulateShader.CreateBindGroupLayout0(device);
         _denoiseLayout = denoiseShader.CreateBindGroupLayout0(device);
         using var bitmaskPipelineLayout = bitmaskShader.CreatePipelineLayout(device, _bitmaskLayout);
+        using var accumulatePipelineLayout = accumulateShader.CreatePipelineLayout(device, _accumulateLayout);
         using var denoisePipelineLayout = denoiseShader.CreatePipelineLayout(device, _denoiseLayout);
         using var bitmaskModule = bitmaskShader.CreateShaderModule(device);
+        using var accumulateModule = accumulateShader.CreateShaderModule(device);
         using var denoiseModule = denoiseShader.CreateShaderModule(device);
 
         _bitmaskPipeline = CreateFullscreenPipeline("VisibilityBitmask", bitmaskPipelineLayout, bitmaskModule,
-            bitmaskShader.VertexEntryPoint, bitmaskShader.FragmentEntryPoint);
+            bitmaskShader.VertexEntryPoint, bitmaskShader.FragmentEntryPoint, ResultFormat);
+        _accumulatePipeline = CreateFullscreenPipeline("IndirectAccumulate", accumulatePipelineLayout, accumulateModule,
+            accumulateShader.VertexEntryPoint, accumulateShader.FragmentEntryPoint, ResultFormat, FramesFormat);
         _denoisePipeline = CreateFullscreenPipeline("IndirectDenoise", denoisePipelineLayout, denoiseModule,
-            denoiseShader.VertexEntryPoint, denoiseShader.FragmentEntryPoint);
+            denoiseShader.VertexEntryPoint, denoiseShader.FragmentEntryPoint, ResultFormat);
 
         _bitmaskUniforms = loader.CreateBuffer<VisibilityBitmaskShader.BitmaskUniforms>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Visibility Bitmask Uniforms");
+        _accumulateUniforms = loader.CreateBuffer<IndirectAccumulateShader.AccumulateUniforms>(
+            BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Indirect Accumulate Uniforms");
         _denoiseUniforms = loader.CreateBuffer<IndirectDenoiseShader.DenoiseUniforms>(
             BufferUsage.Uniform | BufferUsage.CopyDst, 1, "Indirect Denoise Uniforms");
 
         RenderPipeline CreateFullscreenPipeline(string label, PipelineLayout layout, ShaderModule module,
-            string vertexEntryPoint, string fragmentEntryPoint) =>
+            string vertexEntryPoint, string fragmentEntryPoint, params TextureFormat[] targets) =>
             device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
                 Label = label,
@@ -97,9 +126,17 @@ public sealed class IndirectLightPipeline : IDisposable
                 {
                     Module = module,
                     EntryPoint = fragmentEntryPoint,
-                    Targets = [new ColorTargetState { Format = ResultFormat, WriteMask = ColorWriteMask.All }],
+                    Targets = [.. targets.Select(format => new ColorTargetState { Format = format, WriteMask = ColorWriteMask.All })],
                 },
             });
+    }
+
+    /// <summary>Forgets the last frames, for when the next one shows something else (a cut, another world).</summary>
+    public void ResetHistory()
+    {
+        _hasPreviousDepth = false;
+        _previousViewProjection = null;
+        _frame = 0;
     }
 
     /// <summary>
@@ -129,10 +166,9 @@ public sealed class IndirectLightPipeline : IDisposable
             { Label = "IndirectLight" });
         if (!settings.Enabled)
         {
-            _hasPreviousDepth = false;
-            _previousViewProjection = null;
+            ResetHistory();
             // An empty pass that only clears: alpha 1 is full visibility.
-            using (BeginPass(commands, "IndirectLight_Off", _resultView!, new Color(0, 0, 0, 1),
+            using (BeginPass(commands, "IndirectLight_Off", [_resultView!], new Color(0, 0, 0, 1),
                        timer?.Pass(RenderPassNames.IndirectLightOff))) { }
             commands.FinishAndSubmit(queue);
             return true;
@@ -160,9 +196,23 @@ public sealed class IndirectLightPipeline : IDisposable
             PreviousDepthScale = _previousDepthParams.Scale,
             PreviousDepthOffset = _previousDepthParams.Offset,
             HasPreviousDepth = _hasPreviousDepth ? 1u : 0u,
+            // Wraps before the shader's 32-bit floats get too coarse for its fraction.
+            Frame = _frame = (_frame + 1) % 1024,
         };
         queue.WriteBuffer(_bitmaskUniforms.Buffer, _bitmaskUniforms.OffsetBytes,
             new ReadOnlySpan<VisibilityBitmaskShader.BitmaskUniforms>(ref bitmask));
+        var accumulate = new IndirectAccumulateShader.AccumulateUniforms
+        {
+            InverseProjectionRef = inverseProjection,
+            ViewToPreviousClipRef = inverseView * previousViewProjection,
+            ViewportSize = new vec2(width, height),
+            PreviousDepthScale = _previousDepthParams.Scale,
+            PreviousDepthOffset = _previousDepthParams.Offset,
+            HasHistory = _hasPreviousDepth ? 1u : 0u,
+            MaxFrames = MaxFrames,
+        };
+        queue.WriteBuffer(_accumulateUniforms.Buffer, _accumulateUniforms.OffsetBytes,
+            new ReadOnlySpan<IndirectAccumulateShader.AccumulateUniforms>(ref accumulate));
         var denoise = new IndirectDenoiseShader.DenoiseUniforms
         {
             InverseProjectionRef = inverseProjection,
@@ -185,17 +235,22 @@ public sealed class IndirectLightPipeline : IDisposable
             _bitmaskKey = bitmaskKey;
         }
 
-        var denoiseKey = (_noisyView!, depth.DepthOnlyView, normal.View);
-        if (_denoiseBindGroup is null || _denoiseKey != denoiseKey)
+        if (_accumulatedKey != (depth.DepthOnlyView, normal.View))
         {
-            if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
-            _denoiseBindGroup = _denoiseShader.CreateBindGroup0(device, _denoiseLayout, _denoiseUniforms.Buffer,
-                _noisyView!, depth.DepthOnlyView, normal.View, ubOffset: _denoiseUniforms.OffsetBytes,
-                ubSize: _denoiseUniforms.Size);
-            _denoiseKey = denoiseKey;
+            ReleaseAccumulatedBindGroups();
+            _accumulatedKey = (depth.DepthOnlyView, normal.View);
         }
 
-        using (var pass = BeginPass(commands, "VisibilityBitmask", _noisyView!, new Color(0, 0, 0, 1),
+        _current = 1 - _current;
+        var (accumulated, history) = (_accumulated[_current], _accumulated[1 - _current]);
+        accumulated.Accumulate ??= _accumulateShader.CreateBindGroup0(device, _accumulateLayout, _accumulateUniforms.Buffer,
+            _noisyView!, history.LightView!, history.FramesView!, depth.DepthOnlyView, _previousDepthView!,
+            ubOffset: _accumulateUniforms.OffsetBytes, ubSize: _accumulateUniforms.Size);
+        accumulated.Denoise ??= _denoiseShader.CreateBindGroup0(device, _denoiseLayout, _denoiseUniforms.Buffer,
+            accumulated.LightView!, depth.DepthOnlyView, normal.View, ubOffset: _denoiseUniforms.OffsetBytes,
+            ubSize: _denoiseUniforms.Size);
+
+        using (var pass = BeginPass(commands, "VisibilityBitmask", [_noisyView!], new Color(0, 0, 0, 1),
                    timer?.Pass(RenderPassNames.IndirectLight)))
         {
             pass.SetPipeline(_bitmaskPipeline);
@@ -203,11 +258,19 @@ public sealed class IndirectLightPipeline : IDisposable
             pass.Draw(3, 1, 0, 0);
         }
 
-        using (var pass = BeginPass(commands, "IndirectDenoise", _resultView!, new Color(0, 0, 0, 1),
+        using (var pass = BeginPass(commands, "IndirectAccumulate", [accumulated.LightView!, accumulated.FramesView!],
+                   new Color(0, 0, 0, 1), timer?.Pass(RenderPassNames.IndirectLight)))
+        {
+            pass.SetPipeline(_accumulatePipeline);
+            pass.SetBindGroup(0, accumulated.Accumulate);
+            pass.Draw(3, 1, 0, 0);
+        }
+
+        using (var pass = BeginPass(commands, "IndirectDenoise", [_resultView!], new Color(0, 0, 0, 1),
                    timer?.Pass(RenderPassNames.IndirectLight)))
         {
             pass.SetPipeline(_denoisePipeline);
-            pass.SetBindGroup(0, _denoiseBindGroup);
+            pass.SetBindGroup(0, accumulated.Denoise);
             pass.Draw(3, 1, 0, 0);
         }
 
@@ -220,7 +283,7 @@ public sealed class IndirectLightPipeline : IDisposable
         return true;
     }
 
-    private static RenderPassEncoder BeginPass(CommandEncoder commands, string label, TextureView target,
+    private static RenderPassEncoder BeginPass(CommandEncoder commands, string label, TextureView[] targets,
         Color clear, PassTimestampWrites? timestamps) =>
         commands.BeginRenderPass(new RenderPassDescriptor
         {
@@ -228,10 +291,8 @@ public sealed class IndirectLightPipeline : IDisposable
             TimestampWrites = timestamps,
             ColorAttachments =
             [
-                new RenderPassColorAttachment
-                {
-                    View = target, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = clear,
-                },
+                .. targets.Select(target => new RenderPassColorAttachment
+                    { View = target, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = clear }),
             ],
         });
 
@@ -245,6 +306,14 @@ public sealed class IndirectLightPipeline : IDisposable
         _result = device.CreateTexture(Descriptor("Indirect Light", width, height));
         _noisyView = _noisy.CreateView();
         _resultView = _result.CreateView();
+        foreach (var accumulated in _accumulated)
+        {
+            accumulated.Light = device.CreateTexture(Descriptor("Indirect Light Accumulated", (width + 1) / 2, (height + 1) / 2));
+            accumulated.Frames = device.CreateTexture(Descriptor("Indirect Light Frames", (width + 1) / 2, (height + 1) / 2, FramesFormat));
+            accumulated.LightView = accumulated.Light.CreateView();
+            accumulated.FramesView = accumulated.Frames.CreateView();
+        }
+
         _previousDepth = device.CreateTexture(new TextureDescriptor
         {
             Label = "Indirect Light Previous Depth",
@@ -261,13 +330,14 @@ public sealed class IndirectLightPipeline : IDisposable
         _previousViewProjection = null;
         _hasPreviousDepth = false;
 
-        static TextureDescriptor Descriptor(string label, u32 width, u32 height) => new()
+        static TextureDescriptor Descriptor(string label, u32 width, u32 height,
+            TextureFormat format = ResultFormat) => new()
         {
             Label = label,
             Usage = TextureUsage.RenderAttachment | TextureUsage.TextureBinding,
             Dimension = TextureDimension.D2,
             Size = new Extent3D(width, height, 1),
-            Format = ResultFormat,
+            Format = format,
             MipLevelCount = 1,
             SampleCount = 1,
         };
@@ -276,8 +346,17 @@ public sealed class IndirectLightPipeline : IDisposable
     private void ReleaseTargets()
     {
         if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
-        if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
-        (_bitmaskBindGroup, _bitmaskKey, _denoiseBindGroup, _denoiseKey) = (null, null, null, null);
+        (_bitmaskBindGroup, _bitmaskKey) = (null, null);
+        ReleaseAccumulatedBindGroups();
+        foreach (var accumulated in _accumulated)
+        {
+            if (accumulated.LightView is not null) _loader.Retire(accumulated.LightView);
+            if (accumulated.FramesView is not null) _loader.Retire(accumulated.FramesView);
+            if (accumulated.Light is not null) _loader.Retire(accumulated.Light);
+            if (accumulated.Frames is not null) _loader.Retire(accumulated.Frames);
+            (accumulated.Light, accumulated.LightView, accumulated.Frames, accumulated.FramesView) = (null, null, null, null);
+        }
+
         if (_noisyView is not null) _loader.Retire(_noisyView);
         if (_resultView is not null) _loader.Retire(_resultView);
         if (_previousDepthView is not null) _loader.Retire(_previousDepthView);
@@ -289,8 +368,21 @@ public sealed class IndirectLightPipeline : IDisposable
         _hasPreviousDepth = false;
     }
 
-    public bool IsUpToDate(IVisibilityBitmaskShader bitmaskShader, IIndirectDenoiseShader denoiseShader,
-        IColorDownsampleShader downsampleShader) => _bitmaskShader == bitmaskShader &&
+    private void ReleaseAccumulatedBindGroups()
+    {
+        foreach (var accumulated in _accumulated)
+        {
+            if (accumulated.Accumulate is not null) _loader.Retire(accumulated.Accumulate);
+            if (accumulated.Denoise is not null) _loader.Retire(accumulated.Denoise);
+            (accumulated.Accumulate, accumulated.Denoise) = (null, null);
+        }
+
+        _accumulatedKey = null;
+    }
+
+    public bool IsUpToDate(IVisibilityBitmaskShader bitmaskShader, IIndirectAccumulateShader accumulateShader,
+        IIndirectDenoiseShader denoiseShader, IColorDownsampleShader downsampleShader) => _bitmaskShader == bitmaskShader &&
+                                                    _accumulateShader == accumulateShader &&
                                                     _denoiseShader == denoiseShader &&
                                                     _previousColors.IsUpToDate(downsampleShader);
 
@@ -299,12 +391,14 @@ public sealed class IndirectLightPipeline : IDisposable
         ReleaseTargets();
         _previousColors.Dispose();
         if (_bitmaskBindGroup is not null) _loader.Retire(_bitmaskBindGroup);
-        if (_denoiseBindGroup is not null) _loader.Retire(_denoiseBindGroup);
         _loader.Retire(_bitmaskPipeline);
+        _loader.Retire(_accumulatePipeline);
         _loader.Retire(_denoisePipeline);
         _loader.Retire(_bitmaskLayout);
+        _loader.Retire(_accumulateLayout);
         _loader.Retire(_denoiseLayout);
         _bitmaskUniforms.Dispose();
+        _accumulateUniforms.Dispose();
         _denoiseUniforms.Dispose();
     }
 }
