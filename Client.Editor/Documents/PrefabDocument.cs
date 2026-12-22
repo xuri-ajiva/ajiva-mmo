@@ -147,6 +147,14 @@ public sealed class PrefabDocument
         return data;
     }
 
+    /// <summary>The ids of the nodes from the outermost to this one. Empty if there is no such node.</summary>
+    public IReadOnlyList<string> PathTo(string nodeId)
+    {
+        List<string> path = [];
+        for (var i = IndexOf(nodeId); i >= 0; i = Nodes[i].Parent) path.Insert(0, Nodes[i].Id);
+        return path;
+    }
+
     public i32 IndexOf(string nodeId)
     {
         for (var i = 0; i < Nodes.Count; i++)

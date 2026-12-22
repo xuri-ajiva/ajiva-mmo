@@ -74,6 +74,33 @@ public sealed class LevelShadowSyncTests : IDisposable
         Assert.Equal(renderables, _kit.World.World.Renderable.Revision);
     }
 
+    [Fact]
+    public void Moving_a_node_moves_every_entity_of_a_prefab_below_it()
+    {
+        _preview.Sync(_level, _kit.Contains);
+        var parts = _preview.EntitiesOf(Child("Crates").Id).ToArray();
+        Assert.True(parts.Length > 1);
+        var before = parts.Select(PositionOf).ToArray();
+
+        Hall.Position += Vector3.UnitY * 3;
+        _preview.Sync(_level, _kit.Contains);
+
+        Assert.All(parts.Zip(before), part =>
+            Assert.True(Vector3.Distance(part.Second + Vector3.UnitY * 3, PositionOf(part.First)) < 1e-4f));
+    }
+
+    [Fact]
+    public void The_path_to_a_node_starts_at_the_outermost()
+    {
+        Assert.Equal([Hall.Id, Child("Lamp").Id], _level.PathTo(Child("Lamp").Id));
+        Assert.Equal([Hall.Id], _level.PathTo(Hall.Id));
+        Assert.Empty(_level.PathTo("gone"));
+
+        var prefab = PrefabDocument.Parse("""{ "entities": [ {}, { "parent": 0 }, {}, { "parent": 1 } ] }""");
+        Assert.Equal([prefab.Nodes[0].Id, prefab.Nodes[1].Id, prefab.Nodes[3].Id], prefab.PathTo(prefab.Nodes[3].Id));
+        Assert.Empty(prefab.PathTo("gone"));
+    }
+
     private const string Room = """
         {
           "physicsMaterials": { "floor": { "friction": 0.9 } },

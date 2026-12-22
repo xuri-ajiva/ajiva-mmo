@@ -269,6 +269,15 @@ public sealed class LevelDocument
         }
     }
 
+    /// <summary>The ids of the nodes from the outermost to this one. Empty if there is no such node.</summary>
+    public IReadOnlyList<string> PathTo(string id)
+    {
+        List<string> path = [];
+        for (var node = FindNode(id, out var parent); node is not null; node = parent is null ? null : FindNode(parent.Id, out parent))
+            path.Insert(0, node.Id);
+        return path;
+    }
+
     public LevelNode? FindNode(string id, out LevelNode? parent)
     {
         return FindIn(Nodes, null, id, out parent);

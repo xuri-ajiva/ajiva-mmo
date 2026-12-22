@@ -19,13 +19,18 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
     private bool _windowOpen = true;
     private string _filter = "";
     private bool _groupByChunk = true;
+    private bool _followSelection = true;
+    private (EntityId Entity, RenderWorld? World, string? Node) _shownSelection;
 
     private readonly List<EntityId> _flatEntities = [];
     private readonly Dictionary<ChunkCoord, List<EntityId>> _byChunk = [];
     private readonly List<ChunkCoord> _chunkOrder = [];
 
-    /// <summary>Optional hook for E3/E4 document editors to draw the editable node tree of a Shadow World.</summary>
-    public Action<RenderWorld, string>? RenderShadowTree { get; set; }
+    /// <summary>
+    /// Optional hook for E3/E4 document editors to draw the editable node tree of a Shadow World: the world, the filter,
+    /// and the id of a node to open the tree to and scroll to, if any.
+    /// </summary>
+    public Action<RenderWorld, string, string?>? RenderShadowTree { get; set; }
 
     public ref bool WindowOpen => ref _windowOpen;
 
@@ -48,10 +53,16 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
             ImGui.SetNextItemWidth(-1);
             ImGui.InputTextWithHint("##tree_filter", "Filter...", ref _filter, 128);
 
+            ImGui.Checkbox("Follow selection", ref _followSelection);
+            ImGui.SetItemTooltip("Opens the tree to what you select elsewhere, such as in the viewport.");
+
+            var here = IsSelectionIn(world);
+            var reveal = _followSelection && here && Selected() != _shownSelection;
+            if (here) _shownSelection = Selected();
             if (world.IsLive)
-                RenderLiveTree(world);
+                RenderLiveTree(world, reveal ? workspace.Selection.LiveEntity : EntityId.Invalid);
             else if (RenderShadowTree is not null)
-                RenderShadowTree(world, _filter);
+                RenderShadowTree(world, _filter, reveal ? workspace.Selection.DocumentNodeId : null);
             else
                 RenderGenericShadowEntities(world);
         }
@@ -59,7 +70,24 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
         ImGui.End();
     }
 
-    private void RenderLiveTree(RenderWorld active)
+    private bool IsSelectionIn(RenderWorld world) => workspace.Selection.Kind switch
+    {
+        SelectionKind.LiveEntity => world.IsLive,
+        SelectionKind.DocumentNode => ReferenceEquals(workspace.Selection.DocumentWorld, world),
+        _ => false,
+    };
+
+    private (EntityId, RenderWorld?, string?) Selected() =>
+        (workspace.Selection.LiveEntity, workspace.Selection.DocumentWorld, workspace.Selection.DocumentNodeId);
+
+    /// <summary>Scrolls to the item drawn last unless it is in view.</summary>
+    public static void ScrollToItem()
+    {
+        if (!ImGui.IsItemVisible()) ImGui.SetScrollHereY();
+    }
+
+    /// <param name="reveal">Opens the tree to this entity and scrolls to it, if it is there.</param>
+    private void RenderLiveTree(RenderWorld active, EntityId reveal)
     {
         var levelData = active.Scene.CurrentLevelData;
         var levelStatus = active.Scene.AssetLevel;
@@ -107,6 +135,8 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
         ImGui.Checkbox("Group by chunk", ref _groupByChunk);
 
         var ecs = active.World;
+        ChunkCoord? revealChunk = null;
+        var revealIndex = -1;
         _flatEntities.Clear();
         _byChunk.Clear();
         _chunkOrder.Clear();
@@ -116,6 +146,7 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
             foreach (var id in ecs.AllEntities())
             {
                 if (!MatchesFilter(ecs, id, _filter)) continue;
+                if (id == reveal) revealIndex = _flatEntities.Count;
                 _flatEntities.Add(id);
 
                 if (_groupByChunk && ecs.Grid is not null && ecs.Position.TryGet(id, out var pos))
@@ -129,9 +160,11 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
                     }
 
                     bucket.Add(id);
+                    if (id == reveal) revealChunk = coord;
                 }
             }
 
+            if (revealIndex >= 0) ImGui.SetNextItemOpen(true);
             if (ImGui.TreeNodeEx($"Dynamic Entities ({_flatEntities.Count})###live_dynamic", ImGuiTreeNodeFlags.DefaultOpen))
             {
                 if (_groupByChunk && _chunkOrder.Count > 0)
@@ -147,11 +180,12 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
                     foreach (var coord in _chunkOrder)
                     {
                         var bucket = _byChunk[coord];
+                        if (coord == revealChunk) ImGui.SetNextItemOpen(true);
                         if (!ImGui.TreeNode($"Chunk ({coord.X}, {coord.Y}, {coord.Z}) [{bucket.Count}]###chunk_{coord.X}_{coord.Y}_{coord.Z}"))
                             continue;
 
                         foreach (var id in bucket)
-                            DrawEntityRow(ecs, id);
+                            DrawEntityRow(ecs, id, reveal);
 
                         ImGui.TreePop();
                     }
@@ -160,10 +194,11 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
                 {
                     var clipper = new ImGuiListClipper();
                     clipper.Begin(_flatEntities.Count);
+                    if (revealIndex >= 0) clipper.IncludeItemByIndex(revealIndex);
                     while (clipper.Step())
                     {
                         for (var i = clipper.DisplayStart; i < clipper.DisplayEnd; i++)
-                            DrawEntityRow(ecs, _flatEntities[i]);
+                            DrawEntityRow(ecs, _flatEntities[i], reveal);
                     }
 
                     clipper.End();
@@ -197,7 +232,7 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
             ImGui.TextDisabled("Open a *.prefab.json or *.level.json to edit its hierarchy.");
     }
 
-    private void DrawEntityRow(NClientEcsWorld ecs, EntityId id)
+    private void DrawEntityRow(NClientEcsWorld ecs, EntityId id, EntityId reveal)
     {
         var selected = workspace.Selection.Kind == SelectionKind.LiveEntity && workspace.Selection.LiveEntity == id;
         var netLabel = ecs.NetState.TryGet(id, out var net) ? $"net {net.Id}" : "local";
@@ -208,6 +243,7 @@ public sealed class SceneTreePanel(EditorWorkspace workspace) : IEditorWidget
 
         if (ImGui.Selectable(label, selected))
             workspace.Selection.SelectLiveEntity(id);
+        if (id == reveal) ScrollToItem();
         TreeIcons.OnSelectable(TreeIcons.Of(ecs, id));
         if (!ImGui.BeginPopupContextItem($"ent_ctx_{id.Index}")) return;
         if (ImGui.MenuItem("Delete on its server", "", false, workspace.LiveTools?.CanEdit(id) == true)) workspace.LiveTools!.Delete(id);

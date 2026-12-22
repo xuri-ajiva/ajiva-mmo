@@ -53,6 +53,9 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     private string _newAliasKey = "";
     private string _newAliasPath = "";
 
+    /// <summary>The path in the tree being drawn that is opened, to its last node; empty if none is.</summary>
+    private IReadOnlyList<string> _revealed = [];
+
     public EditorDocumentManager(
         EditorWorkspace workspace,
         SceneTreePanel sceneTree,
@@ -722,8 +725,22 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         }
     }
 
-    private void RenderShadowTree(RenderWorld world, string filter)
+    private void OpenToRevealed(string nodeId)
     {
+        if (_revealed.Count > 0 && _revealed[^1] != nodeId && _revealed.Contains(nodeId)) ImGui.SetNextItemOpen(true);
+    }
+
+    private void ScrollToRevealed(string nodeId)
+    {
+        if (_revealed.Count > 0 && _revealed[^1] == nodeId) SceneTreePanel.ScrollToItem();
+    }
+
+    private void RenderShadowTree(RenderWorld world, string filter, string? reveal)
+    {
+        _revealed = reveal is null ? []
+            : _levels.TryGetValue(world, out var level) ? level.Doc.PathTo(reveal)
+            : _prefabs.TryGetValue(world, out var prefab) ? prefab.Doc.PathTo(reveal) : [];
+
         if (_levels.TryGetValue(world, out var lvlEntry))
         {
             RenderLevelTree(world, lvlEntry.Doc, lvlEntry.Sync, filter);
@@ -785,7 +802,9 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
             _workspace.Selection.DocumentNodeId == node.Id)
             flags |= ImGuiTreeNodeFlags.Selected;
 
+        OpenToRevealed(node.Id);
         var open = ImGui.TreeNodeEx($"{TreeIcons.Room}{node.Name}###pnode_{node.Id}", flags);
+        ScrollToRevealed(node.Id);
         TreeIcons.OnTreeNode(TreeIcons.Of(node, children.Count > 0));
         if (ImGui.IsItemClicked())
             _workspace.Selection.SelectDocumentNode(world, node.Id);
@@ -1090,7 +1109,9 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
             _workspace.Selection.DocumentNodeId == node.Id)
             flags |= ImGuiTreeNodeFlags.Selected;
 
+        OpenToRevealed(node.Id);
         var open = ImGui.TreeNodeEx($"{TreeIcons.Room}{node.Name}###lnode_{node.Id}", flags);
+        ScrollToRevealed(node.Id);
         TreeIcons.OnTreeNode(TreeIcons.Of(node));
         if (ImGui.IsItemClicked())
             _workspace.Selection.SelectDocumentNode(world, node.Id);
