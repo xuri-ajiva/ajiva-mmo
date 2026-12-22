@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Client.Renderer.PbrRenderer;
+using Client.Renderer.Resources;
 using Interception;
 
 namespace Client.Renderer.Shadows;
@@ -49,8 +50,9 @@ internal sealed class CasterMotion
     {
         var geometry = draw.Mesh.Geometry;
         var mesh = new Vector4(geometry.Center, geometry.Radius);
-        var sameMesh = known.Mesh == (geometry.Meshlets.First, mesh);
-        known.Mesh = (geometry.Meshlets.First, mesh);
+        // Not whether it has more or less detail than before: DetailWalk knows whether that shows.
+        var sameMesh = ReferenceEquals(known.Data, draw.Mesh.Data) && known.Mesh == mesh;
+        (known.Data, known.Mesh) = (draw.Mesh.Data, mesh);
 
         var instances = draw.InstanceInfos;
         if (known.Instances.Count > instances.Length)
@@ -99,7 +101,8 @@ internal sealed class CasterMotion
 
     private sealed class Known
     {
-        public (u32 FirstMeshlet, Vector4 Sphere) Mesh;
+        public PbrMeshData? Data;
+        public Vector4 Mesh; // Its sphere.
         public readonly List<(Matrix4x4 Transform, Vector4 Sphere)> Instances = [];
         public u32 SeenAt;
     }

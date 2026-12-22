@@ -1,0 +1,154 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using Client.Renderer.PbrRenderer;
+using Client.Renderer.Resources;
+using Client.Wgsl;
+using Common.Assets;
+using Interception;
+
+namespace Client.Renderer.Detail;
+
+/// <summary>What a <see cref="DetailView"/> draws.</summary>
+public enum DetailViewKind
+{
+    /// <summary>All with all their textures.</summary>
+    Picture,
+
+    /// <summary>Shapes, and the textures that cut holes into them.</summary>
+    Shadow,
+
+    /// <summary>Like <see cref="Shadow"/>, and the textures of glass, which tints the light.</summary>
+    TintedShadow,
+}
+
+/// <summary>What of a shadow map is out of date.</summary>
+[Flags]
+public enum DetailChanges
+{
+    None = 0,
+    Static = 1,
+    Moving = 2,
+    Glass = 4,
+}
+
+/// <summary>
+/// Goes over what is drawn and finds how closely each mesh and texture is looked at (<see cref="DetailItem.Sight"/>), by
+/// the camera and by whatever else draws the scene.
+/// </summary>
+[ExcludeFromInterception] // Runs over every instance several times a second.
+public sealed class DetailWalk
+{
+    private readonly List<Looker> _views = [];
+    private readonly List<i32> _near = []; // Those that see the draw.
+    private readonly List<(StreamedAsset Texture, f32 PerUnit)> _textures = [];
+
+    private struct Looker
+    {
+        public DetailView View;
+        public DetailViewKind Kind;
+        public DetailChanges Changes;
+    }
+
+    /// <summary>Forgets the views of the last walk.</summary>
+    public void Clear() => _views.Clear();
+
+    /// <returns>Its number, for <see cref="ChangesFor"/>.</returns>
+    public i32 Add(in DetailView view, DetailViewKind kind)
+    {
+        _views.Add(new Looker { View = view, Kind = kind });
+        return _views.Count - 1;
+    }
+
+    /// <summary>What a view would now see better than before the last parts arrived.</summary>
+    public DetailChanges ChangesFor(i32 view) => _views[view].Changes;
+
+    /// <summary>Raises the sight of what the draws use.</summary>
+    /// <param name="moving">Whether they are drawn into sun shadows anew every frame.</param>
+    public void Look(IReadOnlyList<PbrInstancedMeshBuffer> draws, bool moving)
+    {
+        foreach (var draw in draws) Look(draw, moving);
+    }
+
+    private void Look(PbrInstancedMeshBuffer draw, bool moving)
+    {
+        if (draw.MeshPending) return;
+        var mesh = draw.Mesh.Data.Detail is { Steps.Length: > 0 } detail ? detail : null;
+        ListTextures(draw);
+        if (mesh is null && _textures.Count == 0) return;
+
+        var transparent = draw.Transparent;
+        // The first texture is the base color, if there is any.
+        var cuts = _textures.Count > 0 && ReferenceEquals(_textures[0].Texture, draw.BaseColorTexture?.Data.Detail) &&
+                   draw.Material.AlphaMode != (u32)AlphaMode.Opaque;
+        var views = CollectionsMarshal.AsSpan(_views);
+        _near.Clear();
+        for (var i = 0; i < views.Length; i++)
+        {
+            ref readonly var view = ref views[i];
+            if (view.Kind == DetailViewKind.Shadow && transparent) continue;
+            if (view.Kind != DetailViewKind.Picture && mesh is null && !cuts) continue;
+            if (draw.WorldBounds is var (from, to) && !view.View.Sees(from, to)) continue;
+            _near.Add(i);
+        }
+
+        if (_near.Count == 0) return;
+        var geometry = draw.Mesh.Geometry;
+        var half = geometry.Deforms ? new Vector3(geometry.Radius) : geometry.HalfExtents;
+        f32 shape = 0, picture = 0, cut = 0;
+        // What was wrong until parts arrived that no shadow map knows of yet.
+        var shapeBefore = mesh?.ErrorBefore ?? 0;
+        var cutBefore = cuts ? _textures[0].Texture.ErrorBefore * _textures[0].PerUnit : 0;
+        foreach (ref readonly var instance in draw.InstanceInfos)
+        {
+            var transform = instance.GetTransform();
+            var center = Vector3.Transform(geometry.Center, transform);
+            var (x, y, z) = (Row(transform.M11, transform.M12, transform.M13), Row(transform.M21, transform.M22, transform.M23),
+                Row(transform.M31, transform.M32, transform.M33));
+            var reach = Vector3.Abs(x) * half.X + Vector3.Abs(y) * half.Y + Vector3.Abs(z) * half.Z;
+            var scale = MathF.Sqrt(MathF.Max(x.LengthSquared(), MathF.Max(y.LengthSquared(), z.LengthSquared())));
+            foreach (var i in _near)
+            {
+                ref var view = ref views[i];
+                var sight = view.View.Sight(center - reach, center + reach);
+                shape = MathF.Max(shape, sight.Mesh * scale);
+                if (view.Kind == DetailViewKind.Picture)
+                {
+                    picture = MathF.Max(picture, sight.Texture * scale);
+                    continue;
+                }
+
+                cut = MathF.Max(cut, sight.Texture * scale);
+                if (sight.Mesh * scale * shapeBefore > 1 || sight.Texture * scale * cutBefore > 1)
+                    view.Changes |= transparent ? DetailChanges.Glass : moving ? DetailChanges.Moving : DetailChanges.Static;
+            }
+        }
+
+        mesh?.Sight = MathF.Max(mesh.Sight, shape);
+        for (var i = 0; i < _textures.Count; i++)
+        {
+            var (texture, perUnit) = _textures[i];
+            texture.Sight = MathF.Max(texture.Sight, (i == 0 && cuts ? MathF.Max(picture, cut) : picture) * perUnit);
+        }
+
+        static Vector3 Row(f32 x, f32 y, f32 z) => new(x, y, z);
+    }
+
+    /// <summary>Lists the draw's textures that can get finer, with how much of the surface each takes up once.</summary>
+    private void ListTextures(PbrInstancedMeshBuffer draw)
+    {
+        _textures.Clear();
+        var (density, flags) = (draw.Mesh.Data.TextureDensity, draw.Material.TextureFlags);
+        List(draw.BaseColorTexture, PbrMaterials.BaseColorBit);
+        List(draw.NormalTexture, PbrMaterials.NormalBit);
+        List(draw.MetallicRoughnessTexture, PbrMaterials.MetallicRoughnessBit);
+        List(draw.EmissiveTexture, PbrMaterials.EmissiveBit);
+        List(draw.OcclusionTexture, PbrMaterials.OcclusionBit);
+
+        void List(AjivaTexture? texture, u32 bit)
+        {
+            if (texture?.Data.Detail is not { Steps.Length: > 0 } detail) return;
+            var perUnit = (flags & bit << PbrMaterials.SecondUvShift) != 0 ? density.Y : density.X;
+            if (perUnit > 0) _textures.Add((detail, 1 / perUnit));
+        }
+    }
+}

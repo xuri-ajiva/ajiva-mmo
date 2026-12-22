@@ -138,7 +138,7 @@ public sealed class LiveUpdateTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_large_mesh_shows_coarse_until_its_second_blob_is_there()
+    public async Task A_large_mesh_is_coarse_until_somebody_looks_closely()
     {
         var (positions, triangles) = MeshletBuilderTests.Sphere(120);
         var obj = new StringBuilder("mtllib model.mtl\nusemtl Red\no Ball\n");
@@ -153,13 +153,103 @@ public sealed class LiveUpdateTests : IAsyncLifetime
         var draw = Assert.Single(_scene.RenderableInstances.Meshes);
         var coarse = draw.Mesh.Geometry;
         Assert.InRange(coarse.MostDrawn, 1u, (uint)triangles.Length / 3 / 2);
-        Assert.True(_scene.IsStreaming, "The second blob arrived before the level was shown.");
+        var details = _scene.Assets!.Details;
+        await LookAsync(1e-6f);
+        Assert.Equal(coarse, draw.Mesh.Geometry);
+        var coarseBytes = details.State.Bytes;
 
-        await FramesUntilAsync(() => !_scene.IsStreaming);
-
+        await LookAsync(1e6f);
+        Assert.True(details.State.Bytes > coarseBytes);
+        Assert.Equal(details.State.Bytes, Assert.Single(_scene.Assets.Snapshot()).GpuBytes);
         Assert.Same(draw, Assert.Single(_scene.RenderableInstances.Meshes));
         Assert.NotEqual(coarse.Meshlets, draw.Mesh.Geometry.Meshlets);
         Assert.InRange(draw.Mesh.Geometry.MostDrawn, (uint)triangles.Length / 3 * 9 / 10, (uint)triangles.Length / 3);
+
+        details.Budget = coarseBytes;
+        await LookAsync(1e6f);
+        Assert.Equal(coarse.MostDrawn, draw.Mesh.Geometry.MostDrawn);
+        Assert.Equal((coarseBytes, 1), (details.State.Bytes, details.State.Refused));
+    }
+
+    [Fact]
+    public async Task A_texture_gains_and_loses_mips_and_keeps_the_others()
+    {
+        const int width = 1024, height = 512;
+        var pixels = new byte[width * height * 4];
+        new Random(1).NextBytes(pixels);
+        var cooked = TextureCooker.Cook(pixels, width, height, TextureKind.Normal);
+        var session = new CookSession(_source.Blobs);
+        var entry = new AssetEntry(AssetId.FromKey("texture"), AssetType.Texture, "texture", cooked.Write(session), []);
+        var header = TextureBlobHeader.Read(cooked.First, (ulong)cooked.First.Length);
+        Assert.Equal(2u, header.LargeMips);
+
+        var load = _scene.Assets!.TextureAsync(entry, Token);
+        await FramesUntilAsync(() => load.IsCompleted);
+        using var texture = await load;
+        await AssertShowsAsync(2);
+
+        await LookAsync(1.5f * height / 4); // A texel of the 256 wide mip covers 1.5 pixels, and one of the next 0.75.
+        await AssertShowsAsync(1);
+        await LookAsync(width);
+        await AssertShowsAsync(0);
+
+        _scene.Assets.Details.Budget = header.BytesFrom(1);
+        await LookAsync(width);
+        await AssertShowsAsync(1);
+        _scene.Assets.Details.Budget = ulong.MaxValue;
+        await LookAsync(width);
+        await AssertShowsAsync(0);
+
+        async Task AssertShowsAsync(uint from)
+        {
+            Assert.Equal((header.MipCount - from, width >> (int)from), (texture.MipLevels, (int)texture.Size.Width));
+            for (var level = from; level < header.MipCount; level++)
+            {
+                var expected = level < header.LargeMips
+                    ? cooked.LargeMips[level]
+                    : cooked.First.AsSpan((int)header.MipOffset(level), (int)header.MipBytes(level)).ToArray();
+                Assert.Equal(expected, await ReadMipAsync(texture.Texture, header, level, level - from));
+            }
+        }
+    }
+
+    /// <summary>Lets the streamer load and drop until it has what is needed when everything is looked at like this.</summary>
+    private async Task LookAsync(float sight)
+    {
+        var details = _scene.Assets!.Details;
+        await FramesUntilAsync(() =>
+        {
+            details.BeginLook();
+            foreach (var asset in details.Assets) asset.Sight = sight;
+            details.Update();
+            return !details.IsLoading && details.Assets.All(asset => asset.Loaded == asset.Target);
+        });
+    }
+
+    private async Task<byte[]> ReadMipAsync(Texture texture, TextureBlobHeader header, uint level, uint mip)
+    {
+        var gpu = _services.GetRequiredService<ResourceManager>().Gpu;
+        var (rowBytes, rows) = (header.BytesPerRow(level), header.RowCount(level));
+        var stride = (rowBytes + 255) & ~255u;
+        using var buffer = gpu.Device.CreateBuffer(new BufferDescriptor
+            { Size = stride * rows, Usage = BufferUsage.MapRead | BufferUsage.CopyDst });
+        using (var commands = gpu.Device.CreateCommandEncoder())
+        {
+            commands.CopyTextureToBuffer(new TexelCopyTextureInfo { Texture = texture, MipLevel = mip },
+                new TexelCopyBufferInfo { Buffer = buffer, Layout = new TexelCopyBufferLayout { BytesPerRow = stride, RowsPerImage = rows } },
+                CookedTexture.CopyExtent(header, level));
+            commands.FinishAndSubmit(gpu.Queue);
+        }
+
+        Assert.Equal(MapAsyncStatus.Success, await buffer.MapAsync(MapMode.Read).WaitAsync(TimeSpan.FromSeconds(10), Token));
+        var result = new byte[rowBytes * rows];
+        buffer.GetConstMappedRange<byte>(0, (nuint)(stride * rows), bytes =>
+        {
+            for (var row = 0; row < rows; row++)
+                bytes.Slice(row * (int)stride, (int)rowBytes).CopyTo(result.AsSpan(row * (int)rowBytes));
+        });
+        buffer.Unmap();
+        return result;
     }
 
     [Fact]

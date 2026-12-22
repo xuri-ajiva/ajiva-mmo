@@ -1,13 +1,16 @@
-﻿using System.Diagnostics.CodeAnalysis;
+﻿using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Client.Renderer.Culling;
+using Client.Renderer.Detail;
 using Client.Renderer.Instancing;
 using Client.Renderer.Particles;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Pipelines;
 using Client.Renderer.Profiling;
 using Client.Renderer.Resources;
+using Client.Renderer.Shadows;
 using Client.Renderer.VirtualFramebuffers;
 using Client.WebGpu;
 using Client.Wgsl;
@@ -171,9 +174,21 @@ public class Instanced3dDeferredRenderer(
     public MeshDetail MeshDetail { get; set; } = new();
     public SurfaceView SurfaceView { get; set; }
 
+    /// <summary>
+    /// How often to look for meshes and textures that should be loaded in more detail, or in less. Zero for every frame.
+    /// </summary>
+    public TimeSpan DetailInterval { get; set; } = TimeSpan.FromMilliseconds(100);
+
+    private readonly DetailWalk _detailWalk = new();
+    private readonly List<(ShadowLight Light, u32 FaceSize)> _lightMaps = [];
+    private i64 _detailsLookedAt;
+
     /// <summary>Light shadow maps drawn in the last frame, and those still waiting for their turn.</summary>
     public (i32 Drawn, i32 Waiting) LightShadowMaps =>
         _lightShadowPipeline is { } shadows ? (shadows.Drawn, shadows.Waiting) : default;
+
+    /// <summary>Sun shadow maps that are out of date and wait for their turn.</summary>
+    public i32 WaitingSunShadows => _sunShadowPipeline?.Waiting ?? 0;
 
     /// <summary>Local room reflection/irradiance probes still waiting to be captured.</summary>
     public i32 PendingProbes => _probePipeline?.Waiting ?? 0;
@@ -458,6 +473,7 @@ public class Instanced3dDeferredRenderer(
         ActiveWorld.Emitters.Update(info.DeltaTime);
 
         UpdateScene(target.Queue, DynamicInstances);
+        UpdateDetails(sceneViewport);
         _renderBuilder.EvaluateAnimations(info, _skinningPipeline!);
         UpdateLights(info, target.Queue, sceneViewport);
 
@@ -579,6 +595,36 @@ public class Instanced3dDeferredRenderer(
         {
             buffer.CreateAndWriteBuffers(queue, _loader);
         }
+    }
+
+    /// <summary>
+    /// Has the parts of meshes and textures loaded that show in the picture, in shadow maps or in the probes to be captured,
+    /// and shadow maps drawn again that would show those that have arrived.
+    /// </summary>
+    private void UpdateDetails(Extent3D sceneViewport)
+    {
+        if (_scene.Assets?.Details is not { } details || Stopwatch.GetElapsedTime(_detailsLookedAt) < DetailInterval) return;
+        _detailsLookedAt = Stopwatch.GetTimestamp();
+        var (sun, lights, texelError) = (_sunShadowPipeline!, _lightShadowPipeline!, MeshDetail.ShadowTexelError);
+        _detailWalk.Clear();
+        _detailWalk.Add(DetailView.Camera(_cullView, PixelsPerRadian(_cullView, sceneViewport), MeshDetail.PixelError), DetailViewKind.Picture);
+        foreach (ref readonly var probe in _probePipeline!.Uncaptured)
+            _detailWalk.Add(DetailView.Cube(probe.Position, ProbePipeline.CaptureFar, ProbePipeline.CaptureSize, texelError), DetailViewKind.Picture);
+        var firstCascade = 1 + _probePipeline.Uncaptured.Length;
+        foreach (ref readonly var cascade in sun.Cascades)
+            _detailWalk.Add(DetailView.Sun(cascade, texelError), SunShadows.ColoredGlass ? DetailViewKind.TintedShadow : DetailViewKind.Shadow);
+        var firstLight = firstCascade + sun.Cascades.Length;
+        lights.ListDrawn(_lightMaps);
+        foreach (var (light, faceSize) in _lightMaps)
+            _detailWalk.Add(DetailView.Cube(light.Position, light.Radius, faceSize, texelError), DetailViewKind.Shadow);
+
+        details.BeginLook();
+        _detailWalk.Look(_sceneRenderCollection!.Meshes, moving: false);
+        _detailWalk.Look(DynamicInstances.Meshes, moving: true);
+        for (var i = 0; i < sun.Cascades.Length; i++) sun.Invalidate(i, _detailWalk.ChangesFor(firstCascade + i));
+        for (var i = 0; i < _lightMaps.Count; i++)
+            if (_detailWalk.ChangesFor(firstLight + i) != DetailChanges.None) lights.Invalidate(_lightMaps[i].Light.Id);
+        details.Update();
     }
 
     /// <summary>Applies the loaded level's lights, probes, and base environment once whenever <see cref="Scene.CurrentLevelData"/> changes.</summary>

@@ -58,9 +58,9 @@ public class DetailPlanTests
     public void At_the_budget_what_is_missed_least_makes_room()
     {
         var (left, stays) = (Texture(sight: 0.1f), Texture(sight: 1));
-        (left.Whole, stays.Whole) = (true, true);
+        (left.WantedWhole, stays.WantedWhole) = (1, 1);
         Settle(NoLimit, left, stays);
-        (left.Whole, stays.Whole) = (false, false);
+        (left.WantedWhole, stays.WantedWhole) = (0, 0);
         var next = Texture(sight: 5);
 
         var state = Settle(30 + 21 + 21, left, stays, next);

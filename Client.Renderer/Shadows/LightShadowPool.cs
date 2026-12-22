@@ -171,6 +171,29 @@ public sealed class LightShadowPool
         }
     }
 
+    /// <summary>Makes the maps out of date that show something of a box.</summary>
+    public void Invalidate(Vector3 min, Vector3 max)
+    {
+        foreach (var holder in _holders.Values)
+            if (!holder.Outdated && holder.Drawn is { } drawn &&
+                Vector3.DistanceSquared(Vector3.Clamp(drawn.Position, min, max), drawn.Position) <= drawn.Radius * drawn.Radius)
+                holder.Outdated = true;
+    }
+
+    /// <summary>Makes the map of a light out of date, if it has one.</summary>
+    public void Invalidate(u64 lightId)
+    {
+        if (_holders.TryGetValue(lightId, out var holder)) holder.Outdated = true;
+    }
+
+    /// <summary>The lights with a map that has been drawn, as they were then, and the size of its faces.</summary>
+    public void ListDrawn(List<(ShadowLight Light, u32 FaceSize)> lights)
+    {
+        lights.Clear();
+        foreach (var holder in _holders.Values)
+            if (holder is { Map: { } map, Drawn: { } drawn }) lights.Add((drawn, Settings.Classes[map.Class].FaceSize));
+    }
+
     /// <summary>The light's shadow this frame; false while it has none, and it shines through everything.</summary>
     public bool TryGet(u64 lightId, out LightShadow shadow)
     {

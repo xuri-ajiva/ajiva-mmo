@@ -80,8 +80,8 @@ public class Scene(ResourceManager loader, GpuUploadQueue uploads, IAssetSource?
     /// <summary>Meshes and textures of the current level that have not swapped in yet.</summary>
     public i32 PendingUploads => Volatile.Read(ref _pendingUploads);
 
-    /// <summary>Whether meshes or textures of the level, or the finest levels of any mesh, are still to come.</summary>
-    public bool IsStreaming => PendingUploads > 0 || _assets is { PendingDetails: > 0 };
+    /// <summary>Whether meshes or textures of the level, or finer parts that would show, are still to come.</summary>
+    public bool IsStreaming => PendingUploads > 0 || _assets is { Details.IsLoading: true };
 
     /// <summary>Draws meshes that are still uploading as the built-in cube stretched to each instance's bounds.</summary>
     public bool DrawPendingMeshes { get; set; } = true;

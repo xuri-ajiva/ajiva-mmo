@@ -30,8 +30,8 @@ public class DetailItem(u64 firstBytes, params DetailStep[] steps)
     /// <summary>Errors above 1 / this can be seen, by whatever looks closest. 0 if nothing does.</summary>
     public f32 Sight { get; set; }
 
-    /// <summary>Wanted with every step wherever it is.</summary>
-    public bool Whole { get; set; }
+    /// <summary>How many want every step of it, wherever it is.</summary>
+    public i32 WantedWhole { get; set; }
 
     /// <summary>How many steps it should have, whether they fit into memory or not.</summary>
     public i32 Wanted
@@ -45,7 +45,7 @@ public class DetailItem(u64 firstBytes, params DetailStep[] steps)
     }
 
     /// <summary>How wrong a picture is without a step, where 1 is just not visible.</summary>
-    public f32 ErrorWithout(i32 step) => Whole ? f32.MaxValue : Sight * _steps[step].Error;
+    public f32 ErrorWithout(i32 step) => WantedWhole > 0 ? f32.MaxValue : Sight * _steps[step].Error;
 
     /// <summary>What it takes with this many steps.</summary>
     public u64 Bytes(i32 steps)

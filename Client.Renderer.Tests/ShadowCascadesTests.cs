@@ -175,6 +175,33 @@ public sealed class ShadowCascadesTests
     }
 
     [Fact]
+    public void Outdated_cascades_are_drawn_again_in_turns()
+    {
+        var settings = new SunShadows(MaxRedrawsPerFrame: 1);
+        Span<ShadowCascade> cascades = stackalloc ShadowCascade[ShadowCascades.MaxCount];
+        Span<bool> placed = stackalloc bool[ShadowCascades.MaxCount];
+        Span<uint> stale = stackalloc uint[ShadowCascades.MaxCount];
+        Span<bool> outdated = [false, true, false, true];
+        var view = View(Vector3.Zero, 0.7f);
+        ShadowCascades.Update(view, Projection, Sun, settings, cascades, placed, staleFrames: stale);
+
+        List<int> drawn = [];
+        for (var frame = 0; frame < 4; frame++)
+        {
+            ShadowCascades.Update(view, Projection, Sun, settings, cascades, placed, outdated: outdated, staleFrames: stale);
+            for (var i = 0; i < placed.Length; i++)
+            {
+                if (!placed[i]) continue;
+                drawn.Add(i);
+                outdated[i] = false;
+            }
+        }
+
+        Assert.Equal([1, 3], drawn);
+        Assert.Equal(0, stale.IndexOfAnyExcept(0u) + 1);
+    }
+
+    [Fact]
     public void Redraw_cap_rotates_through_all_cascades_when_sun_moves_every_frame()
     {
         var settings = new SunShadows(MaxRedrawsPerFrame: 1);

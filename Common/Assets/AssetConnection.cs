@@ -24,6 +24,12 @@ public sealed class AssetClientConfiguration
     /// without downloading over the network or writing to the folder; missing blobs fall back to the local cache.
     /// </summary>
     public string? ReadOnlyBlobFolder { get; set; }
+
+    /// <summary>
+    /// How much GPU memory meshes and textures may take, in megabytes. When it is full, what is far away stays coarse.
+    /// Without it, a default for the platform.
+    /// </summary>
+    public u32? GpuMemory { get; set; }
 }
 
 /// <summary>

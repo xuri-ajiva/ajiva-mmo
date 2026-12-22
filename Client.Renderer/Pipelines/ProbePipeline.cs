@@ -41,10 +41,15 @@ internal sealed class ProbePipeline : IDisposable
 {
     public const i32 MaxProbes = 16;
 
-    private const u32 CaptureSize = 128, CaptureLevels = 6;
+    public const u32 CaptureSize = 128;
+    private const u32 CaptureLevels = 6;
     private const u32 ReflectionSize = 128, ReflectionLevels = 6; // Matches SkyPipeline.ReflectionLevels (lastSkyLevel = 5)
     private const u32 WorkgroupSize = 8;
-    private const f32 CaptureNear = 0.1f, CaptureFar = 160f;
+    private const f32 CaptureNear = 0.1f;
+
+    /// <summary>How far from a probe there is something in it, along each axis.</summary>
+    public const f32 CaptureFar = 160f;
+
     private const TextureFormat Format = TextureFormat.RGBA16Float;
     private const TextureFormat DepthFormat = TextureFormat.Depth32Float;
     private static readonly u64 HeaderBytes = 16;
@@ -76,7 +81,7 @@ internal sealed class ProbePipeline : IDisposable
 
     private readonly List<LevelProbe> _probes = [];
     private i32 _capturedCount;
-    private i32 _staticSignature;
+    private readonly StaticDraws _staticDraws = new(shaded: true);
     private (Vector3 ToSun, Vector3 Sunlight)? _skySignature;
 
     /// <summary>See <see cref="MeshDetail"/>; used from the next capture on.</summary>
@@ -303,6 +308,9 @@ internal sealed class ProbePipeline : IDisposable
 
     public i32 ActiveCount => _capturedCount;
 
+    /// <summary>The probes still to be captured.</summary>
+    public ReadOnlySpan<LevelProbe> Uncaptured => CollectionsMarshal.AsSpan(_probes)[_capturedCount..];
+
     /// <summary>Configures the probes for the current level, sorted by descending priority.</summary>
     public void SetProbes(Queue queue, IReadOnlyList<LevelProbe>? probes)
     {
@@ -342,12 +350,11 @@ internal sealed class ProbePipeline : IDisposable
     {
         if (_probes.Count == 0) return;
 
-        var staticSig = SunShadowPipeline.StaticSignature(staticDraws, drawPending);
+        var changed = !_staticDraws.Update(staticDraws, drawPending, out var changes) || !changes.IsEmpty;
         var sunlight = skyLight.Enabled ? Sun.ColorAboveAir * Math.Max(skyLight.Brightness, 0f) : Vector3.Zero;
         var skySig = (sun.ToSun, sunlight);
-        if (staticSig != _staticSignature || _skySignature != skySig)
+        if (changed || _skySignature != skySig)
         {
-            _staticSignature = staticSig;
             _skySignature = skySig;
             _capturedCount = 0;
         }

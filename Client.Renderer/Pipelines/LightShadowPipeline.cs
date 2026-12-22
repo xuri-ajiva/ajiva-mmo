@@ -34,11 +34,11 @@ internal sealed class LightShadowPipeline : IDisposable
     private readonly ShadowCasterPipelines _pipelines;
     private readonly List<Cube> _cubes = [];
     private readonly CasterMotion _motion = new();
+    private readonly StaticDraws _staticDraws = new(shaded: false);
     private readonly CubeMaps[] _maps = new CubeMaps[ClassCount];
 
     private LightShadowPool? _pool; // Null while shadows are off.
     private LightShadows? _settings;
-    private i32 _staticSignature;
     private f32 _texelError;
 
     /// <param name="materials">Supplies the scene buffers and material textures (groups 1 and 2).</param>
@@ -80,7 +80,7 @@ internal sealed class LightShadowPipeline : IDisposable
     public void Invalidate()
     {
         _pool?.InvalidateAll();
-        _staticSignature = 0;
+        _staticDraws.Reset();
     }
 
     /// <summary>Chooses this frame's shadows; <see cref="Apply"/> and <see cref="Draw"/> follow.</summary>
@@ -93,12 +93,23 @@ internal sealed class LightShadowPipeline : IDisposable
         EnsurePool(settings);
         if (_pool is null) return;
 
-        var signature = SunShadowPipeline.StaticSignature(staticCasters, drawPending);
-        if (signature != _staticSignature || texelError != _texelError) _pool.InvalidateAll();
-        (_staticSignature, _texelError) = (signature, texelError);
+        if (!_staticDraws.Update(staticCasters, drawPending, out var changed) || texelError != _texelError) _pool.InvalidateAll();
+        foreach (ref readonly var draw in changed)
+            if (!draw.Glass) _pool.Invalidate(draw.Min, draw.Max);
+        _texelError = texelError;
         _pool.Invalidate(_motion.Update(dynamicCasters));
         _pool.Update(lights, view, cameraPosition, pixelsPerRadian, deltaTime);
     }
+
+    /// <inheritdoc cref="LightShadowPool.ListDrawn"/>
+    public void ListDrawn(List<(ShadowLight Light, u32 FaceSize)> lights)
+    {
+        lights.Clear();
+        _pool?.ListDrawn(lights);
+    }
+
+    /// <inheritdoc cref="LightShadowPool.Invalidate(u64)"/>
+    public void Invalidate(u64 lightId) => _pool?.Invalidate(lightId);
 
     /// <summary>Fills in a light's shadow, and dims it while it waits for its map.</summary>
     public void Apply(u64 id, ref LightData light)

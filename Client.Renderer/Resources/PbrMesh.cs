@@ -1,4 +1,5 @@
 using System.Numerics;
+using Client.Renderer.Detail;
 using Common.Assets;
 
 namespace Client.Renderer.Resources;
@@ -30,11 +31,17 @@ public sealed class PbrMeshData(ResourceManager loader, string label, MeshGeomet
     public MeshGeometry Geometry { get; private set; } = geometry;
     public SkinnedMeshInfo? Skin { get; } = skin;
 
+    /// <summary>See <see cref="MeshBlobHeader.TextureDensity"/>; 0 if unknown.</summary>
+    public Vector2 TextureDensity { get; init; }
+
+    /// <summary>What of it is loaded, if it is an asset.</summary>
+    public StreamedAsset? Detail { get; internal set; }
+
     /// <summary>Updates the coarse object-space bounding sphere (used for animated meshes whose pose changes each frame).</summary>
     public void UpdateBounds(Vector3 center, f32 radius) =>
         Geometry = Geometry with { Center = center, Radius = radius };
 
-    /// <summary>Takes over a finer upload of the same mesh. Only between frames.</summary>
+    /// <summary>Takes over another upload of the same mesh, with more or fewer levels of detail. Only between frames.</summary>
     public void Replace(MeshGeometry geometry)
     {
         Loader.SceneBuffers.Free(Geometry);
@@ -50,7 +57,7 @@ public sealed class PbrMeshData(ResourceManager loader, string label, MeshGeomet
 
     /// <summary>Another mesh on the same ranges, which doesn't keep them alive.</summary>
     public PbrMeshData Clone(string? label) =>
-        new(Loader, $"CopyOf::{Label}::as::{label}", Geometry, Skin) { _clone = true };
+        new(Loader, $"CopyOf::{Label}::as::{label}", Geometry, Skin) { _clone = true, TextureDensity = TextureDensity };
 }
 
 /// <summary>A handle to an opaque mesh, drawn from <see cref="SceneBuffers"/>.</summary>

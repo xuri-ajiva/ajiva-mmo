@@ -1,10 +1,24 @@
+using System.Runtime.CompilerServices;
 using WebGpuSharp;
 
 namespace Client.Renderer.Resources;
 
-/// <summary>The five texture views of a material.</summary>
+/// <summary>
+/// The five texture views of a material. Compared by reference: a texture gets another view when its mips change, and the
+/// old one may be gone before all draws have let go of it.
+/// </summary>
 internal readonly record struct MaterialTextureViews(TextureView BaseColor, TextureView Normal,
-    TextureView MetallicRoughness, TextureView Emissive, TextureView Occlusion);
+    TextureView MetallicRoughness, TextureView Emissive, TextureView Occlusion)
+{
+    public bool Equals(MaterialTextureViews other) =>
+        ReferenceEquals(BaseColor, other.BaseColor) && ReferenceEquals(Normal, other.Normal) &&
+        ReferenceEquals(MetallicRoughness, other.MetallicRoughness) && ReferenceEquals(Emissive, other.Emissive) &&
+        ReferenceEquals(Occlusion, other.Occlusion);
+
+    public override i32 GetHashCode() => HashCode.Combine(RuntimeHelpers.GetHashCode(BaseColor),
+        RuntimeHelpers.GetHashCode(Normal), RuntimeHelpers.GetHashCode(MetallicRoughness),
+        RuntimeHelpers.GetHashCode(Emissive), RuntimeHelpers.GetHashCode(Occlusion));
+}
 
 /// <summary>A material's textures as one bind group, shared by every draw with the same five views.</summary>
 internal sealed class MaterialTextureSet(MaterialTextureSets owner, MaterialTextureViews views, BindGroup bindGroup)

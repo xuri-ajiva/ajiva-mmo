@@ -1,4 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
+using Client.Renderer.Detail;
 using WebGpuSharp;
 
 namespace Client.Renderer.Resources;
@@ -17,6 +18,18 @@ public class TextureData(
     public Extent3D Size { get; private set; } = size;
     public TextureAspect Aspect { get; private set; } = aspect;
     public u32 MipLevels { get; private set; } = mipLevels;
+
+    /// <summary>What of it is loaded, if it is an asset.</summary>
+    public StreamedAsset? Detail { get; internal set; }
+
+    /// <summary>Takes over a texture of the same picture with other mips. Only between frames.</summary>
+    internal void Replace(Texture texture, TextureView view, Extent3D size, u32 mipLevels)
+    {
+        Loader.Retire(View);
+        Loader.Retire(Texture);
+        (Texture, View, Size, MipLevels) = (texture, view, size, mipLevels);
+        Version++;
+    }
 
     public void WriteTexture<T>(ReadOnlySpan<T> data, Extent3D writeSize, Origin3D origin = default,
         u32 mipLevel = 0)
@@ -107,6 +120,7 @@ public class AjivaTexture : GpuResourceHandle<TextureData>
     }
 
     public static AjivaTexture FromData(TextureData data) => new(data);
+
     public Texture Texture => Data.Texture;
     public TextureView View => Data.View;
     public Extent3D Size => Data.Size;
