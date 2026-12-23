@@ -5,6 +5,7 @@ using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
 using Common.Systems;
 using Server.Border;
+using Server.Games;
 using Server.Management;
 using Server.Systems;
 using Server.Common.Rpc;
@@ -92,6 +93,7 @@ public class GameServerInstance(
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<BorderSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<ChunkSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<GameLogicSystem>());
+        foreach (var system in serviceProvider.GetServices<IGameSystem>()) systemManager.RegisterSystem(system);
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<FreeMotionSystem>());
         systemManager.RegisterSystem(_physicsSystem = serviceProvider.GetRequiredService<PhysicsSystem>());
         systemManager.RegisterSystem(serviceProvider.GetRequiredService<StructureSystem>());

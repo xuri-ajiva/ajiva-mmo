@@ -6,6 +6,7 @@ using Common.Networking.Link.Auth;
 using Common.Rpc;
 using Common.Systems;
 using Server.Core;
+using Server.Games;
 using Server.Common.Core;
 
 namespace Server.Systems;
@@ -28,7 +29,8 @@ public partial class NetworkSystem(
     NServerEcs world)
     : IServerSystem, IAsyncDisposable
 {
-    private const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
+    /// <summary>Who may connect to the game port.</summary>
+    public const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
 
     private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
         .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, config.Id, logger))
@@ -53,6 +55,7 @@ public partial class NetworkSystem(
     {
         logger.LogInformation("Initializing network system");
         _chunkSystem = manager.GetSystem<ChunkSystem>()!;
+        foreach (var rpc in services.GetServices<IPlayerRpc>()) rpc.AddTo(_server);
         _server.UseManualPacketHandling();
         _server.Start(this);
         await _server.WaitForReady();
@@ -63,6 +66,9 @@ public partial class NetworkSystem(
 
     /// <summary>Connected players. Read on the tick thread.</summary>
     public i32 PlayerCount => _connectionContexts.Count;
+
+    /// <summary>The connected players. Read with the world's lock held.</summary>
+    public IReadOnlyCollection<ConnectionContext> Players => _connectionContexts.Values;
 
     public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
 

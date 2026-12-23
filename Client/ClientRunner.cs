@@ -14,6 +14,7 @@ using Client.WebGpu;
 using Client.Wgsl;
 using Common;
 using Common.Config;
+using Common.Games;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Common.Ecs;
@@ -100,6 +101,8 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddLatencyProxy();
         services.AddNetworkLatencyProxy();
         services.AddDestructionProxy();
+
+        builder.AddGameModule();
     }
 
     public async Task RunAsync(IHost app)

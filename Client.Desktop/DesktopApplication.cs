@@ -7,7 +7,7 @@ using Client.UI.Desktop;
 
 namespace Client.Desktop;
 
-public class DesktopApplication(ILogger<DesktopApplication> logger, LayerStack layerSystem) : IApplication
+public class DesktopApplication(ILogger<DesktopApplication> logger, LayerStack layerSystem, IEnumerable<IGameLayer> gameLayers) : IApplication
 {
     public Task StartingAsync(CancellationToken cancellationToken)
     {
@@ -42,6 +42,7 @@ public class DesktopApplication(ILogger<DesktopApplication> logger, LayerStack l
         layerSystem.PushLayer<UiRenderLayer>();
         layerSystem.PushLayer<ExampleGameHudLayer>();
         layerSystem.PushLayer<PlayerInputSystem>();
+        foreach (var layer in gameLayers) layerSystem.PushLayer(layer);
         layerSystem.PushLayer<LogWidget>();
         layerSystem.PushLayer<ViewPortRenderer>();
         layerSystem.PushLayer<AjivaImGuiLayer>();

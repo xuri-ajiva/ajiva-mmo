@@ -1,6 +1,7 @@
 ﻿using Common;
 using Common.Assets;
 using Common.Config;
+using Common.Games;
 using Common.Networking.Rpc;
 using Common.Rpc;
 using Server.Border;
@@ -31,8 +32,11 @@ public class ServerRunner
         }
 
         if (config.Roles.HasFlag(ServerRoles.Worker))
+        {
             AddWorker(services, builder.Configuration.GetSection(AssetClientConfiguration.Section)
                 .Get<AssetClientConfiguration>() ?? new AssetClientConfiguration());
+            builder.AddGameModule();
+        }
     }
 
     /// <param name="assets">

@@ -69,6 +69,9 @@ public partial class ClientNetworkManager(
     public event Action<string[]>? ServerListChanged;
 
     public bool IsConnected => _primaryContext?.Client.IsConnected ?? false;
+    /// <summary>The game servers this client is connected to, for a game's own calls.</summary>
+    public IEnumerable<ClientConnectionContext> GameServers => _clients.Values.Where(context => context.Client.IsConnected);
+
     public i32 ConnectedGameServerCount => _clients.Values.Count(c => c.Client.IsConnected);
     public string RemoteEndPoint { get; private set; } = "Not connected";
 
