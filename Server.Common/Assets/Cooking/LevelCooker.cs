@@ -17,6 +17,7 @@ namespace Server.Common.Assets.Cooking;
 /// <see cref="LevelLogicData"/> (<see cref="AssetChannels.Logic"/>).
 /// </summary>
 /// <param name="prefabs">Cooks the prefabs that levels place, if others are cooked in the same session.</param>
+/// <param name="ignoredLayers">The project's (<see cref="AssetProject.IgnoredLayers"/>); every level gets them.</param>
 [RequiresUnreferencedCode("Reads ECS components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads ECS components through reflection-based System.Text.Json; editor tooling only.")]
 public sealed class LevelCooker(
@@ -26,7 +27,8 @@ public sealed class LevelCooker(
     TagRegistry? tags = null,
     bool allowNewTags = false,
     ILogger? logger = null,
-    PrefabCooker? prefabs = null)
+    PrefabCooker? prefabs = null,
+    IReadOnlyList<LayerPair>? ignoredLayers = null)
 {
     public const string LevelSuffix = ".level.json";
     private const string PrefabSuffix = ".prefab.json";
@@ -109,7 +111,8 @@ public sealed class LevelCooker(
         var staticScene = new StaticScene(context.StaticInstances,
             [.. context.MeshBounds.Select(pair => new StaticMeshBounds(pair.Key, pair.Value.Min, pair.Value.Max))]);
         var renderData = new LevelRenderData(staticScene, environment, context.Lights, context.Probes, context.Zones, context.SubLevels);
-        var collisionData = new LevelCollisionData(context.PhysicsMaterials, context.Colliders, context.Triggers, context.SubLevels);
+        var collisionData = new LevelCollisionData(context.PhysicsMaterials, context.Colliders, context.Triggers, context.SubLevels,
+            ignoredLayers is { Count: > 0 } ? ignoredLayers : null);
         var logicData = new LevelLogicData(context.Spawns, context.Markers, context.Scripts, context.Preload, context.SubLevels);
 
         session.Add(new AssetEntry(id, AssetType.Level, key,
@@ -909,7 +912,8 @@ public sealed class LevelCooker(
         {
             // A node with a mood zone and a trigger is one volume, unless the trigger has its own size.
             var size = ToVector3(t.Size ?? node.Zone?.Size, new Vector3(4, 4, 4), $"{context}.trigger.size");
-            trigger = new LevelTriggerVolume(name, position, rotation, size * scale, tags, EffectsOf(t, rotation, context));
+            trigger = new LevelTriggerVolume(name, position, rotation, size * scale, tags, EffectsOf(t, rotation, context),
+                t.Layers?.Select(layer => AssetProject.LayerOf(layer, $"{context}.trigger.layers")).ToArray());
         }
 
         return new LevelNodeFeatures(channels, light, probe, zone, trigger);
@@ -1195,7 +1199,8 @@ public sealed class LevelCooker(
         f32[]? Wind = null,
         f32? Drag = null,
         bool Delete = false,
-        i32 Priority = 0);
+        i32 Priority = 0,
+        JsonElement[]? Layers = null);
 
     private static LevelVolumeEffects? EffectsOf(LevelTriggerSource trigger, Quaternion rotation, string context)
     {

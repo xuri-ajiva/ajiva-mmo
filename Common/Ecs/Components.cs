@@ -74,6 +74,7 @@ public partial struct RigidBody
     public Vector3 Size;
 
     public SurfaceMaterial Material;
+    public CollisionLayer Layer;
 }
 
 /// <summary>The body <see cref="EcsPhysics"/> made for the entity's <see cref="RigidBody"/>. Stays in this process.</summary>

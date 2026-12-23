@@ -147,6 +147,7 @@ public static class LevelColliders
         return new LevelColliderSet(colliders, skipped, revision) 
         {
             Triggers = data.Triggers, Volumes = [.. data.Triggers.Select(VolumeOf).OfType<PhysicsVolume>()],
+            Matrix = data.IgnoredLayers is { Count: > 0 } ignored ? new CollisionMatrix(ignored) : CollisionMatrix.All,
         };
     }
 
@@ -160,7 +161,11 @@ public static class LevelColliders
             Drag = effects.Drag ?? (effects.Wind is null ? null : DefaultWindDrag),
             Discards = effects.Delete,
             Priority = effects.Priority,
+            Layers = LayersOf(trigger),
         };
+
+    public static LayerMask LayersOf(LevelTriggerVolume trigger) =>
+        trigger.Layers is { } layers ? LayerMask.Of([.. layers]) : LayerMask.All;
 
     /// <summary>Drag of a volume that has wind and doesn't say how hard it pushes: most of its speed after two seconds.</summary>
     private const f32 DefaultWindDrag = 1;
@@ -226,6 +231,9 @@ public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i
     /// <summary>All of the level's, with or without an effect on bodies.</summary>
     public IReadOnlyList<LevelTriggerVolume> Triggers { get; init; } = [];
 
+    /// <summary>Which layers collide. Levels streamed into another one go by that one's.</summary>
+    public CollisionMatrix Matrix { get; init; } = CollisionMatrix.All;
+
     /// <summary>What the triggers with an effect do.</summary>
     public IReadOnlyList<PhysicsVolume> Volumes { get; init; } = [];
 
@@ -244,6 +252,7 @@ public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i
         {
             Triggers = [.. sets.SelectMany(set => set.Triggers)],
             Volumes = [.. sets.SelectMany(set => set.Volumes)],
+            Matrix = sets[0].Matrix,
             ClosureAssets = sets.SelectMany(set => set.ClosureAssets).ToHashSet(),
             Streamed = [.. sets.SelectMany(set => set.Streamed)],
             Problems = [.. sets.SelectMany(set => set.Problems)],

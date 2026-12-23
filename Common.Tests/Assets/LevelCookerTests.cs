@@ -212,7 +212,7 @@ public sealed class LevelCookerTests
                     },
                     {
                       "name": "ArenaTrigger",
-                      "trigger": { "size": [8, 4, 8], "gravity": [0, 0, 5], "wind": [1, 0, 0], "delete": true, "priority": 2 },
+                      "trigger": { "size": [8, 4, 8], "gravity": [0, 0, 5], "wind": [1, 0, 0], "delete": true, "priority": 2, "layers": ["player", 9] },
                       "tags": ["boss_room"]
                     },
                     {
@@ -270,6 +270,7 @@ public sealed class LevelCookerTests
         Assert.True(Vector3.Distance(new Vector3(0, 0, -1), volume.Wind) < 1e-4f, $"Got {volume.Wind}");
         Assert.Equal((trigger.Position, new Vector3(4, 2, 4), true, 2), (volume.Transform.Position, volume.HalfExtents, volume.Discards, volume.Priority));
         Assert.True(volume.Drag > 0, "wind without drag would do nothing");
+        Assert.Equal(LayerMask.Of(CollisionLayer.Player, (CollisionLayer)9), volume.Layers);
 
         // Environment, light, probe, zone
         Assert.NotNull(render.Environment);

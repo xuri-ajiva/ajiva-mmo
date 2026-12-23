@@ -39,6 +39,7 @@ public record struct BodyDesc(Shape Shape)
     public Vector3 LinearVelocity;
     public Vector3 AngularVelocity;
     public PhysicsMaterial Material = PhysicsMaterial.Default;
+    public CollisionLayer Layer;
     public f32 LinearDamping;
     public f32 AngularDamping;
     public f32 GravityScale = 1;
@@ -59,6 +60,7 @@ public struct Body
     public Shape Shape { get; internal set; }
     public BodyType Type { get; internal set; }
     public PhysicsMaterial Material { get; internal set; }
+    public CollisionLayer Layer { get; internal set; }
     public Vector3 Center { get; internal set; }
     public Quaternion Rotation { get; internal set; }
     public Vector3 LinearVelocity { get; internal set; }

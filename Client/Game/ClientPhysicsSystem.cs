@@ -130,7 +130,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     private void TakeLevel(LevelColliderSet level)
     {
-        var triangles = _physics.SetStaticWorld(level.Colliders, level.Volumes);
+        var triangles = _physics.SetStaticWorld(level.Colliders, level.Volumes, level.Matrix);
         Level = level;
         _logger.LogInformation("Level {Level} collides: {Colliders} meshes, {Triangles} triangles",
             _level?.LevelName, level.Colliders.Count, triangles);

@@ -94,7 +94,7 @@ public sealed class Character
     {
         if (deltaTime <= 0) return;
         var before = Feet;
-        var (gravity, wind, drag) = world.SurroundingsAt(Center);
+        var (gravity, wind, drag) = world.SurroundingsAt(Center, CollisionLayer.Player);
         var holds = gravity.Y < -HoldingGravity;
         IsGrounded &= holds;
 
@@ -126,7 +126,8 @@ public sealed class Character
 
         var reach = new Vector3(_settings.Radius + 0.1f, _settings.Height, _settings.Radius + 0.1f);
         _near.Clear();
-        world.FindNear(new Aabb(Vector3.Min(Feet, Feet + way) - reach, Vector3.Max(Feet, Feet + way) + reach * 2), _near);
+        world.FindNear(new Aabb(Vector3.Min(Feet, Feet + way) - reach, Vector3.Max(Feet, Feet + way) + reach * 2), _near,
+            world.Matrix.With(CollisionLayer.Player));
 
         var parts = Math.Clamp((i32)MathF.Ceiling(way.Length() / (_settings.Radius * PartOfRadius)), 1, MaxParts);
         for (var part = 0; part < parts; part++)
@@ -140,7 +141,7 @@ public sealed class Character
 
         _eyeLag *= MathF.Exp(-15 * deltaTime);
         if (IsGrounded) _lastGround = Feet;
-        else if (world.IsDiscarded(before + Vector3.UnitY, Feet + Vector3.UnitY) || Feet.Y < _lastGround.Y - Lost) Return();
+        else if (world.IsDiscarded(before + Vector3.UnitY, Feet + Vector3.UnitY, CollisionLayer.Player) || Feet.Y < _lastGround.Y - Lost) Return();
     }
 
     private Vector3 Center => Feet + new Vector3(0, _capsuleCenter, 0);

@@ -101,8 +101,7 @@ internal static class SourceCook
         if (!folder && IsLevelFile(input.Path))
         {
             var key = input.Key ?? LevelKey(input.Path);
-            var tagRegistry = ResolveTags(Path.GetDirectoryName(Path.GetFullPath(input.Path))!, source, logger);
-            var cooker = new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger, prefabCooker);
+            var cooker = LevelsIn(Path.GetDirectoryName(Path.GetFullPath(input.Path))!);
             var id = cooker.Cook(input.Path, key);
             logger.LogInformation("Level {Key}: {Id}", key, id);
             CookCopies(session, input.Path, source, known, prefabCooker, cooker, logger);
@@ -141,8 +140,7 @@ internal static class SourceCook
 
         if (levels.Count > 0)
         {
-            var tagRegistry = ResolveTags(Path.GetFullPath(input.Path), source, logger);
-            var levelCooker = new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger, prefabCooker);
+            var levelCooker = LevelsIn(Path.GetFullPath(input.Path));
             foreach (var (path, key) in levels)
             {
                 try
@@ -158,9 +156,8 @@ internal static class SourceCook
 
         if (!folder)
         {
-            var tagRegistry = ResolveTags(Path.GetDirectoryName(Path.GetFullPath(input.Path))!, source, logger);
             CookCopies(session, input.Path, source, known, prefabCooker,
-                new LevelCooker(session, known, models, tagRegistry, input.AllowNewTags, logger, prefabCooker), logger);
+                LevelsIn(Path.GetDirectoryName(Path.GetFullPath(input.Path))!), logger);
         }
 
         return (prefabs.Count, levels.Count) switch
@@ -171,6 +168,9 @@ internal static class SourceCook
             (0, > 0) => $"{levels.Count} levels",
             _ => $"{prefabs.Count} prefabs, {levels.Count} levels",
         };
+
+        LevelCooker LevelsIn(string directory) => new(session, known, models, ResolveTags(directory, source, logger),
+            input.AllowNewTags, logger, prefabCooker, AssetProject.FindUpwards(directory, source)?.IgnoredLayers);
     }
 
     /// <summary>

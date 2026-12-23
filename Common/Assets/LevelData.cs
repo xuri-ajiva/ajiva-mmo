@@ -1,4 +1,5 @@
 using System.Numerics;
+using Common.Physics;
 using MemoryPack;
 
 namespace Common.Assets;
@@ -270,6 +271,7 @@ public sealed partial record LevelColliderInstance(
     IReadOnlyList<string>? Tags = null);
 
 /// <summary>An oriented box trigger or physics volume (gravity, drag, encounter boundary).</summary>
+/// <param name="Layers">What it notices and has an effect on; null for everything.</param>
 [MemoryPackable]
 public sealed partial record LevelTriggerVolume(
     string Name,
@@ -277,7 +279,8 @@ public sealed partial record LevelTriggerVolume(
     Quaternion Rotation,
     Vector3 Size,
     IReadOnlyList<string>? Tags = null,
-    LevelVolumeEffects? Effects = null);
+    LevelVolumeEffects? Effects = null,
+    IReadOnlyList<CollisionLayer>? Layers = null);
 
 /// <summary>
 /// What a <see cref="LevelTriggerVolume"/> does to bodies in it; null leaves things as they are. Vectors are in world
@@ -297,12 +300,14 @@ public sealed partial record LevelVolumeEffects(
     i32 Priority = 0);
 
 /// <summary>Collision-channel blob of an <see cref="AssetType.Level"/> asset, consumed by server and client physics.</summary>
+/// <param name="IgnoredLayers">Layers that pass through each other, from the project the level was cooked in.</param>
 [MemoryPackable]
 public sealed partial record LevelCollisionData(
     IReadOnlyList<PhysicsMaterialData> Materials,
     IReadOnlyList<LevelColliderInstance> Instances,
     IReadOnlyList<LevelTriggerVolume> Triggers,
-    IReadOnlyList<LevelSubLevel>? SubLevels = null);
+    IReadOnlyList<LevelSubLevel>? SubLevels = null,
+    IReadOnlyList<LayerPair>? IgnoredLayers = null);
 
 /// <summary>A placed prefab or inline ECS entity spawned by the worker owning its region.</summary>
 /// <param name="CastShadows">False turns off the shadows of all its entities, whatever the prefab says.</param>

@@ -27,6 +27,9 @@ public readonly record struct PhysicsVolume(RigidTransform Transform, Vector3 Ha
 
     public i32 Priority { get; init; }
 
+    /// <summary>The layers it does something to; the others don't notice it.</summary>
+    public LayerMask Layers { get; init; } = LayerMask.All;
+
     internal bool Moves => Gravity is not null || Drag is not null;
 
     public Aabb Bounds

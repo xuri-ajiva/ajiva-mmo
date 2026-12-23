@@ -283,7 +283,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         {
             if (pending.ClearEntities) ClearOwnedEntities();
             var level = pending.Colliders;
-            var triangles = _ecs.SetStaticWorld(level.Colliders, level.Volumes);
+            var triangles = _ecs.SetStaticWorld(level.Colliders, level.Volumes, level.Matrix);
             Level = level;
             _logger.LogInformation(
                 "Level {Level} collides: {Colliders} meshes, {Triangles} triangles near this region ({Skipped} instances left out), revision {Revision}",

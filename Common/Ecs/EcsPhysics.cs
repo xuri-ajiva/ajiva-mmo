@@ -133,8 +133,11 @@ public sealed class EcsPhysics
     /// what rests on them isn't woken when a level streams in somewhere else.
     /// </summary>
     /// <returns>Triangles in the new static world.</returns>
-    public i32 SetStaticWorld(IReadOnlyList<StaticCollider> colliders, IReadOnlyList<PhysicsVolume>? volumes = null)
+    /// <param name="matrix">Which layers collide; without it, all.</param>
+    public i32 SetStaticWorld(IReadOnlyList<StaticCollider> colliders, IReadOnlyList<PhysicsVolume>? volumes = null,
+        CollisionMatrix? matrix = null)
     {
+        Physics.Matrix = matrix ?? CollisionMatrix.All;
         Physics.SetVolumes(volumes ?? []);
         var wanted = colliders.ToHashSet();
         foreach (var (collider, body) in _staticBodies)
@@ -155,6 +158,7 @@ public sealed class EcsPhysics
                 Position = collider.Transform.Position,
                 Rotation = collider.Transform.Rotation,
                 Material = collider.Material,
+                Layer = CollisionLayer.World,
             }));
         }
 
@@ -312,6 +316,7 @@ public sealed class EcsPhysics
             LinearVelocity = velocity.Linear,
             AngularVelocity = velocity.Angular,
             Material = SurfaceMaterials.Get(definition.Material),
+            Layer = definition.Layer,
             StartAsleep = isNew && mode == BodyMode.Simulated && velocity.Resting && !HoldBodiesAtRest,
             UserData = Pack(entity),
         });
@@ -441,7 +446,7 @@ public sealed class EcsPhysics
     }
 
     private static bool Same(in RigidBody a, in RigidBody b) =>
-        a.Type == b.Type && a.Shape == b.Shape && a.Size == b.Size && a.Material == b.Material;
+        a.Type == b.Type && a.Shape == b.Shape && a.Size == b.Size && a.Material == b.Material && a.Layer == b.Layer;
 
     private static u64 Pack(EntityId entity) => (u64)(u32)entity.Index << 32 | entity.Generation;
     private static EntityId Unpack(u64 data) => new((i32)(data >> 32), (u32)data);

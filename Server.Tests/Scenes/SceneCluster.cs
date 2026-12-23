@@ -268,7 +268,7 @@ internal sealed class SceneClient
         {
             HoldBodiesAtRest = true, Focus = focus, SimulationRadius = simulationRadius, Corrections = Corrections,
         };
-        Physics.SetStaticWorld(level.Colliders, level.Volumes);
+        Physics.SetStaticWorld(level.Colliders, level.Volumes, level.Matrix);
     }
 
     /// <summary>What corrections moved; the scene clears it.</summary>

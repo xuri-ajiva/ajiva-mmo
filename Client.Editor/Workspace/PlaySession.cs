@@ -40,7 +40,7 @@ public sealed class PlaySession : IGravityGunTarget, IDisposable
         _physics = new EcsPhysics(_world, _world.DeletedBodies, logger);
         _grips = new BodyGrips(_world);
         _physics.SyncIn();
-        if (level is not null) _physics.SetStaticWorld(level.Colliders, level.Volumes);
+        if (level is not null) _physics.SetStaticWorld(level.Colliders, level.Volumes, level.Matrix);
         else _physics.SetStaticWorld([GroundUnderBodies()]);
         if (_camera is not null) _camera.CanWalk = true;
         world.Emitters.Restart();

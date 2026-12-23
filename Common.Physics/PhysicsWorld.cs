@@ -65,6 +65,19 @@ public sealed class PhysicsWorld
     }
 
     public PhysicsSettings Settings => _settings;
+
+    /// <summary>Which bodies collide. A change wakes everything, as what held a body up may let it through now.</summary>
+    public CollisionMatrix Matrix
+    {
+        get;
+        set
+        {
+            if (field.SameAs(value)) return;
+            field = value;
+            foreach (var group in _sleepGroups.Keys.ToArray()) WakeGroup(group);
+        }
+    } = CollisionMatrix.All;
+
     public i32 BodyCount => _bodyCount;
     public i32 AwakeCount => _awake.Count;
     public i32 ContactCount => _contactCount;
@@ -98,8 +111,8 @@ public sealed class PhysicsWorld
 
     public ReadOnlySpan<PhysicsVolume> Volumes => _volumes;
 
-    /// <summary>Gravity, and the wind and its drag, at a point.</summary>
-    public (Vector3 Gravity, Vector3 Wind, f32 Drag) SurroundingsAt(Vector3 point)
+    /// <summary>Gravity, and the wind and its drag, at a point for something of a layer.</summary>
+    public (Vector3 Gravity, Vector3 Wind, f32 Drag) SurroundingsAt(Vector3 point, CollisionLayer layer = CollisionLayer.Object)
     {
         // Volumes are in order of priority, so the last one with an effect wins.
         var gravity = _settings.Gravity;
@@ -108,7 +121,7 @@ public sealed class PhysicsWorld
         for (var i = 0; i < _volumes.Length; i++)
         {
             ref readonly var volume = ref _volumes[i];
-            if (!volume.Moves || !_volumeBounds[i].Contains(new Aabb(point, point)) || !volume.Contains(point)) continue;
+            if (!volume.Moves || !volume.Layers.Contains(layer) || !_volumeBounds[i].Contains(new Aabb(point, point)) || !volume.Contains(point)) continue;
             gravity = volume.Gravity ?? gravity;
             if (volume.Drag is not { } slows) continue;
             (wind, drag) = (volume.Wind, slows);
@@ -118,11 +131,11 @@ public sealed class PhysicsWorld
     }
 
     /// <summary>Whether a straight way goes through a volume with <see cref="PhysicsVolume.Discards"/>.</summary>
-    public bool IsDiscarded(Vector3 from, Vector3 to)
+    public bool IsDiscarded(Vector3 from, Vector3 to, CollisionLayer layer = CollisionLayer.Object)
     {
         var way = new Aabb(Vector3.Min(from, to), Vector3.Max(from, to));
         for (var i = 0; i < _volumes.Length; i++)
-            if (_volumes[i].Discards && way.Overlaps(_volumeBounds[i]) && _volumes[i].Crosses(from, to)) return true;
+            if (_volumes[i].Discards && _volumes[i].Layers.Contains(layer) && way.Overlaps(_volumeBounds[i]) && _volumes[i].Crosses(from, to)) return true;
         return false;
     }
 
@@ -155,6 +168,7 @@ public sealed class PhysicsWorld
             Shape = desc.Shape,
             Type = desc.Type,
             Material = desc.Material,
+            Layer = desc.Layer,
             LocalCenter = mass.Center,
             Center = desc.Position + Vector3.Transform(mass.Center, rotation),
             Rotation = rotation,
@@ -223,7 +237,7 @@ public sealed class PhysicsWorld
 
     /// <summary>
     /// The first body a ray meets within <paramref name="maxDistance"/>, if any. Checks every body's bounds, so it is
-    /// for the odd query (aiming, placing), not for thousands a step.
+    /// for the odd query (aiming, placing), not for thousands a step; <see cref="RayCastNear"/> is for those.
     /// </summary>
     /// <param name="direction">Needn't be unit length.</param>
     /// <param name="ignore">Skips bodies for which it returns true.</param>
@@ -247,6 +261,19 @@ public sealed class PhysicsWorld
         return best;
     }
 
+    /// <summary>
+    /// <see cref="RayCast"/> for a short way, such as a bullet's in one tick: only looks at bodies near it.
+    /// </summary>
+    /// <param name="layers">Bodies of other layers are passed through.</param>
+    public RayHit? RayCastNear(Vector3 from, Vector3 to, LayerMask layers)
+    {
+        var distance = Vector3.Distance(from, to);
+        if (distance <= 0) return null;
+        _found.Clear();
+        FindNear(new Aabb(Vector3.Min(from, to), Vector3.Max(from, to)), _found, layers);
+        return RayCastAmong(_found, from, (to - from) / distance, distance);
+    }
+
     /// <summary>Adds the bodies whose bounds overlap a box to <paramref name="found"/>.</summary>
     public void Find(in Aabb box, List<BodyId> found)
     {
@@ -255,16 +282,18 @@ public sealed class PhysicsWorld
         foreach (var index in _found) found.Add(IdOf(index));
     }
 
-    internal void FindNear(in Aabb box, List<i32> found)
+    internal void FindNear(in Aabb box, List<i32> found) => FindNear(box, found, LayerMask.All);
+
+    internal void FindNear(in Aabb box, List<i32> found, LayerMask layers)
     {
         var first = found.Count;
         _grid.Query(box, found, _slotCount);
         var kept = first;
         for (var i = first; i < found.Count; i++)
-            if (_bodies[found[i]].Bounds.Overlaps(box)) found[kept++] = found[i];
+            if (_bodies[found[i]].Bounds.Overlaps(box) && layers.Contains(_bodies[found[i]].Layer)) found[kept++] = found[i];
         found.RemoveRange(kept, found.Count - kept);
         foreach (var index in _awake)
-            if (_bodies[index].Bounds.Overlaps(box)) found.Add(index);
+            if (_bodies[index].Bounds.Overlaps(box) && layers.Contains(_bodies[index].Layer)) found.Add(index);
     }
 
     /// <summary><see cref="RayCast"/> against some bodies only.</summary>
@@ -524,7 +553,7 @@ public sealed class PhysicsWorld
     /// <summary>Works out what pulls a body this step.</summary>
     private void ApplyVolumes(ref Body body)
     {
-        var (gravity, wind, drag) = SurroundingsAt(body.Center);
+        var (gravity, wind, drag) = SurroundingsAt(body.Center, body.Layer);
         body.Pull = gravity * body.GravityScale + wind * drag;
         body.VolumeDrag = drag;
     }
@@ -535,7 +564,7 @@ public sealed class PhysicsWorld
         foreach (var index in _awake)
         {
             ref readonly var body = ref _bodies[index];
-            if (body.IsDynamic && IsDiscarded(body.StartCenter, body.Center)) _discarded.Add(IdOf(index));
+            if (body.IsDynamic && IsDiscarded(body.StartCenter, body.Center, body.Layer)) _discarded.Add(IdOf(index));
         }
     }
 
@@ -577,7 +606,7 @@ public sealed class PhysicsWorld
             foreach (var j in _found)
             {
                 ref var other = ref _bodies[j];
-                if (!_bodies[i].Bounds.Overlaps(other.Bounds)) continue;
+                if (!_bodies[i].Bounds.Overlaps(other.Bounds) || !Matrix.Collides(_bodies[i].Layer, other.Layer)) continue;
                 if (other.SleepGroup >= 0)
                 {
                     // Woken bodies join the awake list, so the sweep below pairs them with this one.
@@ -619,7 +648,7 @@ public sealed class PhysicsWorld
                 var j = _sorted[m];
                 ref readonly var bj = ref _bodies[j];
                 if (!bi.IsDynamic && !bj.IsDynamic) continue;
-                if (bi.Bounds.Overlaps(bj.Bounds)) _pairs.Add((i, j));
+                if (bi.Bounds.Overlaps(bj.Bounds) && Matrix.Collides(bi.Layer, bj.Layer)) _pairs.Add((i, j));
             }
         }
     }

@@ -83,6 +83,7 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
                 Shape = ColliderShape.Capsule,
                 Size = PlayerCapsuleSize,
                 Material = SurfaceMaterial.Stone,
+                Layer = CollisionLayer.Player,
             });
             world.Renderable.Set(id, new Renderable
             {
