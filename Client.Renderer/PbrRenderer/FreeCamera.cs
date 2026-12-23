@@ -302,13 +302,18 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
                 break;
 
             case AjivaMouseEventType.Move:
-                if (!_isLooking)
+                if (!_isLooking && !data.Captured)
                 {
                     return;
                 }
 
                 Vector2 delta;
-                if (data.DeltaX != 0 || data.DeltaY != 0)
+                if (data.Captured)
+                {
+                    delta = new Vector2(data.DeltaX, data.DeltaY);
+                    _hasMouseAnchor = false;
+                }
+                else if (data.DeltaX != 0 || data.DeltaY != 0)
                 {
                     delta = new Vector2(data.DeltaX, data.DeltaY);
                     _lastMousePosition = new Vector2(data.X, data.Y);

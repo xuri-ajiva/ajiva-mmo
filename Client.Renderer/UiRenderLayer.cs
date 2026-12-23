@@ -36,6 +36,12 @@ public class UiRenderLayer : IUiRenderLayer, IRenderLayer, IEventHandler<AjivaKe
 
     public void OnEvent(ref AjivaEvent<AjivaMouseEvent> inputEvent)
     {
+        if (inputEvent.EventData.Captured)
+        {
+            MousePositionOnTexture = new Vector2(-1);
+            return;
+        }
+
         MousePositionOnTexture = new Vector2(inputEvent.EventData.X, inputEvent.EventData.Y) - TextureOffset;
         if (!HoveringUi()) return;
         var offsetEvent = inputEvent.EventData with

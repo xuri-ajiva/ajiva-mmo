@@ -1,4 +1,5 @@
 ﻿using System.Numerics;
+using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Renderers;
 using Common.Systems;
@@ -16,8 +17,21 @@ public interface IViewportHeader
     void RenderOverlay(Vector2 imageMin, Vector2 imageSize, bool isHovered) { }
 }
 
-public class ViewPortRenderer(Instanced3dDeferredRenderer renderer, IViewportHeader? header = null) : IRenderLayer
+/// <summary>Draws over the 3D viewport, such as a game's crosshair and score.</summary>
+public interface IViewportOverlay
 {
+    /// <summary>Called in the Scene window, after its image. Draw into the window's draw list.</summary>
+    void Draw(UpdateInfo info, Vector2 imageMin, Vector2 imageSize);
+}
+
+public class ViewPortRenderer(
+    Instanced3dDeferredRenderer renderer,
+    IEnumerable<IViewportOverlay> overlays,
+    IViewportHeader? header = null,
+    MouseCapture? capture = null) : IRenderLayer
+{
+    private readonly IViewportOverlay[] _overlays = [.. overlays];
+
     public void Attach() => renderer.Initiallize();
     public void Detach() => renderer.Teardown();
 
@@ -54,7 +68,7 @@ public class ViewPortRenderer(Instanced3dDeferredRenderer renderer, IViewportHea
         renderer.PixelReadRequest = new uvec2(Math.Clamp((u32)Math.Max(0, mousePosition.X), 0, width - 1),
             Math.Clamp((u32)Math.Max(0, mousePosition.Y), 0, height - 1));
 
-        if (renderer.Render(info, target, width, height, _isSceneViewHovered) is { } colorOutput)
+        if (renderer.Render(info, target, width, height, _isSceneViewHovered || capture is { Captured: true }) is { } colorOutput)
         {
             unsafe
             {
@@ -66,8 +80,10 @@ public class ViewPortRenderer(Instanced3dDeferredRenderer renderer, IViewportHea
             ImGui.InvisibleButton("##viewport_canvas", new Vector2(width, height),
                 ImGuiButtonFlags.MouseButtonLeft | ImGuiButtonFlags.MouseButtonRight | ImGuiButtonFlags.MouseButtonMiddle);
             _isSceneViewHovered = ImGui.IsItemHovered();
+            if (capture is not null && ImGui.IsItemClicked()) capture.Captured = true;
 
             header?.RenderOverlay(imageOrigin, new Vector2(width, height), _isSceneViewHovered);
+            foreach (var overlay in _overlays) overlay.Draw(info, imageOrigin, new Vector2(width, height));
         }
 
         ImGui.End();

@@ -18,13 +18,17 @@ public enum AjivaMouseButton : u8
     Button5 = 4,
 }
 
+/// <param name="Captured">
+/// The mouse plays instead of pointing: its position means nothing, and moving it turns the view without a button.
+/// </param>
 public readonly record struct AjivaMouseEvent(
     AjivaMouseEventType Type,
     AjivaMouseButton Button,
     f32 X,
     f32 Y,
     f32 DeltaX,
-    f32 DeltaY);
+    f32 DeltaY,
+    bool Captured = false);
 
 public enum AjivaKeyboardEventType : u8
 {

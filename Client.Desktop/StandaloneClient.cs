@@ -1,5 +1,6 @@
 ﻿using Client.Config;
 using Client.Desktop;
+using Client.Game;
 using Client.LayerSystem;
 using Common;
 using Common.Config;
@@ -37,6 +38,7 @@ Log.Logger = new LoggerConfiguration()
 
 builder.AddServiceDefaults();
 builder.Services.AddSingleton(logWidget);
+builder.Services.AddSingleton<MouseCapture>();
 builder.Services.AddSingleton(builder.Configuration.GetSection("Window").Get<WindowConfig>() ??
                               new WindowConfig());
 

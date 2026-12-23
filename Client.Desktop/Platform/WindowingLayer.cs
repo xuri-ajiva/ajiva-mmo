@@ -1,8 +1,10 @@
 ﻿using Client.Common;
 using Client.Config;
+using Client.Game;
 using Client.Renderer;
 using Client.WebGpu;
 using Common.Systems;
+using Hexa.NET.ImGui;
 using Hexa.NET.SDL3;
 
 namespace Client.Desktop.Platform;
@@ -12,7 +14,8 @@ public class WindowingLayer(
     GpuContext gpu,
     LayerStack layerStack,
     IHostApplicationLifetime lifetime,
-    ILogger<WindowingLayer> logger) : IRenderLayer
+    ILogger<WindowingLayer> logger,
+    MouseCapture? capture = null) : IRenderLayer
 {
     public void Attach()
     {
@@ -36,11 +39,14 @@ public class WindowingLayer(
     public SDLWindowPtr MainWindow { get; set; }
     private uint _mainWindowId;
 
+    /// <summary>Whether SDL holds the mouse; follows <see cref="MouseCapture.Captured"/> once a frame.</summary>
+    private bool _mouseHeld;
+
     private void ProcessEvent(SDLEvent sdlEvent)
     {
         //logger.LogInformation("SDL event {SdlEventType}", (SDLEventType)sdlEvent.Type);
         i32 x = 0, y = 0;
-        var captured = false;
+        var handled = false;
         switch ((SDLEventType)sdlEvent.Type)
         {
             case SDLEventType.WindowCloseRequested:
@@ -62,13 +68,14 @@ public class WindowingLayer(
                 break;
             case SDLEventType.MouseMotion:
                 SDL.GetWindowPosition(SDL.GetWindowFromID(sdlEvent.Motion.WindowID), ref x, ref y);
-                captured = layerStack.DispatchEvent(new AjivaMouseEvent
+                handled = layerStack.DispatchEvent(new AjivaMouseEvent
                 {
                     Type = AjivaMouseEventType.Move,
                     X = sdlEvent.Motion.X + x,
                     Y = sdlEvent.Motion.Y + y,
                     DeltaX = sdlEvent.Motion.Xrel,
-                    DeltaY = sdlEvent.Motion.Yrel
+                    DeltaY = sdlEvent.Motion.Yrel,
+                    Captured = _mouseHeld,
                 });
                 break;
             case SDLEventType.MouseButtonUp or SDLEventType.MouseButtonDown:
@@ -88,35 +95,43 @@ public class WindowingLayer(
                         _ => AjivaMouseButton.Left
                     },
                     X = sdlEvent.Button.X + x,
-                    Y = sdlEvent.Button.Y + y
+                    Y = sdlEvent.Button.Y + y,
+                    Captured = _mouseHeld,
                 };
-                captured = layerStack.DispatchEvent(ajivaMouseEvent);
+                handled = layerStack.DispatchEvent(ajivaMouseEvent);
                 break;
             case SDLEventType.MouseWheel:
-                captured = layerStack.DispatchEvent(new AjivaMouseEvent
+                handled = layerStack.DispatchEvent(new AjivaMouseEvent
                 {
                     Type = AjivaMouseEventType.Scroll,
                     DeltaX = sdlEvent.Wheel.X,
                     DeltaY = sdlEvent.Wheel.Y,
+                    Captured = _mouseHeld,
                 });
+                break;
+            case SDLEventType.WindowFocusLost:
+                capture?.Captured = false;
+                break;
+            case SDLEventType.KeyDown when _mouseHeld && SdlInputMapper.ToAjivaKey(sdlEvent.Key.Scancode) == MouseCapture.ReleaseKey:
+                capture?.Captured = false;
                 break;
             case SDLEventType.KeyDown:
                 if (sdlEvent.Key.Repeat == 0)
-                    captured = layerStack.DispatchEvent(new AjivaKeyboardEvent(
+                    handled = layerStack.DispatchEvent(new AjivaKeyboardEvent(
                         SdlInputMapper.ToAjivaKey(sdlEvent.Key.Scancode),
                         SdlInputMapper.ToAjivaModifiers((SDLKeymod)sdlEvent.Key.Mod),
                         AjivaKeyboardEventType.KeyDown));
                 break;
             case SDLEventType.KeyUp:
                 if (sdlEvent.Key.Repeat == 0)
-                    captured = layerStack.DispatchEvent(new AjivaKeyboardEvent(
+                    handled = layerStack.DispatchEvent(new AjivaKeyboardEvent(
                         SdlInputMapper.ToAjivaKey(sdlEvent.Key.Scancode),
                         SdlInputMapper.ToAjivaModifiers((SDLKeymod)sdlEvent.Key.Mod),
                         AjivaKeyboardEventType.KeyUp));
                 break;
 
             case SDLEventType.WindowMouseEnter or SDLEventType.WindowMouseLeave or SDLEventType.WindowFocusGained
-                or SDLEventType.WindowFocusLost or SDLEventType.WindowMoved or SDLEventType.WindowPixelSizeChanged or SDLEventType.WindowSafeAreaChanged or SDLEventType.WindowResized or SDLEventType.WindowExposed:
+                or SDLEventType.WindowMoved or SDLEventType.WindowPixelSizeChanged or SDLEventType.WindowSafeAreaChanged or SDLEventType.WindowResized or SDLEventType.WindowExposed:
                 break;
 
             default:
@@ -124,8 +139,26 @@ public class WindowingLayer(
                 break;
         }
 
-        if (!captured)
+        if (!handled && !(_mouseHeld && IsNewInput((SDLEventType)sdlEvent.Type)))
             layerStack.DispatchEvent(sdlEvent);
+    }
+
+    /// <summary>What ImGui must not see while the mouse is captured. It still hears of keys and buttons that go up.</summary>
+    private static bool IsNewInput(SDLEventType type) => type is SDLEventType.MouseMotion or SDLEventType.MouseButtonDown
+        or SDLEventType.MouseWheel or SDLEventType.KeyDown or SDLEventType.TextInput;
+
+    private void HoldMouse()
+    {
+        var hold = capture is { Captured: true };
+        if (hold == _mouseHeld) return;
+        _mouseHeld = hold;
+        if (!SDL.SetWindowRelativeMouseMode(MainWindow, hold))
+            logger.LogWarning("The mouse can't be {Change}: {Error}", hold ? "captured" : "released", SDL.GetErrorS());
+
+        // ImGui would go on placing the pointer, and show it.
+        var io = ImGui.GetIO();
+        const ImGuiConfigFlags ignored = ImGuiConfigFlags.NoMouse | ImGuiConfigFlags.NoMouseCursorChange;
+        io.ConfigFlags = hold ? io.ConfigFlags | ignored : io.ConfigFlags & ~ignored;
     }
 
     private void RequestQuit()
@@ -142,6 +175,8 @@ public class WindowingLayer(
         {
             ProcessEvent(sdlEvent);
         }
+
+        HoldMouse();
     }
 
     public void Update(UpdateInfo info)
