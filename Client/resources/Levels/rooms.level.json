@@ -1,0 +1,33 @@
+// Generated rooms with corridors between them, as the open world has them. Another seed is another floor plan.
+{
+  "assets": {
+    "cube": "../Props/cube.obj",
+    "shapes": "../Props/shapes.obj",
+    "stone": "../Props/shapes.obj#material/Stone",
+    "crates": "../Props/crate-stack.prefab.json",
+    "campfire": "../Props/campfire.prefab.json",
+    "grass": "../Materials/grass.material.json",
+    "cobbles": "../Materials/cobbles.material.json",
+    "marble": "../Materials/marble.material.json",
+    "plaster": "../Materials/plaster.material.json",
+    "glow-warm": "../Materials/glow-warm.material.json"
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 16, "sunriseHeading": 30 },
+    "sky": { "enabled": true, "brightness": 1 },
+    "autoExposure": { "enabled": true }
+  },
+
+  "nodes": [
+    { "name": "Ground", "position": [0, -1.05, 0], "scale": [120, 2, 120], "mesh": "@cube#mesh/Cube", "material": "@grass", "tags": ["outdoor", "anchor"] },
+    { "name": "Rooms", "tags": ["procedural_room"], "sublevel": {
+      "generator": "rooms", "seed": 1, "embedded": true,
+      "parameters": {
+        "block": "@cube#mesh/Cube", "wallMaterial": "@plaster", "floorMaterial": "@marble", "corridorMaterial": "@cobbles",
+        "pillar": "@shapes#mesh/Pillar", "pillarMaterial": "@stone", "lampMaterial": "@glow-warm",
+        "fire": "@campfire", "clutter": ["@crates"], "clutterHeight": 0.5
+      }
+    } }
+  ]
+}
