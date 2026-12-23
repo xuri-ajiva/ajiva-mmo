@@ -764,13 +764,17 @@ public sealed class PhysicsWorld
         foreach (var index in _awake)
         {
             ref var body = ref _bodies[index];
-            if (!body.IsDynamic) continue;
-            var v = (body.LinearVelocity + body.Pull * h) / (1 + h * (body.LinearDamping + body.VolumeDrag));
-            var speedSquared = v.LengthSquared();
-            if (speedSquared > maxSpeed * maxSpeed) v *= maxSpeed / MathF.Sqrt(speedSquared);
-            body.LinearVelocity = v;
-            body.AngularVelocity /= 1 + h * (body.AngularDamping + body.VolumeDrag);
+            if (body.IsDynamic) IntegrateVelocity(ref body, h, maxSpeed);
         }
+    }
+
+    private static void IntegrateVelocity(ref Body body, f32 h, f32 maxSpeed)
+    {
+        var v = (body.LinearVelocity + body.Pull * h) / (1 + h * (body.LinearDamping + body.VolumeDrag));
+        var speedSquared = v.LengthSquared();
+        if (speedSquared > maxSpeed * maxSpeed) v *= maxSpeed / MathF.Sqrt(speedSquared);
+        body.LinearVelocity = v;
+        body.AngularVelocity /= 1 + h * (body.AngularDamping + body.VolumeDrag);
     }
 
     /// <summary>
@@ -815,17 +819,62 @@ public sealed class PhysicsWorld
 
     private void IntegratePositions(f32 h)
     {
-        foreach (var index in _awake)
+        foreach (var index in _awake) IntegratePosition(ref _bodies[index], h);
+    }
+
+    private static void IntegratePosition(ref Body body, f32 h)
+    {
+        body.Center += body.LinearVelocity * h;
+        var w = body.AngularVelocity;
+        if (w == Vector3.Zero) return;
+        var q = body.Rotation;
+        var spin = new Quaternion(w, 0) * q;
+        body.Rotation = Quaternion.Normalize(new Quaternion(q.X + 0.5f * h * spin.X, q.Y + 0.5f * h * spin.Y,
+            q.Z + 0.5f * h * spin.Z, q.W + 0.5f * h * spin.W));
+    }
+
+    /// <summary>
+    /// Moves a body to where it is <paramref name="seconds"/> later, for a state that is that old. In free flight it
+    /// falls as it does in <see cref="Step"/>. From where it comes near something it could hit, it only follows its
+    /// velocity: what a contact would do can't be told for one body alone, and gravity would push a resting one into the
+    /// ground. Does nothing to a body that sleeps.
+    /// </summary>
+    public void FlyOn(BodyId id, f32 seconds)
+    {
+        var index = Validate(id);
+        ref var body = ref _bodies[index];
+        if (body.Type == BodyType.Static || !body.IsAwake) return;
+        var free = body.IsDynamic;
+        for (var left = seconds; left > 0;)
         {
-            ref var body = ref _bodies[index];
-            body.Center += body.LinearVelocity * h;
-            var w = body.AngularVelocity;
-            if (w == Vector3.Zero) continue;
-            var q = body.Rotation;
-            var spin = new Quaternion(w, 0) * q;
-            body.Rotation = Quaternion.Normalize(new Quaternion(q.X + 0.5f * h * spin.X, q.Y + 0.5f * h * spin.Y,
-                q.Z + 0.5f * h * spin.Z, q.W + 0.5f * h * spin.W));
+            var step = MathF.Min(left, _settings.Substeps * _settings.MaxSubstep);
+            left -= step;
+            UpdateAwakeBounds(index, step);
+            free = free && !IsNearAnything(index, step);
+            var h = step / _settings.Substeps;
+            if (free) ApplyVolumes(ref body);
+            for (var substep = 0; substep < _settings.Substeps; substep++)
+            {
+                if (free) IntegrateVelocity(ref body, h, _settings.MaxLinearSpeed);
+                IntegratePosition(ref body, h);
+            }
         }
+
+        UpdateAwakeBounds(index, 0);
+    }
+
+    /// <summary>Whether a body could touch another in a step; needs its bounds for that step.</summary>
+    private bool IsNearAnything(i32 index, f32 deltaTime)
+    {
+        _found.Clear();
+        FindNear(_bodies[index].Bounds, _found);
+        foreach (var other in _found)
+        {
+            if (other == index || !Matrix.Collides(_bodies[index].Layer, _bodies[other].Layer)) continue;
+            if (Touches(index, other, deltaTime)) return true;
+        }
+
+        return false;
     }
 
     /// <summary>

@@ -116,8 +116,8 @@ public sealed class EcsPhysics
 
     /// <summary>
     /// How far, in seconds, the states that others write lag behind this world, such as a server's states arriving at
-    /// a client. A pose taken in is moved forward that far along its velocity, without contacts or gravity: a falling
-    /// crate is then off by half a g·t², about 5 cm for 0.1 s, instead of by its speed times the lag.
+    /// a client. What is taken in flies on for that long (<see cref="PhysicsWorld.FlyOn"/>), so what falls freely is where
+    /// the others have it by now.
     /// </summary>
     public f32 Lead { get; set; }
 
@@ -172,11 +172,30 @@ public sealed class EcsPhysics
             if (Physics.IsValid(body)) Physics.DestroyBody(body);
         _deletedBodies.Clear();
 
-        foreach (var entity in _rigidBody.ChangedSince(_seenVersion)) Rebuild(entity);
+        foreach (var entity in _rigidBody.ChangedSince(_seenVersion))
+        {
+            if (!_link.Has(entity)) _arrived.TryAdd(entity, null);
+            Rebuild(entity);
+        }
+
         foreach (var entity in _scale.ChangedSince(_seenVersion)) Rebuild(entity);
         foreach (var entity in _position.ChangedSince(_seenVersion)) ApplyPose(entity);
         foreach (var entity in _rotation.ChangedSince(_seenVersion)) ApplyPose(entity);
         foreach (var entity in _velocity.ChangedSince(_seenVersion)) ApplyVelocity(entity);
+        LeadArrived();
+    }
+
+    /// <summary>Moves on what got a state in this step, once it has both pose and velocity.</summary>
+    private void LeadArrived()
+    {
+        foreach (var (entity, before) in _arrived)
+        {
+            if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) continue;
+            if (Lead > 0 && link.Mode != BodyMode.Held) Physics.FlyOn(link.Body, Lead);
+            if (before is { } from) Corrected(entity, from, Physics.Get(link.Body).Transform);
+        }
+
+        _arrived.Clear();
     }
 
     /// <summary>
@@ -341,6 +360,9 @@ public sealed class EcsPhysics
 
     private readonly List<EntityId> _remoded = [];
 
+    /// <summary>What got a state from outside in this step, and where it was before; null for what is new.</summary>
+    private readonly Dictionary<EntityId, RigidTransform?> _arrived = [];
+
     /// <summary>How this world should move the entity's body now; see <see cref="BodyMode"/>.</summary>
     private BodyMode ModeFor(EntityId entity, in RigidBody definition)
     {
@@ -357,16 +379,9 @@ public sealed class EcsPhysics
     private bool Remode(EntityId entity, in PhysicsBody link)
     {
         if (ModeFor(entity, link.Definition) == link.Mode) return false;
-        RigidTransform? before = null;
-        if (Physics.IsValid(link.Body))
-        {
-            before = Physics.Get(link.Body).Transform;
-            Physics.DestroyBody(link.Body);
-        }
-
+        if (Physics.IsValid(link.Body)) Physics.DestroyBody(link.Body);
         _link.Remove(entity);
         Rebuild(entity);
-        if (before is { } from && _link.TryGet(entity, out var rebuilt)) Corrected(entity, from, Physics.Get(rebuilt.Body).Transform);
         return true;
     }
 
@@ -385,24 +400,18 @@ public sealed class EcsPhysics
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
         if (Followed(entity, link)) return;
-        if (Remode(entity, link)) return;
+        var before = Physics.Get(link.Body).Transform;
+        if (Remode(entity, link))
+        {
+            _arrived.TryAdd(entity, before);
+            return;
+        }
+
         ref readonly var body = ref Physics.Get(link.Body);
         var origin = _position.Get(entity).Value;
         var rotation = _rotation.TryGet(entity, out var r) ? r.Value : body.Rotation;
         if (origin == body.Origin && rotation == body.Rotation) return;
-        if (Lead > 0 && link.Mode != BodyMode.Held && _velocity.TryGet(entity, out var velocity))
-        {
-            // The velocities are the mass centre's, so the centre is what moves on and what the body turns about.
-            var localCenter = Vector3.Transform(body.Center - body.Origin, Quaternion.Conjugate(body.Rotation));
-            var center = origin + Vector3.Transform(localCenter, rotation) + velocity.Linear * Lead;
-            var turn = velocity.Angular.Length() * Lead;
-            if (turn > 1e-6f)
-                rotation = Quaternion.Normalize(Quaternion.Concatenate(rotation,
-                    Quaternion.CreateFromAxisAngle(Vector3.Normalize(velocity.Angular), turn)));
-            origin = center - Vector3.Transform(localCenter, rotation);
-        }
-
-        Corrected(entity, body.Transform, new RigidTransform(origin, rotation));
+        _arrived.TryAdd(entity, before);
         Physics.SetTransform(link.Body, origin, rotation);
     }
 
@@ -414,8 +423,15 @@ public sealed class EcsPhysics
     private void ApplyVelocity(EntityId entity)
     {
         if (!_link.TryGet(entity, out var link) || !Physics.IsValid(link.Body)) return;
-        if (Followed(entity, link) || Remode(entity, link)) return;
+        if (Followed(entity, link)) return;
         ref readonly var body = ref Physics.Get(link.Body);
+        var before = body.Transform;
+        if (Remode(entity, link))
+        {
+            _arrived.TryAdd(entity, before);
+            return;
+        }
+
         if (body.Type == BodyType.Static || !_velocity.TryGet(entity, out var velocity)) return;
         if (velocity.Linear == body.LinearVelocity && velocity.Angular == body.AngularVelocity) return;
         Physics.SetVelocity(link.Body, velocity.Linear, velocity.Angular);
