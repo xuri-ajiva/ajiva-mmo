@@ -221,8 +221,15 @@ internal sealed class BrowserRenderLoop(
 
     private async Task ConnectServersAsync(string[] endpoints, CancellationToken ct)
     {
-        if (endpoints.Length > 0 && !ct.IsCancellationRequested)
-            await Task.WhenAll(endpoints.Select(endpoint => networkManager.ConnectGame(endpoint, ct)));
+        try
+        {
+            if (endpoints.Length > 0 && !ct.IsCancellationRequested)
+                await Task.WhenAll(endpoints.Select(endpoint => networkManager.ConnectGame(endpoint, ct)));
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Could not connect to the game servers");
+        }
 
         if (!ct.IsCancellationRequested)
         {

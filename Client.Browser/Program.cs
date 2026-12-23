@@ -73,6 +73,7 @@ builder.Services.AddGatewayClockProxy();
 builder.Services.AddPlayerInputProxy();
 builder.Services.AddLatencyProxy();
 builder.Services.AddNetworkLatencyProxy();
+builder.Services.AddDestructionProxy();
 
 builder.Services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
 builder.Services.AddSingleton<ICamera, FreeCamera>();
