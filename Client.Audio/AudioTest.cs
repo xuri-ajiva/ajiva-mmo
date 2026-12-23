@@ -59,14 +59,17 @@ public static class AudioTest
         }
 
         await Task.Delay(500, cancellation);
-        say("300 hits within 3 seconds, more than there are voices");
+        say("Three times 150 breaking targets at once, more than there are voices: loud, but without crackling");
         var random = new Random(5);
-        for (var i = 0; i < 300; i++)
+        for (var burst = 0; burst < 3; burst++)
         {
-            var offset = new Vector3(random.NextSingle() - 0.5f, 0, random.NextSingle() - 0.5f) * 60;
-            audio.PlayAt(i % 5 == 0 ? TestSounds.Break : TestSounds.Hit, listener.Position + offset, 0.6f,
-                0.8f + 0.4f * random.NextSingle());
-            await Task.Delay(10, cancellation);
+            for (var i = 0; i < 150; i++)
+            {
+                var offset = new Vector3(random.NextSingle() - 0.5f, 0, random.NextSingle() - 0.5f) * 80;
+                audio.PlayAt(TestSounds.Break, listener.Position + offset, 0.3f, 0.7f + 0.6f * random.NextSingle());
+            }
+
+            await Task.Delay(400, cancellation);
         }
 
         await Task.Delay(1000, cancellation);

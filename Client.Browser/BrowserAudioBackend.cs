@@ -26,7 +26,8 @@ internal sealed class BrowserAudioBackend : IAudioBackend
             if (!IsRunning) return null;
             var stats = AudioInterop.GetStats();
             return new AudioStats("Web Audio", (i32)stats[0], TimeSpan.FromSeconds(stats[1] / stats[0]),
-                TimeSpan.FromMilliseconds(stats[2]), null, (i32)stats[3], (i32)stats[4], (i64)stats[5]);
+                TimeSpan.FromMilliseconds(stats[2]), stats[3] < 0 ? null : (i64)stats[3], (i32)stats[4], (i32)stats[5],
+                (i64)stats[6]);
         }
     }
 

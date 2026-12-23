@@ -46,7 +46,8 @@ export function start(maxVoices, commandBytes) {
     mixerAddress = exports.ajiva_mixer_init(allocate(exports.ajiva_mixer_bytes()), maxVoices);
     commandAddress = allocate(commandBytes);
     statsAddress = allocate(STATS_BYTES);
-    context = new AudioContext({ latencyHint: 'interactive' });
+    // The least there is. 'interactive' and any other small number give periods of 10 ms on Windows.
+    context = new AudioContext({ latencyHint: 0 });
     connect().catch(error => console.error('No sound:', error));
 
     // Browsers only let a page play after the user did something with it, and may stop it again.
@@ -91,10 +92,11 @@ export function submit(command, keepFree) {
     return exports.ajiva_mixer_submit(mixerAddress, commandAddress, keepFree) !== 0;
 }
 
-/** Sample rate, frames per period, latency in ms, heard, tracked and dropped sounds. */
+/** Sample rate, frames per period, latency in ms, underruns or -1 if unknown, heard, tracked and dropped sounds. */
 export function getStats() {
     exports.ajiva_mixer_get_stats(mixerAddress, statsAddress);
     const [heard, tracked, dropped] = new Uint32Array(memory.buffer, statsAddress, 3);
     const latency = (context.baseLatency + (context.outputLatency || 0)) * 1000;
-    return [context.sampleRate, context.renderQuantumSize || 128, latency, heard, tracked, dropped];
+    const underruns = context.playbackStats?.underrunEvents ?? -1;
+    return [context.sampleRate, context.baseLatency * context.sampleRate, latency, underruns, heard, tracked, dropped];
 }

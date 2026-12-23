@@ -41,6 +41,8 @@
         <_AudioMixerDir>$(MSBuildThisFileDirectory)../native/audio/</_AudioMixerDir>
         <_AudioMixerObject>$(MSBuildThisFileDirectory)obj/audio/ajiva_mixer.o</_AudioMixerObject>
         <_AudioMixerModule>$(MSBuildThisFileDirectory)wwwroot/ajiva_mixer.wasm</_AudioMixerModule>
+        <!-- Whether the SDK has found it among the files of wwwroot, as it was built before. -->
+        <_AudioMixerIsContent Condition="Exists('$(_AudioMixerModule)')">true</_AudioMixerIsContent>
     </PropertyGroup>
     <Target Name="_CompileAudioMixer" Inputs="$(_AudioMixerDir)ajiva_mixer.cpp;$(_AudioMixerDir)ajiva_mixer.h;$(MSBuildThisFileFullPath)"
             Outputs="$(_AudioMixerModule)">
@@ -54,9 +56,7 @@
     </Target>
     <Target Name="_AddAudioMixer" DependsOnTargets="_CompileAudioMixer" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets">
         <ItemGroup>
-            <!-- It is only among them already if it was built before. -->
-            <Content Remove="wwwroot/ajiva_mixer.wasm" />
-            <Content Include="wwwroot/ajiva_mixer.wasm" />
+            <Content Include="wwwroot/ajiva_mixer.wasm" Condition="'$(_AudioMixerIsContent)' != 'true'" />
         </ItemGroup>
     </Target>
 
