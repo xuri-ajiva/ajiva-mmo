@@ -68,6 +68,8 @@ public sealed class GeneratedLevel
     {
         if (!_shapes.TryGetValue(geometry, out var shape))
             throw new InvalidDataException($"Asset {geometry} is in none of the generator's slots for geometry.");
+        if (material.IsEmpty && shape.Parts is [{ Material.IsEmpty: true }])
+            throw new InvalidDataException($"The mesh {geometry} has no material here; a prefab brings its own.");
         _pieces.Add(new Piece(shape, material, position, rotation, scale, collision, castShadows));
     }
 

@@ -75,6 +75,33 @@ public sealed class LevelShadowSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task What_a_generator_makes_belongs_to_its_node()
+    {
+        var level = LevelDocument.Parse("""
+            {
+              "nodes": [ { "name": "Woods", "position": [50, 0, 0], "sublevel": { "generator": "forest", "seed": 3, "parameters": {
+                "radius": 20, "rocks": "../Props/shapes.obj#mesh/Orb", "rockMaterial": "../Props/shapes.obj#material/Stone",
+                "trees": ["../Props/crate-stack.prefab.json"] } } } ]
+            }
+            """, PreviewKit.LevelPath);
+        for (var i = 0; i < 100 && _preview.Collision.Instances.Count == 0; i++)
+        {
+            _preview.Sync(level, _kit.Contains);
+            await _kit.Assets.IdleAsync();
+        }
+
+        Assert.Null(_preview.ProblemOf(level.Nodes[0].Id));
+        Assert.NotEmpty(_preview.Collision.Instances);
+        var shown = _preview.EntitiesOf(level.Nodes[0].Id);
+        Assert.NotEmpty(shown);
+        Assert.All(shown, entity => Assert.InRange(PositionOf(entity).X, 29, 71));
+
+        level.Nodes[0].SubLevel!["generator"] = "crypt";
+        _preview.Sync(level, _kit.Contains);
+        Assert.Contains("crypt", _preview.ProblemOf(level.Nodes[0].Id));
+    }
+
+    [Fact]
     public void Moving_a_node_moves_every_entity_of_a_prefab_below_it()
     {
         _preview.Sync(_level, _kit.Contains);

@@ -15,8 +15,8 @@ public sealed class ForestGenerator : LevelGenerator
     private static readonly NumberField PlantsPerTree = new("plantsPerTree", 0.5f, 0, 10, "How much grows under the trees");
     private static readonly NumberField RocksPerTree = new("rocksPerTree", 0.35f, 0, 10, "How many rocks lie around");
     private static readonly NumberField RockSize = new("rockSize", 1.4f, 0.1f, 20, "Metres across for the largest rocks");
-    private static readonly SlotField Trees = new("trees", GeneratorSlotKind.Geometry, "Things collide with the parts that have a body", many: true);
-    private static readonly SlotField Plants = new("plants", GeneratorSlotKind.Geometry, "Nothing collides with them", many: true, optional: true);
+    private static readonly SlotField Trees = new("trees", GeneratorSlotKind.Geometry, "Prefabs; things collide with the parts that have a body", many: true);
+    private static readonly SlotField Plants = new("plants", GeneratorSlotKind.Geometry, "Prefabs; nothing collides with them", many: true, optional: true);
     private static readonly SlotField Rocks = new("rocks", GeneratorSlotKind.Geometry, "Meshes with their middle at the origin", many: true, optional: true);
     private static readonly SlotField RockMaterial = new("rockMaterial", GeneratorSlotKind.Material, "For rocks that are meshes", optional: true);
 

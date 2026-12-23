@@ -7,6 +7,7 @@ using Client.Editor.Management;
 using Client.Renderer;
 using Client.Renderer.Resources;
 using Common.Assets;
+using Common.Assets.Generation;
 using Common.Ecs;
 using Common.Networking.Link;
 using Hexa.NET.ImGui;
@@ -521,6 +522,14 @@ public sealed class AssetBrowserWidgets(
             {
                 case AssetType.Prefab:
                     DescribePrefab(MemoryPackSerializer.Deserialize<PrefabData>(bytes)!, lines, Name);
+                    break;
+                case AssetType.Generator:
+                    var generator = MemoryPackSerializer.Deserialize<GeneratorData>(bytes)!;
+                    lines.Add(("Generator", generator.Generator));
+                    foreach (var value in generator.Values)
+                        lines.Add((value.Field, value.Assets.Count > 0
+                            ? string.Join(", ", value.Assets.Select(Name))
+                            : value.Number.ToString(CultureInfo.InvariantCulture)));
                     break;
                 case AssetType.Material:
                     AddFields(MemoryPackSerializer.Deserialize<MaterialData>(bytes)!, "", lines, Name);

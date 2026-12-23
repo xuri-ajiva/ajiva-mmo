@@ -9,6 +9,7 @@ using Client.Game;
 using Client.Renderer;
 using Client.Renderer.PbrRenderer;
 using Common.Assets;
+using Common.Assets.Generation;
 using Common.Ecs;
 using Common.SpacialPartitioning;
 using Server.Common.Assets.Cooking;
@@ -270,7 +271,12 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
     private void ShowLevel(LevelNode node, JsonObject source, in Placement at, Context context)
     {
         var embedded = source["embedded"] is JsonValue value && value.TryGetValue<bool>(out var always) && always;
-        var generated = source["generator"] is JsonValue named && named.TryGetValue<string>(out var generator) && generator.Length > 0;
+        if (source["generator"] is JsonValue named && named.TryGetValue<string>(out var generator))
+        {
+            ShowGenerated(node, source, generator, embedded, at, context);
+            return;
+        }
+
         if (!embedded)
         {
             var (min, max) = (PrefabDocument.ReadVec3(source["boundsMin"], LevelCooker.DefaultSubLevelMin),
@@ -280,10 +286,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         }
 
         if (node.SubLevelReference is not { } reference)
-        {
-            if (!generated || embedded) throw new InvalidDataException("It has to say which level it puts here.");
-            return;
-        }
+            throw new InvalidDataException("It has to say which level it puts here.");
 
         var name = AssetPreviewResolver.ExpandAlias(reference.Trim(), context.Doc.Assets);
         if (!name.EndsWith(LevelCooker.LevelSuffix, StringComparison.OrdinalIgnoreCase))
@@ -309,6 +312,58 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         finally
         {
             _walking.Remove(path);
+        }
+    }
+
+    /// <summary>
+    /// Shows what a generator makes for a node, once all it uses is known. Where the seed is left to the world, it is what
+    /// a world with the seed 0 gets, such as this editor's.
+    /// </summary>
+    private void ShowGenerated(LevelNode node, JsonObject source, string generator, bool embedded, in Placement at, Context context)
+    {
+        Dictionary<AssetId, PreviewPrefab> prefabs = [];
+        if (GeneratorSource.Read(generator, source["parameters"] as JsonObject, Resolve) is not { } data) return;
+        var owner = context.OwnerOf(node);
+        var place = new LevelPlacement(at.Position, at.Rotation, at.Scale);
+        if (!embedded)
+        {
+            var reach = LevelGenerators.Get(generator).Bounds(new GeneratorInput(data));
+            var (min, max) = (PrefabDocument.ReadVec3(source["boundsMin"], reach.Min), PrefabDocument.ReadVec3(source["boundsMax"], reach.Max));
+            _shapes.Add(PreviewShape.Box(owner, PreviewShapeKind.Level, place.Place((min + max) / 2), at.Rotation, (max - min) * at.Scale, LevelColor));
+        }
+
+        var atLoad = source["generate"] is JsonValue when && when.TryGetValue<string>(out var text) &&
+                     text.Equals(nameof(GenerateWhen.Load), StringComparison.OrdinalIgnoreCase);
+        var seed = source["seed"] is JsonValue set ? set.Deserialize<u64>() : atLoad ? GeneratorRandom.Mix(0, AssetId.FromKey(node.Name).Lo) : 0;
+        var level = GeneratedLevel.Of(data, seed);
+        foreach (var part in level.Render().Geometry.Instances)
+            ShowMesh(node, part.Mesh, part.Material, part.Transform * at.Matrix, AssetChannels.Render, (PhysicsBodyKind.Static, -1), context, part.Shadows);
+        foreach (var collider in level.Collision().Instances)
+            _colliders.Add(collider with { Transform = collider.Transform * at.Matrix });
+        foreach (var light in level.Lights) ShowFeatures(owner, new LevelNodeFeatures(null, place.Place(light), null, null, null));
+        foreach (var probe in level.Probes) ShowFeatures(owner, new LevelNodeFeatures(null, null, place.Place(probe), null, null));
+        foreach (var marker in level.Markers) _shapes.Add(PreviewShape.Place(owner, place.Place(marker.Position), place.Place(marker.Rotation)));
+        foreach (var spawn in level.Spawns.Select(place.Place))
+            _entities.Take(owner, prefabs[spawn.Prefab].Data, [], spawn.Position, spawn.Rotation, spawn.Scale, components => WithShadowsOf(node, components));
+
+        GeneratorAsset? Resolve(string reference, GeneratorSlotKind kind)
+        {
+            var name = AssetPreviewResolver.ExpandAlias(reference.Trim(), context.Doc.Assets);
+            if (kind == GeneratorSlotKind.Material) return new GeneratorAsset(context.Resolve(name), []);
+            if (kind == GeneratorSlotKind.Geometry && name.Contains("#mesh/", StringComparison.Ordinal))
+            {
+                var mesh = context.Resolve(name);
+                return assets?.Bounds(mesh) is { } bounds ? new GeneratorAsset(mesh, GeneratorSource.PartOf(mesh, (bounds.Min, bounds.Max))) : null;
+            }
+
+            if (_prefabs.Find(name, context.Path, context.ResolveIn) is not { } prefab) return null;
+            // The file's name, not its id: that would have to be cooked already.
+            var id = AssetId.FromKey(name);
+            prefabs[id] = prefab;
+            if (kind != GeneratorSlotKind.Geometry) return new GeneratorAsset(id, []);
+            return GeneratorSource.PartsOf(prefab.Data, mesh => assets?.Bounds(mesh) is { } bounds ? (bounds.Min, bounds.Max) : null) is { } parts
+                ? new GeneratorAsset(id, parts)
+                : null;
         }
     }
 

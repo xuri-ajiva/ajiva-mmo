@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text.Json.Nodes;
 using Client.Editor.EditorLayers.Widgets;
 using Common.Assets;
+using Common.Assets.Generation;
 using Common.Physics;
 using Hexa.NET.ImGui;
 using Server.Common.Assets.Cooking;
@@ -68,6 +69,12 @@ internal static class LevelNodeInspector
         if (!node.Extras.ContainsKey(LevelNode.SubLevelKey) && TreeIcons.Selectable(TreeIcon.Level, "Level"))
         {
             node.Extras[LevelNode.SubLevelKey] = new JsonObject { ["level"] = "", ["embedded"] = true };
+            changed = true;
+        }
+
+        if (!node.Extras.ContainsKey(LevelNode.SubLevelKey) && TreeIcons.Selectable(TreeIcon.Level, "Generated level"))
+        {
+            node.Extras[LevelNode.SubLevelKey] = new JsonObject { ["generator"] = LevelGenerators.All.First().Name, ["seed"] = 1 };
             changed = true;
         }
 
@@ -209,8 +216,8 @@ internal static class LevelNodeInspector
             var embedded = level["embedded"] is JsonValue value && value.TryGetValue<bool>(out var always) && always;
             var generated = level.ContainsKey("generator");
             var reference = node.SubLevelReference ?? "";
-            if (AssetField.Draw("Level", ref reference, AssetType.Level, generated ? null : "Drop a level here.", assets,
-                    picked => level["level"] = picked))
+            if (generated) changed |= GeneratorInspector.Draw(level, assets);
+            else if (AssetField.Draw("Level", ref reference, AssetType.Level, "Drop a level here.", assets, picked => level["level"] = picked))
             {
                 level["level"] = reference;
                 changed = true;
@@ -232,9 +239,11 @@ internal static class LevelNodeInspector
             ImGui.SetItemTooltip("On: a part of this level, such as a room of a house.\nOff: loaded when someone comes near, such as a city.");
             if (!embedded)
             {
-                changed |= JsonFields.Vector(level, "boundsMin", "From", LevelCooker.DefaultSubLevelMin, 0.5f) |
-                           JsonFields.Vector(level, "boundsMax", "To", LevelCooker.DefaultSubLevelMax, 0.5f) |
-                           JsonFields.Drag(level, "loadDistance", "Load within", LevelCooker.DefaultLoadDistance, 1, 1, 10000);
+                // What is generated knows how far it reaches.
+                if (!generated)
+                    changed |= JsonFields.Vector(level, "boundsMin", "From", LevelCooker.DefaultSubLevelMin, 0.5f) |
+                               JsonFields.Vector(level, "boundsMax", "To", LevelCooker.DefaultSubLevelMax, 0.5f);
+                changed |= JsonFields.Drag(level, "loadDistance", "Load within", LevelCooker.DefaultLoadDistance, 1, 1, 10000);
                 var loads = JsonFields.Number(level["loadDistance"], LevelCooker.DefaultLoadDistance);
                 changed |= JsonFields.Drag(level, "unloadDistance", "Unload beyond", loads * 1.2f, 1, loads, 12000);
             }
