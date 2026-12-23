@@ -11,10 +11,11 @@ namespace Client.Editor.Documents;
 /// </summary>
 internal static class JsonFields
 {
-    public static bool Drag(JsonObject source, string key, string label, f32 fallback, f32 speed, f32 min = 0, f32 max = 0)
+    public static bool Drag(JsonObject source, string key, string label, f32 fallback, f32 speed, f32 min = 0, f32 max = 0,
+        string format = "%.3f")
     {
         var value = Number(source[key], fallback);
-        var changed = ImGui.DragFloat(Label(source, key, label), ref value, speed, min, max);
+        var changed = ImGui.DragFloat(Label(source, key, label), ref value, speed, min, max, format);
         if (changed) source[key] = value;
         return changed | Resettable(source, key);
     }

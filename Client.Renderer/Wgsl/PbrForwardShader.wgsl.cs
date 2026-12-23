@@ -44,6 +44,7 @@ using static BuiltIn;
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(SkyDiffuseCommon))]
@@ -213,6 +214,8 @@ public partial class PbrForwardShader
         const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
         var material = materials.Items[v.MaterialIndex];
         var flags = material.TextureFlags;
+        var positionDx = dpdx(v.WorldPosition.xyz);
+        var positionDy = dpdy(v.WorldPosition.xyz);
 
         // Derivatives first, while control flow is still uniform.
         var geometricNormal = normalize(v.WorldNormal);
@@ -234,6 +237,8 @@ public partial class PbrForwardShader
             ShaderCommon.UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
 
         var baseColor = material.BaseColorFactor;
+        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, v.WorldPosition.xyz,
+            positionDx, positionDy), baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;

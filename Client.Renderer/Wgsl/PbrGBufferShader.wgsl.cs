@@ -22,6 +22,7 @@ using static BuiltIn;
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 public partial class PbrGBufferShader
 {
@@ -137,6 +138,8 @@ public partial class PbrGBufferShader
         const u32 TEX_OCCLUSION = 16u;
         var material = materials.Items[v.MaterialIndex];
         var flags = material.TextureFlags;
+        var positionDx = dpdx(v.WorldPosition.xyz);
+        var positionDy = dpdy(v.WorldPosition.xyz);
 
         // Sampled before any branch: WGSL allows derivatives only where control flow is uniform, which a material read
         // through a varying is not. Slots without a texture hold a small default.
@@ -153,6 +156,8 @@ public partial class PbrGBufferShader
 
         // --- Base Color & Alpha ---
         var baseColor = material.BaseColorFactor;
+        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, v.WorldPosition.xyz,
+            positionDx, positionDy), baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;

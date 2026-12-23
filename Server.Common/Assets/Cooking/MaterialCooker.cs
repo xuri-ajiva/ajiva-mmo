@@ -34,7 +34,7 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter<AlphaMode>() },
+        Converters = { new JsonStringEnumConverter<AlphaMode>(), new JsonStringEnumConverter<SurfacePattern>() },
     };
 
     private readonly Dictionary<string, (AssetId Id, MaterialData Data)> _cooked = new(StringComparer.OrdinalIgnoreCase);
@@ -62,7 +62,9 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         f32? EmissiveStrength = null,
         AlphaMode? AlphaMode = null,
         f32? AlphaCutoff = null,
-        bool? DoubleSided = null);
+        bool? DoubleSided = null,
+        SurfacePattern? Pattern = null,
+        f32? PatternScale = null);
 
     public static bool IsMaterial(string path) => path.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
 
@@ -166,6 +168,13 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
             AlphaMode = source.AlphaMode ?? @base.AlphaMode,
             AlphaCutoff = source.AlphaCutoff ?? @base.AlphaCutoff,
             DoubleSided = source.DoubleSided ?? @base.DoubleSided,
+            Pattern = source.Pattern ?? @base.Pattern,
+            PatternScale = source.PatternScale switch
+            {
+                null => @base.PatternScale,
+                > 0 and var scale when f32.IsFinite(scale) => scale,
+                var scale => throw new InvalidDataException($"{context}: patternScale is {scale}, but has to be above 0."),
+            },
         };
 
     /// <param name="uv">The UV set; null for the base's, or the first one for a texture of its own.</param>

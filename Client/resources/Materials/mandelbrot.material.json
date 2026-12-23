@@ -1,0 +1,2 @@
+// The Mandelbrot set, calculated from the place in the world: 2 km to a unit of the plane, the point i at the origin.
+{ "pattern": "Mandelbrot", "patternScale": 0.0005, "roughness": 0.6 }

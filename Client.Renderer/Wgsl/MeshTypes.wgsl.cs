@@ -23,7 +23,12 @@ public partial struct PbrMaterial(
     f32 alphaCutoff,
     // 0=Opaque, 1=Mask, 2=Blend
     u32 alphaMode,
-    u32 objectId
+    u32 objectId,
+    // Common.Assets.SurfacePattern, and its units per metre.
+    u32 pattern,
+    f32 patternScale,
+    u32 padding0,
+    u32 padding1
 );
 
 [GenerateWgsl]
