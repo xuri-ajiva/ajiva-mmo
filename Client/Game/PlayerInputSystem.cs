@@ -32,7 +32,7 @@ public class PlayerInputSystem(
     public Vector3 CurrentPosition { get; set; }
     public Quaternion CurrentRotation { get; set; }
     private i32 _lastConnectedServerCount;
-    private bool _sentInitialUpdate;
+    private readonly PlayerReports _reports = new();
 
     public void Attach()
     {
@@ -47,7 +47,7 @@ public class PlayerInputSystem(
         if (!networkManager.IsConnected || connectedServers == 0)
         {
             _lastConnectedServerCount = 0;
-            _sentInitialUpdate = false;
+            _reports.Reset();
             return;
         }
 
@@ -68,16 +68,11 @@ public class PlayerInputSystem(
             velocity = Vector3.Zero;
         }
 
-        var serversChanged = connectedServers != _lastConnectedServerCount;
+        if (connectedServers != _lastConnectedServerCount) _reports.Reset();
         _lastConnectedServerCount = connectedServers;
 
-        if (!_sentInitialUpdate || serversChanged
-            || Vector3.Distance(CurrentPosition, bodyPosition) > 0.01f
-            || Quaternion.Dot(CurrentRotation, cameraRotation) < 0.9999f)
-        {
+        if (_reports.IsDue(bodyPosition, cameraRotation, velocity, info.DeltaTime))
             networkManager.SendPlayerUpdate(bodyPosition, cameraRotation, velocity);
-            _sentInitialUpdate = true;
-        }
 
         CurrentPosition = bodyPosition;
         CurrentRotation = cameraRotation;
