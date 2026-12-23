@@ -43,6 +43,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     private readonly GameServerInstanceConfig _config;
     private readonly IAssetSource? _assets;
     private readonly EcsPhysics _ecs;
+    private readonly TriggerWatch _triggers;
     private readonly Action _tickLocked;
     private readonly Lock _levelLock = new();
 
@@ -70,8 +71,9 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
 
     /// <param name="server">Names the level to load; without it the stand-in ground stays.</param>
     /// <param name="assets">Where the level comes from; null when the worker has no asset server.</param>
+    /// <param name="triggers">Hear what goes into the level's triggers. They can't take this system as a dependency.</param>
     public PhysicsSystem(NServerEcs world, GameServerInstanceConfig config, ILogger<PhysicsSystem> logger,
-        ServerConfiguration? server = null, IAssetSource? assets = null)
+        ServerConfiguration? server = null, IAssetSource? assets = null, IEnumerable<ITriggerListener>? triggers = null)
     {
         _world = world;
         _logger = logger;
@@ -80,6 +82,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         if (_levelName is not null) _levelRoot = LevelColliders.LevelAssetId(_levelName);
         _assets = assets;
         _ecs = new EcsPhysics(world, world.DeletedBodies, logger) { IsMirror = world.Mirrors.Contains };
+        _triggers = new TriggerWatch(_ecs, [.. triggers ?? []], world.Mirrors.Contains);
         _tickLocked = TickLocked;
         _ecs.SetStaticWorld(Ground(config));
     }
@@ -333,6 +336,8 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
             _ecs.MarkChanged(entity);
             _stats.Impacts++;
         }
+
+        _triggers.Update(Level?.Triggers ?? []);
 
         foreach (var body in physics.Discarded)
         {
