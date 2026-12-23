@@ -62,7 +62,7 @@ public sealed class CookedAssetTests
     public void The_material_uniform_keeps_the_size_of_its_wgsl_struct()
     {
         // WGSL rounds a struct up to a multiple of 16 bytes; a C# struct that isn't would bind too few bytes.
-        Assert.Equal(64, Marshal.SizeOf<PbrMaterial>());
+        Assert.Equal(80, Marshal.SizeOf<PbrMaterial>());
     }
 
     [Fact]
