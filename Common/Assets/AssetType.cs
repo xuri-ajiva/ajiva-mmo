@@ -22,6 +22,9 @@ public enum AssetType : u16
 
     /// <summary>No blobs; depends on every published shader, so a client loads them all with one closure.</summary>
     ShaderSet = 8,
+
+    /// <summary>A short sound (<see cref="SoundBlobHeader"/>), only on the <see cref="AssetChannels.Audio"/> channel.</summary>
+    Sound = 9,
 }
 
 /// <summary>

@@ -1,6 +1,13 @@
 using System.Buffers.Binary;
 
-namespace Client.Audio;
+namespace Server.Common.Assets.Cooking;
+
+/// <summary>The samples of a WAV file, from -1 to 1. Files with 32-bit float can go beyond that.</summary>
+/// <param name="Channels">One or two of the same length.</param>
+public sealed record WavData(i32 SampleRate, f32[][] Channels)
+{
+    public i32 Frames => Channels[0].Length;
+}
 
 /// <summary>Reads and writes WAV files with one or two channels.</summary>
 public static class WavFile
@@ -9,7 +16,7 @@ public static class WavFile
 
     /// <summary>Reads PCM with 8, 16, 24 or 32 bits, or 32-bit float.</summary>
     /// <exception cref="InvalidDataException">It is no such file or cut off.</exception>
-    public static Sound Read(string name, ReadOnlySpan<u8> file, SoundRange? range = null)
+    public static WavData Read(string name, ReadOnlySpan<u8> file)
     {
         if (file.Length < 12 || !file.StartsWith("RIFF"u8) || !file[8..].StartsWith("WAVE"u8))
             throw new InvalidDataException($"{name} is not a WAV file.");
@@ -21,7 +28,7 @@ public static class WavFile
             if (size > rest.Length - 8) throw new InvalidDataException($"{name} is cut off.");
             var chunk = rest.Slice(8, (i32)size);
             if (rest.StartsWith("fmt "u8)) format = chunk;
-            else if (rest.StartsWith("data"u8)) return Decode(name, format, chunk, range);
+            else if (rest.StartsWith("data"u8)) return Decode(name, format, chunk);
             // Chunks begin at even places, but some programs leave the last one without its padding.
             rest = rest[Math.Min(rest.Length, 8 + (i32)size + (i32)(size & 1))..];
         }
@@ -29,7 +36,7 @@ public static class WavFile
         throw new InvalidDataException($"{name} has no samples.");
     }
 
-    private static Sound Decode(string name, ReadOnlySpan<u8> format, ReadOnlySpan<u8> data, SoundRange? range)
+    private static WavData Decode(string name, ReadOnlySpan<u8> format, ReadOnlySpan<u8> data)
     {
         if (format.Length < 16) throw new InvalidDataException($"{name} doesn't say which format it has.");
         var encoding = BinaryPrimitives.ReadUInt16LittleEndian(format);
@@ -47,16 +54,15 @@ public static class WavFile
         var frameBytes = channels * bits / 8;
         var frames = data.Length / frameBytes;
         if (frames == 0) throw new InvalidDataException($"{name} is empty.");
-        var left = new f32[frames];
-        var right = channels == 2 ? new f32[frames] : null;
-        for (var i = 0; i < frames; i++)
+        var samples = new f32[channels][];
+        for (var channel = 0; channel < channels; channel++)
         {
-            var frame = data.Slice(i * frameBytes, frameBytes);
-            left[i] = Sample(frame, encoding, bits);
-            right?[i] = Sample(frame[(bits / 8)..], encoding, bits);
+            samples[channel] = new f32[frames];
+            for (var i = 0; i < frames; i++)
+                samples[channel][i] = Sample(data[(i * frameBytes + channel * bits / 8)..], encoding, bits);
         }
 
-        return new Sound(name, sampleRate, left, right, range);
+        return new WavData(sampleRate, samples);
     }
 
     private static f32 Sample(ReadOnlySpan<u8> bytes, u16 encoding, u16 bits) => (encoding, bits) switch

@@ -1,19 +1,18 @@
 using System.Buffers.Binary;
+using Server.Common.Assets.Cooking;
 using Xunit;
 
-namespace Client.Audio.Tests;
+namespace Common.Tests.Assets;
 
-public class WavFileTests
+public sealed class WavFileTests
 {
     [Fact]
     public void WrittenFileIsReadAgain()
     {
         var sound = WavFile.Read("test", WavFile.Write([0.1f, -0.2f, 0.3f, -0.4f], 44100, 2));
 
-        Assert.Equal((44100, 2, true), (sound.SampleRate, sound.Frames, sound.IsStereo));
-        Assert.Equal([0.1f, 0.3f], sound.Left);
-        Assert.Equal([-0.2f, -0.4f], sound.Right);
-        Assert.Equal(-0.05f, sound.Mono[0], 1e-6f);
+        Assert.Equal(44100, sound.SampleRate);
+        Assert.Equal([[0.1f, 0.3f], [-0.2f, -0.4f]], sound.Channels);
     }
 
     [Theory]
@@ -23,8 +22,8 @@ public class WavFileTests
     [InlineData(32, new u8[] { 0, 0, 0, 128, 0, 0, 0, 0, 0, 0, 0, 64 })]
     public void PcmIsRead(i32 bits, u8[] data)
     {
-        Assert.Equal([-1, 0, 0.5f], WavFile.Read("test", File(1, bits, data)).Left);
-        Assert.Equal([-1, 0, 0.5f], WavFile.Read("test", File(0xFFFE, bits, data)).Left);
+        Assert.Equal([-1, 0, 0.5f], WavFile.Read("test", File(1, bits, data)).Channels[0]);
+        Assert.Equal([-1, 0, 0.5f], WavFile.Read("test", File(0xFFFE, bits, data)).Channels[0]);
     }
 
     [Fact]
