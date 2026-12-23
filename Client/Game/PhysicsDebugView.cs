@@ -15,7 +15,7 @@ namespace Client.Game;
 /// Bodies are drawn where physics has them, at the last tick; what is drawn of an entity glides between ticks, so a fast
 /// one is a little ahead of its picture.
 /// </remarks>
-public sealed class PhysicsDebugView(NClientEcsWorld world, ClientPhysicsSystem physics, WalkingPlayer player, Scene scene)
+public sealed class PhysicsDebugView(NClientEcsWorld world, ClientPhysicsSystem physics, PlayerCamera playerCamera, Scene scene)
     : IDebugLineSource
 {
     public static readonly Vector4 Level = new(0.55f, 0.6f, 0.65f, 0.5f), Resting = new(0.3f, 0.55f, 1, 0.9f),
@@ -39,7 +39,7 @@ public sealed class PhysicsDebugView(NClientEcsWorld world, ClientPhysicsSystem 
     {
         var from = camera.View.Position;
         // Somebody who looks on sees the player; from inside its head there is nothing to see.
-        if ((Colliders || camera.IsObserved || camera.View.Position != player.Eye) && player.State is { } walking)
+        if ((Colliders || !playerCamera.IsFirstPerson) && playerCamera.Player.State is { } walking)
             lines.Add(walking.Outline.Shape, walking.Outline.Transform, default, Player);
         if (Colliders)
         {

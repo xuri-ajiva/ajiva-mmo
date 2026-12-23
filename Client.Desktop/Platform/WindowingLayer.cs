@@ -15,7 +15,8 @@ public class WindowingLayer(
     LayerStack layerStack,
     IHostApplicationLifetime lifetime,
     ILogger<WindowingLayer> logger,
-    MouseCapture? capture = null) : IRenderLayer
+    MouseCapture? capture = null,
+    DebugPanels? panels = null) : IRenderLayer
 {
     public void Attach()
     {
@@ -114,6 +115,9 @@ public class WindowingLayer(
                 break;
             case SDLEventType.KeyDown when _mouseHeld && SdlInputMapper.ToAjivaKey(sdlEvent.Key.Scancode) == MouseCapture.ReleaseKey:
                 capture?.Captured = false;
+                break;
+            case SDLEventType.KeyDown when panels is not null && SdlInputMapper.ToAjivaKey(sdlEvent.Key.Scancode) == DebugPanels.ToggleKey:
+                if (sdlEvent.Key.Repeat == 0) panels.Shown = !panels.Shown;
                 break;
             case SDLEventType.KeyDown:
                 if (sdlEvent.Key.Repeat == 0)

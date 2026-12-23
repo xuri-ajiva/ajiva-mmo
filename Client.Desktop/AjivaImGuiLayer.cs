@@ -30,11 +30,13 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
     private readonly IServiceProvider _serviceProvider;
     private readonly WindowingLayer _windowingLayer;
     private readonly ImGuiPlatform _imGuiPlatform;
+    private readonly DebugPanels? _panels;
 
     public AjivaImGuiLayer(ILogger<AjivaImGuiLayer> logger, LayerStack layerStack, GpuContext gpu,
         GpuRetireQueue retireQueue, GpuUploadQueue uploadQueue, GpuLeakReporter leakReporter,
         PeriodicUpdater periodicUpdater,
-        IServiceProvider serviceProvider, WindowingLayer windowingLayer, ImGuiPlatform imGuiPlatform)
+        IServiceProvider serviceProvider, WindowingLayer windowingLayer, ImGuiPlatform imGuiPlatform,
+        DebugPanels? panels = null)
     {
         _logger = logger;
         _layerStack = layerStack;
@@ -46,6 +48,7 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
         _serviceProvider = serviceProvider;
         _windowingLayer = windowingLayer;
         _imGuiPlatform = imGuiPlatform;
+        _panels = panels;
         // find all types that implement IAjivaLayer
 #if DEBUG
         _layerTypes = [];
@@ -166,6 +169,7 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
         ImGui.PushFont(_quicksandFont, 0);
         ImGui.DockSpaceOverViewport(0, ImGui.GetMainViewport(), ImGuiDockNodeFlags.PassthruCentralNode);
         using var activity = Instrumentation.Instance?.StartActivity(ActivityKind.Client, name: "Queue");
+        var showPanels = _panels is not { Shown: false };
 
         foreach (var layer in _layerStack.LayersSpan)
         {
@@ -189,7 +193,7 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
                 }
             }
 
-            if (layer is IUiRenderLayer uiRenderLayer)
+            if (showPanels && layer is IUiRenderLayer uiRenderLayer)
             {
                 ImGuiErrorRecoveryState recovery = default;
                 ImGuiP.ErrorRecoveryStoreState(ref recovery);
@@ -206,12 +210,15 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<AjivaKeyb
             }
         }
 
-        if (_showOverlay)
-            RenderMetrics(info);
-        if (_demoWindow)
-            ImGui.ShowDemoWindow();
+        if (showPanels)
+        {
+            if (_showOverlay)
+                RenderMetrics(info);
+            if (_demoWindow)
+                ImGui.ShowDemoWindow();
 
-        RenderLayerControls();
+            RenderLayerControls();
+        }
 
         ImGui.PopFont();
 

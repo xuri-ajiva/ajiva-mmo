@@ -28,8 +28,13 @@ public class ViewPortRenderer(
     Instanced3dDeferredRenderer renderer,
     IEnumerable<IViewportOverlay> overlays,
     IViewportHeader? header = null,
-    MouseCapture? capture = null) : IRenderLayer
+    MouseCapture? capture = null,
+    DebugPanels? panels = null) : IRenderLayer
 {
+    /// <summary>For the scene without panels: a window of its own, so that the docked one keeps its place.</summary>
+    private const ImGuiWindowFlags WholeWindow = ImGuiWindowFlags.NoDecoration | ImGuiWindowFlags.NoDocking |
+        ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoBringToFrontOnFocus;
+
     private readonly IViewportOverlay[] _overlays = [.. overlays];
 
     public void Attach() => renderer.Initiallize();
@@ -44,7 +49,7 @@ public class ViewPortRenderer(
     {
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(0, 0));
 
-        if (!ImGui.Begin("Scene"))
+        if (!BeginScene())
         {
             ImGui.End();
             ImGui.PopStyleVar();
@@ -88,6 +93,19 @@ public class ViewPortRenderer(
 
         ImGui.End();
         ImGui.PopStyleVar();
+    }
+
+    private bool BeginScene()
+    {
+        if (panels is not { Shown: false }) return ImGui.Begin("Scene");
+        var viewport = ImGui.GetMainViewport();
+        ImGui.SetNextWindowPos(viewport.Pos);
+        ImGui.SetNextWindowSize(viewport.Size);
+        ImGui.SetNextWindowViewport(viewport.ID);
+        ImGui.PushStyleVar(ImGuiStyleVar.WindowBorderSize, 0);
+        var open = ImGui.Begin("##WholeScene", WholeWindow);
+        ImGui.PopStyleVar();
+        return open;
     }
 
     public ref bool Enabled => ref _enabled;

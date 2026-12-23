@@ -39,6 +39,7 @@ Log.Logger = new LoggerConfiguration()
 builder.AddServiceDefaults();
 builder.Services.AddSingleton(logWidget);
 builder.Services.AddSingleton<MouseCapture>();
+builder.Services.AddSingleton<DebugPanels>();
 builder.Services.AddSingleton(builder.Configuration.GetSection("Window").Get<WindowConfig>() ??
                               new WindowConfig());
 
