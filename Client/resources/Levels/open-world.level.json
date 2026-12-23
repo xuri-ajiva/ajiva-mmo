@@ -1,9 +1,10 @@
 // One big world, 1.4 km wide, with cities that load when someone comes near and are gone again when everyone has left.
-// "generator" and "seed" can take the place of "level" in a city once something generates them.
+// The forests between the roads are generated in the cook, each from its own seed.
 {
   "assets": {
     "cube": "../Props/cube.obj",
     "shapes": "../Props/shapes.obj",
+    "stone": "../Props/shapes.obj#material/Stone",
     "fountain": "../Props/fountain.prefab.json",
     "planter": "../Props/planter.prefab.json",
     "crates": "../Props/crate-stack.prefab.json",
@@ -63,6 +64,15 @@
     { "name": "PlayerSpawn", "position": [0, 1, 7], "marker": "player_spawn", "tags": ["player_spawn"] },
     // A camp by the road.
     { "name": "Camp", "position": [-127, -0.05, 85], "children": [{"name": "Fire", "prefab": "@campfire", "channels": "actor"}, {"name": "Crates", "position": [4, 0.5, 1], "prefab": "@crates", "channels": "actor"}, {"name": "LogA", "position": [-2.4, 0.25, 0], "scale": [0.5, 0.5, 2.6], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"}, "rotation": [15, 0, 0]}, {"name": "LogB", "position": [0.6, 0.25, -2.5], "scale": [2.6, 0.5, 0.5], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"}, "rotation": [8, 0, 0]}, {"name": "Tree1", "position": [7.89824, 0, 4.31483], "rotation": [45, 0, 0], "prefab": "@tree", "channels": "visual"}, {"name": "Tree2", "position": [-0.2628, 0, 8.99616], "rotation": [144, 0, 0], "prefab": "@tree", "channels": "visual"}, {"name": "Tree3", "position": [-6.63654, 0, 6.07917], "rotation": [216, 0, 0], "prefab": "@tree", "channels": "visual"}, {"name": "Tree4", "position": [-8.07083, 0, -3.98268], "rotation": [324, 0, 0], "prefab": "@tree", "channels": "visual"}, {"name": "Tree5", "position": [1.67861, 0, -8.84207], "rotation": [441, 0, 0], "prefab": "@tree", "channels": "visual"}] },
+    // Forests halfway between two roads, clear of them and of the cities.
+    { "name": "ForestEastSoutheast", "position": [259, -0.05, 107], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 1, "parameters": {"radius": 60, "density": 0.85, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
+    { "name": "ForestSouthSoutheast", "position": [107, -0.05, 259], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 2, "parameters": {"radius": 60, "density": 0.7, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
+    { "name": "ForestSouthSouthwest", "position": [-107, -0.05, 259], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 3, "parameters": {"radius": 60, "density": 0.9, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
+    { "name": "ForestWestSouthwest", "position": [-259, -0.05, 107], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 4, "parameters": {"radius": 60, "density": 0.85, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
+    { "name": "ForestWestNorthwest", "position": [-259, -0.05, -107], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 5, "parameters": {"radius": 60, "density": 0.6, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
+    { "name": "ForestNorthNorthwest", "position": [-107, -0.05, -259], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 6, "parameters": {"radius": 60, "density": 0.9, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
+    { "name": "ForestNorthNortheast", "position": [107, -0.05, -259], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 7, "parameters": {"radius": 60, "density": 0.8, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
+    { "name": "ForestEastNortheast", "position": [259, -0.05, -107], "tags": ["outdoor"], "sublevel": {"generator": "forest", "seed": 8, "parameters": {"radius": 60, "density": 0.75, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone"}, "loadDistance": 170, "unloadDistance": 210} },
     // Hills around the edge and between the roads.
     { "name": "Hill01", "position": [-26.97287, -2, 642.97283], "rotation": [112.62965, 0, 0], "scale": [156.99552, 70.196, 112.98318], "mesh": "@shapes#mesh/Orb", "material": "@grass", "physics": {"body": "static", "material": "stone"} },
     { "name": "Hill02", "position": [102.22367, -2, 618.60829], "rotation": [179.21607, 0, 0], "scale": [145.9354, 51.71655, 122.74321], "mesh": "@shapes#mesh/Orb", "material": "@grass", "physics": {"body": "static", "material": "stone"} },
