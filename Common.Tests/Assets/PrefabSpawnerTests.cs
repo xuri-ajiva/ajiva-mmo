@@ -89,6 +89,7 @@ public sealed class PrefabSpawnerTests
         new PrefabData([new PrefabEntity(-1, []), new PrefabEntity(2, []), new PrefabEntity(-1, [])]),
         new PrefabData([new PrefabEntity(-1, [new PrefabComponent(new ComponentTypeId(1), [])])]),
         new PrefabData([new PrefabEntity(-1, [new PrefabComponent(LocalReference.ComponentTypeId, [])])]),
+        new PrefabData([new PrefabEntity(-1, [], AssetId.FromKey("lamp/prefab"))]),
     ];
 
     [Theory]

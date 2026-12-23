@@ -288,7 +288,6 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
         var name = AssetPreviewResolver.ExpandAlias(reference.Trim(), context.Doc.Assets);
         if (!name.EndsWith(LevelCooker.LevelSuffix, StringComparison.OrdinalIgnoreCase))
         {
-            if (embedded) throw new InvalidDataException("Only the file of a level can be put into this one for good.");
             string? problem = null;
             var geometry = assets?.Model(context.Resolve(reference), out problem);
             foreach (var part in geometry?.Instances ?? [])

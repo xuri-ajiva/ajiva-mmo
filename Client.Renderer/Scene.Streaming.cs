@@ -88,6 +88,7 @@ public partial class Scene
 
             (_collection, _level) = (collection, level);
             _streaming.SetOuter(StreamedLevel.In(level.SubLevels, _root));
+            _lookedAround = false;
             return _published = Merged();
         }
 
@@ -131,6 +132,7 @@ public partial class Scene
             foreach (var buffer in draws.Buffers) buffer.Write();
             _collection.Meshes.AddRange(draws.Buffers);
             _streaming.SetInner(part.Level, StreamedLevel.In(data.SubLevels, _root, part.Level));
+            _lookedAround = false;
             LoadingEnded(part);
             Publish();
         }

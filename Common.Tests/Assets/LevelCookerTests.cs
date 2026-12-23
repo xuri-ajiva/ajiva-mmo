@@ -96,13 +96,13 @@ public sealed class LevelCookerTests
                 """);
         }
 
-        public (CookSession Session, AssetId Id) CookLevel(string levelFileName, string json, bool allowNewTags = false)
+        public (CookSession Session, AssetId Id) CookLevel(string levelFileName, string json, bool allowNewTags = false, IBlobStore? store = null)
         {
             var levelPath = Path.Combine(LevelsDir, levelFileName);
             File.WriteAllText(levelPath, json);
             var project = AssetProject.FindUpwards(LevelsDir, ProjectRoot);
             Assert.NotNull(project);
-            var session = new CookSession(new MemoryBlobStore());
+            var session = new CookSession(store ?? new MemoryBlobStore());
             var models = new ModelSources(session, new SourceFiles(ProjectRoot), null, new ModelCookOptions("", Layout),
                 NullLogger.Instance);
             var cooker = new LevelCooker(session, new Dictionary<AssetId, AssetType>(), models, project.Tags,
@@ -364,91 +364,44 @@ public sealed class LevelCookerTests
     }
 
     [Fact]
-    public void Embedded_sublevel_flattens_into_parent_with_world_transform()
+    public void An_embedded_level_is_a_reference_that_is_always_there()
     {
         using var kit = new ProjectKit();
         File.WriteAllText(Path.Combine(kit.LevelsDir, "room.level.json"), """
             {
               "assets": { "box": "../Props/box.obj" },
-              "nodes": [
-                { "name": "Floor", "position": [0, 0, 0], "mesh": "@box#mesh/Box", "material": "@box#material/Red" },
-                { "name": "Torch", "position": [0, 2, 0], "light": { "color": [1, 0.5, 0], "intensity": 5, "radius": 8 } }
-              ]
+              "nodes": [ { "name": "Floor", "mesh": "@box#mesh/Box", "material": "@box#material/Red" } ]
             }
             """);
-
-        var (session, parentId) = kit.CookLevel("house.level.json", """
-            {
-              "assets": { "room": "room.level.json" },
-              "nodes": [
-                { "name": "EastWing", "position": [20, 0, 5], "sublevel": { "level": "@room", "embedded": true } }
-              ]
-            }
-            """);
-
-        var parentEntry = session.Entries.Single(e => e.Id == parentId);
-        var render = ReadBlob<LevelRenderData>(session, parentEntry, AssetChannels.Render);
-        Assert.Empty(render.SubLevels);
-        var floor = Assert.Single(render.Geometry.Instances);
-        Assert.Equal(new Vector3(20, 0, 5), floor.Transform.Translation);
-        var light = Assert.Single(render.Lights);
-        Assert.Equal(new Vector3(20, 2, 5), light.Position);
-    }
-
-    [Fact]
-    public void Embedded_levels_bring_all_they_have_and_their_own_names()
-    {
-        using var kit = new ProjectKit();
-        File.WriteAllText(Path.Combine(kit.LevelsDir, "closet.level.json"), """
-            { "nodes": [ { "name": "Hook", "marker": "hook", "position": [0, 1, 0] } ] }
-            """);
-        File.WriteAllText(Path.Combine(kit.LevelsDir, "room.level.json"), """
-            {
-              "assets": { "thing": "../Props/box.obj", "closet": "closet.level.json" },
-              "preload": { "extra": "@thing#material/Red" },
-              "physicsMaterials": { "floor": { "friction": 0.9 } },
-              "environment": { "sun": { "timeOfDay": 3 } },
-              "nodes": [
-                { "name": "Floor", "mesh": "@thing#mesh/Box", "material": "@thing#material/Red", "physics": { "material": "floor" } },
-                { "name": "Mood", "zone": { "size": [4, 4, 4], "fog": { "density": 0.5 } } },
-                { "name": "Door", "trigger": { "size": [1, 2, 1] }, "script": { "type": "Door", "slots": { "opens": "#Floor" } } },
-                { "name": "Closet", "position": [0, 0, 3], "sublevel": { "level": "@closet", "embedded": true } },
-                { "name": "Garden", "position": [0, 0, 9], "sublevel": { "level": "garden/level" } }
-              ]
-            }
-            """);
-
         var (session, id) = kit.CookLevel("house.level.json", """
             {
               "assets": { "room": "room.level.json" },
-              "physicsMaterials": { "floor": { "friction": 0.1 } },
-              "environment": { "sun": { "timeOfDay": 15 } },
               "nodes": [
-                { "name": "A", "sublevel": { "level": "@room", "embedded": true } },
-                { "name": "B", "position": [10, 0, 0], "rotation": [180, 0, 0], "scale": [2, 2, 2], "sublevel": { "level": "@room", "embedded": true } }
+                { "name": "EastWing", "position": [20, 0, 5], "scale": [2, 2, 2], "sublevel": { "level": "@room", "embedded": true, "loadDistance": 5 } },
+                { "name": "Garden", "sublevel": { "level": "garden/level", "embedded": true } },
+                { "name": "City", "sublevel": { "level": "city/level" } }
               ]
             }
             """);
 
-        var entry = session.Entries.Single(e => e.Id == id);
-        var render = ReadBlob<LevelRenderData>(session, entry, AssetChannels.Render);
-        var collision = ReadBlob<LevelCollisionData>(session, entry, AssetChannels.Collision);
-        var logic = ReadBlob<LevelLogicData>(session, entry, AssetChannels.Logic);
+        var room = LevelCooker.IdOf("room");
+        Assert.Contains(session.Entries, entry => entry.Id == room);
+        var house = session.Entries.Single(entry => entry.Id == id);
+        Assert.DoesNotContain(house.Dependencies, dependency => dependency.Id == room);
+        var render = ReadBlob<LevelRenderData>(session, house, AssetChannels.Render);
+        Assert.Empty(render.Geometry.Instances);
+        var wing = render.SubLevels[0];
+        Assert.Equal(("EastWing", room, new Vector3(20, 0, 5), new Vector3(2)), (wing.Name, wing.Level, wing.Position, wing.Scale));
+        Assert.Equal([true, true, false], StreamedLevel.In(render.SubLevels, id).Select(level => level.IsAlwaysThere));
+    }
 
-        Assert.Equal(15, render.Environment!.Sun!.TimeOfDay);
-        Assert.Equal(["A/Mood", "B/Mood"], render.Zones.Select(zone => zone.Name));
-        Assert.Equal([new Vector3(4), new Vector3(8)], render.Zones.Select(zone => zone.Size));
-        Assert.Equal(["A/Door", "B/Door"], collision.Triggers.Select(trigger => trigger.Name));
-        Assert.Equal(["A/Floor", "B/Floor"], logic.Scripts.Select(script => script.Slots["opens"].Text));
-        Assert.Equal(["A/extra", "B/extra"], logic.Preload.Keys.Order());
-        Assert.All(collision.Instances, floor => Assert.Equal(0.9f, collision.Materials[floor.MaterialIndex].Friction));
-        Assert.Equal(["A/Closet/Hook", "B/Closet/Hook"], logic.Markers.Select(marker => marker.Name));
-        Assert.True(Vector3.Distance(new Vector3(10, 2, -6), logic.Markers[1].Position) < 1e-4f);
-        var garden = render.SubLevels[1];
-        Assert.Equal(("B/Garden", new Vector3(2)), (garden.Name, garden.Scale));
-        Assert.True(Vector3.Distance(new Vector3(10, 0, -18), garden.Position) < 1e-4f);
-        // Only what is asked for becomes an asset: an embedded level is part of its parent.
-        Assert.DoesNotContain(session.Entries, e => e.Id == AssetId.FromKey("room/level"));
+    [Fact]
+    public void An_embedded_level_whose_file_is_missing_does_not_cook()
+    {
+        using var kit = new ProjectKit();
+        var error = Assert.Throws<InvalidDataException>(() => kit.CookLevel("house.level.json",
+            """{ "nodes": [ { "sublevel": { "level": "gone.level.json", "embedded": true } } ] }"""));
+        Assert.Contains("gone.level.json", error.Message);
     }
 
     [Fact]

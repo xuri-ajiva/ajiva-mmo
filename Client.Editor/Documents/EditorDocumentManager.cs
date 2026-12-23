@@ -673,7 +673,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         }
     }
 
-    /// <summary>A level put into another: for good if it can be, as one of the catalog without a file can only be streamed.</summary>
+    /// <summary>A level put into another: always there if its file is a part of this project, and streamed otherwise.</summary>
     private static JsonObject SubLevel(string reference, LevelDocument into)
     {
         var level = new JsonObject { ["level"] = reference };

@@ -1,5 +1,6 @@
 using System.Numerics;
 using Common.Assets;
+using Common.Ecs;
 using Server.Common.Assets.Cooking;
 using Xunit;
 
@@ -85,78 +86,152 @@ public sealed class LevelStreamingTests
         Assert.Equal(["+comes", "+moves"], host.Take().Order());
     }
 
-    /// <summary>The same rooms, once put in by the cook and once streamed, turned, scaled and inside each other.</summary>
     [Fact]
-    public async Task A_streamed_level_has_what_it_would_have_if_it_were_embedded()
+    public void A_level_that_is_always_there_loads_however_far_away()
+    {
+        var host = new Host();
+        var streaming = new LevelStreaming(host);
+        streaming.SetOuter(StreamedLevel.In([Sub("room", default, LevelSubLevel.AnyDistance, LevelSubLevel.AnyDistance)], Root));
+        streaming.Update(new Vector3(1e6f, 0, 0));
+        Assert.Equal(["+room"], host.Take());
+        streaming.Update(new Vector3(-1e7f, 0, 0));
+        Assert.Empty(host.Take());
+    }
+
+    [Fact]
+    public async Task A_level_has_the_latest_version_of_what_is_always_there()
     {
         using var kit = new LevelCookerTests.ProjectKit();
-        File.WriteAllText(Path.Combine(kit.LevelsDir, "closet.level.json"), """
+        kit.CookLevel("room.level.json", Room(0));
+        var (house, _) = kit.CookLevel("house.level.json", """
+            { "nodes": [
+                { "name": "A", "position": [5, 0, 0], "sublevel": { "level": "room.level.json", "embedded": true } },
+                { "name": "B", "position": [-5, 0, 0], "sublevel": { "level": "room.level.json", "embedded": true } } ] }
+            """);
+        var catalog = house.BuildCatalog(null);
+        // Far outside of what the house knew of the room when it was cooked, and on one side of the border only.
+        Func<Vector3, Vector3, bool> wanted = (_, max) => max.X > 900;
+        var before = new CookedSource(house.Store, catalog);
+        Assert.Empty((await LevelColliders.LoadAsync(before, "house", wanted, TestContext.Current.CancellationToken)).Colliders);
+
+        var (changed, _) = kit.CookLevel("room.level.json", Room(1000), store: house.Store);
+        var after = new CookedSource(house.Store, changed.BuildCatalog(catalog));
+        var colliders = await LevelColliders.LoadAsync(after, "house", wanted, TestContext.Current.CancellationToken);
+        Assert.Equal([995, 1005], colliders.Colliders.Select(collider => collider.Transform.Position.X).Order());
+        Assert.Same(colliders.Colliders[0].Shape, colliders.Colliders[1].Shape);
+        var entities = await LevelEntities.LoadAsync(after, "house", token: TestContext.Current.CancellationToken);
+        Assert.Equal(["A/Boss", "B/Boss"], entities.Spawns.Select(spawn => spawn.Spawn.Name).Order());
+        Assert.All(entities.Spawns, spawn => Assert.InRange(spawn.Spawn.Position.X, 990, 1010));
+
+        static string Room(i32 x) => $$"""
             {
               "assets": { "box": "../Props/box.obj", "boss": "../Props/boss.prefab.json" },
               "nodes": [
-                { "name": "Shelf", "position": [0, 1, 0], "mesh": "@box#mesh/Box", "material": "@box#material/Red" },
-                { "name": "Boss", "position": [1, 0, 0], "rotation": [30, 0, 0], "prefab": "@boss" },
-                { "name": "Lamp", "light": { "type": "spot" } }
+                { "name": "Floor", "position": [{{x}}, 0, 0], "mesh": "@box#mesh/Box", "material": "@box#material/Red" },
+                { "name": "Boss", "position": [{{x}}, 0, 0], "prefab": "@boss" }
               ]
             }
-            """);
-        File.WriteAllText(Path.Combine(kit.LevelsDir, "room.level.json"), Room(embedded: false));
-        File.WriteAllText(Path.Combine(kit.LevelsDir, "whole-room.level.json"), Room(embedded: true));
-        var embedded = await LoadAsync("whole-room", embedded: true);
-        var streamed = await LoadAsync("room", embedded: false);
+            """;
+    }
 
-        Assert.Equal(4, embedded.Colliders.Colliders.Count);
+    [Fact]
+    public async Task What_a_level_spawns_follows_a_prefab_deep_inside_it()
+    {
+        using var kit = new LevelCookerTests.ProjectKit();
+        var captain = Path.Combine(kit.PropsDir, "captain.prefab.json");
+        void WriteCaptain(i32 health) => File.WriteAllText(captain,
+            $$"""{ "entities": [ { "components": { "Health": { "Current": {{health}}, "Max": 9 } } } ] }""");
+        WriteCaptain(1);
+        File.WriteAllText(Path.Combine(kit.PropsDir, "guard.prefab.json"), """{ "entities": [ {}, { "parent": 0, "prefab": "captain.prefab.json" } ] }""");
+        File.WriteAllText(Path.Combine(kit.LevelsDir, "room.level.json"), """{ "nodes": [ { "name": "Guard", "prefab": "../Props/guard.prefab.json" } ] }""");
+        var (house, _) = kit.CookLevel("house.level.json", """{ "nodes": [ { "name": "A", "sublevel": { "level": "room.level.json", "embedded": true } } ] }""");
+        var catalog = house.BuildCatalog(null);
+        var before = await LoadAsync(catalog);
+
+        WriteCaptain(2);
+        var changed = new CookSession(house.Store);
+        var id = new PrefabCooker(changed, new Dictionary<AssetId, AssetType>()).Cook(captain, "captain");
+        var after = await LoadAsync(changed.BuildCatalog(catalog));
+
+        Assert.Contains(id, before.Assets);
+        Assert.False(before.Content.SetEquals(after.Content));
+        Assert.Equal((1, 2), (HealthOf(before), HealthOf(after)));
+
+        Task<LevelEntities> LoadAsync(AssetCatalog revision) =>
+            LevelEntities.LoadAsync(new CookedSource(house.Store, revision), "house", token: TestContext.Current.CancellationToken);
+
+        static i32 HealthOf(LevelEntities entities) => ComponentTypes.Get<Health>().Read(Assert.Single(entities.Spawns).Prefab.Entities
+            .SelectMany(entity => entity.Components).Single(component => component.Type == Health.ComponentTypeId).Data).Current;
+    }
+
+    /// <summary>The same rooms, once written into the level and once levels of their own, turned, scaled and inside each other.</summary>
+    [Fact]
+    public async Task A_streamed_level_has_what_it_would_have_if_its_nodes_were_in_the_outer_one()
+    {
+        using var kit = new LevelCookerTests.ProjectKit();
+        File.WriteAllText(Path.Combine(kit.LevelsDir, "closet.level.json"), Level(Closet("")));
+        File.WriteAllText(Path.Combine(kit.LevelsDir, "room.level.json"),
+            Level(Room("", """ "sublevel": { "level": "closet.level.json", "embedded": true } """)));
+        const string room = """ "sublevel": { "level": "room.level.json" } """;
+        var streamed = await LoadAsync(room, room);
+        var written = await LoadAsync(Written("A/"), Written("B/"));
+
+        Assert.Equal(4, written.Colliders.Colliders.Count);
         Assert.Equal(4, streamed.Colliders.Colliders.Count);
-        foreach (var (want, got) in embedded.Colliders.Colliders.OrderBy(Order).Zip(streamed.Colliders.Colliders.OrderBy(Order)))
+        foreach (var (want, got) in written.Colliders.Colliders.OrderBy(Order).Zip(streamed.Colliders.Colliders.OrderBy(Order)))
         {
             Near(want.Transform.Position, got.Transform.Position);
             Near(Vector3.Transform(new Vector3(1, 2, 3), want.Transform.Rotation), Vector3.Transform(new Vector3(1, 2, 3), got.Transform.Rotation));
             Assert.Equal(want.Material, got.Material);
         }
 
-        foreach (var (want, got) in embedded.Colliders.Triggers.OrderBy(t => t.Name).Zip(streamed.Colliders.Triggers.OrderBy(t => t.Name)))
+        foreach (var (want, got) in written.Colliders.Triggers.OrderBy(t => t.Name).Zip(streamed.Colliders.Triggers.OrderBy(t => t.Name)))
         {
             Assert.Equal((want.Name, want.Size), (got.Name, got.Size));
             Near(want.Position, got.Position);
             Near(want.Effects!.Wind!.Value, got.Effects!.Wind!.Value);
         }
 
-        Assert.Equal(2, embedded.Colliders.Volumes.Count);
+        Assert.Equal(2, written.Colliders.Volumes.Count);
         Assert.Equal(2, streamed.Colliders.Volumes.Count);
-        Assert.Equal(2, embedded.Entities.Spawns.Count);
-        foreach (var (want, got) in embedded.Entities.Spawns.OrderBy(s => s.Spawn.Name).Zip(streamed.Entities.Spawns.OrderBy(s => s.Spawn.Name)))
+        Assert.Equal(2, written.Entities.Spawns.Count);
+        foreach (var (want, got) in written.Entities.Spawns.OrderBy(s => s.Spawn.Name).Zip(streamed.Entities.Spawns.OrderBy(s => s.Spawn.Name)))
         {
             Assert.Equal((want.Spawn.Name, want.Spawn.Scale), (got.Spawn.Name, got.Spawn.Scale));
             Near(want.Spawn.Position, got.Spawn.Position);
         }
 
-        async Task<(LevelColliderSet Colliders, LevelEntities Entities)> LoadAsync(string room, bool embedded)
+        async Task<(LevelColliderSet Colliders, LevelEntities Entities)> LoadAsync(string a, string b)
         {
-            var (session, _) = kit.CookLevel("house.level.json", $$"""
-                {
-                  "nodes": [
-                    { "name": "A", "position": [5, 0, 0], "sublevel": { "level": "{{room}}.level.json", "embedded": {{(embedded ? "true" : "false")}} } },
-                    { "name": "B", "position": [-5, 1, 2], "rotation": [90, 0, 0], "scale": [2, 2, 2],
-                      "sublevel": { "level": "{{room}}.level.json", "embedded": {{(embedded ? "true" : "false")}} } }
-                  ]
-                }
-                """);
+            var (session, _) = kit.CookLevel("house.level.json", Level($$"""
+                { "name": "A", "position": [5, 0, 0], {{a}} },
+                { "name": "B", "position": [-5, 1, 2], "rotation": [90, 0, 0], "scale": [2, 2, 2], {{b}} }
+                """));
             var source = new CookedSource(session);
             return (await LevelColliders.LoadAsync(source, "house", token: TestContext.Current.CancellationToken),
                 await LevelEntities.LoadAsync(source, "house", token: TestContext.Current.CancellationToken));
         }
 
-        static string Room(bool embedded) => $$"""
+        static string Level(string nodes) => $$"""
             {
-              "assets": { "box": "../Props/box.obj" },
+              "assets": { "box": "../Props/box.obj", "boss": "../Props/boss.prefab.json" },
               "physicsMaterials": { "ice": { "friction": 0.01 } },
-              "nodes": [
-                { "name": "Floor", "rotation": [0, 90, 0], "mesh": "@box#mesh/Box", "material": "@box#material/Red", "physics": { "material": "ice" } },
-                { "name": "Draft", "position": [0, 2, 0], "trigger": { "size": [2, 3, 4], "wind": [3, 0, 0] } },
-                { "name": "Closet", "position": [0, 0, 6], "rotation": [180, 0, 0],
-                  "sublevel": { "level": "closet.level.json", "embedded": {{(embedded ? "true" : "false")}} } }
-              ]
+              "nodes": [ {{nodes}} ]
             }
+            """;
+
+        static string Written(string prefix) =>
+            $$""" "children": [ {{Room(prefix, $$""" "children": [ {{Closet($"{prefix}Closet/")}} ] """)}} ] """;
+
+        static string Room(string prefix, string closet) => $$"""
+            { "name": "{{prefix}}Floor", "rotation": [0, 90, 0], "mesh": "@box#mesh/Box", "material": "@box#material/Red", "physics": { "material": "ice" } },
+            { "name": "{{prefix}}Draft", "position": [0, 2, 0], "trigger": { "size": [2, 3, 4], "wind": [3, 0, 0] } },
+            { "name": "{{prefix}}Closet", "position": [0, 0, 6], "rotation": [180, 0, 0], {{closet}} }
+            """;
+
+        static string Closet(string prefix) => $$"""
+            { "name": "{{prefix}}Shelf", "position": [0, 1, 0], "mesh": "@box#mesh/Box", "material": "@box#material/Red" },
+            { "name": "{{prefix}}Boss", "position": [1, 0, 0], "rotation": [30, 0, 0], "prefab": "@boss" }
             """;
 
         static f32 Order(StaticCollider collider) => collider.Transform.Position.X * 100 + collider.Transform.Position.Z;

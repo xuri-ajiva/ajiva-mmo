@@ -4,7 +4,7 @@ namespace Common.Assets;
 
 /// <summary>
 /// Where a level is that is part of another one. Its assets describe it in its own space; the <c>Place</c> methods give
-/// what the cook would have made of it, had it been embedded there.
+/// what it is in the space of the other.
 /// </summary>
 public readonly record struct LevelPlacement(Vector3 Position, Quaternion Rotation, Vector3 Scale)
 {
@@ -72,6 +72,9 @@ public sealed record StreamedLevel(string Name, AssetId Level, LevelPlacement Pl
 {
     /// <summary>The world-aligned box around it.</summary>
     public (Vector3 Min, Vector3 Max) WorldBounds => Placement.Place(BoundsMin, BoundsMax);
+
+    /// <summary>Whether it is there with the level it is in, however far away, and whatever its bounds say.</summary>
+    public bool IsAlwaysThere => f32.IsPositiveInfinity(LoadDistance);
 
     /// <summary>From a place in the world to the nearest one inside its bounds; 0 in there.</summary>
     public f32 DistanceTo(Vector3 place)

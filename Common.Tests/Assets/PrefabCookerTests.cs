@@ -112,7 +112,7 @@ public sealed class PrefabCookerTests
         public void Write(string file, string json) => File.WriteAllText(Path.Combine(Folder, file), json);
 
         public AssetId Cook(CookSession session, string json, bool withModels = true,
-            Func<AssetId, (AssetEntry, PrefabData)>? published = null)
+            Func<AssetId, PrefabData>? published = null)
         {
             var models = withModels
                 ? new ModelSources(session, new SourceFiles(Folder), null, new ModelCookOptions("", Layout),
@@ -126,7 +126,7 @@ public sealed class PrefabCookerTests
     }
 
     [Fact]
-    public void A_prefab_that_is_stored_packed_can_be_contained_in_another()
+    public async Task A_prefab_that_is_stored_packed_can_be_contained_in_another()
     {
         var session = new CookSession(new MemoryBlobStore());
         var cooker = new PrefabCooker(session, Known);
@@ -135,14 +135,14 @@ public sealed class PrefabCookerTests
 
         var rows = cooker.Cook(Json($$"""{ "entities": [ { "prefab": "{{row}}" }, { "prefab": "{{row}}" } ] }"""), "rows");
 
-        var blob = session.Entries.Single(entry => entry.Id == rows).Blobs[0];
-        Assert.Equal(1000, MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))!.Entities.Count);
+        var loaded = await PrefabAssets.LoadAsync(new CookedSource(session), rows, 0, TestContext.Current.CancellationToken);
+        Assert.Equal(1000, loaded.Prefab.Entities.Count);
 
         static MemoryStream Json(string json) => new(Encoding.UTF8.GetBytes(json));
     }
 
     [Fact]
-    public void A_prefab_can_contain_the_files_of_others()
+    public async Task A_prefab_can_contain_the_files_of_others()
     {
         using var kit = new Kit();
         kit.Write("lamp.prefab.json", """{ "entities": [ { "components": { "Renderable": { "Mesh": "box.obj#mesh/Box", "Material": "box.obj#material/Red" } } } ] }""");
@@ -150,14 +150,64 @@ public sealed class PrefabCookerTests
         var session = new CookSession(new MemoryBlobStore());
         var id = kit.Cook(session, """{ "entities": [ { "prefab": "post.prefab.json" }, { "parent": 0, "prefab": "lamp.prefab.json" } ] }""");
 
-        var entry = Assert.Single(session.Entries, entry => entry.Type == AssetType.Prefab);
-        Assert.Equal(id, entry.Id);
-        Assert.Equal([AssetId.FromKey("kit/box/material/Red"), AssetId.FromKey("kit/box/mesh/0/Box")],
-            entry.Dependencies.Select(dependency => dependency.Id).OrderBy(asset => asset != AssetId.FromKey("kit/box/material/Red")));
-        var prefab = MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, entry.Blobs[0]))!;
+        AssetId lamp = PrefabCooker.IdOf("lamp"), post = PrefabCooker.IdOf("post");
+        Assert.Equal(new HashSet<AssetId> { id, lamp, post },
+            session.Entries.Where(entry => entry.Type == AssetType.Prefab).Select(entry => entry.Id).ToHashSet());
+        Assert.Equal([new AssetDependency(post, AssetChannels.All), new AssetDependency(lamp, AssetChannels.All)],
+            session.Entries.Single(entry => entry.Id == id).Dependencies);
+
+        var loaded = await PrefabAssets.LoadAsync(new CookedSource(session), id, 0, TestContext.Current.CancellationToken);
+        Assert.Equal(new HashSet<AssetId> { id, lamp, post }, loaded.Assets);
+        Assert.Equal(3, loaded.Content.Count);
+        var prefab = loaded.Prefab;
         Assert.Equal([-1, 0, 0], prefab.Entities.Select(entity => entity.Parent));
         Assert.Equal(new Vector3(0, 3, 0), PrefabSpawner.LocalPlace(prefab.Entities[1].Components).Position);
         Assert.Contains(prefab.Entities[2].Components, component => component.Type == Renderable.ComponentTypeId);
+    }
+
+    [Fact]
+    public async Task A_prefab_has_the_latest_version_of_what_it_contains()
+    {
+        using var kit = new Kit();
+        void WriteLamp(i32 health) => kit.Write("lamp.prefab.json",
+            $$"""{ "entities": [ { "components": { "Health": { "Current": {{health}}, "Max": 9 } } } ] }""");
+        WriteLamp(1);
+        kit.Write("post.prefab.json", """{ "entities": [ {}, { "parent": 0, "prefab": "lamp.prefab.json" } ] }""");
+        var store = new MemoryBlobStore();
+        var session = new CookSession(store);
+        var id = kit.Cook(session, """{ "entities": [ { "prefab": "post.prefab.json" } ] }""");
+        var before = session.BuildCatalog(null);
+        Assert.Equal(1, await HealthIn(before));
+
+        WriteLamp(2);
+        var lamp = new CookSession(store);
+        new PrefabCooker(lamp, Known).Cook(Path.Combine(kit.Folder, "lamp.prefab.json"), "lamp");
+        Assert.Single(lamp.Entries);
+        Assert.Equal(2, await HealthIn(lamp.BuildCatalog(before)));
+
+        async Task<i32> HealthIn(AssetCatalog catalog)
+        {
+            var loaded = await PrefabAssets.LoadAsync(new CookedSource(store, catalog), id, 0, TestContext.Current.CancellationToken);
+            var health = loaded.Prefab.Entities.SelectMany(entity => entity.Components).Single(component => component.Type == Health.ComponentTypeId);
+            return (i32)ComponentTypes.Get<Health>().Read(health.Data).Current;
+        }
+    }
+
+    [Fact]
+    public async Task A_prefab_only_loads_with_the_prefabs_it_depends_on()
+    {
+        var store = new MemoryBlobStore();
+        AssetId a = PrefabCooker.IdOf("a"), b = PrefabCooker.IdOf("b");
+        // The catalog refuses prefabs that contain each other, also when each was fine on its own.
+        Assert.Throws<InvalidDataException>(() => new AssetCatalog(1, [Containing(a, b, b), Containing(b, a, a)]));
+
+        var catalog = new AssetCatalog(1, [Containing(a, a)]);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            PrefabAssets.LoadAsync(new CookedSource(store, catalog), a, 0, TestContext.Current.CancellationToken));
+
+        AssetEntry Containing(AssetId id, AssetId other, params AssetId[] dependencies) => new(id, AssetType.Prefab, id.ToString(),
+            [new CookSession(store).WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(new PrefabData([new(-1, [], other)])))],
+            [.. dependencies.Select(dependency => new AssetDependency(dependency, AssetChannels.All))]);
     }
 
     [Fact]
@@ -169,8 +219,8 @@ public sealed class PrefabCookerTests
         Known[lamp] = AssetType.Prefab;
         var session = new CookSession(new MemoryBlobStore());
         var source = $$"""{ "entities": [ { "prefab": "{{lamp}}" } ] }""";
-        kit.Cook(session, source, published: id => (new AssetEntry(id, AssetType.Prefab, "lamp", [], [new(Mesh, AssetChannels.Render)]), data));
-        Assert.Equal([new AssetDependency(Mesh, AssetChannels.Render)], Assert.Single(session.Entries).Dependencies);
+        kit.Cook(session, source, published: _ => data);
+        Assert.Equal([new AssetDependency(lamp, AssetChannels.All)], Assert.Single(session.Entries).Dependencies);
 
         Assert.Throws<InvalidDataException>(() => kit.Cook(new CookSession(new MemoryBlobStore()), source));
     }

@@ -27,22 +27,23 @@ namespace Server.Common.Assets.Cooking;
 /// session, or the key an asset was cooked from, which must be among the <paramref name="known"/> assets or cooked in
 /// the same session.
 /// <para>An entity can be another prefab, <c>{ "parent": 0, "prefab": "lamp.prefab.json", "components": { … } }</c>:
-/// a file relative to this one or the key or id of a published prefab. The cook copies it in (<see cref="PrefabNesting"/>), so a
-/// prefab has to be cooked again to follow a change of what is in it.</para>
+/// a file relative to this one or the key or id of a published prefab. It stays a reference:
+/// whoever loads the prefab gets the latest version of what is in it (<see cref="PrefabAssets"/>).</para>
 /// </summary>
 [RequiresUnreferencedCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
 [RequiresDynamicCode("Reads components through reflection-based System.Text.Json; editor tooling only.")]
 /// <param name="known">The types of the assets already published, which prefabs may refer to by key.</param>
 /// <param name="models">Cooks the models the prefab names by file; without it, only keys can be used.</param>
-/// <param name="published">Reads a prefab of the catalog, for those that are copied into others; null if none can be read.</param>
+/// <param name="published">Reads a prefab of the catalog, for those that others contain; null if none can be read.</param>
 public sealed class PrefabCooker(
     CookSession session, IReadOnlyDictionary<AssetId, AssetType> known, ModelSources? models = null,
-    Func<AssetId, (AssetEntry Entry, PrefabData Prefab)>? published = null)
+    Func<AssetId, PrefabData>? published = null)
 {
     public const string Suffix = ".prefab.json";
 
     /// <summary>What a prefab is made of and what that needs, before it is an asset.</summary>
-    private sealed record Content(PrefabData Data, IReadOnlyDictionary<AssetId, AssetChannels> Dependencies);
+    /// <param name="Flat">With the prefabs in it put in, as it is now.</param>
+    private sealed record Content(PrefabData Data, PrefabData Flat, IReadOnlyDictionary<AssetId, AssetChannels> Dependencies);
 
     private readonly Dictionary<string, Content> _read = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _reading = new(StringComparer.OrdinalIgnoreCase);
@@ -76,9 +77,9 @@ public sealed class PrefabCooker(
 
     public static AssetId IdOf(string key) => AssetId.FromKey($"{key}/prefab");
 
-    /// <summary>The prefab files that a cook of this one copies into it, directly.</summary>
+    /// <summary>The prefab files that are in this one, directly.</summary>
     /// <exception cref="InvalidDataException">The source is malformed.</exception>
-    public IReadOnlyList<string> FilesCopiedInto(string path)
+    public IReadOnlyList<string> FilesIn(string path)
     {
         using var stream = File.OpenRead(path);
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
@@ -100,8 +101,9 @@ public sealed class PrefabCooker(
     /// <summary>Whether <see cref="DataOf"/> knows the prefab: it was cooked in this session, or read from its file and kept.</summary>
     internal bool HasDataOf(AssetId prefab) => _contents.ContainsKey(prefab) || session.Contains(prefab);
 
+    /// <summary>The prefab with those in it put in.</summary>
     internal PrefabData DataOf(AssetId prefab) =>
-        (_contents.TryGetValue(prefab, out var content) ? content : Load(prefab, prefab.ToString())).Data;
+        _contents.TryGetValue(prefab, out var content) ? content.Flat : Load(prefab, prefab.ToString());
 
     private AssetId Add(Content content, string key)
     {
@@ -119,7 +121,7 @@ public sealed class PrefabCooker(
         try
         {
             using var stream = File.OpenRead(full);
-            return _read[full] = Read(stream, Path.GetFileName(full)[..^Suffix.Length].ToLowerInvariant(), Path.GetDirectoryName(full));
+            return _read[full] = Read(stream, KeyOf(full), Path.GetDirectoryName(full));
         }
         finally
         {
@@ -127,27 +129,27 @@ public sealed class PrefabCooker(
         }
     }
 
-    private Content Load(AssetId id, string reference)
+    private static string KeyOf(string file) => Path.GetFileName(file)[..^Suffix.Length].ToLowerInvariant();
+
+    private PrefabData Load(AssetId id, string reference)
     {
         if (session.Entries.FirstOrDefault(entry => entry.Id == id) is { } cooked)
         {
             if (cooked.Type != AssetType.Prefab) throw new InvalidDataException($"{reference} is a {cooked.Type}, not a prefab.");
             var blob = cooked.Blobs.Single(blob => blob.Channel == AssetChannels.Logic);
-            return Of(cooked, MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))!);
+            return PrefabNesting.Flatten(MemoryPackSerializer.Deserialize<PrefabData>(BlobContent.Read(session.Store, blob))!,
+                contained => DataOf(contained));
         }
 
         if (!known.TryGetValue(id, out var type))
             throw new InvalidDataException($"There is neither a file nor a published prefab {reference}.");
         if (type != AssetType.Prefab) throw new InvalidDataException($"{reference} is a {type}, not a prefab.");
         if (published is null) throw new InvalidDataException($"The published prefab {reference} can't be read here; name its file.");
-        var (entry, data) = published(id);
-        return Of(entry, data);
-
-        static Content Of(AssetEntry entry, PrefabData data) =>
-            new(data, entry.Dependencies.ToDictionary(dependency => dependency.Id, dependency => dependency.Channels));
+        return published(id);
     }
 
-    private Content Nested(string reference, string key, string? directory)
+    /// <summary>A prefab in another one. A file is cooked too, for the reference to lead somewhere.</summary>
+    private AssetId Nested(string reference, string key, string? directory)
     {
         if (reference.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase))
         {
@@ -155,13 +157,13 @@ public sealed class PrefabCooker(
                 throw new InvalidDataException($"Prefab {key} contains the file {reference}, but no source folder was given.");
             var full = FileOf(reference, directory);
             return File.Exists(full)
-                ? ReadFile(full)
+                ? Cook(full, KeyOf(full))
                 : throw new InvalidDataException($"Prefab {key} contains {reference}, which does not exist.");
         }
 
         var id = Resolve(key, directory, reference);
         if (id == IdOf(key)) throw new InvalidDataException($"The prefab {key} contains itself.");
-        return Load(id, reference);
+        return id;
     }
 
     private static Source Parse(Stream json, string key)
@@ -184,22 +186,29 @@ public sealed class PrefabCooker(
         var componentOptions = CreateComponentOptions(references, reference => Resolve(key, directory, reference));
 
         var sourceEntities = Parse(json, key).Entities ?? [];
-        var parts = new PrefabPart[sourceEntities.Length];
-        for (var i = 0; i < parts.Length; i++)
+        var entities = new PrefabEntity[sourceEntities.Length];
+        var contained = new Dictionary<AssetId, PrefabData>();
+        for (var i = 0; i < entities.Length; i++)
         {
             var entity = sourceEntities[i];
             var components = ReadComponents(entity.Components, $"Prefab {key}, entity {i}", componentOptions);
-            var nested = string.IsNullOrWhiteSpace(entity.Prefab) ? null : Nested(entity.Prefab, key, directory);
-            foreach (var (asset, channels) in nested?.Dependencies ?? new Dictionary<AssetId, AssetChannels>())
-                dependencies[asset] = dependencies.GetValueOrDefault(asset) | channels;
-            parts[i] = new PrefabPart(entity.Parent, components, nested?.Data);
+            AssetId nested = default;
+            if (!string.IsNullOrWhiteSpace(entity.Prefab))
+            {
+                nested = Nested(entity.Prefab, key, directory);
+                contained[nested] = _contents.TryGetValue(nested, out var content) ? content.Flat : Load(nested, entity.Prefab);
+                dependencies[nested] = AssetChannels.All;
+            }
+
+            entities[i] = new PrefabEntity(entity.Parent, components, nested);
         }
 
-        var prefab = PrefabNesting.Flatten(parts);
-        PrefabSpawner.Validate(prefab);
+        var prefab = new PrefabData(entities);
+        var flat = PrefabNesting.Flatten(prefab, id => contained[id]);
+        PrefabSpawner.Validate(flat);
         foreach (var reference in references)
             dependencies[reference.Key] = dependencies.GetValueOrDefault(reference.Key) | Channels(key, reference);
-        return new Content(prefab, dependencies);
+        return new Content(prefab, flat, dependencies);
     }
 
     internal static JsonSerializerOptions CreateComponentOptions(

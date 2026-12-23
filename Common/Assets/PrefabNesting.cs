@@ -1,10 +1,9 @@
 using System.Numerics;
-using Common.Assets;
 using Common.Ecs;
 
-namespace Server.Common.Assets.Cooking;
+namespace Common.Assets;
 
-/// <summary>An entity of a prefab source.</summary>
+/// <summary>An entity of a prefab, with what it stands for.</summary>
 /// <param name="Parent">Index of the part it is relative to, lower than its own, or -1.</param>
 /// <param name="Prefab">
 /// What the part stands for, or null for an entity of its own. The part's place is where that prefab goes, its scale is
@@ -12,9 +11,17 @@ namespace Server.Common.Assets.Cooking;
 /// </param>
 public readonly record struct PrefabPart(i32 Parent, IReadOnlyList<PrefabComponent> Components, PrefabData? Prefab = null);
 
-/// <summary>Puts prefabs that contain others together into one flat list of entities, so nothing nests once it is cooked.</summary>
+/// <summary>Puts prefabs that contain others together into one flat list of entities, which can be spawned.</summary>
 public static class PrefabNesting
 {
+    /// <param name="contained">Gives the prefabs that <paramref name="prefab"/> names, flat already.</param>
+    /// <exception cref="InvalidDataException">A parent doesn't come before its child.</exception>
+    public static PrefabData Flatten(PrefabData prefab, Func<AssetId, PrefabData> contained) =>
+        prefab.Entities.All(entity => entity.Prefab.IsEmpty)
+            ? prefab
+            : Flatten([.. prefab.Entities.Select(entity => new PrefabPart(entity.Parent, entity.Components,
+                entity.Prefab.IsEmpty ? null : contained(entity.Prefab)))]);
+
     /// <exception cref="InvalidDataException">A parent doesn't come before its child.</exception>
     public static PrefabData Flatten(IReadOnlyList<PrefabPart> parts)
     {
@@ -47,7 +54,7 @@ public static class PrefabNesting
             var places = new (Vector3 Position, Quaternion Rotation)[nested.Count];
             for (var j = 0; j < nested.Count; j++)
             {
-                var (parentIndex, components) = nested[j];
+                var (parentIndex, components, _) = nested[j];
                 var own = PrefabSpawner.LocalPlace(components);
                 var above = parentIndex < 0 ? (Position: Vector3.Zero, Rotation: Quaternion.Identity) : places[parentIndex];
                 places[j] = (above.Position + Vector3.Transform(own.Position, above.Rotation), above.Rotation * own.Rotation);

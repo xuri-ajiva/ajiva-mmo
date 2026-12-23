@@ -59,7 +59,7 @@ public class SpawnTransaction(ILogger<SpawnTransaction> logger, NServerEcs ecs, 
         if (assets is null)
             throw new InvalidOperationException("This worker has no asset server configured (Assets:Address).");
 
-        var (entry, _, prefab) = await PrefabAssets.LoadAsync(assets, Prefab, Revision, cancellationToken);
+        var (entry, prefab, _, _) = await PrefabAssets.LoadAsync(assets, Prefab, Revision, cancellationToken);
         _prefab = prefab;
         logger.LogInformation("Prepared spawn transaction {TransactionId}: prefab {Name}", Id, entry.Name);
     }

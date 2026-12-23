@@ -73,7 +73,7 @@ internal static class SourceCook
     /// <returns>What was cooked, for logs.</returns>
     /// <exception cref="InvalidDataException">A source is missing or malformed. The session is incomplete then.</exception>
     public static string Cook(CookSession session, SourceCookInput input, IReadOnlyDictionary<AssetId, AssetType> known,
-        Func<AssetId, (AssetEntry Entry, PrefabData Prefab)> published, ILogger logger)
+        Func<AssetId, PrefabData> published, ILogger logger)
     {
         var folder = Directory.Exists(input.Path);
         if (!folder && !File.Exists(input.Path)) throw new InvalidDataException($"{input.Path} does not exist.");
@@ -174,22 +174,23 @@ internal static class SourceCook
     }
 
     /// <summary>
-    /// Cooks the published levels and prefabs again that have a copy of <paramref name="changed"/> in them, also through
-    /// others, and nothing else of what they refer to. One that doesn't cook keeps its old copy.
+    /// Cooks the published levels again that have a copy of <paramref name="changed"/> in their geometry, also through
+    /// prefabs that contain it, and nothing else of what they refer to. One that doesn't cook keeps its old copy.
+    /// Everything else that refers to it takes the new version by itself.
     /// </summary>
     private static void CookCopies(CookSession session, string changed, string source, IReadOnlyDictionary<AssetId, AssetType> known,
         PrefabCooker prefabs, LevelCooker levels, ILogger logger)
     {
-        List<(string Path, AssetId Id, IReadOnlyList<string> Copied)> files = [];
+        if (!IsPrefabFile(changed)) return;
+        List<(string Path, IReadOnlyList<string> Contained)> files = [];
         foreach (var path in Directory.EnumerateFiles(source, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal))
         {
             if (!IsLevelFile(path) && !IsPrefabFile(path)) continue;
-            var id = IsLevelFile(path) ? LevelCooker.IdOf(LevelKey(path)) : PrefabCooker.IdOf(PrefabKey(path));
-            if (!known.ContainsKey(id)) continue;
+            if (IsLevelFile(path) && !known.ContainsKey(LevelCooker.IdOf(LevelKey(path)))) continue;
             try
             {
                 var full = Path.GetFullPath(path);
-                files.Add((full, id, IsLevelFile(path) ? LevelCooker.FilesCopiedInto(full) : prefabs.FilesCopiedInto(full)));
+                files.Add((full, IsLevelFile(path) ? LevelCooker.FilesCopiedInto(full) : prefabs.FilesIn(full)));
             }
             catch (InvalidDataException e)
             {
@@ -198,19 +199,17 @@ internal static class SourceCook
         }
 
         HashSet<string> outdated = new([Path.GetFullPath(changed)], StringComparer.OrdinalIgnoreCase);
-        while (files.Where(file => !outdated.Contains(file.Path) && file.Copied.Any(outdated.Contains)).ToList() is { Count: > 0 } more)
+        while (files.Where(file => !outdated.Contains(file.Path) && file.Contained.Any(outdated.Contains)).ToList() is { Count: > 0 } more)
             outdated.UnionWith(more.Select(file => file.Path));
-        outdated.Remove(Path.GetFullPath(changed));
-        if (outdated.Count == 0) return;
+        List<string> copies = [.. files.Select(file => file.Path).Where(path => IsLevelFile(path) && outdated.Contains(path))];
+        if (copies.Count == 0) return;
 
-        var copies = files.Where(file => outdated.Contains(file.Path)).ToList();
-        session.Keep(known.Keys.Except(copies.Select(copy => copy.Id)).ToHashSet());
-        foreach (var (path, _, _) in copies)
+        session.Keep(known.Keys.Except(copies.Select(path => LevelCooker.IdOf(LevelKey(path)))).ToHashSet());
+        foreach (var path in copies)
         {
             try
             {
-                if (IsLevelFile(path)) levels.Cook(path, LevelKey(path));
-                else prefabs.Cook(path, PrefabKey(path));
+                levels.Cook(path, LevelKey(path));
                 logger.LogInformation("{Path} contains {Changed} and is cooked again too", path, changed);
             }
             catch (InvalidDataException e)
@@ -223,14 +222,13 @@ internal static class SourceCook
     /// <summary>
     /// Reads prefabs for <see cref="Cook"/>, which is not async: it runs on a thread of its own, which waits here.
     /// </summary>
-    public static Func<AssetId, (AssetEntry Entry, PrefabData Prefab)> PublishedFrom(IAssetSource assets, CancellationToken token) => id =>
+    public static Func<AssetId, PrefabData> PublishedFrom(IAssetSource assets, CancellationToken token) => id =>
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(LoadTimeout);
         try
         {
-            var (entry, _, prefab) = PrefabAssets.LoadAsync(assets, id, 0, timeout.Token).GetAwaiter().GetResult();
-            return (entry, prefab);
+            return PrefabAssets.LoadAsync(assets, id, 0, timeout.Token).GetAwaiter().GetResult().Prefab;
         }
         catch (AssetLoadException e)
         {

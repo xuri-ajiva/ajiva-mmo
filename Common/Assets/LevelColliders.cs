@@ -18,14 +18,18 @@ public static class LevelColliders
     public static AssetId LevelAssetId(string levelName) => AssetId.FromKey($"{levelName.ToLowerInvariant()}/level");
 
     /// <summary>A level with all levels it streams, for one who keeps the whole area loaded, such as a server its region.</summary>
-    /// <param name="wanted">Takes the world bounds (min, max) of an instance or a streamed level; null takes all.</param>
+    /// <param name="wanted">
+    /// Takes the world bounds (min, max) of an instance, or of a level that is streamed by distance; null takes all.
+    /// </param>
     /// <exception cref="AssetLoadException">The level or one of its meshes can't be loaded.</exception>
     /// <exception cref="InvalidDataException">The asset isn't a level, or a blob is broken.</exception>
     public static async Task<LevelColliderSet> LoadAsync(IAssetSource assets, string levelName,
         Func<Vector3, Vector3, bool>? wanted = null, CancellationToken token = default)
     {
         var root = LevelAssetId(levelName);
-        List<LevelColliderSet> sets = [await LoadOneAsync(assets, root, wanted: wanted, token: token)];
+        // A level can be there many times, and building a shape is most of the work.
+        Dictionary<BlobHash, CollisionMesh> meshes = [];
+        List<LevelColliderSet> sets = [await LoadOneAsync(assets, root, null, wanted, meshes, token)];
         List<string> problems = [];
         HashSet<AssetId> failed = [];
         for (var i = 0; i < sets.Count; i++)
@@ -33,10 +37,10 @@ public static class LevelColliders
             foreach (var streamed in sets[i].Streamed)
             {
                 var (min, max) = streamed.WorldBounds;
-                if (wanted?.Invoke(min, max) == false) continue;
+                if (!streamed.IsAlwaysThere && wanted?.Invoke(min, max) == false) continue;
                 try
                 {
-                    sets.Add(await LoadOneAsync(assets, root, streamed, wanted, token));
+                    sets.Add(await LoadOneAsync(assets, root, streamed, wanted, meshes, token));
                 }
                 catch (Exception e) when (e is AssetLoadException or InvalidDataException)
                 {
@@ -54,8 +58,13 @@ public static class LevelColliders
     /// <param name="root">The level the world was started with.</param>
     /// <param name="streamed">Load this one, which is streamed into it, instead.</param>
     /// <inheritdoc cref="LoadAsync"/>
-    public static async Task<LevelColliderSet> LoadOneAsync(IAssetSource assets, AssetId root, StreamedLevel? streamed = null,
-        Func<Vector3, Vector3, bool>? wanted = null, CancellationToken token = default)
+    public static Task<LevelColliderSet> LoadOneAsync(IAssetSource assets, AssetId root, StreamedLevel? streamed = null,
+        Func<Vector3, Vector3, bool>? wanted = null, CancellationToken token = default) =>
+        LoadOneAsync(assets, root, streamed, wanted, [], token);
+
+    /// <param name="loaded">The meshes that are there already; gets the others.</param>
+    private static async Task<LevelColliderSet> LoadOneAsync(IAssetSource assets, AssetId root, StreamedLevel? streamed,
+        Func<Vector3, Vector3, bool>? wanted, Dictionary<BlobHash, CollisionMesh> loaded, CancellationToken token)
     {
         var id = streamed?.Level ?? root;
         var closure = await assets.LoadAsync(id, 0, AssetChannels.Collision, token: token);
@@ -72,15 +81,18 @@ public static class LevelColliders
                 Triggers = [.. data.Triggers.Select(trigger => placement.Place(trigger) with { Name = $"{streamed.Name}/{trigger.Name}" })],
             };
 
-        var meshes = new Dictionary<AssetId, u8[]>();
+        var meshes = new Dictionary<AssetId, CollisionMesh>();
         foreach (var instance in data.Instances)
         {
             if (meshes.ContainsKey(instance.Mesh) || !entries.TryGetValue(instance.Mesh, out var mesh)) continue;
-            if (mesh.Blobs.Any(blob => blob.Channel == AssetChannels.Collision))
-                meshes[instance.Mesh] = Read(assets, mesh);
+            var blob = mesh.Blobs.FirstOrDefault(blob => blob.Channel == AssetChannels.Collision);
+            if (blob.Hash == default) continue;
+            if (!loaded.TryGetValue(blob.Hash, out var known))
+                loaded[blob.Hash] = known = new CollisionMesh(BlobContent.Read(assets.Blobs, blob));
+            meshes[instance.Mesh] = known;
         }
 
-        var built = Build(data, id => meshes.GetValueOrDefault(id), wanted, closure.Revision);
+        var built = Build(data, meshes.GetValueOrDefault, wanted, closure.Revision);
         return built with { ClosureAssets = entries.Keys.ToHashSet(), Streamed = StreamedLevel.In(data.SubLevels, root, streamed) };
     }
 
@@ -88,9 +100,19 @@ public static class LevelColliders
     public static LevelColliderSet Build(LevelCollisionData data, Func<AssetId, u8[]?> collisionBlob,
         Func<Vector3, Vector3, bool>? wanted = null, u64 revision = 0)
     {
+        Dictionary<AssetId, CollisionMesh?> meshes = [];
+        return Build(data, id =>
+        {
+            if (!meshes.TryGetValue(id, out var mesh))
+                meshes[id] = mesh = collisionBlob(id) is { } blob ? new CollisionMesh(blob) : null;
+            return mesh;
+        }, wanted, revision);
+    }
+
+    private static LevelColliderSet Build(LevelCollisionData data, Func<AssetId, CollisionMesh?> meshOf,
+        Func<Vector3, Vector3, bool>? wanted, u64 revision)
+    {
         var colliders = new List<StaticCollider>();
-        var shapes = new Dictionary<(AssetId, Vector3), TriangleMeshShape>();
-        var parsed = new Dictionary<AssetId, (Vector3[] Positions, u32[] Indices)?>();
         var skipped = 0;
         foreach (var instance in data.Instances)
         {
@@ -101,13 +123,7 @@ public static class LevelColliders
                 continue;
             }
 
-            if (!parsed.TryGetValue(instance.Mesh, out var mesh))
-            {
-                mesh = collisionBlob(instance.Mesh) is { } blob ? Parse(blob) : null;
-                parsed[instance.Mesh] = mesh;
-            }
-
-            if (mesh is not var (positions, indices))
+            if (meshOf(instance.Mesh) is not { } mesh)
             {
                 skipped++;
                 continue;
@@ -116,20 +132,14 @@ public static class LevelColliders
             var material = MaterialOf(data, instance.MaterialIndex);
             if (Matrix4x4.Decompose(instance.Transform, out var scale, out var rotation, out var translation))
             {
-                if (!shapes.TryGetValue((instance.Mesh, scale), out var shape))
-                {
-                    shape = Shape(positions, indices, p => p * scale);
-                    shapes[(instance.Mesh, scale)] = shape;
-                }
-
-                colliders.Add(new StaticCollider(shape, new RigidTransform(translation, Quaternion.Normalize(rotation)),
+                colliders.Add(new StaticCollider(mesh.Scaled(scale), new RigidTransform(translation, Quaternion.Normalize(rotation)),
                     material, instance.Mesh.ToString()));
             }
             else
             {
                 // Sheared: the whole transform goes into the vertices.
                 var transform = instance.Transform;
-                colliders.Add(new StaticCollider(Shape(positions, indices, p => Vector3.Transform(p, transform)),
+                colliders.Add(new StaticCollider(mesh.Placed(p => Vector3.Transform(p, transform)),
                     RigidTransform.Identity, material, instance.Mesh.ToString()));
             }
         }
@@ -174,11 +184,25 @@ public static class LevelColliders
         return (positions, indices);
     }
 
-    private static TriangleMeshShape Shape(Vector3[] positions, u32[] indices, Func<Vector3, Vector3> place)
+    /// <summary>A collision blob and the shapes made of it.</summary>
+    internal sealed class CollisionMesh(u8[] blob)
     {
-        var placed = new Vector3[positions.Length];
-        for (var i = 0; i < placed.Length; i++) placed[i] = place(positions[i]);
-        return new TriangleMeshShape(placed, indices);
+        private readonly (Vector3[] Positions, u32[] Indices) _mesh = Parse(blob);
+        private readonly Dictionary<Vector3, TriangleMeshShape> _scaled = [];
+
+        /// <summary>The same shape every time for the same scale.</summary>
+        public TriangleMeshShape Scaled(Vector3 scale)
+        {
+            if (!_scaled.TryGetValue(scale, out var shape)) _scaled[scale] = shape = Placed(p => p * scale);
+            return shape;
+        }
+
+        public TriangleMeshShape Placed(Func<Vector3, Vector3> place)
+        {
+            var placed = new Vector3[_mesh.Positions.Length];
+            for (var i = 0; i < placed.Length; i++) placed[i] = place(_mesh.Positions[i]);
+            return new TriangleMeshShape(placed, _mesh.Indices);
+        }
     }
 
     private static PhysicsMaterial MaterialOf(LevelCollisionData data, i32 index)

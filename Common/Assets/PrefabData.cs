@@ -4,8 +4,8 @@ using MemoryPack;
 namespace Common.Assets;
 
 /// <summary>
-/// A cooked prefab: a flat list of entities, spawned by <see cref="PrefabSpawner"/>. Assets the components refer to
-/// (meshes, materials) are the prefab's dependencies in the catalog.
+/// A cooked prefab: a list of entities, spawned by <see cref="PrefabSpawner"/>. The other prefabs in it, and assets the
+/// components refer to (meshes, materials), are the prefab's dependencies in the catalog.
 /// </summary>
 [MemoryPackable]
 public sealed partial record PrefabData(IReadOnlyList<PrefabEntity> Entities)
@@ -19,8 +19,12 @@ public sealed partial record PrefabData(IReadOnlyList<PrefabEntity> Entities)
 /// Index of the parent entity, lower than this entity's own, or -1 for a root, which is placed at the spawn point.
 /// <see cref="Position"/> and <see cref="Rotation"/> are relative to the parent.
 /// </param>
+/// <param name="Prefab">
+/// The prefab that the entity stands for, if any, in its latest version (see <see cref="PrefabPart"/>).
+/// <see cref="PrefabAssets.LoadAsync"/> puts it in.
+/// </param>
 [MemoryPackable]
-public sealed partial record PrefabEntity(i32 Parent, IReadOnlyList<PrefabComponent> Components);
+public sealed partial record PrefabEntity(i32 Parent, IReadOnlyList<PrefabComponent> Components, AssetId Prefab = default);
 
 /// <summary>A component as <see cref="ComponentType.ToData"/> stores it.</summary>
 [MemoryPackable]

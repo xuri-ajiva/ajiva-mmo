@@ -215,10 +215,14 @@ public sealed partial record LevelZone(
 public readonly partial record struct LevelSubLevelLod(f32 Distance, AssetId Level);
 
 /// <summary>
-/// A streamed or procedural sub-level referenced softly by <see cref="Level"/> (or <see cref="Generator"/>).
-/// Not part of the parent level's catalog dependency closure, so distant cities and rooms stream on demand.
+/// Another level that is part of this one, by <see cref="Level"/> (or <see cref="Generator"/>): whoever loads this
+/// level loads the latest version of that one, once it is near. It isn't a catalog dependency of the parent level.
 /// </summary>
-/// <param name="BoundsMin">In the sub-level's own space, as <paramref name="BoundsMax"/>.</param>
+/// <param name="BoundsMin">
+/// In the sub-level's own space, as <paramref name="BoundsMax"/>. Measured when the parent is cooked, so they are out
+/// of date once the sub-level grows.
+/// </param>
+/// <param name="LoadDistance"><see cref="AnyDistance"/> if it is always there with the parent.</param>
 [MemoryPackable]
 public sealed partial record LevelSubLevel(
     string Name,
@@ -233,7 +237,10 @@ public sealed partial record LevelSubLevel(
     f32 UnloadDistance,
     IReadOnlyList<LevelSubLevelLod> Lods,
     IReadOnlyList<string>? Tags,
-    Vector3 Scale);
+    Vector3 Scale)
+{
+    public const f32 AnyDistance = f32.PositiveInfinity;
+}
 
 /// <summary>
 /// Render-channel blob of an <see cref="AssetType.Level"/> asset: flattened static meshes, lighting, environment,

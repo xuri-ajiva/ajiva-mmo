@@ -8,7 +8,8 @@ public static class PrefabSpawner
 {
     /// <summary>
     /// Throws <see cref="InvalidDataException"/> when <paramref name="prefab"/> can't be spawned: no entities, a parent
-    /// that doesn't come before its child, or a component type this build doesn't know or can't read.
+    /// that doesn't come before its child, another prefab that hasn't been put in, or a component type this build
+    /// doesn't know or can't read.
     /// </summary>
     public static void Validate(PrefabData prefab)
     {
@@ -20,6 +21,8 @@ public static class PrefabSpawner
             if (entity.Parent < -1 || entity.Parent >= i)
                 throw new InvalidDataException(
                     $"Entity {i} has parent {entity.Parent}; a parent must come before its children, or be -1.");
+            if (!entity.Prefab.IsEmpty)
+                throw new InvalidDataException($"Entity {i} is the prefab {entity.Prefab}, which hasn't been put in.");
             foreach (var component in entity.Components)
             {
                 if (ComponentTypes.Find(component.Type) is not { Serializable: true })

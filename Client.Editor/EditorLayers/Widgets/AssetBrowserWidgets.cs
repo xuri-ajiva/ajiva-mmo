@@ -609,6 +609,7 @@ public sealed class AssetBrowserWidgets(
         {
             var entity = prefab.Entities[i];
             lines.Add(($"Entity {i}", entity.Parent < 0 ? "root" : $"child of entity {entity.Parent}"));
+            if (!entity.Prefab.IsEmpty) lines.Add(("  Prefab", name(entity.Prefab)));
             foreach (var component in entity.Components)
             {
                 if (ComponentTypes.Find(component.Type) is not { Serializable: true } type)

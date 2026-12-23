@@ -12,7 +12,7 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
     IReadOnlySet<AssetId> Assets, IReadOnlyList<string> Problems)
 {
     /// <summary>Those of a level and of all levels it streams.</summary>
-    /// <param name="wanted">Takes the world bounds (min, max) of a streamed level; null takes all.</param>
+    /// <param name="wanted">Takes the world bounds (min, max) of a level that is streamed by distance; null takes all.</param>
     /// <exception cref="AssetLoadException">The level can't be loaded.</exception>
     /// <exception cref="InvalidDataException">The asset isn't a level, or its logic blob is broken.</exception>
     public static async Task<LevelEntities> LoadAsync(IAssetSource assets, string levelName,
@@ -28,7 +28,7 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
         while (streamed.TryDequeue(out var next))
         {
             var (min, max) = next.WorldBounds;
-            if (wanted?.Invoke(min, max) == false) continue;
+            if (!next.IsAlwaysThere && wanted?.Invoke(min, max) == false) continue;
             try
             {
                 foreach (var inner in await LoadOneAsync(next)) streamed.Enqueue(inner);
@@ -73,9 +73,10 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
                 if (!prefabs.TryGetValue(spawn.Prefab, out var prefab))
                 {
                     read.Add(spawn.Prefab);
-                    var (entry, blob, loaded) = await PrefabAssets.LoadAsync(assets, spawn.Prefab, 0, token);
-                    content.Add(blob);
-                    prefabs[entry.Id] = prefab = loaded;
+                    var loaded = await PrefabAssets.LoadAsync(assets, spawn.Prefab, 0, token);
+                    read.UnionWith(loaded.Assets);
+                    content.UnionWith(loaded.Content);
+                    prefabs[spawn.Prefab] = prefab = loaded.Prefab;
                 }
 
                 Add(spawn, prefab);
