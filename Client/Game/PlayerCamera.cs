@@ -113,12 +113,42 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
         {
             using var scope = _lock.EnterScope();
             if (_mode == value) return;
-            if (_mode == DetachedCamera.None) _detached.LookLike(_own);
+            if (_mode == DetachedCamera.None)
+            {
+                _detached.LookLike(_own);
+                _detached.MovementSpeed = _own.MovementSpeed;
+            }
+
             _mode = value;
             // Whoever loses the keyboard must not go on walking.
             _own.SetInputEnabled(false);
             _detached.SetInputEnabled(false);
             Controlled.SetInputEnabled(_inputEnabled);
+        }
+    }
+
+    /// <summary>How fast the camera that has the keyboard flies, in m/s.</summary>
+    public f32 FlyingSpeed
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return Controlled.MovementSpeed;
+        }
+        set
+        {
+            using var scope = _lock.EnterScope();
+            Controlled.MovementSpeed = value;
+        }
+    }
+
+    /// <summary>Where the camera that has the keyboard is.</summary>
+    public Vector3 ControlledPosition
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return Controlled.View.Position;
         }
     }
 

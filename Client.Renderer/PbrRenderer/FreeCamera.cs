@@ -14,6 +14,11 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
     /// <summary>Vertical, in degrees.</summary>
     public const f32 DefaultFieldOfView = 75;
 
+    /// <summary>What the wheel sets <see cref="MovementSpeed"/> to while the camera turns, in m/s.</summary>
+    public const f32 MinMovementSpeed = 0.001f, MaxMovementSpeed = 10_000;
+
+    private const f32 SpeedPerNotch = 1.25f;
+
     private readonly Lock _lock = new();
 
     private Vector3 _position = new(0.0f, 0.0f, 3.0f); // Default position
@@ -297,6 +302,16 @@ public class FreeCamera : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler
                 {
                     _isLooking = false;
                     _hasMouseAnchor = false;
+                }
+
+                break;
+
+            case AjivaMouseEventType.Scroll:
+                if (_isLooking && Flies)
+                {
+                    // Browsers count pixels, about a hundred to a notch.
+                    var notches = Math.Clamp(data.DeltaY, -1, 1);
+                    MovementSpeed = Math.Clamp(MovementSpeed * MathF.Pow(SpeedPerNotch, notches), MinMovementSpeed, MaxMovementSpeed);
                 }
 
                 break;

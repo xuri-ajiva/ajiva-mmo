@@ -1,0 +1,10 @@
+{
+  // How near the camera gets to a floor, and how coarse positions are further out; the last two should look alike and don't.
+  "level": "mandelbrot",
+  "cameras": [
+    { "name": "mandelbrot-above", "position": [0, 3000, 1500], "yaw": -90, "pitch": -60 },
+    { "name": "mandelbrot-just-before-the-near-plane", "position": [0, 0.011, 0], "yaw": -90, "pitch": -90 },
+    { "name": "mandelbrot-origin", "position": [0, 0.03, 0], "yaw": -90, "pitch": -90 },
+    { "name": "mandelbrot-4km", "position": [0, 0.03, -4000], "yaw": 90, "pitch": -90 }
+  ]
+}
