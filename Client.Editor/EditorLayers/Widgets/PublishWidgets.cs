@@ -54,8 +54,9 @@ internal sealed class PublishWidgets(SourcePublisher publisher) : IEditorWidget
         // A watch keeps the input it was started with, so the fields must not say something else meanwhile.
         ImGui.BeginDisabled(publisher.IsWatching);
         ImGui.InputText("Path", ref _path, 512);
-        ImGui.SetItemTooltip("A model, a *.prefab.json, or a folder of prefabs. Drop a file here from the Asset Browser.");
-        if (EditorDragDrop.TryAcceptFile(out var file, AssetType.Prefab, AssetType.Level, AssetType.Mesh, AssetType.Material))
+        ImGui.SetItemTooltip("A model, a *.prefab.json, a *.wav, or a folder of prefabs, levels and sounds. Drop a file here from the Asset Browser.");
+        if (EditorDragDrop.TryAcceptFile(out var file, AssetType.Prefab, AssetType.Level, AssetType.Mesh, AssetType.Material,
+                AssetType.Sound))
             (_path, _source, _key) = (file, "", "");
         ImGui.InputTextWithHint("Source folder", "the path's folder", ref _source, 512);
         ImGui.SetItemTooltip("Models and textures get their keys from their place below this folder.");

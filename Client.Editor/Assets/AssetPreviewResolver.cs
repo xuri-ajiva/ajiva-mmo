@@ -123,7 +123,7 @@ public static class AssetPreviewResolver
     public static string DefaultKey(string file)
     {
         var name = Path.GetFileName(file);
-        foreach (var suffix in (ReadOnlySpan<string>)[".prefab.json", ".level.json", MaterialCooker.Suffix])
+        foreach (var suffix in (ReadOnlySpan<string>)[".prefab.json", ".level.json", MaterialCooker.Suffix, SoundCooker.SettingsSuffix])
             if (name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
                 return name[..^suffix.Length].ToLowerInvariant();
         return Path.GetFileNameWithoutExtension(name).ToLowerInvariant();

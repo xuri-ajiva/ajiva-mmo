@@ -18,6 +18,7 @@ public static class EditorDragDrop
     public const string PayloadPrefab = "AJIVA_PREFAB";
     public const string PayloadLevel = "AJIVA_LEVEL";
     public const string PayloadAnimation = "AJIVA_ANIMATION";
+    public const string PayloadSound = "AJIVA_SOUND";
 
     /// <summary>Asset type currently being dragged, or <see cref="AssetType.None"/> when no drag is active.</summary>
     public static AssetType ActiveDragType { get; private set; } = AssetType.None;
@@ -50,6 +51,7 @@ public static class EditorDragDrop
         AssetType.Prefab => PayloadPrefab,
         AssetType.Level => PayloadLevel,
         AssetType.SkeletalAnimation => PayloadAnimation,
+        AssetType.Sound => PayloadSound,
         _ => PayloadMesh,
     };
 
@@ -160,6 +162,7 @@ public static class EditorDragDrop
         if (fieldName.Contains("Clip", StringComparison.OrdinalIgnoreCase) ||
             fieldName.Contains("Anim", StringComparison.OrdinalIgnoreCase)) return AssetType.SkeletalAnimation;
         if (fieldName.Contains("Level", StringComparison.OrdinalIgnoreCase)) return AssetType.Level;
+        if (fieldName.Contains("Sound", StringComparison.OrdinalIgnoreCase)) return AssetType.Sound;
         return AssetType.Mesh;
     }
 }

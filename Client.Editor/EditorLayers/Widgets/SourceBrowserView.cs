@@ -11,7 +11,7 @@ namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
 /// Project source-folder tree + icon grid for <c>Client/resources/</c> (<c>*.level.json</c>, <c>*.prefab.json</c>,
-/// <c>*.material.json</c>, models, textures) with double-click open into Shadow Worlds, right-click Cook &amp; Publish, and drag-and-drop
+/// <c>*.material.json</c>, models, textures, sounds) with double-click open into Shadow Worlds, right-click Cook &amp; Publish, and drag-and-drop
 /// payloads (<c>AJIVA_ASSET_REF</c>) for Inspector fields.
 /// </summary>
 internal sealed class SourceBrowserView(
@@ -22,7 +22,8 @@ internal sealed class SourceBrowserView(
     public const string DragDropPayloadType = "AJIVA_ASSET_REF";
 
     private static readonly string[] SupportedExtensions =
-        [".level.json", ".prefab.json", MaterialCooker.Suffix, ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga"];
+        [".level.json", ".prefab.json", MaterialCooker.Suffix, ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga",
+        SoundCooker.WavSuffix, SoundCooker.SettingsSuffix];
 
     private string _rootDir = EditorPaths.FindResourcesRoot();
     private string _selectedDir = EditorPaths.FindResourcesRoot();
@@ -227,6 +228,7 @@ internal sealed class SourceBrowserView(
         if (fileName.EndsWith(".level.json", StringComparison.OrdinalIgnoreCase)) return AssetType.Level;
         if (fileName.EndsWith(".prefab.json", StringComparison.OrdinalIgnoreCase)) return AssetType.Prefab;
         if (MaterialCooker.IsMaterial(fileName)) return AssetType.Material;
+        if (SoundCooker.IsSound(fileName)) return AssetType.Sound;
         if (fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase) ||
@@ -243,6 +245,8 @@ internal sealed class SourceBrowserView(
             return ("[PFB]", new Vector4(0.25f, 0.58f, 0.42f, 0.85f));
         if (MaterialCooker.IsMaterial(fileName))
             return ("[MAT]", new Vector4(0.62f, 0.32f, 0.38f, 0.85f));
+        if (SoundCooker.IsSound(fileName))
+            return ("[SND]", new Vector4(0.24f, 0.55f, 0.60f, 0.85f));
         if (fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase) ||

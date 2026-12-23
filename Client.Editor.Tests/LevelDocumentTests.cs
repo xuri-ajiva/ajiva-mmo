@@ -87,6 +87,22 @@ public sealed class LevelDocumentTests
     }
 
     [Fact]
+    public void A_folder_cooks_with_its_sounds_and_a_sound_by_either_of_its_files()
+    {
+        using var folder = new TemporaryFolder();
+        var wav = Path.Combine(folder.Path, "Sounds", "Shot.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(wav)!);
+        File.WriteAllBytes(wav, WavFile.Write([0.5f, -0.5f], 48000, 1));
+        var settings = Path.ChangeExtension(wav, ".sound.json");
+        File.WriteAllText(settings, """{ "near": 5, "far": 250 }""");
+        File.WriteAllText(Path.Combine(folder.Path, AssetProject.FileName), """{ "name": "test" }""");
+
+        var cooked = CookIn(folder.Path, []);
+        Assert.Equal(SoundCooker.IdOf(Path.GetFileName(folder.Path), "Sounds/Shot.wav"), Assert.Single(cooked).Id);
+        foreach (var path in (string[])[wav, settings]) Assert.True(Assert.Single(CookIn(path, [])).HasSameContent(cooked.First()));
+    }
+
+    [Fact]
     public void Only_levels_with_a_copy_of_a_prefab_are_cooked_again_with_it()
     {
         using var folder = new TemporaryFolder();
