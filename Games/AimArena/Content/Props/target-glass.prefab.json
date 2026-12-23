@@ -1,0 +1,14 @@
+// Breaks at a touch, but it is small and hard to see.
+{
+  "entities": [
+    {
+      "components": {
+        "ArenaTarget": { "Kind": "Glass", "Points": 15 },
+        "Health": { "Current": 30, "Max": 30 },
+        "Scale": { "Value": [0.8, 0.8, 0.8] },
+        "RigidBody": { "Type": "Dynamic", "Shape": "Sphere", "Size": [0.5, 0, 0], "Material": "Rubber" },
+        "Renderable": { "Mesh": "shapes.obj#mesh/Orb", "Material": "../Materials/glass.material.json" }
+      }
+    }
+  ]
+}

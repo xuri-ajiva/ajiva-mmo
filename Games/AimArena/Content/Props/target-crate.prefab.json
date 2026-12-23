@@ -1,0 +1,14 @@
+// The usual target.
+{
+  "entities": [
+    {
+      "components": {
+        "ArenaTarget": { "Kind": "Crate", "Points": 10 },
+        "Health": { "Current": 100, "Max": 100 },
+        "Scale": { "Value": [1.1, 1.1, 1.1] },
+        "RigidBody": { "Type": "Dynamic", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Wood" },
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "cube.obj#material/Crate" }
+      }
+    }
+  ]
+}

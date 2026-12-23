@@ -1,0 +1,6 @@
+// Players and targets pass through each other: a target must not push one off the walkway.
+{
+  "name": "aim-arena",
+  "tags": {},
+  "collision": { "ignore": [["player", "object"], ["player", "player"]] }
+}

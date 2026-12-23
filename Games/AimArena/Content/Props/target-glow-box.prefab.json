@@ -1,0 +1,14 @@
+// Extra points for a small one.
+{
+  "entities": [
+    {
+      "components": {
+        "ArenaTarget": { "Kind": "Glowing", "Points": 40 },
+        "Health": { "Current": 100, "Max": 100 },
+        "Scale": { "Value": [0.7, 0.7, 0.7] },
+        "RigidBody": { "Type": "Dynamic", "Shape": "Box", "Size": [0.5, 0.5, 0.5], "Material": "Wood" },
+        "Renderable": { "Mesh": "cube.obj#mesh/Cube", "Material": "../Materials/glow-gold.material.json" }
+      }
+    }
+  ]
+}

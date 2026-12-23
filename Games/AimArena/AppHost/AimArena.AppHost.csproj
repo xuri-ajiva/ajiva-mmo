@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <UserSecretsId>7f0a3c54-1f0b-4a0e-9d0e-6c1d6a0f5b11</UserSecretsId>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Aspire.Hosting.AppHost"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\ajiva-mmo.Hosting\ajiva-mmo.Hosting.csproj"/>
+    </ItemGroup>
+
+    <!-- Only so that they are built before it starts them. -->
+    <ItemGroup>
+        <ProjectReference Include="..\Server\AimArena.Server.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false"/>
+        <ProjectReference Include="..\Client\AimArena.Client.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false"/>
+        <ProjectReference Include="..\..\..\Client.Editor\Client.Editor.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false"/>
+    </ItemGroup>
+
+</Project>

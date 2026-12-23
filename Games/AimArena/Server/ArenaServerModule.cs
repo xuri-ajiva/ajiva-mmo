@@ -1,0 +1,15 @@
+using Common.Games;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Server.Games;
+
+namespace AimArena.Server;
+
+public sealed class ArenaServerModule : IGameModule
+{
+    public void AddServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddGameSystem<ArenaSystem>();
+        services.AddArenaClientProxy();
+    }
+}

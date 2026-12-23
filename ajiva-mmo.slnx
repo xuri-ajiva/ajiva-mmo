@@ -11,6 +11,13 @@
         <Project Path="Generators/WgslBuiltInGenerator/WgslBuiltInGenerator.csproj" />
         <Project Path="Generators/WgslGenerator/WgslGenerator.csproj" />
     </Folder>
+    <Folder Name="/Games/AimArena/">
+        <Project Path="Games/AimArena/AppHost/AimArena.AppHost.csproj" />
+        <Project Path="Games/AimArena/Client/AimArena.Client.csproj" />
+        <Project Path="Games/AimArena/Server/AimArena.Server.csproj" />
+        <Project Path="Games/AimArena/Shared/AimArena.Shared.csproj" />
+        <Project Path="Games/AimArena/Tests/AimArena.Tests.csproj" />
+    </Folder>
     <Folder Name="/Libs/">
         <Project Path="../WebGPUSharp/WebGpuSharp.csproj" />
     </Folder>
