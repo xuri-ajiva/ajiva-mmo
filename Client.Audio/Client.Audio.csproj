@@ -4,6 +4,7 @@
     </PropertyGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Client.Audio.Tests" />
+        <InternalsVisibleTo Include="Client.Browser" />
         <Compile Include="../Common/GlobalUsings.cs" Link="GlobalUsings.cs" />
         <Compile Include="../native/audio/AudioNative.cs" Link="Device/AudioNative.cs" />
         <Using Include="Microsoft.Extensions.Logging" />

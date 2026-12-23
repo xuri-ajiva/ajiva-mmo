@@ -1,4 +1,5 @@
 import { dotnet } from './_framework/dotnet.js';
+import * as audio from './audio.js';
 
 const status = document.getElementById('status');
 const hud = document.getElementById('hud');
@@ -172,6 +173,9 @@ setModuleImports('main.js', {
             `GW: ${gatewayState} | Servers: ${connectedServers}/${totalServers} | Entities: ${entityCount} | RTT: ${rttMs.toFixed(1)} ms | Right-Drag Look / WASD+QE / Shift Sprint`;
     },
 });
+
+await audio.load();
+setModuleImports('audio.js', audio);
 
 status.remove();
 hud.hidden = false;

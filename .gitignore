@@ -11,6 +11,7 @@ bench/
 /AGENTS.local.md
 /.native-feed/*.nupkg
 /native/Natives.local.props
+/Client.Browser/wwwroot/ajiva_mixer.wasm
 
 # runtime output: RenderDoc settings, network captures, Ultra traces, editor backups
 *.cap

@@ -32,11 +32,11 @@ public struct AudioCommand
 /// <param name="Output">What it plays on, for people.</param>
 /// <param name="Period">What the device takes at once.</param>
 /// <param name="Latency">From mixing a sound until the device plays it. Null if unknown.</param>
-/// <param name="Underruns">How often the device ran out of sound, which is audible.</param>
+/// <param name="Underruns">How often the device ran out of sound, which is audible. Null if unknown.</param>
 /// <param name="HeardVoices">Sounds that are heard right now.</param>
 /// <param name="TrackedVoices">Sounds that are playing, heard or not.</param>
 /// <param name="DroppedSounds">Sounds that were cut off or never played because there were too many.</param>
-public sealed record AudioStats(string Output, i32 SampleRate, TimeSpan Period, TimeSpan? Latency, i64 Underruns,
+public sealed record AudioStats(string Output, i32 SampleRate, TimeSpan Period, TimeSpan? Latency, i64? Underruns,
     i32 HeardVoices, i32 TrackedVoices, i64 DroppedSounds);
 
 /// <summary>
