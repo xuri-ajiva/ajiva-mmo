@@ -13,12 +13,12 @@ internal static class AssetCooking
 {
     private const string EditorProject = "Client.Editor/Client.Editor.csproj";
 
+    /// <param name="repoRoot">What the arguments' paths are relative to.</param>
     /// <param name="address">Where the asset server listens, as the cook connects to it.</param>
     /// <param name="buildConfiguration">Which build of the editor cooks.</param>
-    public static IResourceBuilder<T> WithCookCommand<T>(this IResourceBuilder<T> assets,
+    public static IResourceBuilder<T> WithCookCommand<T>(this IResourceBuilder<T> assets, string repoRoot,
         IResourceBuilder<ParameterResource> linkTokenKey, string address, string buildConfiguration) where T : IResource
     {
-        var repoRoot = Path.GetFullPath(Path.Combine(assets.ApplicationBuilder.AppHostDirectory, ".."));
         var running = (UpdateCommandStateContext context) => context.ResourceSnapshot.State?.Text == KnownResourceStates.Running
             ? ResourceCommandState.Enabled
             : ResourceCommandState.Disabled;

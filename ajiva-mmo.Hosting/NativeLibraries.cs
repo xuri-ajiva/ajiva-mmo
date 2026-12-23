@@ -15,10 +15,8 @@ internal static class NativeLibraries
     /// Adds a <c>natives</c> dashboard resource (started by hand, streams the build log) and an <c>aspire do natives</c>
     /// pipeline step.
     /// </summary>
-    public static void AddNativeLibraries(this IDistributedApplicationBuilder builder)
+    public static void AddNativeLibraries(this IDistributedApplicationBuilder builder, string repoRoot)
     {
-        var repoRoot = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, ".."));
-
         builder.AddExecutable("natives", "dotnet", repoRoot, BuildToolArguments)
             .WithExplicitStart()
             .ExcludeFromManifest();
