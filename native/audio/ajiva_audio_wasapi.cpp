@@ -37,6 +37,10 @@ namespace
 // A device that takes nothing for this long is gone, whatever it says.
 constexpr DWORD lost_after_ms = 2000;
 
+// Devices that take any number of frames are mostly virtual ones with a timer. Some of those offer less than they can
+// keep up with, and count in whole milliseconds (SteelSeries Sonar takes 2.5 ms of sound every 2 ms).
+constexpr uint32_t shortest_free_period_ms = 3;
+
 struct audio_error
 {
     const char* what;
@@ -243,6 +247,8 @@ private:
         UINT32 usual, step, shortest, longest;
         check(client_->GetSharedModeEnginePeriod(format.get(), &usual, &step, &shortest, &longest),
             "The audio device has no periods");
+        const uint32_t free_period = sample_rate_ * shortest_free_period_ms / 1000;
+        if (free_period > shortest && free_period <= longest && free_period % step == 0) shortest = free_period;
         period_frames_ = shortest;
         HRESULT result = client_->InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, shortest, format.get(), nullptr);
         if (result == AUDCLNT_E_ENGINE_PERIODICITY_LOCKED)
