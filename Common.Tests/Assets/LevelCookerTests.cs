@@ -63,6 +63,23 @@ public sealed class LevelCookerTests
                 """);
             File.WriteAllLines(Path.Combine(PropsDir, "box.mtl"), ["newmtl Red", "Kd 1 0 0"]);
 
+            File.WriteAllText(Path.Combine(PropsDir, "block.obj"), """
+                mtllib box.mtl
+                o Block
+                v -1 0 -1
+                v 1 0 -1
+                v 0 2 1
+                v -1 0 1
+                v 1 0 1
+                usemtl Red
+                f 1 2 3
+                f 1 5 2
+                f 1 4 5
+                f 1 3 4
+                f 2 5 3
+                f 4 3 5
+                """);
+
             File.WriteAllText(Path.Combine(PropsDir, "crate.prefab.json"), """
                 {
                   "entities": [
@@ -340,8 +357,10 @@ public sealed class LevelCookerTests
                   "name": "ProcRoom",
                   "position": [0, 0, -40],
                   "sublevel": {
-                    "generator": "crypt_v1",
+                    "generator": "floor",
+                    "generate": "load",
                     "seed": 99,
+                    "parameters": { "size": 64, "block": "../Props/block.obj#mesh/Block", "material": "../Props/box.obj#material/Red" },
                     "loadDistance": 40
                   },
                   "tags": ["procedural_room"]
@@ -359,7 +378,8 @@ public sealed class LevelCookerTests
         var render = ReadBlob<LevelRenderData>(session, worldEntry, AssetChannels.Render);
         Assert.Equal(2, render.SubLevels.Count);
         Assert.Equal(AssetId.FromKey("city/level"), render.SubLevels[0].Level);
-        Assert.Equal("crypt_v1", render.SubLevels[1].Generator);
+        Assert.Equal("floor", render.SubLevels[1].Generator);
+        Assert.DoesNotContain(closure.Assets, a => a.Type == AssetType.Generator);
         Assert.Equal(99UL, render.SubLevels[1].Seed);
     }
 
@@ -392,7 +412,7 @@ public sealed class LevelCookerTests
         Assert.Empty(render.Geometry.Instances);
         var wing = render.SubLevels[0];
         Assert.Equal(("EastWing", room, new Vector3(20, 0, 5), new Vector3(2)), (wing.Name, wing.Level, wing.Position, wing.Scale));
-        Assert.Equal([true, true, false], StreamedLevel.In(render.SubLevels, id).Select(level => level.IsAlwaysThere));
+        Assert.Equal([true, true, false], StreamedLevel.In(render.SubLevels, new WorldRoot(id, 0)).Select(level => level.IsAlwaysThere));
     }
 
     [Fact]

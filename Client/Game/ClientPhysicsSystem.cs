@@ -119,7 +119,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
             _physics.SimulationRadius = SimulationChunks * (f32)Math.Max(chunk.X, chunk.Z);
         }
 
-        if (_scene.AssetLevel is { } shown) _level?.SetLevel(shown.Level);
+        if (_scene.AssetLevel is { } shown) _level?.SetLevel(shown.Level, shown.Root.Seed);
         var level = _level?.Update(_camera.View.Position, _physics.SimulationRadius);
         using var sync = _world.Sync.EnterScope();
         if (level is not null) TakeLevel(level);

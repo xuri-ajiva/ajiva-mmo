@@ -52,7 +52,7 @@ public sealed class AssetInventory(AssetClient client, ILogger logger)
         _entries = [];
         foreach (var asset in listing.Assets)
         {
-            if (asset.Type is AssetType.Level or AssetType.Prefab or AssetType.ShaderSet)
+            if (asset.Type is AssetType.Level or AssetType.Generator or AssetType.Prefab or AssetType.ShaderSet)
                 _ = ResolveAsync(asset, listing.Revision, _entries);
         }
     }

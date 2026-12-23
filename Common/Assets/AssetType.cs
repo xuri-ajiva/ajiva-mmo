@@ -22,6 +22,12 @@ public enum AssetType : u16
 
     /// <summary>No blobs; depends on every published shader, so a client loads them all with one closure.</summary>
     ShaderSet = 8,
+
+    /// <summary>
+    /// A level that is made of a seed wherever it is loaded (<see cref="Generation.GeneratorData"/>, for all channels).
+    /// Depends on everything it may use.
+    /// </summary>
+    Generator = 9,
 }
 
 /// <summary>

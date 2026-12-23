@@ -1,6 +1,14 @@
 using System.Numerics;
+using Common.Assets.Generation;
 
 namespace Common.Assets;
+
+/// <summary>What a world is started with: a level, and the seed of what is generated anew for each world.</summary>
+/// <param name="Seed">The cluster manager's, so that all servers and clients of a cluster generate the same.</param>
+public readonly record struct WorldRoot(AssetId Level, u64 Seed)
+{
+    public static WorldRoot Of(string levelName, u64 seed) => new(LevelColliders.LevelAssetId(levelName), seed);
+}
 
 /// <summary>
 /// Where a level is that is part of another one. Its assets describe it in its own space; the <c>Place</c> methods give
@@ -65,9 +73,10 @@ public readonly record struct LevelPlacement(Vector3 Position, Quaternion Rotati
 /// place, so a new revision of the outer level can be told from the one before by what it streams.
 /// </summary>
 /// <param name="Name">With the names of the levels it is in, such as <c>Capital/Harbour</c>.</param>
+/// <param name="Seed">What it is generated from, if it is.</param>
 /// <param name="BoundsMin">In its own space, as <paramref name="BoundsMax"/>.</param>
 /// <param name="Outer">The streamed level it is in; null if that is the one a world was started with.</param>
-public sealed record StreamedLevel(string Name, AssetId Level, LevelPlacement Placement, Vector3 BoundsMin, Vector3 BoundsMax,
+public sealed record StreamedLevel(string Name, AssetId Level, u64 Seed, LevelPlacement Placement, Vector3 BoundsMin, Vector3 BoundsMax,
     f32 LoadDistance, f32 UnloadDistance, StreamedLevel? Outer)
 {
     /// <summary>The world-aligned box around it.</summary>
@@ -86,21 +95,21 @@ public sealed record StreamedLevel(string Name, AssetId Level, LevelPlacement Pl
     }
 
     /// <summary>
-    /// The levels that a level streams, at their places in the world. Leaves out those that a generator makes, which
-    /// nothing can do yet, and those that would be in themselves.
+    /// The levels that a level streams, at their places in the world. Leaves out those that would be in themselves.
     /// </summary>
-    /// <param name="root">The level the world was started with.</param>
-    /// <param name="outer">The streamed level that names them; null if it is <paramref name="root"/>.</param>
-    public static IReadOnlyList<StreamedLevel> In(IReadOnlyList<LevelSubLevel>? levels, AssetId root, StreamedLevel? outer = null)
+    /// <param name="outer">The streamed level that names them; null if it is that of <paramref name="root"/>.</param>
+    public static IReadOnlyList<StreamedLevel> In(IReadOnlyList<LevelSubLevel>? levels, WorldRoot root, StreamedLevel? outer = null)
     {
         if (levels is null || levels.Count == 0) return [];
         List<StreamedLevel> placed = [];
         foreach (var level in levels)
         {
-            if (level.Level.IsEmpty || level.Level == root || IsIn(level.Level, outer)) continue;
+            if (level.Level.IsEmpty || level.Level == root.Level || IsIn(level.Level, outer)) continue;
             var placement = new LevelPlacement(level.Position, level.Rotation, level.Scale);
+            var name = outer is null ? level.Name : $"{outer.Name}/{level.Name}";
+            var seed = level.UsesWorldSeed ? GeneratorRandom.Mix(root.Seed, AssetId.FromKey(name).Lo) : level.Seed;
             placed.Add(new StreamedLevel(
-                outer is null ? level.Name : $"{outer.Name}/{level.Name}", level.Level, outer?.Placement.Place(placement) ?? placement,
+                name, level.Level, seed, outer?.Placement.Place(placement) ?? placement,
                 level.BoundsMin, level.BoundsMax, level.LoadDistance, Math.Max(level.LoadDistance, level.UnloadDistance), outer));
         }
 

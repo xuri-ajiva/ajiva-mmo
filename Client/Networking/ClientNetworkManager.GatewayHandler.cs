@@ -8,10 +8,10 @@ namespace Client.Networking;
 
 public partial class ClientNetworkManager : IGatewayClient
 {
-    public void LoadLevel(string levelName, SpacialGridInfo gridInfo)
+    public void LoadLevel(string levelName, SpacialGridInfo gridInfo, u64 worldSeed)
     {
-        logger.LogInformation("Loading level: {LevelName}", levelName);
-        GameLogic.LoadLevel(levelName);
+        logger.LogInformation("Loading level: {LevelName} (world seed {WorldSeed})", levelName, worldSeed);
+        GameLogic.LoadLevel(levelName, worldSeed);
         GameLogic.InitializeSpacialGrid(gridInfo);
     }
 

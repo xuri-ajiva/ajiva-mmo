@@ -11,4 +11,10 @@ public class ClusterConfiguration
 
     /// <summary>The level clients are told to load. Workers collide with the same one (<see cref="ServerConfiguration.Level"/>).</summary>
     public string Level { get; set; } = "Sponza";
+
+    /// <summary>
+    /// What levels generate anew for each cluster comes from it. Another one each time the cluster manager starts, unless
+    /// it is set.
+    /// </summary>
+    public u64 WorldSeed { get; set; } = (u64)Random.Shared.NextInt64();
 }

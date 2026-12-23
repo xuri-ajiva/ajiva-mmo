@@ -221,8 +221,9 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         try
         {
             var (min, max) = RegionBounds(_config, margin: 1);
-            var level = await LevelColliders.LoadAsync(assets, levelName, InRegion, token);
+            var level = await LevelColliders.LoadAsync(assets, WorldRoot.Of(levelName, _config.WorldSeed), InRegion, token);
             foreach (var problem in level.Problems) _logger.LogError("Level {Level} has no collision in {Problem}", levelName, problem);
+            foreach (var generated in level.Generated) _logger.LogInformation("Level {Level} is generated in {Generated}", levelName, generated);
             var entities = await LoadEntitiesAsync(levelName, assets, InRegion, token);
             lock (_levelLock)
             {
@@ -257,7 +258,7 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
     {
         try
         {
-            var entities = await LevelEntities.LoadAsync(assets, levelName, inRegion, token);
+            var entities = await LevelEntities.LoadAsync(assets, WorldRoot.Of(levelName, _config.WorldSeed), inRegion, token);
             foreach (var problem in entities.Problems) _logger.LogError("Level {Level} starts without {Problem}", levelName, problem);
             return entities;
         }

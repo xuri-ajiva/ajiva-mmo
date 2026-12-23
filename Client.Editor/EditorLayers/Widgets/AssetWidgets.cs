@@ -175,7 +175,7 @@ public class AssetWidgets(
         }
 
         ImGui.BeginDisabled(level.Phase == LevelLoadPhase.Loading);
-        if (ImGui.Button("Reload level")) scene.ReloadLevel(level.Level);
+        if (ImGui.Button("Reload level")) scene.ReloadLevel(level.Level, level.Root.Seed);
         ImGui.SetItemTooltip("Unloads the level, releases its GPU resources and loads it again, uploading everything.");
         ImGui.EndDisabled();
         ImGui.SameLine();
@@ -219,7 +219,7 @@ public class AssetWidgets(
         {
             // Hold everything the reload queues, then let it into a single frame with Release.
             SetPacing(UploadPacing.FrameStage, maxUploads: 0, paused: true);
-            if (scene.AssetLevel is { Phase: not LevelLoadPhase.Loading } level) scene.ReloadLevel(level.Level);
+            if (scene.AssetLevel is { Phase: not LevelLoadPhase.Loading } level) scene.ReloadLevel(level.Level, level.Root.Seed);
         }
 
         ImGui.SameLine();
