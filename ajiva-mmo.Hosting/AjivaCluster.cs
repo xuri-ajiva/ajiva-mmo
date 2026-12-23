@@ -242,7 +242,7 @@ internal static class AppHostExtensions
         string[] cook = ["run", "--project", "Client.Editor/Client.Editor.csproj", "-c", buildConfiguration, "--no-build", "--no-launch-profile", "--", "cook"];
         var shaders = builder.AddExecutable("cook-shaders", "dotnet", repoRoot, [.. cook, "--shaders", "--store", store])
             .ExcludeFromManifest();
-        return builder.AddExecutable("cook-content", "dotnet", repoRoot, [.. cook, game.Content, "--store", store])
+        return builder.AddExecutable("cook-content", "dotnet", repoRoot, [.. cook, game.Content, "--store", store, "--game", game.ClientModule])
             .WaitForCompletion(shaders)
             .ExcludeFromManifest();
     }

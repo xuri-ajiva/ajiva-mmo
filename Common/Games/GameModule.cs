@@ -31,12 +31,18 @@ public static class GameModules
     {
         if (builder.Configuration[ConfigurationKey] is not { Length: > 0 } configured) return;
         var path = Path.GetFullPath(configured);
-        if (!File.Exists(path)) throw new InvalidOperationException($"The game {path} ({ConfigurationKey}) does not exist.");
         Load(path).AddServices(builder.Services, builder.Configuration);
     }
 
-    private static IGameModule Load(string path)
+    /// <summary>
+    /// Loads a game's assembly without starting anything, for a tool that must know its components, such as a cook of its
+    /// prefabs.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">There is no such file.</exception>
+    public static Assembly LoadAssembly(string path)
     {
+        path = Path.GetFullPath(path);
+        if (!File.Exists(path)) throw new InvalidOperationException($"The game {path} does not exist.");
         var resolver = new AssemblyDependencyResolver(path);
         AssemblyLoadContext.Default.Resolving += (context, name) =>
             resolver.ResolveAssemblyToPath(name) is { } dependency ? context.LoadFromAssemblyPath(dependency) : null;
@@ -47,7 +53,12 @@ public static class GameModules
             if (resolver.ResolveAssemblyToPath(reference) is not null)
                 ComponentTypes.RegisterFrom(AssemblyLoadContext.Default.LoadFromAssemblyName(reference));
         ComponentTypes.RegisterFrom(assembly);
+        return assembly;
+    }
 
+    private static IGameModule Load(string path)
+    {
+        var assembly = LoadAssembly(path);
         List<TypeInfo> modules = [.. assembly.DefinedTypes.Where(type => type is { IsClass: true, IsAbstract: false } && type.IsAssignableTo(typeof(IGameModule)))];
         if (modules is not [var module])
             throw new InvalidOperationException($"{path} has {modules.Count} classes that implement {nameof(IGameModule)}; it needs one.");

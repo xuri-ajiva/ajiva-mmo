@@ -2,6 +2,7 @@
 using System.Globalization;
 using Client.Wgsl;
 using Common.Assets;
+using Common.Games;
 using Serilog;
 using Serilog.Extensions.Logging;
 using Server.Common.Assets;
@@ -32,7 +33,8 @@ internal static class CookCommand
         "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (needs Link__TokenKey)\n" +
         "        --max-resolution     cap texture longer edge in pixels (default 4096, 0 for uncapped)\n" +
         "        --strict             treat cook warnings (missing .mtl or textures) as errors\n" +
-        "        --allow-new-tags     accept level tags not listed in ajiva.project.json";
+        "        --allow-new-tags     accept level tags not listed in ajiva.project.json\n" +
+        "        --game <assembly>    the game whose components the prefabs and levels use";
 
     public static async Task<i32> RunAsync(string[] args)
     {
@@ -48,6 +50,16 @@ internal static class CookCommand
 
         var stopwatch = Stopwatch.StartNew();
         CookTarget target;
+        try
+        {
+            if (options.Game is { } game) GameModules.LoadAssembly(game);
+        }
+        catch (InvalidOperationException e)
+        {
+            logger.LogError("{Error}", e.Message);
+            return 1;
+        }
+
         try
         {
             target = options.Server is { } server
@@ -100,12 +112,13 @@ internal static class CookCommand
 
     /// <param name="Input">What to cook; null for the compiled shaders.</param>
     /// <param name="Store">The store folder to write, or null to publish to <paramref name="Server"/>.</param>
-    private sealed record Options(SourceCookInput? Input, string? Store, string? Server);
+    /// <param name="Game">An assembly to load first, for its components.</param>
+    private sealed record Options(SourceCookInput? Input, string? Store, string? Server, string? Game = null);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
         options = null!;
-        string? model = null, source = null, store = null, server = null, key = null;
+        string? model = null, source = null, store = null, server = null, key = null, game = null;
         f32 scale = 1;
         var bc7 = 1;
         var maxResolution = 4096;
@@ -121,6 +134,7 @@ internal static class CookCommand
                 case "--store": store = value; i++; break;
                 case "--server": server = value; i++; break;
                 case "--key": key = value; i++; break;
+                case "--game": game = value; i++; break;
                 case "--shaders": shaders = true; break;
                 case "--strict": strict = true; break;
                 case "--allow-new-tags": allowNewTags = true; break;
@@ -165,7 +179,7 @@ internal static class CookCommand
             : "";
         if (model is null || error.Length > 0) return false;
 
-        options = new Options(new SourceCookInput(model, source, key, scale, bc7, strict, maxResolution, allowNewTags), store, server);
+        options = new Options(new SourceCookInput(model, source, key, scale, bc7, strict, maxResolution, allowNewTags), store, server, game);
         error = "";
         return true;
     }
