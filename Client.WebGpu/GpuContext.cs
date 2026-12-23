@@ -198,6 +198,8 @@ public sealed class GpuContext : IDisposable
         }
     }
 
+    // Runs inside the WebGPU call that lost the device, so the stack trace and the debugger show that call. No WebGPU
+    // calls in here: Dawn holds the device's lock.
     private void OnDeviceLost(DeviceLostReason reason, ReadOnlySpan<byte> message)
     {
         if (reason is DeviceLostReason.Destroyed or DeviceLostReason.CallbackCancelled)
@@ -207,7 +209,18 @@ public sealed class GpuContext : IDisposable
         }
 
         Volatile.Write(ref _lost, 1);
-        _logger.LogCritical("GPU device lost ({Reason}): {Message}", reason, Encoding.UTF8.GetString(message));
+        _logger.LogCritical("GPU device lost ({Reason}): {Message}\n{Usage}\nLost on thread {Thread}, in:\n{CallStack}",
+            reason, Encoding.UTF8.GetString(message), GpuLossReport.DescribeUsage(),
+            Thread.CurrentThread.Name ?? $"{Environment.CurrentManagedThreadId}", new StackTrace(true));
+
+        if (Debugger.IsAttached)
+        {
+            if (_options.BreakOnGpuError) Debugger.Break();
+        }
+        else if (_options.LaunchDebuggerOnDeviceLoss)
+        {
+            Debugger.Launch();
+        }
     }
 
     private void OnUncapturedError(ErrorType type, ReadOnlySpan<byte> message)

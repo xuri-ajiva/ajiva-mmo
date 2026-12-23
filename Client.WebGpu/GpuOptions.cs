@@ -46,6 +46,12 @@ public sealed record class GpuOptions
     public bool BreakOnGpuError { get; init; } = true;
 
     /// <summary>
+    /// When the device is lost and no debugger is attached, offers to attach one, stopped inside the WebGPU call that
+    /// lost it. The thread waits in the system's dialog until it is answered, so leave it off where nobody is watching.
+    /// </summary>
+    public bool LaunchDebuggerOnDeviceLoss { get; init; }
+
+    /// <summary>
     /// Where compiled shaders and pipelines are kept between runs (<see cref="WebGpu.PipelineCacheFolder"/>). Without it
     /// every start compiles all of them, which takes seconds. Ignored in browser builds; the browser has its own cache.
     /// </summary>

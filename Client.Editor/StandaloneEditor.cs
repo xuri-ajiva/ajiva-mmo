@@ -41,10 +41,12 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 });
 
 builder.Configuration
-    // Defaults the files below can override: GPU times for the render settings window, not rounded by Dawn.
+    // Defaults the files below can override: GPU times for the render settings window, not rounded by Dawn, and a
+    // debugger when the GPU device is lost.
     .AddInMemoryCollection([
         new($"{GpuOptions.SectionName}:OptionalFeatures:0", nameof(FeatureName.TimestampQuery)),
         new($"{GpuOptions.SectionName}:DisabledToggles:0", "timestamp_quantization"),
+        new($"{GpuOptions.SectionName}:{nameof(GpuOptions.LaunchDebuggerOnDeviceLoss)}", "true"),
     ])
     .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
     .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true)
