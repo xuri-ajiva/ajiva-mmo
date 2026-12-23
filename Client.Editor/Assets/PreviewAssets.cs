@@ -55,8 +55,18 @@ public sealed class PreviewAssets(AssetResources assets, ILogger logger)
     }
 
     /// <summary>A mesh's name and the box around it in its own space, or null while they aren't known.</summary>
-    public MeshBounds? Bounds(AssetId mesh) =>
-        mesh.IsEmpty || mesh == BuiltInAssets.CapsuleMesh ? BuiltIn : Get(_bounds, mesh, LoadBoundsAsync).Value;
+    public MeshBounds? Bounds(AssetId mesh) => Bounds(mesh, out _);
+
+    /// <inheritdoc cref="Bounds(AssetId)"/>
+    /// <param name="problem">Why they can't be loaded.</param>
+    public MeshBounds? Bounds(AssetId mesh, out string? problem)
+    {
+        problem = null;
+        if (mesh.IsEmpty || mesh == BuiltInAssets.CapsuleMesh) return BuiltIn;
+        var slot = Get(_bounds, mesh, LoadBoundsAsync);
+        problem = slot.Problem;
+        return slot.Value;
+    }
 
     /// <summary>What a level's bodies collide with. Meshes that aren't cooked, or not with collision, are left out.</summary>
     public async Task<LevelColliderSet> CollidersAsync(LevelCollisionData level, CancellationToken token)

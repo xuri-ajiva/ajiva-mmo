@@ -102,6 +102,21 @@ public sealed class LevelShadowSyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_generator_that_uses_something_not_cooked_is_a_problem_of_its_node()
+    {
+        var level = LevelDocument.Parse("""
+            { "nodes": [ { "name": "Woods", "sublevel": { "generator": "forest", "parameters": { "trees": ["../Props/bush.prefab.json"] } } } ] }
+            """, PreviewKit.LevelPath);
+        for (var i = 0; i < 100 && _preview.ProblemOf(level.Nodes[0].Id) is null; i++)
+        {
+            _preview.Sync(level, _kit.Contains);
+            await _kit.Assets.IdleAsync();
+        }
+
+        Assert.Contains("bush.prefab.json can't be shown until it is cooked", _preview.ProblemOf(level.Nodes[0].Id));
+    }
+
+    [Fact]
     public void Moving_a_node_moves_every_entity_of_a_prefab_below_it()
     {
         _preview.Sync(_level, _kit.Contains);

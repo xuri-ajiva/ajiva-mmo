@@ -353,7 +353,7 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
             if (kind == GeneratorSlotKind.Geometry && name.Contains("#mesh/", StringComparison.Ordinal))
             {
                 var mesh = context.Resolve(name);
-                return assets?.Bounds(mesh) is { } bounds ? new GeneratorAsset(mesh, GeneratorSource.PartOf(mesh, (bounds.Min, bounds.Max))) : null;
+                return BoundsOf(mesh) is { } bounds ? new GeneratorAsset(mesh, GeneratorSource.PartOf(mesh, bounds)) : null;
             }
 
             if (_prefabs.Find(name, context.Path, context.ResolveIn) is not { } prefab) return null;
@@ -361,9 +361,14 @@ public sealed class LevelShadowSync(RenderWorld shadow, PreviewAssets? assets, M
             var id = AssetId.FromKey(name);
             prefabs[id] = prefab;
             if (kind != GeneratorSlotKind.Geometry) return new GeneratorAsset(id, []);
-            return GeneratorSource.PartsOf(prefab.Data, mesh => assets?.Bounds(mesh) is { } bounds ? (bounds.Min, bounds.Max) : null) is { } parts
-                ? new GeneratorAsset(id, parts)
-                : null;
+            return GeneratorSource.PartsOf(prefab.Data, BoundsOf) is { } parts ? new GeneratorAsset(id, parts) : null;
+
+            (Vector3 Min, Vector3 Max)? BoundsOf(AssetId mesh)
+            {
+                string? problem = null;
+                if (assets?.Bounds(mesh, out problem) is { } bounds) return (bounds.Min, bounds.Max);
+                return problem is null ? null : throw new InvalidDataException($"{reference} can't be shown until it is cooked: {problem}");
+            }
         }
     }
 

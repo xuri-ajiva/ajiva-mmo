@@ -36,6 +36,14 @@ public sealed class AssetPreviewResolverTests
     }
 
     [Fact]
+    public void A_mesh_far_back_in_a_big_model_is_found_by_its_name()
+    {
+        var prefab = Path.Combine(EditorPaths.FindResourcesRoot(), "Props", "tree.prefab.json");
+        var leaves = AssetId.FromKey("sponzaatrium/sponza/mesh/278/sponza_278");
+        Assert.Equal(leaves, AssetPreviewResolver.Resolve("../SponzaAtrium/sponza.obj#mesh/sponza_278", prefab, catalogContains: id => id == leaves));
+    }
+
+    [Fact]
     public void Probes_catalog_for_multimesh_indices_and_project_root_prefixes()
     {
         var resourcesRoot = EditorPaths.FindResourcesRoot();
