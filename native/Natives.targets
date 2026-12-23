@@ -5,6 +5,33 @@
     <_AjivaNativeRid Condition="'$(_AjivaNativeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_AjivaNativeRid>
   </PropertyGroup>
 
+  <!-- audio: AjivaNativeAudio empty or 'package' uses Ajiva.Native.Audio; a config name (release, debug)
+       uses that local build from $(AjivaNativeRoot); any other value is a directory with the built files. -->
+  <PropertyGroup Condition="'$(AjivaNativeAudio)' != '' And '$(AjivaNativeAudio)' != 'package'">
+    <_AjivaNativeAudioDir Condition="$([System.IO.Path]::IsPathRooted('$(AjivaNativeAudio)'))">$([MSBuild]::NormalizeDirectory('$(AjivaNativeAudio)'))</_AjivaNativeAudioDir>
+    <_AjivaNativeAudioDir Condition="'$(_AjivaNativeAudioDir)' == ''">$([MSBuild]::NormalizeDirectory('$(AjivaNativeRoot)', 'audio', 'build', '$(_AjivaNativeRid)', '$(AjivaNativeAudio)'))</_AjivaNativeAudioDir>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(_AjivaNativeAudioDir)' != ''">
+    <PackageReference Update="Ajiva.Native.Audio" ExcludeAssets="native" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_AjivaNativeAudioDir)' != '' And '$(_AjivaNativeRid)' == 'win-x64'">
+    <_AjivaNativeAudioFile Include="$(_AjivaNativeAudioDir)ajiva_audio.dll" Required="true" />
+    <_AjivaNativeAudioFile Include="$(_AjivaNativeAudioDir)ajiva_audio.pdb" Required="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(_AjivaNativeAudioDir)' != ''">
+    <Watch Include="@(_AjivaNativeAudioFile)" />
+  </ItemGroup>
+  <Target Name="_UseAjivaNativeAudioLocalBuild" BeforeTargets="AssignTargetPaths"
+          Condition="'$(_AjivaNativeAudioDir)' != '' And '@(PackageReference->WithMetadataValue('Identity', 'Ajiva.Native.Audio'))' != ''">
+    <Error Condition="'%(_AjivaNativeAudioFile.Required)' == 'true' And !Exists('%(_AjivaNativeAudioFile.FullPath)')"
+           Text="AjivaNativeAudio=$(AjivaNativeAudio) needs %(_AjivaNativeAudioFile.FullPath). Build it with: dotnet run native/build.cs -- audio --config &lt;config&gt;" />
+    <ItemGroup>
+      <None Include="@(_AjivaNativeAudioFile)" Condition="Exists('%(FullPath)')" Link="%(Filename)%(Extension)"
+            CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    </ItemGroup>
+    <Message Importance="high" Text="$(MSBuildProjectName): using local audio from $(_AjivaNativeAudioDir)" />
+  </Target>
+
   <!-- bcenc: AjivaNativeBcenc empty or 'package' uses Ajiva.Native.BcEnc; a config name (release, debug)
        uses that local build from $(AjivaNativeRoot); any other value is a directory with the built files. -->
   <PropertyGroup Condition="'$(AjivaNativeBcenc)' != '' And '$(AjivaNativeBcenc)' != 'package'">
