@@ -17,8 +17,8 @@ public sealed record AudioConfiguration
     public string? Device { get; init; }
 
     /// <summary>
-    /// What the device is asked to take at once, rounded to what it can. Some of these are queued, so less means less
-    /// latency, and more that the sound doesn't break up when the computer is busy.
+    /// How much sound is kept queued for the device, if it doesn't take more at once anyway. Less means less latency, and
+    /// more that the sound doesn't break up when the computer is busy.
     /// </summary>
-    public i32 PeriodMilliseconds { get; init; } = 1;
+    public f32 QueueMilliseconds { get; init; } = 4;
 }

@@ -96,13 +96,15 @@ sealed record NativePaths(string RepoRoot, string NativeRoot)
 /// <param name="Symbols">Debug symbols, taken along when the config produces them.</param>
 sealed record RidRecipe(IReadOnlyList<string> Flags, IReadOnlyList<string> Outputs, IReadOnlyList<string> Symbols);
 
+/// <param name="Git">Where the upstream sources come from, or null if everything is in the sidecar.</param>
+/// <param name="Rev">The commit of <paramref name="Git"/>.</param>
 sealed record Recipe(
     string Name,
     string Package,
     string UpstreamVersion,
     string Description,
-    string Git,
-    string Rev,
+    string? Git,
+    string? Rev,
     string? FetchDependenciesFlag,
     string? Target,
     string? Sidecar,
@@ -118,7 +120,9 @@ sealed record Recipe(
     /// package layout produces a new version. NuGet never re-extracts a version it already has in its global cache,
     /// so reusing a version would serve a stale package.
     /// </summary>
-    public string PackageVersion => $"{UpstreamVersion}-g{Rev[..7]}.r{PackageHash}";
+    public string PackageVersion => Rev is null
+        ? $"{UpstreamVersion}-r{PackageHash}"
+        : $"{UpstreamVersion}-g{Rev[..7]}.r{PackageHash}";
 
     /// <summary>The MSBuild property that switches projects to a local build, for example <c>AjivaNativeDawn</c>.</summary>
     public string OverrideProperty => $"AjivaNative{char.ToUpperInvariant(Name[0])}{Name[1..]}";
@@ -161,8 +165,9 @@ sealed record Recipe(
         if (!configs.ContainsKey(packageConfig))
             throw new NativeBuildException($"Recipe {name} packages config {packageConfig}, which it does not define.");
 
-        var rev = Required("rev");
-        if (rev.Length != 40) throw new NativeBuildException($"Recipe {name} must pin a full 40-character commit.");
+        var git = json["git"]?.GetValue<string>();
+        var rev = git is null ? null : Required("rev");
+        if (rev is { Length: not 40 }) throw new NativeBuildException($"Recipe {name} must pin a full 40-character commit.");
 
         // Each config hashes the recipe with only its own config in it, so tuning the debug flags leaves the
         // release package version and build directory alone.
@@ -170,13 +175,15 @@ sealed record Recipe(
         var sidecar = json["sidecar"]?.GetValue<string>();
         if (json["target"] is null && sidecar is null)
             throw new NativeBuildException($"Recipe {name} needs a \"target\", a \"sidecar\" or both.");
+        if (git is null && json["target"] is not null)
+            throw new NativeBuildException($"Recipe {name} has a \"target\", but no \"git\" it could come from.");
         var sidecarSources = sidecar is null ? "" : string.Concat(
             Directory.EnumerateFiles(Path.Combine(recipeDirectory, sidecar), "*", SearchOption.AllDirectories)
                 .Order(StringComparer.Ordinal)
                 .Select(file => Path.GetRelativePath(recipeDirectory, file).Replace('\\', '/') + "\n"
                     + File.ReadAllText(file).ReplaceLineEndings("\n") + "\n"));
         return new Recipe(name, Required("package"), Required("upstreamVersion"), Required("description"),
-            Required("git"), rev, json["fetchDependenciesFlag"]?.GetValue<string>(), json["target"]?.GetValue<string>(),
+            git, rev, json["fetchDependenciesFlag"]?.GetValue<string>(), json["target"]?.GetValue<string>(),
             sidecar,
             Strings(json["flags"]), packageConfig, configs, rids,
             canonical.ToDictionary(c => c.Key, c => ShortHash(c.Value)),
@@ -407,7 +414,7 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
     string Source => Path.Combine(LibRoot, "src");
     string Build => Path.Combine(LibRoot, "build", options.Rid, config);
     string Stage => Path.Combine(LibRoot, "stage", recipe.PackageVersion);
-    string DependenciesMarker => Path.Combine(LibRoot, $"dependencies-{recipe.Rev[..12]}.fetched");
+    string DependenciesMarker => Path.Combine(LibRoot, $"dependencies-{recipe.Rev?[..12]}.fetched");
     string ConfigureStamp => Path.Combine(Build, "ajiva-recipe.stamp");
 
     public void Run()
@@ -433,19 +440,20 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
 
     void Fetch()
     {
+        if (recipe is not { Git: { } git, Rev: { } rev }) return;
         if (Directory.Exists(Path.Combine(Source, ".git"))
-            && Tool.TryCapture("git", ["-C", Source, "rev-parse", "HEAD"], toolchain)?.Trim() == recipe.Rev)
+            && Tool.TryCapture("git", ["-C", Source, "rev-parse", "HEAD"], toolchain)?.Trim() == rev)
             return;
 
-        Console.WriteLine($"Fetching {recipe.Git} at {recipe.Rev}");
+        Console.WriteLine($"Fetching {git} at {rev}");
         Directory.CreateDirectory(Source);
         if (!Directory.Exists(Path.Combine(Source, ".git")))
             Tool.Run("git", ["init", "--quiet", Source], null, toolchain);
-        Tool.Run("git", ["-C", Source, "fetch", "--depth", "1", recipe.Git, recipe.Rev], null, toolchain);
+        Tool.Run("git", ["-C", Source, "fetch", "--depth", "1", git, rev], null, toolchain);
         Tool.Run("git", ["-C", Source, "checkout", "--quiet", "--detach", "FETCH_HEAD"], null, toolchain);
 
         var head = Tool.Capture("git", ["-C", Source, "rev-parse", "HEAD"], null, toolchain).Trim();
-        if (head != recipe.Rev) throw new NativeBuildException($"Checked out {head}, expected {recipe.Rev}.");
+        if (head != rev) throw new NativeBuildException($"Checked out {head}, expected {rev}.");
     }
 
     void Configure()
@@ -481,7 +489,7 @@ sealed class NativeBuild(Recipe recipe, string config, CliOptions options, Nativ
         var prefix = recipe.Name.ToUpperInvariant().Replace('-', '_');
         var build = Path.Combine(Build, "ajiva-sidecar");
         Tool.Run("cmake", ["-S", Path.Combine(paths.RepoRoot, "native", sidecar), "-B", build, "-G", "Ninja",
-            $"-D{prefix}_SOURCE_DIR={Source}", $"-D{prefix}_BUILD_DIR={Build}",
+            .. recipe.Git is null ? Array.Empty<string>() : [$"-D{prefix}_SOURCE_DIR={Source}"], $"-D{prefix}_BUILD_DIR={Build}",
             .. _flags.Where(flag => flag.StartsWith("CMAKE_", StringComparison.Ordinal)).Select(flag => $"-D{flag}")],
             null, toolchain);
         Tool.Run("cmake", ["--build", build, "--parallel", options.Jobs.ToString()], null, toolchain);

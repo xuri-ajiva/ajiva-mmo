@@ -33,7 +33,7 @@ internal static unsafe partial class AudioNative
         public uint SampleRate;
         public uint Channels;
         public uint PeriodFrames;
-        public uint BufferFrames;
+        public uint QueueFrames;
         public float LatencyMs;
         public uint Underruns;
         public uint IsRunning;
@@ -62,7 +62,7 @@ internal static unsafe partial class AudioNative
     public static partial void MixerGetStats(void* mixer, MixerStats* stats);
 
     [LibraryImport(Library, EntryPoint = "ajiva_audio_open", StringMarshalling = StringMarshalling.Utf8)]
-    public static partial void* Open(void* mixer, string? name, uint periodMs, byte* error, uint errorBytes);
+    public static partial void* Open(void* mixer, string? name, float queueMs, byte* error, uint errorBytes);
 
     [LibraryImport(Library, EntryPoint = "ajiva_audio_close")]
     public static partial void Close(void* device);

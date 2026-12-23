@@ -5,11 +5,11 @@ namespace Client.Audio.Device;
 
 /// <summary>
 /// Plays on an audio device of the desktop. The device's thread mixes in native code, so garbage collections don't
-/// interrupt the sound. Without a device, or after losing it, it looks for one again every second.
+/// interrupt the sound. Without a device, or after losing it, it looks for one again until there is one.
 /// </summary>
 public sealed class AudioDeviceBackend : IAudioBackend, IDisposable
 {
-    private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(0.5);
 
     private readonly AudioConfiguration _configuration;
     private readonly ILogger<AudioDeviceBackend> _logger;
@@ -67,7 +67,7 @@ public sealed class AudioDeviceBackend : IAudioBackend, IDisposable
                 {
                     device = OutputDevice.Open(_mixer, _configuration, out var error);
                     if (error is not null && error != lastError)
-                        _logger.LogWarning("No sound, looking for a device every second: {Error}", error);
+                        _logger.LogWarning("No sound, looking for a device until there is one: {Error}", error);
                     lastError = error;
                     if (device is not null) Report(null, _deviceStats = device.GetStats());
                     continue;
@@ -105,7 +105,7 @@ public sealed class AudioDeviceBackend : IAudioBackend, IDisposable
         else if (before.Latency is null && now.Latency is { } latency)
             _logger.LogInformation("Sounds are {Latency:F1} ms ahead of the audio device", latency.TotalMilliseconds);
         else if (now.Underruns > before.Underruns)
-            _logger.LogDebug("The audio device ran out of sound {Count} times within a second",
+            _logger.LogDebug("The audio device ran out of sound {Count} times",
                 now.Underruns - before.Underruns);
     }
 
@@ -122,7 +122,7 @@ public sealed class AudioDeviceBackend : IAudioBackend, IDisposable
             const i32 errorBytes = 256;
             var message = stackalloc u8[errorBytes];
             var handle = AudioNative.Open(mixer.Handle, configuration.Device,
-                (u32)Math.Max(1, configuration.PeriodMilliseconds), message, errorBytes);
+                configuration.QueueMilliseconds, message, errorBytes);
             error = handle is null ? Marshal.PtrToStringUTF8((nint)message) : null;
             return handle is null ? null : new OutputDevice(handle);
         }
