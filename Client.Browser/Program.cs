@@ -84,6 +84,7 @@ builder.Services.AddSingleton<BrowserInputBridge>();
 builder.Services.AddSingleton<Instanced3dDeferredRenderer>();
 if (BrowserAudioBackend.IsSupported) builder.Services.AddAudio<BrowserAudioBackend>(builder.Configuration);
 else builder.Services.AddSingleton<IAudio, NoAudio>();
+builder.Services.AddSingleton<SoundAssets>();
 builder.Services.AddSingleton<BrowserRenderLoop>();
 
 using var host = builder.Build();

@@ -25,6 +25,7 @@ public class
         var services = builder.Services;
         services.AddAudioDevice(builder.Configuration);
         services.AddHostedService<CameraListener>();
+        services.AddSingleton<SoundAssets>();
         services.AddSingleton<PlatformSystem>();
         services.AddService<AjivaImGuiLayer>();
         services.AddService<WindowingLayer>();
