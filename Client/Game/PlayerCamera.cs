@@ -1,6 +1,7 @@
 using System.Numerics;
 using Client.Common;
 using Client.Renderer.PbrRenderer;
+using Common.Physics;
 using Common.Systems;
 
 namespace Client.Game;
@@ -99,6 +100,17 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
             if (value) player.Start(_own.View.Position);
             else player.Stop();
         }
+    }
+
+    /// <summary>Puts the player somewhere on foot, such as where a game starts, looking along <paramref name="yaw"/> (0 is +X, 90 is +Z).</summary>
+    public void StandAt(Vector3 feet, f32 yaw)
+    {
+        using var scope = _lock.EnterScope();
+        _own.SetPosition(feet + new Vector3(0, new CharacterSettings().EyeHeight, 0));
+        _own.SetLookDirection(yaw, 0);
+        if (!CanWalk) return;
+        (_walks, _own.Flies) = (true, false);
+        player.Start(_own.View.Position);
     }
 
     /// <summary>A camera that is detached starts where the player's is.</summary>

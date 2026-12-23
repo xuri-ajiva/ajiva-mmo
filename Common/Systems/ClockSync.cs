@@ -67,6 +67,11 @@ public readonly record struct TickSchedule(i64 TickZeroTimestamp, TimeSpan Inter
         if (intervalTicks <= 0) throw new InvalidOperationException($"Tick interval {Interval} is not positive.");
         return timestamp <= TickZeroTimestamp ? 0 : (u64)((timestamp - TickZeroTimestamp) / intervalTicks);
     }
+
+    /// <summary>Like <see cref="TickAt"/>, with the part of the next tick that has passed.</summary>
+    public f64 ExactTickAt(i64 timestamp) => timestamp <= TickZeroTimestamp
+        ? 0
+        : (timestamp - TickZeroTimestamp) / (Interval.TotalSeconds * Stopwatch.Frequency);
 }
 
 /// <summary>

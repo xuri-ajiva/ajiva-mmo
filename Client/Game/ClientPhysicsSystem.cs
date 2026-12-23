@@ -51,6 +51,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private readonly ClientDestruction? _destruction;
     private readonly WalkingPlayer? _player;
     private readonly PoseSmoothing _smoothing = new();
+    private readonly StateLead _lead = new(MaxLeadTicks);
     private PeriodicUpdater.UpdateHandle? _updateHandle;
     private u64 _tick;
 
@@ -90,6 +91,21 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     /// <summary>The level collision in use, or null while the stand-in ground is.</summary>
     public LevelColliderSet? Level { get; private set; }
+
+    /// <summary>
+    /// The cluster tick whose bodies are on screen, or null without a connection. Servers ran it a while ago; they can
+    /// look up where things were then.
+    /// </summary>
+    /// <remarks>What is drawn glides from the last tick's poses to this one's, so it is one tick behind physics.</remarks>
+    public f64? ShownTick
+    {
+        get
+        {
+            if (_network.GlobalTicks is not { } schedule) return null;
+            using var sync = _world.Sync.EnterScope();
+            return _tick == 0 ? null : schedule.ExactTickAt(Stopwatch.GetTimestamp()) - 1 - _lead.Behind;
+        }
+    }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -153,9 +169,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         _physics.Focus = _camera.View.Position;
 
         // What arrived since the last step describes the start of LatestStateTick; this world is at _tick.
-        var stateTick = _network.GameLogic.LatestStateTick;
-        var lag = stateTick == 0 || stateTick >= _tick ? 0 : Math.Min(_tick - stateTick, MaxLeadTicks);
-        _physics.Lead = lag * deltaTime;
+        _physics.Lead = _lead.Take(_network.GameLogic.LatestStateTick, _tick) * deltaTime;
         _destruction?.BeforeStep();
         var stepped = _tick < now;
         for (; _tick < now; _tick++)
