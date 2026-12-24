@@ -124,4 +124,19 @@ public static class RpcSystemExtensions
 
     /// <summary>A proxy back to the connection that sent the call currently being handled.</summary>
     public static T GetProxy<T>(this IRpcSystem system) where T : class, IRpcSystem => RpcContext.Current.GetProxy<T>();
+
+    /// <summary>For peers that may leave at any time, where a call that doesn't reach them is no error.</summary>
+    /// <returns>False if the connection is closed or doesn't have the system.</returns>
+    public static bool TryCall<TSystem>(this TSystem system, Action<TSystem> call) where TSystem : IRpcSystem
+    {
+        try
+        {
+            call(system);
+            return true;
+        }
+        catch (RpcException e) when (e is RpcConnectionClosedException or RpcSystemNotAvailableException)
+        {
+            return false;
+        }
+    }
 }
