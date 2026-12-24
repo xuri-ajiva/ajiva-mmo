@@ -953,11 +953,12 @@ public sealed class LevelCooker(
                 l.InnerAngle ?? 0f,
                 l.OuterAngle ?? 45f,
                 l.Size ?? 0f,
-                l.Highlights ?? 1f);
+                l.Highlights ?? 1f,
+                l.ShadowBlur ?? 0f);
             if (light is not { InnerAngle: >= 0, OuterAngle: <= 90 } || light.InnerAngle >= light.OuterAngle)
                 throw new InvalidDataException($"{context}.light: innerAngle has to be less than outerAngle, and both from 0 to 90.");
-            if (light is not { Size: >= 0, Highlights: >= 0 and <= 1 })
-                throw new InvalidDataException($"{context}.light: size can't be negative, and highlights has to be from 0 to 1.");
+            if (light is not { Size: >= 0, Highlights: >= 0 and <= 1, ShadowBlur: >= 0 })
+                throw new InvalidDataException($"{context}.light: size and shadowBlur can't be negative, and highlights has to be from 0 to 1.");
         }
 
         LevelProbe? probe = null;
@@ -1007,7 +1008,7 @@ public sealed class LevelCooker(
                     f.StartDistance, f.FadeDistance, f.TemporalBlend, f.BeamSaturation, f.Patchiness, f.PatchSize,
                     f.Wind is null ? null : ToVector3(f.Wind, Vector3.Zero, $"{context}.environment.fog.wind"))
                 : null,
-            ColorGrading: env.ColorGrading is { } cg ? new LevelColorGrading(cg.Exposure, cg.ToneMapper) : null,
+            ColorGrading: env.ColorGrading is { } cg ? new LevelColorGrading(cg.Exposure, cg.ToneMapper, cg.Contrast, cg.Saturation) : null,
             AutoExposure: env.AutoExposure is { } ae
                 ? new LevelAutoExposure(ae.Enabled, ae.Strength, ae.Compensation, ae.Least, ae.Most, ae.BrightenSeconds, ae.DarkenSeconds)
                 : null,
@@ -1181,7 +1182,8 @@ public sealed class LevelCooker(
         f32? PatchSize = null,
         f32[]? Wind = null);
 
-    private sealed record LevelColorGradingSource(f32? Exposure = null, LevelToneMapper? ToneMapper = null);
+    private sealed record LevelColorGradingSource(f32? Exposure = null, LevelToneMapper? ToneMapper = null, f32? Contrast = null,
+        f32? Saturation = null);
 
     private sealed record LevelAutoExposureSource(
         bool? Enabled = null,
@@ -1265,7 +1267,8 @@ public sealed class LevelCooker(
         f32? InnerAngle = null,
         f32? OuterAngle = null,
         f32? Size = null,
-        f32? Highlights = null);
+        f32? Highlights = null,
+        f32? ShadowBlur = null);
 
     private sealed record LevelProbeSource(
         f32[]? Size = null,

@@ -41,6 +41,8 @@ internal static class EnvironmentInspector
             JsonFields.Vector(fog, "wind", "Wind", Defaults.Fog.Wind, 0.05f, -50, 50)),
         ("colorGrading", "Color grading", grading =>
             JsonFields.Drag(grading, "exposure", "Exposure", Defaults.ColorGrading.Exposure, 0.01f, 0, 20) |
+            JsonFields.Slider(grading, "contrast", "Contrast", Defaults.ColorGrading.Contrast, 0.5f, 2, "%.2f") |
+            JsonFields.Slider(grading, "saturation", "Saturation", Defaults.ColorGrading.Saturation, 0, 2, "%.2f") |
             JsonFields.Choice(grading, "toneMapper", "Tone mapper", Defaults.ColorGrading.ToneMapper)),
         ("autoExposure", "Auto exposure", exposure =>
             JsonFields.Checkbox(exposure, "enabled", "Enabled", Defaults.AutoExposure.Enabled) |

@@ -51,7 +51,7 @@ public partial class ParticleLightBuildShader
         {
             outLights.Lights[cell] = new LightData(
                 vec3(0.0f), 1u, vec3(0.0f), 0.0f,
-                vec3(0.0f), 0.0f, 0u, 0u, 0.0f, 0.0f, vec4(0.0f), 0.0f, 0.0f, 0u, 0u);
+                vec3(0.0f), 0.0f, 0u, 0u, 0.0f, 0.0f, vec4(0.0f), 0.0f, 0.0f, 0.0f, 0u);
         }
 
         if (cell < totalCells)

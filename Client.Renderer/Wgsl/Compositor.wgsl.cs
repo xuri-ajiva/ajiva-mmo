@@ -27,8 +27,9 @@ public partial class CompositorShader
     public partial struct Uniforms(
         u32 toneMapper,
         f32 bloomStrength,
-        u32 padding0,
-        u32 padding1
+        // See Client.Renderer.ColorGrading; both 1 for none.
+        f32 contrast,
+        f32 saturation
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -117,7 +118,15 @@ public partial class CompositorShader
             mapped = exposed;
         }
 
-        return vec3(SrgbEncode(mapped.r), SrgbEncode(mapped.g), SrgbEncode(mapped.b));
+        var screen = vec3(SrgbEncode(mapped.r), SrgbEncode(mapped.g), SrgbEncode(mapped.b));
+        if (ub.Contrast != 1.0f || ub.Saturation != 1.0f)
+        {
+            screen = pow(screen, vec3(max(ub.Contrast, 0.01f)));
+            var gray = dot(screen, vec3(0.2126f, 0.7152f, 0.0722f));
+            screen = clamp(gray + (screen - gray) * ub.Saturation, vec3(0.0f), vec3(1.0f));
+        }
+
+        return screen;
     }
 
     [FragmentShader]

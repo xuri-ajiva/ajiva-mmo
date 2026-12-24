@@ -125,7 +125,9 @@ public enum LevelToneMapper : u8
 [MemoryPackable]
 public sealed partial record LevelColorGrading(
     [property: PaddingFree<f32>] f32? Exposure = null,
-    [property: PaddingFree<LevelToneMapper>] LevelToneMapper? ToneMapper = null);
+    [property: PaddingFree<LevelToneMapper>] LevelToneMapper? ToneMapper = null,
+    [property: PaddingFree<f32>] f32? Contrast = null,
+    [property: PaddingFree<f32>] f32? Saturation = null);
 
 [MemoryPackable]
 public sealed partial record LevelAutoExposure(
@@ -233,6 +235,10 @@ public sealed partial record LevelLightMotion(
 /// How strongly surfaces mirror it, from 0 to 1. Less than 1 for a lamp whose model is much dimmer than its light, or is
 /// mirrored itself.
 /// </param>
+/// <param name="ShadowBlur">
+/// How wide the soft edge of its shadows is to either side, in metres. Costs more than 0, where the edge is as narrow as
+/// the shadow map allows and a fine pattern shows on what is close, like a face.
+/// </param>
 [MemoryPackable]
 public sealed partial record LevelLight(
     string Name,
@@ -248,7 +254,8 @@ public sealed partial record LevelLight(
     f32 InnerAngle = 0f,
     f32 OuterAngle = 45f,
     f32 Size = 0f,
-    f32 Highlights = 1f);
+    f32 Highlights = 1f,
+    f32 ShadowBlur = 0f);
 
 /// <summary>Box-projected reflection and irradiance probe for indoor rooms and alcoves.</summary>
 /// <param name="SkipsInside">

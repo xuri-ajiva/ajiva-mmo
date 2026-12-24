@@ -250,14 +250,22 @@ public static partial class ShadowCommon
     {
         const f32 near = 0.05f; // LightShadowPipeline.Near
         // In texels. The normal offset covers the blur and the width of the hardware filter on steep surfaces.
-        const f32 normalOffset = 3.0f;
+        const f32 narrow = 1.5f;
         const f32 depthBias = 1.0f;
-        const f32 blur = 1.5f;
-        const u32 taps = 4u;
+        const f32 goldenAngle = 2.39996323f;
         var fromLight = P - light.ShadowOrigin;
         var texel = light.ShadowTexel * max(abs(fromLight.x), max(abs(fromLight.y), abs(fromLight.z)));
         var cosine = clamp(-dot(normalize(fromLight), geometricNormal), 0.0f, 1.0f);
-        fromLight += geometricNormal * (texel * normalOffset * sqrt(1.0f - cosine * cosine));
+        var blur = narrow;
+        var taps = 4u;
+        if (light.ShadowBlur > 0.0f)
+        {
+            // So many that the turn from pixel to pixel can't be seen, also on skin and without a filter over time.
+            blur = max(light.ShadowBlur / texel, narrow);
+            taps = 24u;
+        }
+
+        fromLight += geometricNormal * (texel * (blur + narrow) * sqrt(1.0f - cosine * cosine));
         var side = vec3(1.0f, 0.0f, 0.0f);
         if (abs(fromLight.x) > abs(fromLight.y))
         {
@@ -270,7 +278,14 @@ public static partial class ShadowCommon
         for (var i = 0u; i < taps; i++)
         {
             var angle = turn + 1.57079632679f * f32(i);
-            var toTap = fromLight + (tangent * cos(angle) + bitangent * sin(angle)) * (texel * blur);
+            var reach = texel * blur;
+            if (taps > 4u)
+            {
+                angle = turn + goldenAngle * f32(i);
+                reach = reach * sqrt((f32(i) + 0.5f) / f32(taps));
+            }
+
+            var toTap = fromLight + (tangent * cos(angle) + bitangent * sin(angle)) * reach;
             // A cube face measures depth along its axis.
             var distance = max(abs(toTap.x), max(abs(toTap.y), abs(toTap.z))) - texel * depthBias;
             // 0 past the reach, which passes where the map is empty.

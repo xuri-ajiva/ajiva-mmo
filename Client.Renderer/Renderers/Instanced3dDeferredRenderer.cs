@@ -1104,7 +1104,7 @@ public class Instanced3dDeferredRenderer(
                 blurred = _bloomBlur.Apply(commands, queue, merged, width, height, blur, GpuTimer, RenderPassNames.Bloom);
             }
 
-            _compositorPipeline.Apply(commands, queue, ColorGrading.ToneMapper, Bloom.Enabled ? Bloom.Strength : 0, merged, blurred,
+            _compositorPipeline.Apply(commands, queue, ColorGrading, Bloom.Enabled ? Bloom.Strength : 0, merged, blurred,
                 _bloomBlur.Sampler, overlay.View, colorOutput.View, GpuTimer?.Pass(RenderPassNames.Compositor));
             commands.FinishAndSubmit(queue);
         }

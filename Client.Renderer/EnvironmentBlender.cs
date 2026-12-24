@@ -145,7 +145,9 @@ public static class EnvironmentBlender
         {
             grading = new ColorGrading(
                 Lerp(grading.Exposure, cg.Exposure, w),
-                cg.ToneMapper is { } tm && w >= 0.5f ? (ToneMapper)(u32)tm : grading.ToneMapper);
+                cg.ToneMapper is { } tm && w >= 0.5f ? (ToneMapper)(u32)tm : grading.ToneMapper,
+                Lerp(grading.Contrast, cg.Contrast, w),
+                Lerp(grading.Saturation, cg.Saturation, w));
         }
 
         var autoExp = current.AutoExposure;

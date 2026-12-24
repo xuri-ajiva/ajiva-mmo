@@ -439,10 +439,10 @@ public sealed class LevelCookerTests
     {
         using var kit = new ProjectKit();
         var (session, id) = kit.CookLevel("car.level.json",
-            """{ "nodes": [ { "light": { "type": "Spot", "innerAngle": 5, "outerAngle": 30, "size": 0.2, "highlights": 0.5, "motion": { "kind": "Carried" } } } ] }""");
+            """{ "nodes": [ { "light": { "type": "Spot", "innerAngle": 5, "outerAngle": 30, "size": 0.2, "highlights": 0.5, "shadowBlur": 0.03, "motion": { "kind": "Carried" } } } ] }""");
         var light = Assert.Single(ReadBlob<LevelRenderData>(session, session.Entries.Single(entry => entry.Id == id), AssetChannels.Render).Lights);
         Assert.Equal((LevelLightKind.Spot, 5f, 30f, LevelLightMotionKind.Carried), (light.Kind, light.InnerAngle, light.OuterAngle, light.Motion!.Kind));
-        Assert.Equal((0.2f, 0.5f), (light.Size, light.Highlights));
+        Assert.Equal((0.2f, 0.5f, 0.03f), (light.Size, light.Highlights, light.ShadowBlur));
 
         var error = Assert.Throws<InvalidDataException>(() => kit.CookLevel("bad.level.json",
             """{ "nodes": [ { "light": { "type": "Spot", "innerAngle": 50 } } ] }"""));

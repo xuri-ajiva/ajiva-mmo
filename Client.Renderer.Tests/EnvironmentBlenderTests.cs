@@ -35,7 +35,7 @@ public sealed class EnvironmentBlenderTests
     {
         var baseEnv = new LevelEnvironment(
             Fog: new LevelFog(Enabled: true, Density: 0.02f, SkyStrength: 1.0f),
-            ColorGrading: new LevelColorGrading(Exposure: 1.5f));
+            ColorGrading: new LevelColorGrading(Exposure: 1.5f, Contrast: 1.2f));
 
         LevelZone[] zones =
         [
@@ -44,7 +44,7 @@ public sealed class EnvironmentBlenderTests
             new("InnerSanctum", Vector3.Zero, Quaternion.Identity, new Vector3(10, 10, 10), BlendDistance: 2f, Priority: 2,
                 new LevelEnvironment(
                     Fog: new LevelFog(Density: 0.20f, SkyStrength: 0.0f),
-                    ColorGrading: new LevelColorGrading(Exposure: 2.0f))),
+                    ColorGrading: new LevelColorGrading(Exposure: 2.0f, Contrast: 1.4f, Saturation: 1.2f))),
         ];
 
         // Outside both zones -> base environment
@@ -64,6 +64,7 @@ public sealed class EnvironmentBlenderTests
         Assert.Equal(0.13f, edge.Fog.Density, 4);
         Assert.Equal(0.1f, edge.Fog.SkyStrength, 4);
         Assert.Equal(1.75f, edge.ColorGrading.Exposure, 4);
+        Assert.Equal((1.3f, 1.1f), (edge.ColorGrading.Contrast, edge.ColorGrading.Saturation), (a, b) => MathF.Abs(a.Item1 - b.Item1) + MathF.Abs(a.Item2 - b.Item2) < 1e-4f);
 
         // Deep inside inner sanctum -> priority 2 wins
         var inside = EnvironmentBlender.Evaluate(baseEnv, zones, Vector3.Zero);

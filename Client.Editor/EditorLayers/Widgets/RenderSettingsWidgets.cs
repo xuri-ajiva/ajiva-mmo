@@ -556,6 +556,12 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.DragFloat("Exposure", ref exposure, 0.01f, 0.01f, 16f))
             renderer.ColorGrading = grading with { Exposure = exposure };
         Tooltip("With auto exposure, where that starts from.");
+        var contrast = grading.Contrast;
+        if (ImGui.SliderFloat("Contrast", ref contrast, 0.5f, 2f))
+            renderer.ColorGrading = renderer.ColorGrading with { Contrast = contrast };
+        var saturation = grading.Saturation;
+        if (ImGui.SliderFloat("Saturation", ref saturation, 0f, 2f))
+            renderer.ColorGrading = renderer.ColorGrading with { Saturation = saturation };
         foreach (var toneMapper in Enum.GetValues<ToneMapper>())
         {
             if (toneMapper != ToneMapper.Clamp) ImGui.SameLine();

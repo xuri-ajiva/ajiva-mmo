@@ -356,9 +356,11 @@ internal static class ShotCommand
         private void ApplyOverrides(ShotFile shot, bool hasLevelEnvironment)
         {
             if (shot.Exposure is not null || shot.ToneMapper is not null)
-                renderer.ColorGrading = new ColorGrading(
-                    shot.Exposure ?? renderer.ColorGrading.Exposure,
-                    shot.ToneMapper ?? renderer.ColorGrading.ToneMapper);
+                renderer.ColorGrading = renderer.ColorGrading with
+                {
+                    Exposure = shot.Exposure ?? renderer.ColorGrading.Exposure,
+                    ToneMapper = shot.ToneMapper ?? renderer.ColorGrading.ToneMapper,
+                };
             if (shot.AutoExposure is { } autoExposure)
                 renderer.AutoExposure = autoExposure;
             else if (!hasLevelEnvironment)

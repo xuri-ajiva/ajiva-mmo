@@ -38,7 +38,8 @@ internal class SceneLights
         // See LightData.
         Vector4 Cone,
         f32 Size,
-        f32 Dullness);
+        f32 Dullness,
+        f32 ShadowBlur);
 
     public u32 LightCount => (u32)_lightData.Count;
 
@@ -185,6 +186,7 @@ internal class SceneLights
             ConeRef = point.Cone,
             Size = point.Size,
             Dullness = point.Dullness,
+            ShadowBlur = point.ShadowBlur,
         };
         if (point.CastShadows) shadows.Apply(point.Id, ref light);
         return light;
@@ -221,10 +223,10 @@ internal class SceneLights
     }
 
     private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null, bool inProbes = true, Vector4 cone = default,
-        f32 size = 0, f32 dullness = 0, Vector3 direction = default, f32 outerAngle = 180)
+        f32 size = 0, f32 dullness = 0, Vector3 direction = default, f32 outerAngle = 180, f32 shadowBlur = 0)
     {
         var id = explicitId ?? (u64)_allPoints.Count;
-        _allPoints.Add(new PointEntry(id, position, color, radius, castShadows, inProbes, cone, size, dullness));
+        _allPoints.Add(new PointEntry(id, position, color, radius, castShadows, inProbes, cone, size, dullness, shadowBlur));
         if (castShadows)
             _shadowPoints.Add(new ShadowLight(id, position, radius, moves, direction, outerAngle));
     }
@@ -306,7 +308,8 @@ internal class SceneLights
                 inProbes: light.Motion?.Kind is not (LevelLightMotionKind.Approach or LevelLightMotionKind.Blink or LevelLightMotionKind.Carried),
                 cone: isSpot ? Cone(direction, light.InnerAngle, light.OuterAngle) : default,
                 size: light.Size, dullness: 1 - light.Highlights,
-                direction: isSpot ? direction : default, outerAngle: isSpot ? light.OuterAngle : 180);
+                direction: isSpot ? direction : default, outerAngle: isSpot ? light.OuterAngle : 180,
+                shadowBlur: light.ShadowBlur);
         }
     }
 

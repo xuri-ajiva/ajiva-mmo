@@ -29,8 +29,9 @@ public partial struct LightData(
     f32 size,
     // How much of its highlights is left out, from 0 to 1.
     f32 dullness,
-    u32 padding0,
-    u32 padding1
+    // How wide the soft edge of its shadows is to either side, in metres; 0 for as narrow as the map allows, and cheap.
+    f32 shadowBlur,
+    u32 padding0
 );
 
 [GenerateWgsl]

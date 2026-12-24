@@ -122,14 +122,14 @@ public sealed class SceneLightsTests
     public void Probes_see_only_lights_that_stay_on(LevelLightMotionKind kind, bool seen)
     {
         var lights = new SceneLights();
-        lights.SetLevelLights([Lamp(new LevelLightMotion(kind, Radius: 100, Speed: 0)) with { CastShadows = false, Size = 0.2f, Highlights = 0.25f }]);
+        lights.SetLevelLights([Lamp(new LevelLightMotion(kind, Radius: 100, Speed: 0)) with { CastShadows = false, Size = 0.2f, Highlights = 0.25f, ShadowBlur = 0.03f }]);
         lights.Animate(0, viewer: (Vector3.Zero, -Vector3.UnitZ));
 
         // Unshadowed, so it asks nothing of the shadow maps.
         var data = lights.BuildForProbe(new Sun(), null!, Vector3.Zero, 10);
 
         Assert.Equal(seen ? 2 : 1, data.Length);
-        if (seen) Assert.Equal((0.2f, 0.75f), (data[1].Size, data[1].Dullness));
+        if (seen) Assert.Equal((0.2f, 0.75f, 0.03f), (data[1].Size, data[1].Dullness, data[1].ShadowBlur));
     }
 
     [Theory]

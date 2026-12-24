@@ -98,7 +98,7 @@ public partial class ParticleLightResolveShader
 
                 outLights.Lights[rank] = new LightData(
                     pos, 1u, color, radius,
-                    vec3(0.0f), 0.0f, 0u, 0u, 0.0f, 0.0f, vec4(0.0f), 0.0f, 0.0f, 0u, 0u);
+                    vec3(0.0f), 0.0f, 0u, 0u, 0.0f, 0.0f, vec4(0.0f), 0.0f, 0.0f, 0.0f, 0u);
                 atomicAdd(ref lightCounters.Items[1], 1u);
             }
         }
