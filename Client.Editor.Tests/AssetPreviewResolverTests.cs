@@ -66,6 +66,14 @@ public sealed class AssetPreviewResolverTests
     }
 
     [Fact]
+    public void A_clip_of_a_model_is_found_by_its_name()
+    {
+        var prefab = Path.Combine(EditorPaths.FindResourcesRoot(), "Props", "tree.prefab.json");
+        var wave = AssetId.FromKey("resources/props/articulated-figure/animation/1/Wave");
+        Assert.Equal(wave, AssetPreviewResolver.Resolve("articulated-figure.gltf#animation/Wave", prefab, catalogContains: id => id == wave));
+    }
+
+    [Fact]
     public void Probes_catalog_for_multimesh_indices_and_project_root_prefixes()
     {
         var resourcesRoot = EditorPaths.FindResourcesRoot();

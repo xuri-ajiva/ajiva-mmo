@@ -51,7 +51,7 @@ public static class AssetPreviewResolver
         // 2. Expand @alias prefix using LevelDocument.Assets if present.
         var expanded = ExpandAlias(leadingTrimmed, levelAliases);
 
-        // 3. Model-part reference: <relativeModelPath>#mesh/<Name>, #mesh/<idx>/<Name>, or #material/<Name>
+        // 3. Model-part reference: <relativeModelPath>#mesh/<Name>, #mesh/<idx>/<Name>, the same with animation, or #material/<Name>
         var split = expanded.IndexOf('#');
         if (split > 0)
         {
@@ -60,9 +60,11 @@ public static class AssetPreviewResolver
             var prefixes = CandidateModelPrefixes(filePart, documentFilePath);
             if (prefixes.Count > 0)
             {
-                if (subPart.StartsWith("mesh/", StringComparison.OrdinalIgnoreCase))
+                var kind = subPart.StartsWith("mesh/", StringComparison.OrdinalIgnoreCase) ? "mesh"
+                    : subPart.StartsWith("animation/", StringComparison.OrdinalIgnoreCase) ? "animation" : null;
+                if (kind is not null)
                 {
-                    var rest = subPart["mesh/".Length..];
+                    var rest = subPart[(kind.Length + 1)..];
                     var slash = rest.IndexOf('/');
                     var hasExplicitIndex = slash > 0 &&
                         i32.TryParse(rest[..slash], NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
@@ -73,14 +75,14 @@ public static class AssetPreviewResolver
                         {
                             if (hasExplicitIndex)
                             {
-                                var candidate = AssetId.FromKey($"{prefix}/mesh/{rest}");
+                                var candidate = AssetId.FromKey($"{prefix}/{kind}/{rest}");
                                 if (catalogContains(candidate)) return candidate;
                             }
                             else
                             {
                                 for (var idx = 0; idx < MeshesSearched; idx++)
                                 {
-                                    var candidate = AssetId.FromKey($"{prefix}/mesh/{idx}/{rest}");
+                                    var candidate = AssetId.FromKey($"{prefix}/{kind}/{idx}/{rest}");
                                     if (catalogContains(candidate)) return candidate;
                                 }
                             }
@@ -90,8 +92,8 @@ public static class AssetPreviewResolver
                     // Fallback when catalog is unavailable or asset is not yet cooked.
                     var primary = prefixes[0];
                     return hasExplicitIndex
-                        ? AssetId.FromKey($"{primary}/mesh/{rest}")
-                        : AssetId.FromKey($"{primary}/mesh/0/{rest}");
+                        ? AssetId.FromKey($"{primary}/{kind}/{rest}")
+                        : AssetId.FromKey($"{primary}/{kind}/0/{rest}");
                 }
 
                 if (subPart.StartsWith("material/", StringComparison.OrdinalIgnoreCase))
