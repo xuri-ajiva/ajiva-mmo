@@ -51,7 +51,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     private EntityId[] _shownIds = [];
 
     /// <summary>What the instances were last made from, and whether every entity had arrived where it should be.</summary>
-    private (u64 Position, u64 Rotation, u64 Scale) _placed;
+    private (u64 Position, u64 Rotation, u64 Scale, u64 Predicted) _placed;
     private bool _atRest;
 
     // Reusable per-frame pose evaluation buffers, grown to the largest active skeleton.
@@ -200,7 +200,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     public void UpdateDrawEntities(UpdateInfo info, RenderableInstanceCollection target)
     {
         using var sync = _world.Sync.EnterScope();
-        var placed = (_world.Position.Revision, _world.Rotation.Revision, _world.Scale.Revision);
+        var placed = (_world.Position.Revision, _world.Rotation.Revision, _world.Scale.Revision, _world.PredictedPosition.Revision);
         // The own entity comes and goes with first person.
         var hidesOwn = _camera is { IsFirstPerson: true } && _world.OwnNetEntities.Count > 0;
         if (_atRest && placed == _placed && !hidesOwn) return;
@@ -344,7 +344,9 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         {
             ref var shown = ref _shown[entity.Index];
             if (_shownIds[entity.Index] != entity) (shown, _shownIds[entity.Index]) = (default, entity);
-            next = shown = SmoothStep(shown, transform.Scale, transform.Rotation, transform.Position, sFrame);
+            // What this client moves itself is where it should be already.
+            next = shown = SmoothStep(shown, transform.Scale, transform.Rotation, transform.Position,
+                ecs.PredictedPosition.Has(entity) ? 1 : sFrame);
         }
 
         if (instance.GetTransform() == next) return false;

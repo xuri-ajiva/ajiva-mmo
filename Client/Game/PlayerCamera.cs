@@ -22,14 +22,20 @@ public enum DetachedCamera
 
 /// <summary>
 /// The game's camera. The player's own either flies or sits in the head of the <see cref="WalkingPlayer"/>; a second,
-/// flying one can be detached from it in two ways (<see cref="DetachedCamera"/>). The keyboard and mouse move the one
-/// that is looked through. Keys: <see cref="WalkKey"/>, <see cref="FreeKey"/>, <see cref="ObserveKey"/>.
+/// flying one can be detached from it in two ways (<see cref="DetachedCamera"/>). A game that shows the player from
+/// outside has its camera circle a point instead (<see cref="Circled"/>). The keyboard and mouse move the one that is
+/// looked through. Keys: <see cref="WalkKey"/>, <see cref="FreeKey"/>, <see cref="ObserveKey"/>.
 /// </summary>
 public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
 {
     public const AjivaKey WalkKey = AjivaKey.G, FreeKey = AjivaKey.F, ObserveKey = AjivaKey.V;
 
     private const f32 WalkSpeed = 4.5f, RunSpeed = 9;
+
+    /// <summary>From the point it circles, in metres; the mouse wheel changes it.</summary>
+    public const f32 MinDistance = 2, MaxDistance = 200;
+
+    private const f32 DistancePerNotch = 1.15f;
 
     private readonly Lock _lock = new();
     private readonly FreeCamera _own = new(), _detached = new();
@@ -40,6 +46,8 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
     private DetachedCamera _mode;
     private bool _walks;
     private bool _jump;
+    private Vector3? _circled;
+    private f32 _distance = 10;
     private bool _inputEnabled = true;
 
     public f32 AspectRatio
@@ -53,7 +61,14 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
 
     public CameraView View => Views.View;
 
-    public bool IsFirstPerson => Detached == DetachedCamera.None;
+    public bool IsFirstPerson
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return _mode == DetachedCamera.None && _circled is null;
+        }
+    }
 
     public CameraViews Views
     {
@@ -70,6 +85,65 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
     }
 
     public WalkingPlayer Player => player;
+
+    /// <summary>
+    /// What the player's camera circles, turned by the mouse, or null for a camera of its own. The game moves the point
+    /// along on every frame, and the player by itself, such as by <see cref="Wanted"/>.
+    /// </summary>
+    public Vector3? Circled
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return _circled;
+        }
+        set
+        {
+            using var scope = _lock.EnterScope();
+            _circled = value;
+            if (value is null)
+            {
+                _own.Flies = !_walks;
+                return;
+            }
+
+            if (_walks) player.Stop();
+            (_walks, _own.Flies) = (false, false);
+            PlaceOnCircle();
+        }
+    }
+
+    /// <summary>From <see cref="Circled"/>, in metres.</summary>
+    public f32 Distance
+    {
+        get
+        {
+            using var scope = _lock.EnterScope();
+            return _distance;
+        }
+        set
+        {
+            using var scope = _lock.EnterScope();
+            _distance = Math.Clamp(value, MinDistance, MaxDistance);
+            PlaceOnCircle();
+        }
+    }
+
+    /// <summary>Turns the player's camera, in degrees: a yaw of 0 is +X, 90 is +Z.</summary>
+    public void LookAlong(f32 yaw, f32 pitch)
+    {
+        using var scope = _lock.EnterScope();
+        _own.SetLookDirection(yaw, pitch);
+        PlaceOnCircle();
+    }
+
+    /// <summary>Where the keyboard wants the player to go, by the way its camera looks: a unit direction or zero, and whether in a hurry.</summary>
+    public (Vector3 Direction, bool Sprint) Wanted => _own.WantedOnGround;
+
+    private void PlaceOnCircle()
+    {
+        if (_circled is { } point) _own.SetPosition(point - _own.View.Rays.Forward * _distance);
+    }
 
     /// <summary>Whether something steps the player, without which one on foot would be stuck.</summary>
     public bool CanWalk
@@ -94,7 +168,7 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
         set
         {
             using var scope = _lock.EnterScope();
-            if (_walks == value || (value && !CanWalk)) return;
+            if (_walks == value || (value && (!CanWalk || _circled is not null))) return;
             _walks = value;
             _own.Flies = !value;
             if (value) player.Start(_own.View.Position);
@@ -191,6 +265,7 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
     {
         using var scope = _lock.EnterScope();
         if (_mode != DetachedCamera.None) _detached.Update(info);
+        if (_circled is not null) return;
         if (!_walks)
         {
             _own.Update(info);
@@ -207,6 +282,10 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
     {
         using var scope = _lock.EnterScope();
         Controlled.OnEvent(ref inputEvent);
+        if (_circled is null || _mode != DetachedCamera.None || !_inputEnabled) return;
+        if (inputEvent.EventData.Type == AjivaMouseEventType.Scroll)
+            _distance = Math.Clamp(_distance * MathF.Pow(DistancePerNotch, -Math.Clamp(inputEvent.EventData.DeltaY, -1, 1)), MinDistance, MaxDistance);
+        PlaceOnCircle();
     }
 
     public void OnEvent(ref AjivaEvent<AjivaKeyboardEvent> inputEvent)

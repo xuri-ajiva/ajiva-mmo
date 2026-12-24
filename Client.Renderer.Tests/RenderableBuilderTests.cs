@@ -105,6 +105,25 @@ public sealed class RenderableBuilderTests : IAsyncLifetime
     }
 
     [Fact]
+    public void An_entity_that_the_client_moves_is_drawn_where_it_says_at_once_and_glides_to_the_server_s_place_after()
+    {
+        var entity = Spawn(new Vector3(10, 0, 0));
+        for (var i = 0; i < 100; i++) Frame();
+        foreach (var x in (ReadOnlySpan<float>)[11, 13])
+        {
+            _world.PredictedPosition.Set(entity, new PredictedPosition { Value = new Vector3(x, 0, 0) });
+            Frame(0.01f);
+            Assert.Equal(x, Shown(), 1e-4f);
+        }
+
+        _world.PredictedPosition.Remove(entity);
+        Frame(0.01f);
+        Assert.InRange(Shown(), 10.1f, 12.9f);
+
+        float Shown() => Assert.Single(_target.Meshes).InstanceInfos[0].GetTransform().Translation.X;
+    }
+
+    [Fact]
     public void Entities_arrive_exactly_and_then_their_draw_stays_as_it_is()
     {
         var turned = Quaternion.CreateFromYawPitchRoll(1, 0.4f, 0.2f);
