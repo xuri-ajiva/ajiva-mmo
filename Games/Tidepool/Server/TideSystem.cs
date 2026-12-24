@@ -2,6 +2,7 @@ using System.Numerics;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Rpc;
+using Common.SpacialPartitioning;
 using Common.Systems;
 using Microsoft.Extensions.Logging;
 using Server;
@@ -27,10 +28,14 @@ public sealed class TideSystem : IGameSystem, IPlayerRpc, IPlayerListener, ITide
     public TideSystem(NServerEcs world, GameServerInstanceConfig config, RpcSystemRegistry registry, ILogger<TideSystem> logger)
     {
         _world = world;
+        if (!config.InitialRegion.Area.Contains(ChunkOf(Vector2.Zero)) || !config.InitialRegion.Area.Contains(ChunkOf(new Vector2(TideWorld.Size - 1))))
+            logger.LogError("This server has only {Region} of the world, and players can't go from one server to another yet", config.InitialRegion.Area);
         _broadcast = new RpcBroadcast<ITideClient>(registry, logger);
         var random = new SplitMix((u64)Random.Shared.NextInt64());
         _water = new TideWater(world, this, new TideLedger(this, random), config.WorldSeed, random);
     }
+
+    private ChunkCoord ChunkOf(Vector2 at) => _world.Grid.GetChunkCoord(TideWorld.ToWorld(at), 0);
 
     /// <summary>The server's part of one player's calls.</summary>
     private sealed class Calls(TideSystem tide, LinkServerConnection connection) : ITidePlayer
