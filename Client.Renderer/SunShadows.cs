@@ -1,6 +1,6 @@
 namespace Client.Renderer;
 
-/// <summary>Cascaded shadow maps for the first directional light, Forward+ only.</summary>
+/// <summary>Cascaded shadow maps for the first directional light, not with deferred.</summary>
 /// <param name="CascadeCount">1 to <see cref="Shadows.ShadowCascades.MaxCount"/>; each is one more shadow-map render.</param>
 /// <param name="MaxDistance">How far from the camera shadows reach, in metres; they fade out before it.</param>
 /// <param name="SplitLambda">

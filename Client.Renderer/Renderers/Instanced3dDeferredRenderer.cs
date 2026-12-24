@@ -173,12 +173,12 @@ public class Instanced3dDeferredRenderer(
     public Bloom Bloom { get; set; } = new();
 
     /// <summary>How opaque meshes are lit; read every frame.</summary>
-    public RenderPath RenderPath { get; set; } = RenderPath.ForwardPlus;
+    public RenderPath RenderPath { get; set; } = RenderPath.VisibilityBuffer;
 
     /// <summary>Leaves out opaque meshlets hidden behind nearer ones; read every frame.</summary>
     public bool OcclusionCulling { get; set; } = true;
 
-    /// <summary>Screen-space ambient occlusion and indirect light, Forward+ only; read every frame.</summary>
+    /// <summary>Screen-space ambient occlusion and indirect light, not with deferred; read every frame.</summary>
     public IndirectLighting IndirectLighting { get; set; } = new();
 
     /// <summary>Whether surfaces mirror what is on the screen, not with deferred; read every frame.</summary>
@@ -187,7 +187,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Needs <see cref="ParticleSystem.Enabled"/>; read every frame.</summary>
     public Rain Rain { get; set; } = new();
 
-    /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
+    /// <summary>Shadows of the first directional light, not with deferred; read every frame.</summary>
     public SunShadows SunShadows { get; set; } = new();
 
     /// <summary>Shadows of point lights, not with deferred; read every frame.</summary>
