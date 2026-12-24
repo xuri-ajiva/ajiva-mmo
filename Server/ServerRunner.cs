@@ -8,6 +8,7 @@ using Server.Border;
 using Server.Core;
 using Server.Management;
 using Server.Systems;
+using Server.Visibility;
 using Server.Common.Assets;
 using Server.Common.Config;
 using Server.Common.Core;
@@ -59,6 +60,8 @@ public class ServerRunner
         services.AddSingleton<ClusterStateCache>();
         services.AddSingleton<ServerMetrics>();
         services.AddSingleton<NServerEcs>();
+        services.AddSingleton(new ViewSettings());
+        services.AddSingleton(new PlayerSettings());
 
         services.AddScoped<GameServerInstanceConfig>();
         services.AddScoped<GameServerInstance>();

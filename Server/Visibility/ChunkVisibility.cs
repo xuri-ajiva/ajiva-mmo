@@ -25,6 +25,7 @@ public sealed class ChunkVisibility
     /// <summary>Chunks are looked up in cubes of this many per axis, as most of a player's range is usually empty.</summary>
     private const i32 RegionShift = 3;
 
+    private readonly ViewSettings _view;
     private readonly Action<i32> _findDue;
     private readonly Action<i32> _sortRequests;
     private readonly Action<i32> _findDeliveries;
@@ -37,7 +38,7 @@ public sealed class ChunkVisibility
 
     private IReadOnlyList<ChunkViewer> _viewers = [];
 
-    /// <summary>Counts plans for <see cref="ChunkPacing"/>. Not the server's tick: a late server skips some of those.</summary>
+    /// <summary>Counts plans for <see cref="ViewSettings.IsDue"/>. Not the server's tick: a late server skips some of those.</summary>
     private u32 _round;
 
     private u32 _version;
@@ -53,8 +54,9 @@ public sealed class ChunkVisibility
     /// <summary>The first of each chunk's <see cref="_deliveries"/>.</summary>
     private i32[] _firstDelivery = [];
 
-    public ChunkVisibility()
+    public ChunkVisibility(ViewSettings? view = null)
     {
+        _view = view ?? new ViewSettings();
         _findDue = FindDue;
         _sortRequests = chunk => _requests.AsSpan(_requestStarts[chunk].._requestStarts[chunk + 1]).Sort();
         _findDeliveries = FindDeliveries;
@@ -135,10 +137,9 @@ public sealed class ChunkVisibility
         if (viewer.CheckedAt != viewer.Chunk) DropFarChunks(viewer);
 
         var at = viewer.Chunk;
-        var min = Region(new ChunkCoord(at.X - ChunkPacing.KeepRange, at.Y - ChunkPacing.KeepRange,
-            at.Z - ChunkPacing.KeepRange, 0));
-        var max = Region(new ChunkCoord(at.X + ChunkPacing.KeepRange, at.Y + ChunkPacing.KeepRange,
-            at.Z + ChunkPacing.KeepRange, 0));
+        var reach = _view.Reach;
+        var min = Region(new ChunkCoord(at.X - reach, at.Y - reach, at.Z - reach, 0));
+        var max = Region(new ChunkCoord(at.X + reach, at.Y + reach, at.Z + reach, 0));
         for (var x = min.X; x <= max.X; x++)
         for (var y = min.Y; y <= max.Y; y++)
         for (var z = min.Z; z <= max.Z; z++)
@@ -153,13 +154,13 @@ public sealed class ChunkVisibility
         for (var index = first; index < end; index++)
         {
             ref readonly var entry = ref _chunks[index];
-            var distance = viewer.Chunk.PosDistanceTo(entry.Coord);
-            if (distance > ChunkPacing.KeepRange || !ChunkPacing.IsDue(entry.Coord, distance, _round)) continue;
+            var distance = _view.Distance(viewer.Chunk, entry.Coord);
+            if (distance > _view.KeepRange || !_view.IsDue(entry.Coord, distance, _round)) continue;
 
             ref var known = ref CollectionsMarshal.GetValueRefOrNullRef(viewer.Seen, entry.Coord);
             if (Unsafe.IsNullRef(ref known))
             {
-                if (distance > ChunkPacing.LoadRange || entry.Chunk.Entities.IsEmpty) continue;
+                if (distance > _view.LoadRange || entry.Chunk.Entities.IsEmpty) continue;
                 viewer.Seen.Add(entry.Coord, _version);
                 viewer.Due.Add((index, ChunkUpdate.NothingSeen));
                 continue;
@@ -173,13 +174,13 @@ public sealed class ChunkVisibility
         }
     }
 
-    private static void DropFarChunks(ChunkViewer viewer)
+    private void DropFarChunks(ChunkViewer viewer)
     {
         viewer.CheckedAt = viewer.Chunk;
         // Removing while enumerating a Dictionary is allowed.
         foreach (var coord in viewer.Seen.Keys)
         {
-            if (viewer.Chunk.PosDistanceTo(coord) <= ChunkPacing.KeepRange) continue;
+            if (_view.Distance(viewer.Chunk, coord) <= _view.KeepRange) continue;
             viewer.Seen.Remove(coord);
             viewer.Unloaded.Add(coord);
         }

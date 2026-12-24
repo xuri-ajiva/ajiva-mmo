@@ -20,10 +20,11 @@ public class ChunkSystem(
     NServerEcs world,
     GameServerInstanceConfig config,
     ServerMetrics metrics,
-    RpcSystemRegistry registry)
+    RpcSystemRegistry registry,
+    ViewSettings view)
     : IServerSystem
 {
-    private readonly ChunkVisibility _visibility = new();
+    private readonly ChunkVisibility _visibility = new(view);
 
     /// <summary>One per thread that sends.</summary>
     private readonly ChunkSender[] _senders =
@@ -81,6 +82,7 @@ public class ChunkSystem(
                 continue;
             }
 
+            player.FollowOwnEntity();
             player.View.Chunk = world.Grid.GetChunkCoord(player.Position.Value, player.Position.Level);
             _players.Add(player);
             _viewers.Add(player.View);

@@ -159,7 +159,7 @@ public sealed class CrateDropScene(ITestOutputHelper output)
                          $"{counts.Sum(c => c.Disagreed)} disagreed, {counts.Sum(c => c.Late)} late; longest wait outside " +
                          $"{(longestStray.Count == 0 ? 0 : longestStray.Values.Max() * Dt):F2} s, mean {longestStray.Values.DefaultIfEmpty().Average() * Dt:F2} s");
         Assert.Equal((spawned.Count, spawned.Count, spawned.Count, 0, 0), (owned, shown, lastSeen.Count, twice, client.Unreadable));
-        Assert.True(longestGap < ChunkPacing.MaxInterval);
+        Assert.True(longestGap < new ViewSettings().MaxInterval);
         Assert.True(counts.Sum(c => c.Taken) > 100);
 
         static ChunkCoord At(Vector3 p) => new((i32)MathF.Floor(p.X / chunk), (i32)MathF.Floor(p.Y / chunk), (i32)MathF.Floor(p.Z / chunk), 0);

@@ -52,6 +52,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
     private readonly ClusterStateCache _cluster;
     private readonly GameServerInstanceConfig _config;
     private readonly NServerEcs _world;
+    private readonly ViewSettings _view;
     private readonly ILinkTokenIssuer? _tokens;
     private readonly ConcurrentDictionary<ServerId, Neighbour> _neighbours = new();
     private readonly CancellationTokenSource _stopping = new();
@@ -63,8 +64,8 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
     private Task _dialling = Task.CompletedTask;
 
     public BorderSystem(ILogger<BorderSystem> logger, LinkEndpointFactory factory, Instrumentation instrumentation,
-        ClusterStateCache cluster, GameServerInstanceConfig config, NServerEcs world, ServerMetrics metrics,
-        ILinkTokenIssuer? tokens = null)
+        ClusterStateCache cluster, GameServerInstanceConfig config, NServerEcs world, ViewSettings view,
+        ServerMetrics metrics, ILinkTokenIssuer? tokens = null)
     {
         _logger = logger;
         _factory = factory;
@@ -72,6 +73,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
         _cluster = cluster;
         _config = config;
         _world = world;
+        _view = view;
         _tokens = tokens;
         Handover = new BorderHandover(world, config.Id, this, () => _physics.Physics, () => _structures.Destructibles, metrics, logger);
     }
@@ -131,7 +133,7 @@ public sealed class BorderSystem : IServerSystem, IBorderPeers, IAsyncDisposable
             _to.Clear();
             foreach (var transfer in transfers)
             {
-                if (player.View.Chunk.PosDistanceTo(transfer.Chunk) > ChunkPacing.KeepRange) continue;
+                if (_view.Distance(player.View.Chunk, transfer.Chunk) > _view.KeepRange) continue;
                 _from.Add(transfer.From);
                 _to.Add(transfer.To);
             }

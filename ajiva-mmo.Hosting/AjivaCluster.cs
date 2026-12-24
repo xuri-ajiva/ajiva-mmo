@@ -53,6 +53,7 @@ public static class AjivaCluster
             .WithEnvironment("ClusterConfiguration__ManagementPort", cluster.ManagementPort.ToString())
             .WithEnvironment("ClusterConfiguration__EntryPort", cluster.EntryPort.ToString())
             .WithEnvironment("ClusterConfiguration__Level", cluster.Level)
+            .WithTicksAndChunks(cluster)
             .WithLinkTokenKey(linkTokenKey);
         var management = clusterManager.GetEndpoint("management");
         var gateway = clusterManager.GetEndpoint("gateway");
@@ -196,6 +197,15 @@ internal sealed record ClusterOptions
 
     /// <summary>Worker slots in the dashboard; those above <see cref="Workers"/> are started by hand.</summary>
     public int MaxWorkers { get; init; } = 8;
+
+    /// <summary>Ticks per second; the cluster manager's own setting without it.</summary>
+    public double? TickRate { get; init; }
+
+    /// <summary>
+    /// The side of a chunk in whole metres; the cluster manager's own setting without it. Players are sent whole chunks, so
+    /// a crowded world with a short view wants small ones, and a wide, sparse one large ones.
+    /// </summary>
+    public int? ChunkSize { get; init; }
 }
 
 /// <summary>The <c>Clients</c> section: how many of each client the dashboard offers to start.</summary>
@@ -230,6 +240,17 @@ internal static class AppHostExtensions
         where T : IResourceWithEndpoints =>
         builder.WithEndpoint(port: port, targetPort: port, scheme: "quic", name: name, isProxied: false,
             protocol: ProtocolType.Udp);
+
+    public static IResourceBuilder<T> WithTicksAndChunks<T>(this IResourceBuilder<T> builder, ClusterOptions cluster)
+        where T : IResourceWithEnvironment
+    {
+        if (cluster.TickRate is { } rate)
+            builder.WithEnvironment("ClusterConfiguration__TickInterval", TimeSpan.FromSeconds(1 / rate).ToString("c"));
+        if (cluster.ChunkSize is not { } size) return builder;
+        foreach (var axis in (string[])["X", "Y", "Z"])
+            builder.WithEnvironment($"ClusterConfiguration__GridSize__{axis}", size.ToString());
+        return builder;
+    }
 
     /// <summary>The engine's program loads the game's <paramref name="module"/>, if there is one.</summary>
     public static IResourceBuilder<T> WithGameModule<T>(this IResourceBuilder<T> builder, string? module)
