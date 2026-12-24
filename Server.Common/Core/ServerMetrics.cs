@@ -41,6 +41,8 @@ public sealed class ServerMetrics
     private readonly Counter<i64> _handovers;
     private i64 _players;
     private i64 _entities;
+    private f64 _tickSlip;
+    private readonly Counter<f64> _tickTimeLost;
 
     public ServerMetrics(IMeterFactory meterFactory)
     {
@@ -52,6 +54,10 @@ public sealed class ServerMetrics
             "Players connected to the game port.");
         meter.CreateObservableGauge("server.entities", () => Volatile.Read(ref _entities), "{entity}",
             "Entities in this worker's world.");
+        meter.CreateObservableGauge("server.tick.slip", () => Volatile.Read(ref _tickSlip), "s",
+            "How far this worker's ticks are behind the cluster's, because it was overloaded.");
+        _tickTimeLost = meter.CreateCounter<f64>("server.tick.time_lost", "s",
+            "Time that ticks gave up on catching up with. More than nothing means the worker is overloaded.");
         _chunkUpdates = meter.CreateCounter<i64>("server.chunk_updates", "{call}",
             "Chunk update calls sent to players, one per player and dirty chunk.");
         _chunkUpdateBytes = meter.CreateCounter<i64>("server.chunk_update.bytes", "By",
@@ -80,6 +86,13 @@ public sealed class ServerMetrics
     {
         Volatile.Write(ref _players, players);
         Volatile.Write(ref _entities, entities);
+    }
+
+    /// <param name="lost">What it grew by since the last tick; it also shrinks again.</param>
+    public void SetTickSlip(TimeSpan slip, TimeSpan lost)
+    {
+        Volatile.Write(ref _tickSlip, slip.TotalSeconds);
+        if (lost > TimeSpan.Zero) _tickTimeLost.Add(lost.TotalSeconds);
     }
 
     /// <param name="bytes">Payload of all <paramref name="calls"/> together.</param>

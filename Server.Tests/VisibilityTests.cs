@@ -74,7 +74,8 @@ public sealed class VisibilityTests
 
     /// <summary>
     /// Players run and jump through a world that changes everywhere. Each applies its deliveries like a client, and
-    /// some are left out now and then, like congested ones. Once the world rests, all of them must have all of it.
+    /// some are left out now and then, like congested ones. In some rounds the server is late and sends nothing, but the
+    /// world moves on (<see cref="Common.Systems.UpdateInfo.CatchingUp"/>). Once the world rests, all of them must have all of it.
     /// </summary>
     [Theory]
     [InlineData(ViewShape.Steps)]
@@ -105,7 +106,8 @@ public sealed class VisibilityTests
                     : at with { X = at.X + random.Next(-1, 2), Z = at.Z + random.Next(-1, 2) };
             }
 
-            Serve([.. players.Where(_ => random.Next(10) > 0)]);
+            if (random.Next(4) == 0) world.CloseVersion();
+            else Serve([.. players.Where(_ => random.Next(10) > 0)]);
         }
 
         for (var round = 0; round < view.MaxInterval; round++) Serve(players);

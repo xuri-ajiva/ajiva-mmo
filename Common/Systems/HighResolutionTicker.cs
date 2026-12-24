@@ -35,6 +35,10 @@ public sealed class HighResolutionTicker : IDisposable
     private i64 _targetTimestamp;
     private volatile bool _isTargeting;
     private i64 _lastTickScheduledTimestamp;
+
+    // How far the ticks have fallen behind their schedule for good, and how many late ones have run in a row.
+    private i64 _slip;
+    private i32 _lateInARow;
     private readonly Histogram<f32>? _meterDelta, _meterTickDuration;
 
     /// <summary>
@@ -64,6 +68,23 @@ public sealed class HighResolutionTicker : IDisposable
             Start();
         }
     }
+
+    /// <summary>
+    /// Most late ticks that run back to back. If the next one is due even then, the ticker gives up on the time it is
+    /// behind (<see cref="Slip"/>) instead of running after it forever. <c>null</c> to always run after it. Set it
+    /// before <see cref="Start"/>.
+    /// </summary>
+    public i32? MaxCatchUpTicks { get; init; }
+
+    /// <summary>
+    /// How much later than scheduled ticks happen, because this machine couldn't keep up. Tick numbers and the time
+    /// between two ticks don't change by it, and neither does <see cref="Retime"/> touch it: the clock is right, only the
+    /// ticks are late. While ticks have time left, they follow each other a little faster until it is gone. Thread safe.
+    /// </summary>
+    public TimeSpan Slip => Stopwatch.GetElapsedTime(0, Volatile.Read(ref _slip));
+
+    /// <summary>The part of an interval that a tick wins back of the <see cref="Slip"/>.</summary>
+    private const i32 RecoverPart = 20;
 
     /// <summary>The Stopwatch timestamp tick 0 is scheduled at.</summary>
     public i64 TickZeroTimestamp => Volatile.Read(ref _baseTimestamp);
@@ -139,8 +160,8 @@ public sealed class HighResolutionTicker : IDisposable
 
     /// <summary>
     /// Moves tick 0 to <paramref name="tickZeroTimestamp"/>, for a clock correction. Tick numbers keep counting up
-    /// one by one; the next ticks only fire earlier or later. A correction of more than an interval earlier fires
-    /// the ticks it skips back to back. Thread safe.
+    /// one by one; the next ticks only fire earlier or later. After a correction of more than an interval earlier they
+    /// catch up as if they were late. Thread safe.
     /// </summary>
     public void Retime(i64 tickZeroTimestamp) => Volatile.Write(ref _baseTimestamp, tickZeroTimestamp);
 
@@ -156,11 +177,18 @@ public sealed class HighResolutionTicker : IDisposable
         while (_isRunning)
         {
             var currentTickScheduledTimestamp = CalculateNextTickTimestamp();
+            var due = currentTickScheduledTimestamp + _slip;
+            if (_slip > 0 && due - Stopwatch.GetTimestamp() is var spare and > 0)
+            {
+                var recovered = i64.Min(i64.Min(_slip, spare), _tickIntervalStopwatchTicks / RecoverPart);
+                Volatile.Write(ref _slip, _slip - recovered);
+                due -= recovered;
+            }
 
             // High-resolution spin-wait until the scheduled time is reached.
-            while (Stopwatch.GetTimestamp() < currentTickScheduledTimestamp)
+            while (Stopwatch.GetTimestamp() < due)
             {
-                var remainingTime = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), currentTickScheduledTimestamp);
+                var remainingTime = Stopwatch.GetElapsedTime(Stopwatch.GetTimestamp(), due);
                 if (remainingTime.TotalMilliseconds > 5)
                 {
                     Thread.Sleep(5);
@@ -183,13 +211,33 @@ public sealed class HighResolutionTicker : IDisposable
 
             _meterDelta?.Record((f32)actualElapsed.TotalMilliseconds);
             var tickStart = Stopwatch.GetTimestamp();
-            OnTick?.Invoke(new UpdateInfo(_currentTick, deltaTime, totalTime));
+            OnTick?.Invoke(new UpdateInfo(_currentTick, deltaTime, totalTime, catchingUp: IsCatchingUp(tickStart - due)));
             _meterTickDuration?.Record((f32)Stopwatch.GetElapsedTime(tickStart, Stopwatch.GetTimestamp())
                 .TotalMilliseconds);
 
             _lastTickScheduledTimestamp = currentTickScheduledTimestamp;
             _currentTick++;
         }
+    }
+
+    /// <param name="late">How long after it was due the tick starts.</param>
+    private bool IsCatchingUp(i64 late)
+    {
+        if (late < _tickIntervalStopwatchTicks)
+        {
+            _lateInARow = 0;
+            return false;
+        }
+
+        if (MaxCatchUpTicks is not { } max || _lateInARow < max)
+        {
+            _lateInARow++;
+            return true;
+        }
+
+        _lateInARow = 0;
+        Volatile.Write(ref _slip, _slip + late);
+        return false;
     }
 
     private i64 CalculateNextTickTimestamp()

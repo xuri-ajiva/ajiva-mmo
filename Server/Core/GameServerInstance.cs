@@ -70,7 +70,20 @@ public class GameServerInstance(
 
     private readonly HighResolutionTicker _highResolutionTicker =
         new(config.TickSchedule.Interval, baseTimestamp: config.TickSchedule.TickZeroTimestamp,
-            instrumentation: instrumentation);
+            instrumentation: instrumentation)
+        {
+            MaxCatchUpTicks = i32.Max(2, (i32)(MaxCatchUp / config.TickSchedule.Interval)),
+        };
+
+    /// <summary>
+    /// How many late ticks run back to back, in time that should have passed. Players hear nothing of the world
+    /// meanwhile, so this is also about the longest that takes on a server that is too slow.
+    /// </summary>
+    private static readonly TimeSpan MaxCatchUp = TimeSpan.FromMilliseconds(250);
+
+    private static readonly TimeSpan OverloadLogInterval = TimeSpan.FromSeconds(10);
+    private TimeSpan _slip, _slippedSinceLog;
+    private i64 _overloadLogged;
 
     public RegionAssignment AssignedRegion => config.InitialRegion;
     public IPEndPoint? ClientEndPoint => _networkSystem?.LocalEndPoint;
@@ -134,6 +147,23 @@ public class GameServerInstance(
         }
 
         metrics.SetWorldSize(_networkSystem.PlayerCount, _world.EntityCount);
+        ReportOverload();
+    }
+
+    /// <summary>The ticks have given up on time they were behind: this worker has more to do than it can.</summary>
+    private void ReportOverload()
+    {
+        var slip = _highResolutionTicker.Slip;
+        metrics.SetTickSlip(slip, slip - _slip);
+        if (slip > _slip) _slippedSinceLog += slip - _slip;
+        _slip = slip;
+        if (_slippedSinceLog == TimeSpan.Zero) return;
+        if (_overloadLogged != 0 && Stopwatch.GetElapsedTime(_overloadLogged) < OverloadLogInterval) return;
+        logger.LogWarning(
+            "Overloaded: ticks can't keep up and lost {Lost} since the last report; they are {Behind} behind the cluster now",
+            _slippedSinceLog, slip);
+        _slippedSinceLog = TimeSpan.Zero;
+        _overloadLogged = Stopwatch.GetTimestamp();
     }
 
     private void TickSystems(UpdateInfo info)
@@ -145,7 +175,7 @@ public class GameServerInstance(
         }
         finally
         {
-            _networkSystem.EndSendBatch();
+            if (!info.CatchingUp) _networkSystem.EndSendBatch(); // else the next tick ends it, right after this one
         }
     }
 

@@ -67,6 +67,9 @@ public class ChunkSystem(
         using (Instrumentation.NamedTrace("SpatialPartitioning"))
             world.DoLocked(() => _gridVersion = world.UpdateGrid());
 
+        // Players get everything since what they have, so the last of the late ticks sends the changes of all.
+        if (info.CatchingUp) return;
+
         using (Instrumentation.NamedTrace("ChunkUpdates"))
             world.DoLocked(() => SendChunks(tickSeconds));
     }
