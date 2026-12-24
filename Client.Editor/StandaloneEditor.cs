@@ -17,6 +17,7 @@ using Common.Assets;
 using Common.Config;
 using Common.Networking.Rpc;
 using Serilog;
+using Serilog.Extensions.Logging;
 using Server.Common.Assets.Cooking;
 using Server.Common.Rpc;
 using Serilog.Expressions;
@@ -51,10 +52,7 @@ builder.Configuration
     .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
     .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true)
     .AddEnvironmentVariables()
-    .AddCommandLine(args);
-
-if (builder.Configuration[EditorPaths.ConfigurationKey] is { Length: > 0 } project)
-    EditorPaths.Open(project);
+    .AddCommandLine(args, new Dictionary<string, string> { [EditorPaths.Argument] = EditorPaths.ConfigurationKey });
 
 LogWidget logWidget = new();
 
@@ -68,10 +66,16 @@ Log.Logger = new LoggerConfiguration()
 //    .MinimumLevel.Verbose()
     .CreateLogger();
 
+if (builder.Configuration[EditorPaths.ConfigurationKey] is { Length: > 0 } folder)
+{
+    using var logging = new SerilogLoggerFactory(Log.Logger);
+    EditorPaths.Open(EditorPaths.ProjectIn(folder), logging.CreateLogger(nameof(EditorPaths)));
+}
+
 builder.AddServiceDefaults();
 builder.Services.AddSingleton(logWidget);
 var window = builder.Configuration.GetSection("Window").Get<WindowConfig>() ?? new WindowConfig();
-window.Title = $"{EditorPaths.ProjectName()} - Ajiva Editor";
+window.Title = EditorPaths.WindowTitle();
 builder.Services.AddSingleton(window);
 
 // The editor works on shader sources and publishes them; configuration can still turn that off.

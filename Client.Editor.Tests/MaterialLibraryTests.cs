@@ -25,6 +25,23 @@ public sealed class MaterialLibraryTests : IDisposable
     }
 
     [Fact]
+    public async Task Clearing_gives_up_changes_and_shows_the_catalog_again()
+    {
+        await CookedAsync("Brass");
+        var path = Path.Combine(_folder, "wet.material.json");
+        var document = _materials.Create(path, $"{Shapes}#material/Brass");
+        document.Save();
+        document.Change("Roughness", new JsonObject { ["base"] = document.Base, ["roughness"] = 0.05f }, "roughness");
+        _materials.Update();
+        Assert.True(_kit.Previews.TryGet(document.Id, out _));
+
+        _materials.Clear();
+        Assert.False(_kit.Previews.TryGet(document.Id, out _));
+        Assert.Empty(_materials.Changed);
+        Assert.False(_materials.Open(path).Source.ContainsKey("roughness"));
+    }
+
+    [Fact]
     public async Task An_unpublished_material_shows_its_base_with_the_changes_as_they_are_made()
     {
         var brass = (await CookedAsync("Brass")).Data;

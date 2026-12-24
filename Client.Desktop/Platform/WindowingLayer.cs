@@ -34,11 +34,14 @@ public class WindowingLayer(
         if (config is { Width: { } w, Height: { } h })
             SDL.SetWindowSize(MainWindow, w, h);
         SDL.ShowWindow(MainWindow);
-        SDL.SetWindowTitle(MainWindow, $"{config.Title} {gpu.AdapterInfo.BackendType} {gpu.AdapterInfo.Device}");
+        ShowTitle();
     }
 
     public SDLWindowPtr MainWindow { get; set; }
     private uint _mainWindowId;
+
+    /// <summary>Follows <see cref="WindowConfig.Title"/>, which a program may change while it runs.</summary>
+    private string? _shownTitle;
 
     /// <summary>Whether SDL holds the mouse; follows <see cref="MouseCapture.Captured"/> once a frame.</summary>
     private bool _mouseHeld;
@@ -181,6 +184,14 @@ public class WindowingLayer(
         }
 
         HoldMouse();
+        ShowTitle();
+    }
+
+    private void ShowTitle()
+    {
+        if (_shownTitle == config.Title) return;
+        _shownTitle = config.Title;
+        SDL.SetWindowTitle(MainWindow, $"{_shownTitle} {gpu.AdapterInfo.BackendType} {gpu.AdapterInfo.Device}");
     }
 
     public void Update(UpdateInfo info)

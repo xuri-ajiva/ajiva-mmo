@@ -13,7 +13,7 @@ internal sealed class UnsavedChanges
     private const string Title = "Unsaved changes";
     private static readonly Vector4 ProblemColor = new(1f, 0.45f, 0.35f, 1f);
 
-    private sealed record Closing(IReadOnlyList<RenderWorld> Worlds, IReadOnlyList<string> Names, bool Quits);
+    private sealed record Closing(IReadOnlyList<RenderWorld> Worlds, IReadOnlyList<string> Names, string What, Action? Then);
 
     private Closing? _closing;
     private bool _open;
@@ -26,10 +26,16 @@ internal sealed class UnsavedChanges
     public required Action<RenderWorld> CloseWorld { get; init; }
     public required Action Quit { get; init; }
 
-    public void AskToClose(RenderWorld world, string name) => Ask(new Closing([world], [name], false));
+    public void AskToClose(RenderWorld world, string name) => Ask(new Closing([world], [name], "the tab", Then: null));
 
     /// <param name="names">What has changes: the documents in <paramref name="worlds"/> and materials.</param>
-    public void AskToQuit(IReadOnlyList<RenderWorld> worlds, IReadOnlyList<string> names) => Ask(new Closing(worlds, names, true));
+    public void AskToQuit(IReadOnlyList<RenderWorld> worlds, IReadOnlyList<string> names) =>
+        Ask(new Closing(worlds, names, "the editor", Quit));
+
+    /// <inheritdoc cref="AskToQuit"/>
+    /// <param name="open">Opens the other project, once the changes in this one are saved or given up.</param>
+    public void AskToLeaveProject(IReadOnlyList<RenderWorld> worlds, IReadOnlyList<string> names, Action open) =>
+        Ask(new Closing(worlds, names, "the project", open));
 
     private void Ask(Closing closing)
     {
@@ -46,7 +52,7 @@ internal sealed class UnsavedChanges
         if (_closing is not { } closing) return;
         try
         {
-            if (closing.Quits) SaveMaterials();
+            if (closing.Then is not null) SaveMaterials();
             foreach (var world in closing.Worlds)
                 if (!Save(world)) return;
         }
@@ -63,7 +69,7 @@ internal sealed class UnsavedChanges
     private void Close(Closing closing)
     {
         _closing = null;
-        if (closing.Quits) Quit();
+        if (closing.Then is { } then) then();
         else
             foreach (var world in closing.Worlds) CloseWorld(world);
     }
@@ -81,7 +87,7 @@ internal sealed class UnsavedChanges
             return;
         }
 
-        ImGui.Text(closing.Quits ? "Closing the editor loses the changes in:" : "Closing the tab loses the changes in:");
+        ImGui.Text($"Closing {closing.What} loses the changes in:");
         foreach (var name in closing.Names) ImGui.BulletText(name);
         if (_problem is not null) ImGui.TextColored(ProblemColor, _problem);
         ImGui.Separator();

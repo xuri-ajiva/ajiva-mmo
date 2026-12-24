@@ -1,6 +1,7 @@
 // Players and targets pass through each other: a target must not push one off the walkway.
 {
   "name": "aim-arena",
+  "game": "../Client/bin/{configuration}/net11.0/AimArena.Client.dll",
   "tags": {},
   "collision": { "ignore": [["player", "object"], ["player", "player"]] }
 }

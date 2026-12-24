@@ -7,9 +7,17 @@ namespace Server.Common.Assets.Cooking;
 /// Per-project asset manifest (<c>ajiva.project.json</c>) at the root of a project's source folder.
 /// Holds the project's name and its <see cref="TagRegistry"/>; future editor and cooking defaults live here too.
 /// </summary>
-public sealed class AssetProject(string name, string rootDirectory, TagRegistry tags, IReadOnlyList<LayerPair>? ignoredLayers = null)
+public sealed class AssetProject(string name, string rootDirectory, TagRegistry tags, IReadOnlyList<LayerPair>? ignoredLayers = null,
+    string? game = null)
 {
     public const string FileName = "ajiva.project.json";
+
+    private const string Configuration =
+#if DEBUG
+        "Debug";
+#else
+        "Release";
+#endif
 
     private static readonly JsonDocumentOptions DocumentOptions = new()
     {
@@ -23,6 +31,12 @@ public sealed class AssetProject(string name, string rootDirectory, TagRegistry 
 
     /// <summary>Layers whose bodies pass through each other, from <c>"collision": { "ignore": [["Player", "Debris"]] }</c>.</summary>
     public IReadOnlyList<LayerPair> IgnoredLayers { get; } = ignoredLayers ?? [];
+
+    /// <summary>
+    /// The full path of the assembly with the components the project's prefabs may have, or null for the engine's only.
+    /// From <c>"game"</c>, relative to the project's folder; <c>{configuration}</c> in it stands for this build's, such as Debug.
+    /// </summary>
+    public string? Game { get; } = game;
 
     public static AssetProject Load(string path)
     {
@@ -57,7 +71,10 @@ public sealed class AssetProject(string name, string rootDirectory, TagRegistry 
             else
                 tags = TagRegistry.Empty;
 
-            return new AssetProject(name, Path.GetFullPath(rootDirectory), tags, ReadIgnoredLayers(root, sourceName));
+            var game = root.TryGetProperty("game", out var gameElement) && gameElement.GetString() is { Length: > 0 } path
+                ? Path.GetFullPath(path.Replace("{configuration}", Configuration), Path.GetFullPath(rootDirectory))
+                : null;
+            return new AssetProject(name, Path.GetFullPath(rootDirectory), tags, ReadIgnoredLayers(root, sourceName), game);
         }
         catch (JsonException e)
         {

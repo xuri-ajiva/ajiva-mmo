@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Client.Config;
 using Client.Editor.Assets;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
@@ -52,6 +53,10 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     private string? _liveSpawnProblem;
     private string _newAliasKey = "";
     private string _newAliasPath = "";
+    private readonly WindowConfig _window;
+    private IReadOnlyList<string> _projects = [];
+    private string _projectFolder = "";
+    private string? _projectProblem;
 
     /// <summary>The path in the tree being drawn that is opened, to its last node; empty if none is.</summary>
     private IReadOnlyList<string> _revealed = [];
@@ -67,9 +72,11 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         LiveGravityGunTarget liveBodies,
         LiveEntityTools liveTools,
         IHostApplicationLifetime lifetime,
+        WindowConfig window,
         ILogger<EditorDocumentManager> logger)
     {
         _logger = logger;
+        _window = window;
         _play = new PlayMode(logger);
         _liveBodies = liveBodies;
         _liveEntities = liveEntities;
@@ -169,11 +176,74 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
 
     public bool HoldsQuit()
     {
-        RenderWorld[] worlds = [.. _prefabs.Keys.Concat(_levels.Keys).Where(world => UnsavedIn(world) is not null)];
-        string[] names = [.. worlds.Select(world => UnsavedIn(world)!), .. _workspace.Materials?.Changed.Select(material => material.Name) ?? []];
+        var (worlds, names) = Unsaved();
         if (names.Length == 0) return false;
         _unsaved.AskToQuit(worlds, names);
         return true;
+    }
+
+    /// <summary>The documents with changes, and what to call them and the materials that have some.</summary>
+    private (RenderWorld[] Worlds, string[] Names) Unsaved()
+    {
+        RenderWorld[] worlds = [.. _prefabs.Keys.Concat(_levels.Keys).Where(world => UnsavedIn(world) is not null)];
+        return (worlds, [.. worlds.Select(world => UnsavedIn(world)!), .. _workspace.Materials?.Changed.Select(material => material.Name) ?? []]);
+    }
+
+    /// <summary>Changes to another project, after asking about changes in this one. What is open is closed.</summary>
+    /// <exception cref="InvalidDataException">There is no project in the folder, or it can't be read.</exception>
+    private void OpenProject(string folder)
+    {
+        var project = EditorPaths.ProjectIn(folder);
+        var (worlds, names) = Unsaved();
+        if (names.Length == 0) Change();
+        else _unsaved.AskToLeaveProject(worlds, names, Change);
+
+        void Change()
+        {
+            foreach (var world in _prefabs.Keys.Concat(_levels.Keys).ToArray()) _workspace.CloseShadowWorld(world);
+            _workspace.Materials?.Clear();
+            _publisher.StopWatching();
+            EditorPaths.Open(project, _logger);
+            _window.Title = EditorPaths.WindowTitle();
+        }
+    }
+
+    private void RenderProjectMenu()
+    {
+        if (!ImGui.BeginMenu("Open Project")) return;
+        if (ImGui.IsWindowAppearing()) (_projects, _projectProblem) = (EditorPaths.FindProjects(), null);
+
+        var current = EditorPaths.FindResourcesRoot();
+        foreach (var folder in _projects)
+        {
+            var isOpen = folder.Equals(current, StringComparison.OrdinalIgnoreCase);
+            if (ImGui.MenuItem(Path.GetRelativePath(Path.Combine(_projects[0], "..", ".."), folder), "", isOpen) && !isOpen)
+                TryOpenProject(folder);
+        }
+
+        ImGui.Separator();
+        ImGui.SetNextItemWidth(320);
+        if (ImGui.InputTextWithHint("##folder", $"another folder with an {AssetProject.FileName}", ref _projectFolder, 512,
+                ImGuiInputTextFlags.EnterReturnsTrue) && TryOpenProject(_projectFolder.Trim().Trim('"')))
+            ImGui.CloseCurrentPopup();
+        if (_projectProblem is not null) ImGui.TextColored(ProblemColor, _projectProblem);
+        ImGui.EndMenu();
+    }
+
+    private bool TryOpenProject(string folder)
+    {
+        try
+        {
+            OpenProject(folder);
+            _projectProblem = null;
+            return true;
+        }
+        catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            _projectProblem = e.Message;
+            _logger.LogError("Can't open the project in {Folder}: {Reason}", folder, e.Message);
+            return false;
+        }
     }
 
     private bool SaveToClose(RenderWorld world)
@@ -398,6 +468,8 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
     {
         if (!ImGui.BeginMenu("File")) return;
 
+        RenderProjectMenu();
+        ImGui.Separator();
         if (ImGui.MenuItem("New Prefab"))
             NewPrefab();
 

@@ -97,6 +97,20 @@ public sealed class UnsavedChangesTests : IDisposable
     }
 
     [Fact]
+    public void Another_project_opens_once_the_changes_in_this_one_are_saved()
+    {
+        _dialog.AskToLeaveProject([_kit.World], ["a.level.json"], () => Did("open", true));
+        Frames(5);
+        PressSave();
+        Assert.Equal(["materials", "save", "open"], _done);
+
+        _dialog.AskToLeaveProject([_kit.World], ["a.level.json"], () => Did("open", true));
+        Frames(5);
+        Press(ImGuiKey.Escape);
+        Assert.Equal(3, _done.Count);
+    }
+
+    [Fact]
     public void Cancelling_keeps_everything_open()
     {
         _dialog.AskToQuit([_kit.World], ["a.level.json"]);

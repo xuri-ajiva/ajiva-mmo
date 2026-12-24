@@ -63,6 +63,17 @@ public sealed class MaterialLibrary(PreviewAssets assets, MaterialPreviews previ
         foreach (var document in Changed) document.Save();
     }
 
+    /// <summary>Forgets all of them, with changes that weren't saved, and shows the catalog's again.</summary>
+    public void Clear()
+    {
+        foreach (var document in _documents.Values) previews.Hide(document.Id);
+        _documents.Clear();
+        _problems.Clear();
+        _sources.Clear();
+        Active = null;
+        _shown = null;
+    }
+
     /// <summary><see cref="AssetPreviewResolver.Resolve"/>, showing the material files it comes across.</summary>
     /// <exception cref="InvalidDataException">The reference is a material file that can't be read.</exception>
     public AssetId Resolve(string reference, string? documentPath, IReadOnlyDictionary<string, string>? aliases) =>

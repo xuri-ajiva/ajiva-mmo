@@ -17,8 +17,34 @@ public sealed class EditorPathsTests
 
         var project = EditorPaths.ProjectIn(game);
         Assert.Equal(("game", Path.GetFullPath(game)), (project.Name, project.RootDirectory));
-        Assert.Throws<InvalidOperationException>(() => EditorPaths.ProjectIn(levels));
-        Assert.Throws<InvalidOperationException>(() => EditorPaths.ProjectIn(folder.Path));
+        Assert.Throws<InvalidDataException>(() => EditorPaths.ProjectIn(levels));
+        Assert.Throws<InvalidDataException>(() => EditorPaths.ProjectIn(folder.Path));
+    }
+
+    [Fact]
+    public void Projects_are_found_with_the_engines_first_and_not_in_what_a_build_copied()
+    {
+        var projects = EditorPaths.FindProjects();
+        Assert.Equal(EditorPaths.FindResourcesRoot(), projects[0]);
+        Assert.Contains(projects, folder => folder.Replace('\\', '/').EndsWith("Games/AimArena/Content"));
+
+        using var repository = new TemporaryFolder();
+        foreach (var place in (string[])["Games/A/Content", "Games/bin/Content", ".hidden", "a/b/c/d"])
+        {
+            Directory.CreateDirectory(Path.Combine(repository.Path, place));
+            File.WriteAllText(Path.Combine(repository.Path, place, AssetProject.FileName), "{}");
+        }
+
+        Assert.Equal([Path.Combine(repository.Path, "Games", "A", "Content")], EditorPaths.ProjectsUnder(repository.Path));
+    }
+
+    [Fact]
+    public void A_folder_can_be_given_from_the_repository_and_names_its_game()
+    {
+        var project = EditorPaths.ProjectIn("Games/AimArena/Content");
+        Assert.Equal("aim-arena", project.Name);
+        Assert.Equal("AimArena.Client.dll", Path.GetFileName(project.Game));
+        Assert.DoesNotContain("{", project.Game);
     }
 
     [Fact]

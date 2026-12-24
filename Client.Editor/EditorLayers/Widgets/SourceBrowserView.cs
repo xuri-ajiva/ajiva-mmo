@@ -25,9 +25,9 @@ internal sealed class SourceBrowserView(
         [".level.json", ".prefab.json", MaterialCooker.Suffix, ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga",
         SoundCooker.WavSuffix, SoundCooker.SettingsSuffix];
 
-    private readonly string _projectName = EditorPaths.ProjectName();
-    private string _rootDir = EditorPaths.FindResourcesRoot();
-    private string _selectedDir = EditorPaths.FindResourcesRoot();
+    private string _projectName = "";
+    private string _rootDir = "";
+    private string _selectedDir = "";
     private string _filter = "";
     private f32 _tileSize = 84f;
     private string? _cookModalFile;
@@ -38,6 +38,9 @@ internal sealed class SourceBrowserView(
 
     public void RenderContent()
     {
+        if (EditorPaths.FindResourcesRoot() is var root && root != _rootDir)
+            (_rootDir, _selectedDir, _projectName) = (root, root, EditorPaths.ProjectName());
+
         if (!Directory.Exists(_rootDir))
         {
             ImGui.TextDisabled($"Source folder not found: {_rootDir}");

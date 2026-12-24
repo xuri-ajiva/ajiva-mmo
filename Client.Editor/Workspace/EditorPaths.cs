@@ -1,3 +1,4 @@
+using Common.Games;
 using Server.Common.Assets.Cooking;
 
 namespace Client.Editor.Workspace;
@@ -8,14 +9,50 @@ public static class EditorPaths
     /// <summary>Names the project's folder in the configuration. Without it the editor opens the engine's own.</summary>
     public const string ConfigurationKey = "Editor:Project";
 
+    /// <summary>The same as an argument: <c>--project Games/AimArena/Content</c>.</summary>
+    public const string Argument = "--project";
+
+    /// <summary>How deep under the repository projects are looked for, such as <c>Games/AimArena/Content</c>.</summary>
+    private const i32 ProjectDepth = 3;
+
     private static string? _cachedResourcesRoot;
 
     /// <summary>
-    /// Opens the project in <paramref name="folder"/>. Call it before anything asks for <see cref="FindResourcesRoot"/>:
-    /// what the editor shows doesn't follow a later change.
+    /// Makes a project the one the editor works on, and its game's components known. Documents of the project before must
+    /// be closed: what they refer to is looked for in the new one.
     /// </summary>
-    /// <exception cref="InvalidOperationException">There is no project in the folder.</exception>
-    public static void Open(string folder) => _cachedResourcesRoot = ProjectIn(folder).RootDirectory;
+    public static void Open(AssetProject project, ILogger logger)
+    {
+        _cachedResourcesRoot = project.RootDirectory;
+        logger.LogInformation("Project {Project} ({Root})", project.Name, project.RootDirectory);
+        if (project.Game is not { } game) return;
+        try
+        {
+            GameModules.LoadAssembly(game);
+        }
+        catch (Exception e) when (e is InvalidOperationException or FileLoadException or BadImageFormatException)
+        {
+            logger.LogWarning("The components of {Project} are unknown until its game is built: {Reason}", project.Name, e.Message);
+        }
+    }
+
+    /// <summary>The folders under the repository with a project, the engine's own first.</summary>
+    public static IReadOnlyList<string> FindProjects()
+    {
+        if (EngineRoot() is not { } engine) return [];
+        var repository = Path.GetFullPath(Path.Combine(engine, "..", ".."));
+        return [engine, .. ProjectsUnder(repository).Where(folder => !folder.Equals(engine, StringComparison.OrdinalIgnoreCase))];
+    }
+
+    internal static IEnumerable<string> ProjectsUnder(string folder, i32 depth = ProjectDepth)
+    {
+        if (File.Exists(Path.Combine(folder, AssetProject.FileName))) return [folder];
+        if (depth == 0) return [];
+        return Directory.EnumerateDirectories(folder)
+            .Where(child => Path.GetFileName(child) is not ("bin" or "obj" or ['.', ..]))
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(child => ProjectsUnder(child, depth - 1));
+    }
 
     /// <summary>What the opened project is called.</summary>
     public static string ProjectName()
@@ -24,10 +61,20 @@ public static class EditorPaths
         return File.Exists(Path.Combine(root, AssetProject.FileName)) ? ProjectIn(root).Name : Path.GetFileName(root);
     }
 
-    internal static AssetProject ProjectIn(string folder)
+    public static string WindowTitle() => $"{ProjectName()} - Ajiva Editor";
+
+    /// <param name="folder">Relative to the working directory, or else to the repository.</param>
+    /// <exception cref="InvalidDataException">There is no project in the folder, or it can't be read.</exception>
+    public static AssetProject ProjectIn(string folder)
     {
         var file = Path.GetFullPath(Path.Combine(folder, AssetProject.FileName));
-        return File.Exists(file) ? AssetProject.Load(file) : throw new InvalidOperationException($"There is no project: {file} does not exist.");
+        if (!File.Exists(file) && EngineRoot() is { } engine)
+        {
+            var inRepository = Path.GetFullPath(Path.Combine(engine, "..", "..", folder, AssetProject.FileName));
+            if (File.Exists(inRepository)) file = inRepository;
+        }
+
+        return File.Exists(file) ? AssetProject.Load(file) : throw new InvalidDataException($"There is no project: {file} does not exist.");
     }
 
     /// <summary>The opened project's folder, or else the engine's, wherever the process was started.</summary>
@@ -37,18 +84,7 @@ public static class EditorPaths
             return _cachedResourcesRoot;
 
         // Prefer the source tree's Client/resources over a bin/.../resources build-output copy.
-        foreach (var start in (string[])[Directory.GetCurrentDirectory(), AppContext.BaseDirectory])
-        {
-            var current = Path.GetFullPath(start);
-            for (var depth = 0; depth < 8 && current is not null; depth++)
-            {
-                var clientResources = Path.Combine(current, "Client", "resources");
-                if (File.Exists(Path.Combine(clientResources, AssetProject.FileName)) || Directory.Exists(clientResources))
-                    return _cachedResourcesRoot = clientResources;
-
-                current = Path.GetDirectoryName(current);
-            }
-        }
+        if (EngineRoot() is { } engine) return _cachedResourcesRoot = engine;
 
         foreach (var start in (string[])[Directory.GetCurrentDirectory(), AppContext.BaseDirectory])
         {
@@ -67,5 +103,22 @@ public static class EditorPaths
         }
 
         return Path.Combine(Directory.GetCurrentDirectory(), "Client", "resources");
+    }
+
+    /// <summary>The source tree's <c>Client/resources</c>, or null outside of one.</summary>
+    private static string? EngineRoot()
+    {
+        foreach (var start in (string[])[Directory.GetCurrentDirectory(), AppContext.BaseDirectory])
+        {
+            var current = Path.GetFullPath(start);
+            for (var depth = 0; depth < 8 && current is not null; depth++)
+            {
+                var clientResources = Path.Combine(current, "Client", "resources");
+                if (Directory.Exists(clientResources)) return clientResources;
+                current = Path.GetDirectoryName(current);
+            }
+        }
+
+        return null;
     }
 }
