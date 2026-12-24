@@ -222,7 +222,7 @@ public sealed class LevelCookerTests
                     },
                     {
                       "name": "RoomProbe",
-                      "probe": { "size": [12, 6, 12], "blendDistance": 1.5, "priority": 2 },
+                      "probe": { "size": [12, 6, 12], "blendDistance": 1.5, "priority": 2, "skipsInside": true },
                       "tags": ["indoor"]
                     },
                     {
@@ -304,7 +304,7 @@ public sealed class LevelCookerTests
         Assert.Equal("Lantern", light.Name);
         Assert.False(light.CastShadows);
         Assert.Equal(LevelLightMotionKind.Flicker, light.Motion?.Kind);
-        Assert.Single(render.Probes);
+        Assert.True(Assert.Single(render.Probes).SkipsInside);
         Assert.Single(render.Zones);
 
         // Dynamic spawn, marker, script slots, preload

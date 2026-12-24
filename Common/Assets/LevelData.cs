@@ -231,6 +231,10 @@ public sealed partial record LevelLight(
     f32 Highlights = 1f);
 
 /// <summary>Box-projected reflection and irradiance probe for indoor rooms and alcoves.</summary>
+/// <param name="SkipsInside">
+/// Leaves out what stands completely inside of the box. The projection puts everything on the box's walls, so such things
+/// are mirrored in the wrong place; out in the open, where little else is mirrored, that shows.
+/// </param>
 [MemoryPackable]
 public sealed partial record LevelProbe(
     string Name,
@@ -240,7 +244,8 @@ public sealed partial record LevelProbe(
     f32 BlendDistance = 1f,
     i32 Priority = 0,
     AssetId Cubemap = default,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    bool SkipsInside = false);
 
 /// <summary>Spatial volume overriding part of the level environment with smooth edge blending.</summary>
 [MemoryPackable]

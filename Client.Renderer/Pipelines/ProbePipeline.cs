@@ -494,8 +494,22 @@ internal sealed class ProbePipeline : IDisposable
     {
         if (draw.Transparent || (draw.MeshPending && !drawPending)) return false;
         if (draw.WorldBounds is not var (from, to)) return true;
+        if (probe.SkipsInside && IsInside(probe, from, to)) return false;
         var (min, max) = (probe.Position - new Vector3(CaptureFar), probe.Position + new Vector3(CaptureFar));
         return min.X <= to.X && from.X <= max.X && min.Y <= to.Y && from.Y <= max.Y && min.Z <= to.Z && from.Z <= max.Z;
+    }
+
+    /// <summary>Whether all of a box is inside the probe's.</summary>
+    internal static bool IsInside(LevelProbe probe, Vector3 from, Vector3 to)
+    {
+        for (var corner = 0; corner < 8; corner++)
+        {
+            var place = new Vector3((corner & 1) == 0 ? from.X : to.X, (corner & 2) == 0 ? from.Y : to.Y, (corner & 4) == 0 ? from.Z : to.Z);
+            var local = Vector3.Abs(Vector3.Transform(place - probe.Position, Quaternion.Conjugate(probe.Rotation))) * 2;
+            if (local.X > probe.Size.X || local.Y > probe.Size.Y || local.Z > probe.Size.Z) return false;
+        }
+
+        return true;
     }
 
     private void CaptureProbe(

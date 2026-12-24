@@ -209,7 +209,8 @@ internal static class LevelNodeInspector
     private static bool DrawProbe(LevelDocument doc, LevelNode node, JsonObject probe) =>
         JsonFields.Vector(probe, "size", "Size", new Vector3(10, 6, 10), 0.1f, 0.5f, 500) |
         JsonFields.Drag(probe, "blendDistance", "Blend distance", 1, 0.05f, 0, 100) |
-        JsonFields.Integer(probe, "priority", "Priority", 0, -100, 100);
+        JsonFields.Integer(probe, "priority", "Priority", 0, -100, 100) |
+        JsonFields.Checkbox(probe, "skipsInside", "Leaves out what is inside", false);
 
     /// <summary>Another level that the node puts into this one.</summary>
     private static bool DrawLevel(LevelNode node, AssetFields assets)

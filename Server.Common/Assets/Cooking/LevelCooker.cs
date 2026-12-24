@@ -964,7 +964,8 @@ public sealed class LevelCooker(
         {
             var size = ToVector3(p.Size, new Vector3(10, 6, 10), $"{context}.probe.size");
             probe = new LevelProbe(name, position, rotation, size * scale, p.BlendDistance ?? 1f, p.Priority ?? 0,
-                p.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default, tags);
+                p.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default, tags,
+                p.SkipsInside ?? false);
         }
 
         LevelZone? zone = null;
@@ -1257,7 +1258,8 @@ public sealed class LevelCooker(
         f32[]? Size = null,
         f32? BlendDistance = null,
         i32? Priority = null,
-        string? Cubemap = null);
+        string? Cubemap = null,
+        bool? SkipsInside = null);
 
     private sealed record LevelZoneSource(
         f32[]? Size = null,

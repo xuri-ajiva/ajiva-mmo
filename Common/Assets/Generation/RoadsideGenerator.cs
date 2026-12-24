@@ -87,7 +87,8 @@ public sealed class RoadsideGenerator : LevelGenerator
         for (var i = 0; i < input.Whole(Probes); i++)
         {
             var place = road.At(i * ProbeSpacing, 0);
-            level.Probe($"Road{i}", new Vector3(place.X, 1.6f, place.Y), new Vector3(ProbeSpacing * 1.5f, 12, ProbeSpacing * 1.5f), ProbeSpacing * 0.4f);
+            level.Probe($"Road{i}", new Vector3(place.X, 1.6f, place.Y), new Vector3(ProbeSpacing * 1.5f, 12, ProbeSpacing * 1.5f), ProbeSpacing * 0.4f,
+                skipsInside: true);
         }
 
         void PlaceWood(GeneratorRandom from)
