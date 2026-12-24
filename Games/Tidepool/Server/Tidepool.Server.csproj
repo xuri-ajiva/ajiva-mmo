@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <RootNamespace>Tidepool.Server</RootNamespace>
+        <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
+    </PropertyGroup>
+
+    <!-- Private="false": the engine's assemblies are the ones of the program that loads the game. -->
+    <ItemGroup>
+        <ProjectReference Include="..\Shared\Tidepool.Shared.csproj"/>
+        <ProjectReference Include="..\..\..\Common\Common.csproj" Private="false"/>
+        <ProjectReference Include="..\..\..\Server.Common\Server.Common.csproj" Private="false"/>
+        <ProjectReference Include="..\..\..\Server\Server.csproj" Private="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
+    </ItemGroup>
+
+</Project>

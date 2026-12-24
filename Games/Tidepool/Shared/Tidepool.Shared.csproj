@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <RootNamespace>Tidepool</RootNamespace>
+    </PropertyGroup>
+
+    <!-- Private="false": the engine's assemblies are the ones of the program that loads the game. -->
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\Common\Common.csproj" Private="false"/>
+        <ProjectReference Include="..\..\..\Generators\AjivaGenerator\AjivaGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
+    </ItemGroup>
+
+    <!-- Fish, prices, boats and boxes of the MMO server challenge; see LICENSE.mmo-server-challenge. -->
+    <ItemGroup>
+        <EmbeddedResource Include="game_data.json" LogicalName="game_data.json"/>
+    </ItemGroup>
+
+</Project>

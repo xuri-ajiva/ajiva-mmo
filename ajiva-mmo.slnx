@@ -18,6 +18,11 @@
         <Project Path="Games/AimArena/Shared/AimArena.Shared.csproj" />
         <Project Path="Games/AimArena/Tests/AimArena.Tests.csproj" />
     </Folder>
+    <Folder Name="/Games/Tidepool/">
+        <Project Path="Games/Tidepool/Server/Tidepool.Server.csproj" />
+        <Project Path="Games/Tidepool/Shared/Tidepool.Shared.csproj" />
+        <Project Path="Games/Tidepool/Tests/Tidepool.Tests.csproj" />
+    </Folder>
     <Folder Name="/Libs/">
         <Project Path="../WebGPUSharp/WebGpuSharp.csproj" />
     </Folder>
