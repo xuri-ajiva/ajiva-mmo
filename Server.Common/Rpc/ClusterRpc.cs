@@ -56,7 +56,9 @@ public interface IClusterWorker : IRpcSystem
 {
     /// <summary>The worker syncs its ticks with <see cref="IClusterClock"/>, starts its instance, then reports ready.</summary>
     /// <param name="worldSeed">Of every level of the cluster: what is generated anew for each cluster comes from it.</param>
-    void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level, u64 worldSeed);
+    /// <param name="playerTransport">The scheme that players connect with; its transport listens on the game port.</param>
+    void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level, u64 worldSeed,
+        string playerTransport);
 
     /// <summary>Switches the worker's static world to <paramref name="level"/>, optionally clearing existing entities.</summary>
     void LoadLevel(string level, bool clearEntities);

@@ -34,7 +34,8 @@ public partial class NetworkSystem(
     /// <summary>Who may connect to the game port.</summary>
     public const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
 
-    private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
+    private readonly LinkServer _server = linkEndpointFactory
+        .CreateServer(new IPEndPoint(IPAddress.Any, 0), config.PlayerTransport, services)
         .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, config.Id, logger))
         .Serve<INetworkLatency>(PlayerRoles, connection => new NetworkLatencyResponder(connection, logger))
         .Serve<IDestruction>(PlayerRoles, connection => new DestructionHandler(connection.GetProxy<IWorldStream>(),

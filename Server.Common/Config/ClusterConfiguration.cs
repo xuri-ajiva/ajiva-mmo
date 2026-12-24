@@ -1,4 +1,5 @@
-﻿using Common.SpacialPartitioning;
+﻿using Common.Networking.Link;
+using Common.SpacialPartitioning;
 using Server.Common.Management;
 
 namespace Server.Common.Config;
@@ -25,6 +26,12 @@ public class ClusterConfiguration
     public RegionAllocator CreateRegions() => new(WorldSize is { } size
         ? (i32)MathF.Ceiling(size / 2 / Math.Min(GridSize.X, GridSize.Z))
         : RegionAllocator.DefaultExtent, RegionColumns, RegionRows);
+
+    /// <summary>
+    /// How players connect to the game servers: the scheme of a <see cref="Common.Networking.Link.LinkAddress"/>. The web
+    /// proxy only knows <c>quic</c>.
+    /// </summary>
+    public string PlayerTransport { get; set; } = LinkTransports.DefaultScheme;
 
     /// <summary>The level clients are told to load. Workers collide with the same one (<see cref="ServerConfiguration.Level"/>).</summary>
     public string Level { get; set; } = "Sponza";

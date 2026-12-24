@@ -202,6 +202,12 @@ internal sealed record ClusterOptions
     public double? TickRate { get; init; }
 
     /// <summary>
+    /// How players connect to the workers: <c>quic</c>, <c>tcp+tls</c> or <c>tcp</c>; the cluster manager's own setting
+    /// without it. The browser client needs <c>quic</c>.
+    /// </summary>
+    public string? PlayerTransport { get; init; }
+
+    /// <summary>
     /// The side of a chunk in whole metres; the cluster manager's own setting without it. Players are sent whole chunks, so
     /// a crowded world with a short view wants small ones, and a wide, sparse one large ones.
     /// </summary>
@@ -259,6 +265,8 @@ internal static class AppHostExtensions
             builder.WithEnvironment("ClusterConfiguration__WorldSize", worldSize.ToString());
         if (cluster.TickRate is { } rate)
             builder.WithEnvironment("ClusterConfiguration__TickInterval", TimeSpan.FromSeconds(1 / rate).ToString("c"));
+        if (cluster.PlayerTransport is { } transport)
+            builder.WithEnvironment("ClusterConfiguration__PlayerTransport", transport);
         if (cluster.ChunkSize is not { } size) return builder;
         foreach (var axis in (string[])["X", "Y", "Z"])
             builder.WithEnvironment($"ClusterConfiguration__GridSize__{axis}", size.ToString());

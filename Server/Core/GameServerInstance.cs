@@ -1,6 +1,7 @@
 ﻿using System.Diagnostics;
 using System.Net;
 using Common;
+using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.SpacialPartitioning;
 using Common.Systems;
@@ -26,6 +27,8 @@ public class GameServerInstanceConfig
     public string? Level { get; set; }
     /// <summary>The cluster manager's; see <see cref="Common.Assets.WorldRoot"/>.</summary>
     public u64 WorldSeed { get; set; }
+    /// <summary>The scheme that players connect with.</summary>
+    public string PlayerTransport { get; set; } = LinkTransports.DefaultScheme;
     /// <summary>When this instance's ticks happen; synced with the cluster manager before the instance starts.</summary>
     public TickSchedule TickSchedule { get; set; } = new(0, TimeSpan.FromMilliseconds(50));
 

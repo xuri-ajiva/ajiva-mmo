@@ -4,6 +4,7 @@ using System.Net.Quic;
 using System.Net.Security;
 using Common.Networking.Link;
 using Common.Networking.Transport.Quic;
+using Common.Networking.Transport.Tcp;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -27,7 +28,8 @@ public static class Extensions
     {
         builder.Services.AddServiceDiscovery();
         builder.Services.AddSerilog();
-        builder.Services.AddLink(link => link.AddQuic().UseTokenKey(builder.Configuration));
+        builder.Services.AddLink(link => link.AddQuic().AddTcp(TcpSecurity.Tls).AddTcp(TcpSecurity.Plain)
+            .UseTokenKey(builder.Configuration));
 
         builder.ConfigureOpenTelemetry();
         return builder;
