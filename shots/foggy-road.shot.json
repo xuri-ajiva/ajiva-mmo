@@ -1,0 +1,6 @@
+// The road of a photo, then the same road from other angles. The lantern is lit where the camera is near it.
+{ "level": "foggy-road", "width": 1200, "height": 1600, "particles": { "warmupSeconds": 2 }, "cameras": [
+  { "name": "foggy-road", "position": [0.5, 1.65, 2], "yaw": -90, "pitch": -8, "fov": 65 },
+  { "name": "foggy-road-low", "position": [-0.8, 0.4, -2], "yaw": -86, "pitch": 4, "fov": 65 },
+  { "name": "foggy-road-lantern", "position": [1.2, 1.65, -7.5], "yaw": -72, "pitch": 2, "fov": 65 },
+  { "name": "foggy-road-wood", "position": [0.5, 1.5, -4], "yaw": -160, "pitch": 5, "fov": 60 } ] }

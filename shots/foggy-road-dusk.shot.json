@@ -1,0 +1,4 @@
+// The foggy road when it gets dark.
+{ "level": "foggy-road", "width": 1200, "height": 1600, "particles": { "warmupSeconds": 2 }, "sun": { "timeOfDay": 17.3 }, "exposure": 7, "cameras": [
+  { "name": "foggy-road-dusk", "position": [1.2, 1.65, -7.5], "yaw": -72, "pitch": 2, "fov": 65 },
+  { "name": "foggy-road-dusk-low", "position": [0.1, 0.5, -6.4], "yaw": -66, "pitch": 6, "fov": 65 } ] }

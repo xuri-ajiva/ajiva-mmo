@@ -1,0 +1,1 @@
+{ "parts": [ { "name": "Wood", "material": "../../Materials/weathered-wood.material.json", "tube": { "points": [[0, -0.3, 0], [0.01, 0.6, 0], [0.03, 1.25, 0.01]], "radii": [0.06, 0.055, 0.05], "sides": 9 } } ] }

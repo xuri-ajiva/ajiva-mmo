@@ -1,0 +1,5 @@
+{ "entities": [
+  {"components": {"Position": {"Value": [0, 0, 0]}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "leaning-oak.shape.json#mesh/Wood", "Material": "leaning-oak.shape.json#material/Wood"}, "RigidBody": {"Type": "Static", "Shape": "Box", "Size": [0.4, 4, 0.4], "Material": "Wood"}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "leaning-oak.shape.json#mesh/WoodLeaves", "Material": "leaning-oak.shape.json#material/WoodLeaves"}}}
+] }

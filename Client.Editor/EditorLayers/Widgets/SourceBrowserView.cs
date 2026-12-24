@@ -6,6 +6,7 @@ using Client.Editor.Workspace;
 using Common.Assets;
 using Hexa.NET.ImGui;
 using Server.Common.Assets.Cooking;
+using Server.Common.Assets.Cooking.Shapes;
 
 namespace Client.Editor.EditorLayers.Widgets;
 
@@ -22,7 +23,7 @@ internal sealed class SourceBrowserView(
     public const string DragDropPayloadType = "AJIVA_ASSET_REF";
 
     private static readonly string[] SupportedExtensions =
-        [".level.json", ".prefab.json", MaterialCooker.Suffix, ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga",
+        [".level.json", ".prefab.json", MaterialCooker.Suffix, ShapeModels.Suffix, ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga",
         SoundCooker.WavSuffix, SoundCooker.SettingsSuffix];
 
     private string _projectName = "";
@@ -233,7 +234,7 @@ internal sealed class SourceBrowserView(
         if (fileName.EndsWith(".prefab.json", StringComparison.OrdinalIgnoreCase)) return AssetType.Prefab;
         if (MaterialCooker.IsMaterial(fileName)) return AssetType.Material;
         if (SoundCooker.IsSound(fileName)) return AssetType.Sound;
-        if (fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
+        if (ShapeModels.IsShape(fileName) || fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
@@ -251,7 +252,7 @@ internal sealed class SourceBrowserView(
             return ("[MAT]", new Vector4(0.62f, 0.32f, 0.38f, 0.85f));
         if (SoundCooker.IsSound(fileName))
             return ("[SND]", new Vector4(0.24f, 0.55f, 0.60f, 0.85f));
-        if (fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
+        if (ShapeModels.IsShape(fileName) || fileName.EndsWith(".obj", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".glb", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".gltf", StringComparison.OrdinalIgnoreCase) ||
             fileName.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))

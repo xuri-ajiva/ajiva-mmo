@@ -1,0 +1,5 @@
+{ "entities": [
+  {"components": {"Position": {"Value": [0, 0, 0]}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "dry-tuft.shape.json#mesh/Dry", "Material": "dry-tuft.shape.json#material/Dry"}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "dry-tuft.shape.json#mesh/Green", "Material": "dry-tuft.shape.json#material/Green"}}}
+] }

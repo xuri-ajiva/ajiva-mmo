@@ -1,0 +1,4 @@
+{ "entities": [
+  {"components": {"Position": {"Value": [0, 0, 0]}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "fence-post.shape.json#mesh/Wood", "Material": "fence-post.shape.json#material/Wood"}, "RigidBody": {"Type": "Static", "Shape": "Box", "Size": [0.12, 1.9, 0.1], "Material": "Wood"}}}
+] }

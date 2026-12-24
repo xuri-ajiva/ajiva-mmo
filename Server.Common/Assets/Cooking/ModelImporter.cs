@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Common.Assets;
+using Server.Common.Assets.Cooking.Shapes;
 using Silk.NET.Assimp;
 using AssimpScene = Silk.NET.Assimp.Scene;
 using SkeletonBone = Common.Assets.SkeletonBone;
@@ -13,8 +14,10 @@ namespace Server.Common.Assets.Cooking;
 /// <param name="Metallic">Null if the file doesn't say.</param>
 /// <param name="Roughness">Null if the file doesn't say.</param>
 /// <param name="MetallicRoughnessTexture">Multiplies the two above: roughness in green, metalness in blue.</param>
+/// <param name="MaterialFile">A <c>*.material.json</c> that is used instead of all the others, relative to the model.</param>
 public sealed record ImportedMaterial(string Name, Vector4 BaseColor, string? BaseColorTexture, string? NormalTexture,
-    bool Transparent = false, f32? Metallic = null, f32? Roughness = null, string? MetallicRoughnessTexture = null);
+    bool Transparent = false, f32? Metallic = null, f32? Roughness = null, string? MetallicRoughnessTexture = null,
+    string? MaterialFile = null);
 
 /// <param name="Transform">Model to world, row vectors, with the import scale applied.</param>
 public readonly record struct ImportedInstance(i32 Mesh, Matrix4x4 Transform);
@@ -46,6 +49,7 @@ public static unsafe class ModelImporter
     public static ImportedModel Import(string path, f32 scale = 1f)
     {
         if (!System.IO.File.Exists(path)) throw new FileNotFoundException("Model not found.", path);
+        if (ShapeModels.IsShape(path)) return ShapeModels.Read(path, scale);
 
         var assimp = Assimp.GetApi();
         var scene = assimp.ImportFile(path, (u32)Steps);

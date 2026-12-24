@@ -1,0 +1,1 @@
+{ "seed": 8, "parts": [ { "name": "Wood", "material": "../../Materials/wet-bark.material.json", "leafMaterial": "../../Materials/brown-leaves.material.json", "tree": { "height": 6.5, "radius": 0.06, "crownStart": 0.15, "crownWidth": 0.3, "branches": 34, "spread": 42, "lift": 0.12, "crooked": 0.14, "leaves": 0.9, "leafSize": 0.095 } } ] }

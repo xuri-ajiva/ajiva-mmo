@@ -1,0 +1,5 @@
+{ "entities": [
+  {"components": {"Position": {"Value": [0, 0, 0]}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "bush.shape.json#mesh/Wood", "Material": "bush.shape.json#material/Wood"}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "bush.shape.json#mesh/WoodLeaves", "Material": "bush.shape.json#material/WoodLeaves"}}}
+] }

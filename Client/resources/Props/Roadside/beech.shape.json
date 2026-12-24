@@ -1,0 +1,2 @@
+// Bare, tall and slender, as beeches in a wood are.
+{ "seed": 11, "parts": [ { "name": "Wood", "material": "../../Materials/wet-bark.material.json", "leafMaterial": "../../Materials/brown-leaves.material.json", "tree": { "height": 18, "radius": 0.2, "crownStart": 0.38, "crownWidth": 0.24, "branches": 26, "spread": 46, "lift": 0.13 } } ] }
