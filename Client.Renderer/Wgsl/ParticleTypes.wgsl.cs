@@ -80,7 +80,8 @@ public partial struct ParticleTypeGpu(
     f32 deathSubRandomHue,
     f32 restSpeed,
     f32 pad0,
-    // x = lightRadius (<= 0 disables), y = lightIntensity, z = lightMaxEnergy per cluster, w = unused.
+    // x = lightRadius (<= 0 disables), y = lightIntensity, z = lightMaxEnergy per cluster,
+    // w = metres from the camera within which it fades out.
     vec4 lightParams
 );
 

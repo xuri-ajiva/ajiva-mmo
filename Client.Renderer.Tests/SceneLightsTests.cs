@@ -48,6 +48,31 @@ public sealed class SceneLightsTests
     }
 
     [Fact]
+    public void A_light_comes_on_for_who_is_below_it_and_goes_out_again()
+    {
+        var lights = new SceneLights();
+        lights.SetLevelLights(
+        [
+            new LevelLight("Lantern", LevelLightKind.Point, new Vector3(10, 4, 0), -Vector3.UnitY, Vector3.One, 8f, 12f, CastShadows: true,
+                Motion: new LevelLightMotion(LevelLightMotionKind.Approach, Radius: 3f, Speed: 2f)),
+        ]);
+        var (away, below) = (Vector3.Zero, new Vector3(8, 1.7f, 1));
+
+        Assert.Equal(0, IntensityAfter(0, null));
+        Assert.Equal(0, IntensityAfter(1, away));
+        Assert.Equal(2, IntensityAfter(0.25f, below), 1e-4f); // Halfway, and eyes see it squared.
+        Assert.Equal(8, IntensityAfter(0.25f, below), 1e-4f);
+        Assert.Equal(2, IntensityAfter(0.25f, away), 1e-4f);
+        Assert.Equal(8, IntensityAfter(0, below)); // Pictures in which no time passes show it on or off.
+
+        float IntensityAfter(float seconds, Vector3? viewer)
+        {
+            lights.Animate(seconds, viewer: viewer);
+            return lights.PointColor(0).X;
+        }
+    }
+
+    [Fact]
     public void Sparse_ecs_point_light_components_are_collected_with_rotated_offset_and_shadow_flag()
     {
         var world = new NClientEcsWorld();

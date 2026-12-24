@@ -75,12 +75,12 @@ public sealed class EnvironmentBlenderTests
     [Fact]
     public void Weather_of_a_zone_blends_in()
     {
-        var level = new LevelEnvironment(Fog: new LevelFog(Enabled: true, Patchiness: 0.2f, Wind: new Vector3(2, 0, 0)));
+        var level = new LevelEnvironment(Fog: new LevelFog(Enabled: true, Patchiness: 0.2f, Wind: new Vector3(2, 0, 0)), Rain: new LevelRain(0.2f));
         LevelZone[] zones =
         [
             new("Bank", Vector3.Zero, Quaternion.Identity, new Vector3(10), BlendDistance: 2f, Priority: 1, new LevelEnvironment(
                 Sky: new LevelSky(Overcast: 1f), Fog: new LevelFog(Patchiness: 0.8f, Wind: new Vector3(0, 0, 4)),
-                Reflections: new LevelReflections(Enabled: true))),
+                Reflections: new LevelReflections(Enabled: true), Rain: new LevelRain(0.8f))),
         ];
 
         var outside = EnvironmentBlender.Evaluate(level, zones, new Vector3(20, 0, 0));
@@ -90,6 +90,7 @@ public sealed class EnvironmentBlenderTests
         var halfway = EnvironmentBlender.Evaluate(level, zones, new Vector3(4, 0, 0));
         Assert.Equal(0.5f, halfway.SkyLight.Overcast, 1e-4f);
         Assert.Equal(0.5f, halfway.Fog.Patchiness, 1e-4f);
+        Assert.Equal((0.2f, 0.5f), (outside.Rain.Strength, MathF.Round(halfway.Rain.Strength, 4)));
         Assert.Equal(0f, Vector3.Distance(new Vector3(1, 0, 2), halfway.Fog.Wind), 1e-4f);
         Assert.True(EnvironmentBlender.Evaluate(level, zones, Vector3.Zero).Reflections.Enabled);
     }

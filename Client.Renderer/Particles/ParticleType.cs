@@ -32,6 +32,7 @@ public readonly record struct ParticleSubSpawn(
     f32 RandomHue = 0f);
 
 /// <summary>Appearance, physics, collision, and sub-spawn behavior of one particle type.</summary>
+/// <param name="NearFade">Metres from the camera within which they fade out, for small ones that would look huge there.</param>
 public sealed record ParticleType(
     Vector4 ColorStart,
     Vector4 ColorEnd,
@@ -69,7 +70,8 @@ public sealed record ParticleType(
     f32 TrailInterval = 0f,
     f32 LightRadius = 0f,
     f32 LightIntensity = 0f,
-    f32 LightMaxEnergy = 18f)
+    f32 LightMaxEnergy = 18f,
+    f32 NearFade = 0f)
 {
     internal ParticleTypeGpu ToGpu()
     {
@@ -106,7 +108,7 @@ public sealed record ParticleType(
             CollideSubRandomHue = OnCollide.RandomHue,
             DeathSubRandomHue = OnDeath.RandomHue,
             RestSpeed = RestSpeed,
-            LightParams = new vec4(Math.Max(LightRadius, 0f), Math.Max(LightIntensity, 0f), Math.Max(LightMaxEnergy, 0.5f), 0f),
+            LightParams = new vec4(Math.Max(LightRadius, 0f), Math.Max(LightIntensity, 0f), Math.Max(LightMaxEnergy, 0.5f), Math.Max(NearFade, 0f)),
         };
     }
 }

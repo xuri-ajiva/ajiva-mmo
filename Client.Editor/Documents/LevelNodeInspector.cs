@@ -169,7 +169,7 @@ internal static class LevelNodeInspector
         ImGui.Indent();
         ImGui.PushID("motion");
         changed |= JsonFields.Choice(motion, "kind", "Kind", LevelLightMotionKind.None, name => name.ToLowerInvariant()) |
-                   JsonFields.Drag(motion, "radius", "Orbit radius", 0, 0.05f, 0, 100) |
+                   JsonFields.Drag(motion, "radius", "Radius", 0, 0.05f, 0, 100) |
                    JsonFields.Drag(motion, "speed", "Speed", 1, 0.02f, -50, 50) |
                    JsonFields.Drag(motion, "phase", "Phase", 0, 0.02f, -10, 10) |
                    JsonFields.Drag(motion, "bobAmplitude", "Bob", 0, 0.02f, 0, 100) |

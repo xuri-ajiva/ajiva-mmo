@@ -62,6 +62,8 @@ internal static class EnvironmentInspector
             JsonFields.Checkbox(reflections, "enabled", "Enabled", Defaults.Reflections.Enabled) |
             JsonFields.Slider(reflections, "maxRoughness", "Up to roughness", Defaults.Reflections.MaxRoughness, 0, 1, "%.2f") |
             JsonFields.Drag(reflections, "thickness", "Thickness", Defaults.Reflections.Thickness, 0.01f, 0.01f, 5)),
+        ("rain", "Rain", rain =>
+            JsonFields.Slider(rain, "strength", "Strength", Defaults.Rain.Strength, 0, 1, "%.2f")),
     ];
 
     /// <returns>Whether anything changed.</returns>

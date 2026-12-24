@@ -79,7 +79,8 @@ public sealed partial record LevelEnvironment(
     LevelBloom? Bloom = null,
     LevelIndirectLighting? IndirectLighting = null,
     [property: PaddingFree<Vector3>] Vector3? AmbientColor = null,
-    LevelReflections? Reflections = null);
+    LevelReflections? Reflections = null,
+    LevelRain? Rain = null);
 
 [MemoryPackable]
 public sealed partial record LevelSun(
@@ -162,6 +163,10 @@ public sealed partial record LevelReflections(
     [property: PaddingFree<f32>] f32? MaxRoughness = null,
     [property: PaddingFree<f32>] f32? Thickness = null);
 
+/// <param name="Strength">From 0 for none to 1.</param>
+[MemoryPackable]
+public sealed partial record LevelRain([property: PaddingFree<f32>] f32? Strength = null);
+
 public enum LevelLightKind : u8
 {
     Point = 0,
@@ -173,6 +178,12 @@ public enum LevelLightMotionKind : u8
     None = 0,
     Orbit = 1,
     Flicker = 2,
+
+    /// <summary>
+    /// Off until someone comes within <see cref="LevelLightMotion.Radius"/> metres of what is below it, then on at
+    /// <see cref="LevelLightMotion.Speed"/> times its light per second. Every client decides that for its own camera.
+    /// </summary>
+    Approach = 3,
 }
 
 /// <summary>Client-side procedural animation for a level light (no server simulation needed).</summary>

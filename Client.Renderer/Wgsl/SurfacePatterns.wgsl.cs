@@ -91,6 +91,15 @@ public static partial class SurfacePatterns
             mix(CellRandom(corner + vec2(0.0f, 1.0f)).x, CellRandom(corner + vec2(1.0f, 1.0f)).x, s.x), s.y);
     }
 
+    /// <summary>Three sizes of noise from 0 to 1, each turned so that the grids they are made on don't show.</summary>
+    public static f32 Uneven(vec2 position)
+    {
+        var second = vec2(position.x * 0.8f - position.y * 0.6f, position.x * 0.6f + position.y * 0.8f) * 2.3f + 5.0f;
+        var third = vec2(second.x * 0.6f - second.y * 0.8f, second.x * 0.8f + second.y * 0.6f) * 2.7f + 9.0f;
+        return Noise(vec2(position.x * 0.92f + position.y * 0.39f, position.y * 0.92f - position.x * 0.39f)) * 0.5f +
+               Noise(second) * 0.32f + Noise(third) * 0.18f;
+    }
+
     /// <summary>Smooth noise from 0 to 1 in space, as slices of <see cref="Noise"/>.</summary>
     public static f32 NoiseInSpace(vec3 position)
     {
@@ -145,8 +154,7 @@ public static partial class SurfacePatterns
     {
         const f32 grain = 0.009f;
         const f32 chip = 0.027f;
-        var dips = Noise(at * 0.31f) * 0.55f + Noise(at * 0.9f + 5.0f) * 0.3f + Noise(at * 3.7f) * 0.15f;
-        var film = wetness * smoothstep(0.42f, 0.66f, dips);
+        var film = wetness * smoothstep(0.34f, 0.74f, Uneven(at * 0.33f));
         var tone = 0.8f + 0.4f * Noise(at * 0.6f + 11.0f);
 
         var fine = Resolved(grain, pixel);
@@ -168,24 +176,24 @@ public static partial class SurfacePatterns
             place = place + vec2(0.5f * (floor(place.y) - 2.0f * floor(place.y * 0.5f)), 0.0f);
             var cell = floor(place);
             var random = CellRandom(cell + 71.0f);
-            var radius = 0.05f + 0.24f * random.z * random.z;
+            var radius = 0.04f + 0.13f * random.z * random.z;
             var fromMiddle = place - cell - 0.5f - (vec2(random.x, random.y) - 0.5f) * (0.9f - 2.0f * radius);
             // Chips are cornered, not round.
             var around = length(fromMiddle) * (1.0f + 0.7f * (Noise(fromMiddle * 5.0f + random.x * 50.0f) - 0.5f));
             var kind = CellRandom(cell + 191.0f);
-            var shows = step(0.38f, kind.x) * coarse * (1.0f - smoothstep(radius - 0.05f, radius + 0.03f + pixel / chip, around));
+            var shows = step(0.62f, kind.x) * coarse * (1.0f - smoothstep(radius - 0.05f, radius + 0.03f + pixel / chip, around));
             var warm = mix(vec3(0.95f, 1.0f, 1.08f), vec3(1.5f, 0.95f, 0.75f), step(0.9f, kind.y));
-            color = mix(color, warm * (1.3f + 3.2f * kind.z * kind.z), shows);
+            color = mix(color, warm * (1.2f + 2.4f * kind.z * kind.z), shows);
         }
 
         // Wet stone is darker, because light that gets in hardly finds out again.
         color = color * mix(1.0f, 0.62f, wetness);
-        var bumps = (1.0f - film) * mix(0.35f, 0.16f, wetness);
+        var bumps = (1.0f - film) * mix(0.35f, 0.03f, wetness);
         var bent = normalize(normal + vec3(tilt.x, 0.0f, tilt.y) * bumps);
-        var dull = mix(0.9f, 0.3f, wetness);
+        var dull = mix(0.9f, 0.23f, wetness);
         // Bumps too small to see spread reflections instead.
         var rough = sqrt(dull * dull + bumps * bumps * 0.35f * (1.0f - fine));
-        return new PatternedSurface(color, mix(rough, 0.07f, film), bent);
+        return new PatternedSurface(color, mix(rough, 0.11f, film), bent);
     }
 
     /// <summary>Loose crushed stone.</summary>
@@ -202,18 +210,18 @@ public static partial class SurfacePatterns
             var bend = vec2(Noise(at * 60.0f), Noise(at * 60.0f + 31.0f)) - 0.5f;
             var stone = Stones(at / size + bend * 0.5f);
             var small = Stones(at / (size * 0.36f) + 13.0f);
-            var top = smoothstep(0.04f, 0.3f, stone.z);
+            var top = smoothstep(0.1f, 0.42f, stone.z);
             var kind = fract(stone.w * 17.31f);
-            var big = (0.5f + 1.1f * stone.w) * mix(vec3(0.92f, 0.98f, 1.08f), vec3(1.12f, 1.0f, 0.86f), kind);
-            var grit = vec3(0.35f + 0.5f * small.w) * smoothstep(0.0f, 0.3f, small.z);
-            color = color * mix(vec3(1.0f), mix(grit, big, top) * 1.2f, shown);
+            var big = (0.6f + 0.6f * stone.w) * (0.55f + 0.75f * smoothstep(0.1f, 0.6f, stone.z)) * mix(vec3(0.92f, 0.98f, 1.08f), vec3(1.12f, 1.0f, 0.86f), kind);
+            var grit = vec3(0.16f + 0.4f * small.w) * smoothstep(0.0f, 0.4f, small.z);
+            color = color * mix(vec3(1.0f), mix(grit, big, top) * 1.45f, shown);
             // Each stone lies its own way.
             var way = vec2(stone.w, kind) * 2.0f - 1.0f;
             tilt = (way * 0.5f - vec2(stone.x, stone.y) * 0.8f) * shown * top;
         }
 
         color = color * mix(1.0f, 0.6f, wetness);
-        return new PatternedSurface(color, mix(0.95f, 0.5f, wetness), normalize(normal + vec3(tilt.x, 0.0f, tilt.y)));
+        return new PatternedSurface(color, mix(0.95f, mix(0.75f, 0.5f, shown), wetness), normalize(normal + vec3(tilt.x, 0.0f, tilt.y)));
     }
 
     /// <summary>Fallen leaves over each other, on soil.</summary>
@@ -252,7 +260,7 @@ public static partial class SurfacePatterns
     /// <summary>Short grass, partly withered, with the soil showing through.</summary>
     public static PatternedSurface Meadow(vec2 at, f32 pixel, f32 wetness, vec3 normal)
     {
-        var wide = Noise(at * 0.13f) * 0.5f + Noise(at * 0.47f + 3.0f) * 0.3f + Noise(at * 1.9f) * 0.2f;
+        var wide = Uneven(at * 0.21f);
         var green = vec3(0.84f, 1.02f, 0.72f);
         var straw = vec3(1.25f, 1.1f, 0.95f);
         var color = mix(green, straw, smoothstep(0.35f, 0.65f, wide));
@@ -261,11 +269,13 @@ public static partial class SurfacePatterns
         if (shown > 0.0f)
         {
             // Blades lie in tufts, each in a direction of its own.
-            var tuft = Stones(at * 11.0f);
-            var turn = tuft.w * 6.2831853f;
+            var bend = vec2(Noise(at * 31.0f), Noise(at * 31.0f + 17.0f)) - 0.5f;
+            var tuft = Stones(at * 17.0f + bend * 0.9f);
+            var turn = tuft.w * 6.2831853f + bend.x * 1.6f;
             var along = vec2(cos(turn), sin(turn));
-            var blades = Noise(vec2(dot(at, along) * 24.0f, dot(at, vec2(-along.y, along.x)) * 170.0f));
-            color = color * mix(1.0f, 0.45f + 1.1f * blades, shown);
+            var blades = Noise(vec2(dot(at, along) * 34.0f, dot(at, vec2(-along.y, along.x)) * 260.0f));
+            var deep = smoothstep(0.0f, 0.5f, tuft.z);
+            color = color * mix(1.0f, (0.35f + 1.1f * blades) * (0.75f + 0.4f * deep), shown);
         }
 
         color = color * mix(1.0f, 0.75f, wetness);

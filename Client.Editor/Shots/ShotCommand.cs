@@ -334,6 +334,7 @@ internal static class ShotCommand
             renderer.Bloom = _bloom;
             renderer.IndirectLighting = _indirectLighting;
             renderer.Reflections = _reflections;
+            renderer.Rain = new Rain();
             renderer.Sun = _sun;
             renderer.SkyLight = _skyLight;
             renderer.SunShadows = _sunShadows;
@@ -471,6 +472,8 @@ internal static class ShotCommand
                 renderer.SetWorld(_world);
                 renderer.ApplyLevelEnvironment = true;
                 scene.UnloadLevel();
+                // Otherwise the next file's level seems to be the same one still, if it has the same environment.
+                renderer.SyncLevelData();
             }
         }
 

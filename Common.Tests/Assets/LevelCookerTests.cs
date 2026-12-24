@@ -171,7 +171,10 @@ public sealed class LevelCookerTests
               },
               "environment": {
                 "sun": { "timeOfDay": 17.2, "sunriseHeading": 45 },
-                "fog": { "enabled": true, "density": 0.04, "color": [0.9, 0.8, 1.0] },
+                "fog": { "enabled": true, "density": 0.04, "color": [0.9, 0.8, 1.0], "patchiness": 0.6, "patchSize": 9, "wind": [2, 0, 1] },
+                "sky": { "overcast": 1 },
+                "reflections": { "enabled": true, "maxRoughness": 0.5 },
+                "rain": { "strength": 0.4 },
                 "colorGrading": { "exposure": 1.3, "toneMapper": "AgX" }
               },
               "nodes": [
@@ -293,6 +296,10 @@ public sealed class LevelCookerTests
         Assert.NotNull(render.Environment);
         Assert.Equal(17.2f, render.Environment.Sun?.TimeOfDay);
         Assert.Equal(LevelToneMapper.AgX, render.Environment.ColorGrading?.ToneMapper);
+        Assert.Equal((0.6f, 9f, new Vector3(2, 0, 1)),
+            (render.Environment.Fog?.Patchiness, render.Environment.Fog?.PatchSize, render.Environment.Fog?.Wind));
+        Assert.Equal((1f, 0.4f), (render.Environment.Sky?.Overcast, render.Environment.Rain?.Strength));
+        Assert.Equal(new LevelReflections(true, 0.5f), render.Environment.Reflections);
         var light = Assert.Single(render.Lights);
         Assert.Equal("Lantern", light.Name);
         Assert.False(light.CastShadows);

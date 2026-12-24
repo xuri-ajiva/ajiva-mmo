@@ -148,6 +148,11 @@ public partial class ParticleRenderShader
 
         var worldPos = p.Position + axisX * (corner.x * scaleX) + axisY * (corner.y * scaleY);
         var clipPos = ub.ViewProjection * vec4(worldPos, 1.0f);
+        if (pType.LightParams.w > 0.0f)
+        {
+            var near = clamp(clipPos.w / pType.LightParams.w, 0.0f, 1.0f);
+            color = vec4(color.rgb, color.a * near * near);
+        }
 
         return new Varyings(
             clipPos,

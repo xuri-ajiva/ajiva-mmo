@@ -300,7 +300,7 @@ public partial class ReflectionTraceShader
 
         // Reflections end at the border of the screen; fade out before that.
         var border = min(hit.Position.xy, ub.ViewportSize - hit.Position.xy) / ub.ViewportSize;
-        var counts = smoothstep(0.0f, 0.05f, min(border.x, border.y)) *
+        var counts = smoothstep(0.0f, 0.12f, min(border.x, border.y)) *
                      (1.0f - smoothstep(0.75f * ub.MaxRoughness, ub.MaxRoughness, roughness));
         var distance = length(there - P);
         var light = FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, color.rgb / color.a, (ub.InverseView * vec4(P, 1.0f)).xyz,

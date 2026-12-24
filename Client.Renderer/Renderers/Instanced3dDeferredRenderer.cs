@@ -177,6 +177,9 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Whether surfaces mirror what is on the screen, Forward+ only; read every frame.</summary>
     public Reflections Reflections { get; set; } = new();
 
+    /// <summary>Needs <see cref="ParticleSystem.Enabled"/>; read every frame.</summary>
+    public Rain Rain { get; set; } = new();
+
     /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
     public SunShadows SunShadows { get; set; } = new();
 
@@ -519,6 +522,7 @@ public class Instanced3dDeferredRenderer(
         _extrasDrawn = draws.Count - built;
         draws.Tint();
         ActiveWorld.Emitters.Update(info.DeltaTime);
+        ActiveWorld.Rain.Update(Rain, Fog.Wind, _view.Position);
 
         UpdateScene(target.Queue, DynamicInstances);
         UpdateDetails(sceneViewport, info.DeltaTime);
@@ -733,6 +737,7 @@ public class Instanced3dDeferredRenderer(
         IndirectLighting = resolved.IndirectLighting;
         AmbientColor = resolved.AmbientColor;
         Reflections = resolved.Reflections;
+        Rain = resolved.Rain;
     }
 
     private void UpdateProbes(Queue queue)
@@ -747,7 +752,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Chooses the lights' shadow maps and writes the lights with them.</summary>
     private void UpdateLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
-        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world);
+        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world, _view.Position);
         _sceneLights.AddParticleFlashLights(Particles.StepFlashLights(info.DeltaTime));
         _sceneLights.Scatter(ExtraLights, _sceneRenderCollection!.Meshes);
         var shadows = _lightShadowPipeline!;
