@@ -13,12 +13,19 @@ public sealed class SoundAssetsTests : IDisposable
     private readonly Source _source = new();
     private readonly SoundAssets _sounds;
 
-    public SoundAssetsTests() => _sounds = new SoundAssets(_source, NullLogger<SoundAssets>.Instance);
+    public SoundAssetsTests() => _sounds = new SoundAssets(NullLogger<SoundAssets>.Instance, _source);
 
     public void Dispose()
     {
         _sounds.Dispose();
         Directory.Delete(_folder, recursive: true);
+    }
+
+    [Fact]
+    public void Without_assets_there_are_no_sounds()
+    {
+        using var sounds = new SoundAssets(NullLogger<SoundAssets>.Instance);
+        Assert.Null(sounds.Get(AssetId.FromKey("any/sound")));
     }
 
     [Fact]

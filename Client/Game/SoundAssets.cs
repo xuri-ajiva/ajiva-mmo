@@ -11,7 +11,7 @@ namespace Client.Game;
 [ExcludeFromInterception]
 public sealed class SoundAssets : IAssetRevisionListener, IDisposable
 {
-    private readonly IAssetSource _assets;
+    private readonly IAssetSource? _assets;
     private readonly ILogger<SoundAssets> _logger;
     private readonly Lock _lock = new();
     private readonly Dictionary<AssetId, Slot> _slots = [];
@@ -27,11 +27,12 @@ public sealed class SoundAssets : IAssetRevisionListener, IDisposable
         public bool IsOutdated;
     }
 
-    public SoundAssets(IAssetSource assets, ILogger<SoundAssets> logger)
+    /// <param name="assets">Null for a program without assets: then there are no sounds.</param>
+    public SoundAssets(ILogger<SoundAssets> logger, IAssetSource? assets = null)
     {
         _assets = assets;
         _logger = logger;
-        assets.Follow(this);
+        assets?.Follow(this);
     }
 
     /// <summary>
@@ -40,11 +41,12 @@ public sealed class SoundAssets : IAssetRevisionListener, IDisposable
     /// </summary>
     public Sound? Get(AssetId id)
     {
+        if (_assets is null) return null;
         lock (_lock)
         {
             if (_slots.TryGetValue(id, out var slot)) return slot.Sound;
             _slots.Add(id, slot = new Slot());
-            StartLoading(id, slot);
+            StartLoading(_assets, id, slot);
             return null;
         }
     }
@@ -62,32 +64,32 @@ public sealed class SoundAssets : IAssetRevisionListener, IDisposable
             {
                 if (changed is not null && !changed.Contains(id)) continue;
                 if (slot.IsLoading) slot.IsOutdated = true;
-                else StartLoading(id, slot);
+                else StartLoading(_assets!, id, slot);
             }
         }
     }
 
     /// <summary>Called under the lock.</summary>
-    private void StartLoading(AssetId id, Slot slot)
+    private void StartLoading(IAssetSource assets, AssetId id, Slot slot)
     {
         if (_disposed.IsCancellationRequested) return;
         slot.IsLoading = true;
         slot.IsOutdated = false;
         var known = slot.Blob;
-        _ = Task.Run(() => LoadAsync(id, slot, known, _disposed.Token), CancellationToken.None);
+        _ = Task.Run(() => LoadAsync(assets, id, slot, known, _disposed.Token), CancellationToken.None);
     }
 
-    private async Task LoadAsync(AssetId id, Slot slot, BlobHash known, CancellationToken token)
+    private async Task LoadAsync(IAssetSource assets, AssetId id, Slot slot, BlobHash known, CancellationToken token)
     {
         (Sound Sound, BlobHash Blob)? loaded = null;
         try
         {
-            var closure = await _assets.LoadAsync(id, 0, AssetChannels.Audio, token: token);
+            var closure = await assets.LoadAsync(id, 0, AssetChannels.Audio, token: token);
             var entry = closure.Assets.First(asset => asset.Id == id);
             if (entry is not { Type: AssetType.Sound, Blobs: [var blob] })
                 throw new InvalidDataException($"{entry.Name} is a {entry.Type} with {entry.Blobs.Count} blobs for sound.");
             // The mixer keeps every sound it has played, so one that didn't change must stay the same object.
-            if (blob.Hash != known) loaded = (Decode(entry.Name, BlobContent.Read(_assets.Blobs, blob)), blob.Hash);
+            if (blob.Hash != known) loaded = (Decode(entry.Name, BlobContent.Read(assets.Blobs, blob)), blob.Hash);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -102,7 +104,7 @@ public sealed class SoundAssets : IAssetRevisionListener, IDisposable
         {
             slot.IsLoading = false;
             if (loaded is { } result) (slot.Sound, slot.Blob) = result;
-            if (slot.IsOutdated) StartLoading(id, slot);
+            if (slot.IsOutdated) StartLoading(assets, id, slot);
         }
     }
 
@@ -115,7 +117,7 @@ public sealed class SoundAssets : IAssetRevisionListener, IDisposable
 
     public void Dispose()
     {
-        _assets.Unfollow(this);
+        _assets?.Unfollow(this);
         lock (_lock) _disposed.Cancel();
     }
 }
