@@ -8,6 +8,7 @@ using Common.Rpc;
 using Common.Systems;
 using Server.Core;
 using Server.Games;
+using Server.Common.Config;
 using Server.Common.Core;
 
 namespace Server.Systems;
@@ -28,7 +29,8 @@ public partial class NetworkSystem(
     IServiceProvider services,
     GameServerInstanceConfig config,
     NServerEcs world,
-    PlayerSettings settings)
+    PlayerSettings settings,
+    ServerConfiguration server)
     : IServerSystem, IAsyncDisposable
 {
     /// <summary>Who may connect to the game port.</summary>
@@ -57,6 +59,7 @@ public partial class NetworkSystem(
     public async Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
         logger.LogInformation("Initializing network system");
+        if (server.SendWorkers is { } workers) _server.SendWorkers = workers;
         _chunkSystem = manager.GetSystem<ChunkSystem>()!;
         if (settings.MoveThemselves)
             _server.Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, config.Id, logger));
@@ -81,13 +84,16 @@ public partial class NetworkSystem(
     /// <summary>
     /// The tick starts: what its systems tell the players is kept, so that each player gets it in one packet at the end.
     /// </summary>
-    public void HoldSends() => _server.HoldSends();
+    public void BeginSendBatch() => _server.BeginSendBatch();
 
-    /// <summary>The tick is over. Call it without the world's lock.</summary>
-    public void SendHeld()
+    /// <summary>
+    /// The tick is over: background threads send what was kept. Waits for the tick before if that isn't sent yet. Call
+    /// it without the world's lock.
+    /// </summary>
+    public void EndSendBatch()
     {
-        using var send = Instrumentation.NamedTrace("SendHeld");
-        _server.SendHeld(LoopThreads.Shared);
+        using var send = Instrumentation.NamedTrace("EndSendBatch");
+        _server.EndSendBatch();
     }
 
     public void Tick(UpdateInfo info)

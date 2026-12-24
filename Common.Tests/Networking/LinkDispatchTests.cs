@@ -70,7 +70,7 @@ public sealed class LinkDispatchTests
 }
 
 /// <summary>Keeps the values it is called with.</summary>
-internal sealed class Receiver : IPolledCalls, IArrivalCalls, ISecondPolledCalls
+internal sealed class Receiver : IPolledCalls, IArrivalCalls, ISecondPolledCalls, IBulkReceiver
 {
     private readonly List<i32> _seen = [];
     private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -83,11 +83,20 @@ internal sealed class Receiver : IPolledCalls, IArrivalCalls, ISecondPolledCalls
         }
     }
 
+    /// <summary>Set once there is one.</summary>
+    public ManualResetEventSlim Any { get; } = new();
+
+    public void Seq(i32 value) => Call(value);
+
+    /// <summary>Keeps the length.</summary>
+    public void Push(ReadOnlySpan<u8> payload) => Call(payload.Length);
+
     public void Call(i32 value)
     {
         lock (_seen)
         {
             _seen.Add(value);
+            Any.Set();
             _changed.TrySetResult();
             _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }

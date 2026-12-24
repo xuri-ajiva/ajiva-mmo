@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Common.Networking.Link;
 using Interception;
 
 namespace Common.Systems;
@@ -21,6 +22,7 @@ public sealed class LoopThreads
     private i32 _count, _next, _activeHelpers;
     private Activity? _activity;
     private Instrumentation? _instrumentation;
+    private LinkSendBatch? _sendBatch;
 
     /// <param name="width">Most threads that work on one loop, the caller included.</param>
     public LoopThreads(i32 width)
@@ -37,7 +39,8 @@ public sealed class LoopThreads
 
     /// <summary>
     /// Calls <paramref name="body"/> for 0 to <paramref name="count"/> - 1 in any order and returns when all are done.
-    /// Traces in the body belong to the caller's. A loop that starts while another one runs, also from inside a body,
+    /// Traces in the body belong to the caller's, and its calls wait like the caller's do
+    /// (<see cref="LinkServer.BeginSendBatch"/>). A loop that starts while another one runs, also from inside a body,
     /// stays on its calling thread.
     /// </summary>
     /// <exception cref="AggregateException">What the body threw. Items that had not started by then are skipped.</exception>
@@ -55,6 +58,7 @@ public sealed class LoopThreads
             (_body, _count, _next) = (body, count, 0);
             (_activity, _instrumentation) = (Activity.Current, Instrumentation.Instance);
             var helpers = _helpers.AsSpan(0, i32.Min(_helpers.Length, count - 1));
+            _sendBatch = LinkSendBatch.Current;
             _activeHelpers = helpers.Length;
             _helpersDone.Reset();
             StartThreads();
@@ -70,7 +74,7 @@ public sealed class LoopThreads
         finally
         {
             _exceptions.Clear();
-            (_body, _activity, _instrumentation) = (null!, null, null);
+            (_body, _activity, _instrumentation, _sendBatch) = (null!, null, null, null);
             Volatile.Write(ref _busy, 0);
         }
     }
@@ -117,9 +121,9 @@ public sealed class LoopThreads
         while (true)
         {
             helper.WaitForCall();
-            (Activity.Current, Instrumentation.Instance) = (_activity, _instrumentation);
+            (Activity.Current, Instrumentation.Instance, LinkSendBatch.Current) = (_activity, _instrumentation, _sendBatch);
             RunItems();
-            (Activity.Current, Instrumentation.Instance) = (null, null);
+            (Activity.Current, Instrumentation.Instance, LinkSendBatch.Current) = (null, null, null);
             helper.Finish();
             HelperDone();
         }

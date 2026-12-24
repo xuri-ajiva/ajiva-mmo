@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Net;
 
 namespace Common.Networking.Link;
@@ -75,16 +76,14 @@ public abstract class LinkTransportStream(Stream stream, i64 id) : IAsyncDisposa
     public bool CanRead => Stream.CanRead;
     public bool CanWrite => Stream.CanWrite;
 
+    /// <summary>
+    /// What arrives, if the transport already has it in a pipe, which saves copying it to another one. The caller calls
+    /// <paramref name="onDataAvailable"/> back on a network thread when there is something new, and must complete the reader.
+    /// </summary>
+    internal virtual PipeReader? TakeDirectReader(Action onDataAvailable) => null;
+
     /// <summary>Tells the peer nothing more will be written. Data already written is still delivered.</summary>
     public abstract void CompleteWrites();
-
-    /// <summary>
-    /// What awaits a read of this stream from now on never blocks, so the transport may continue it on the thread that
-    /// received the data. A transport that can't make use of that ignores it.
-    /// </summary>
-    public virtual void ContinueReadsInline()
-    {
-    }
 
     public virtual ValueTask DisposeAsync() => Stream.DisposeAsync();
 

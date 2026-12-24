@@ -28,4 +28,10 @@ public class ServerConfiguration
     /// clients (<see cref="ClusterConfiguration.Level"/>). Without it, or until it has loaded, a flat ground stands in.
     /// </summary>
     public string? Level { get; set; }
+
+    /// <summary>
+    /// Most background threads of a worker that send to the players at the end of a tick. More get it done sooner, but
+    /// cost more processor time in total. Without it, half the cores, up to 6.
+    /// </summary>
+    public i32? SendWorkers { get; set; }
 }

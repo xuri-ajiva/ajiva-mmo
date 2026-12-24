@@ -138,14 +138,14 @@ public class GameServerInstance(
 
     private void TickSystems(UpdateInfo info)
     {
-        _networkSystem.HoldSends();
+        _networkSystem.BeginSendBatch();
         try
         {
             systemManager.Tick(info);
         }
         finally
         {
-            _networkSystem.SendHeld();
+            _networkSystem.EndSendBatch();
         }
     }
 

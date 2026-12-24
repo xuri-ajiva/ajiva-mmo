@@ -3,7 +3,6 @@ using System.Net;
 using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Common.Rpc;
-using Common.Systems;
 using Interception;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -29,10 +28,6 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
     private ILinkTransportListener? _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<LinkServerConnection, byte> _connections = new();
-
-    /// <summary>Those that <see cref="HoldSends"/> holds.</summary>
-    private readonly List<LinkServerConnection> _held = [];
-    private Action<i32>? _sendHeld;
     private readonly ConcurrentDictionary<Task, byte> _pendingAccepts = new();
     private Task? _listenTask;
     private i32 _disposed;
@@ -41,6 +36,9 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
     private QServerEventListener? _eventListener;
 
     private volatile bool _asyncPacketHandling = true;
+
+    /// <summary>Connections that received something since they were polled.</summary>
+    private readonly ConcurrentQueue<LinkServerConnection> _arrived = new();
 
     private readonly Lock _accessLock = new();
     private readonly List<(IRpcSystemDescriptor Descriptor, LinkRole Roles, bool Gated,
@@ -195,6 +193,7 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
 
         if (_listener is not null)
             await _listener.DisposeAsync();
+        _arrived.Clear();
         _cts.Dispose();
     }
 
@@ -212,26 +211,53 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
     /// </summary>
     public void HandlePackets()
     {
-        foreach (var connection in _connections.Keys)
-            connection.StreamHandler.Poll(connection);
-    }
-
-    /// <summary>
-    /// From now on the calls to the clients that are connected wait for <see cref="SendHeld"/>; see
-    /// <see cref="LinkConnection.HoldSends"/>. For the start of a tick.
-    /// </summary>
-    public void HoldSends()
-    {
-        _held.Clear();
-        foreach (var (connection, _) in _connections)
+        // What arrives meanwhile may wait for the next call, or this could go on forever.
+        for (var i = _arrived.Count; i > 0 && _arrived.TryDequeue(out var connection); i--)
         {
-            connection.Link.HoldSends();
-            _held.Add(connection);
+            connection.Link.TakeArrival();
+            if (!connection.IsClosed) connection.Link.Poll(connection);
         }
     }
 
-    /// <summary>Ends <see cref="HoldSends"/> and sends what waited, on <paramref name="threads"/>. For the end of a tick.</summary>
-    public void SendHeld(LoopThreads threads) => threads.For(_held.Count, _sendHeld ??= i => _held[i].Link.SendHeld());
+    /// <summary><see cref="HandlePackets"/> dispatches, so it has to be told what to poll.</summary>
+    internal bool PollsConnections => !_asyncPacketHandling;
+
+    internal void HasArrived(LinkServerConnection connection) => _arrived.Enqueue(connection);
+
+    /// <summary>
+    /// Most thread pool threads that send at the end of a batch. More make it shorter, but cost more in total. One is
+    /// enough for some dozen clients, whatever this is.
+    /// </summary>
+    public i32 SendWorkers
+    {
+        get;
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(value);
+            field = value;
+        }
+    } = DefaultSendWorkers;
+
+    public static i32 DefaultSendWorkers { get; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
+
+    internal LinkSendBatch SendBatch { get; } = new();
+
+    /// <summary>
+    /// From now on the calls that this thread makes to the server's clients wait for <see cref="EndSendBatch"/>, so that
+    /// everything a tick has for a client leaves together. <see cref="Common.Systems.LoopThreads"/> passes this on to
+    /// the threads that help it. Calls from other threads go out at once. One thread at a time can have a batch.
+    /// </summary>
+    public void BeginSendBatch() => LinkSendBatch.Current = SendBatch;
+
+    /// <summary>
+    /// Ends <see cref="BeginSendBatch"/> and has background threads send what waited. First waits until the batch before
+    /// is with the transport, so sending is never more than one batch behind. Call it without holding locks.
+    /// </summary>
+    public void EndSendBatch()
+    {
+        LinkSendBatch.Current = null;
+        SendBatch.Send(SendWorkers);
+    }
 
     /// <summary>New connections are only dispatched when <see cref="HandlePackets"/> is called.</summary>
     public void UseManualPacketHandling() => _asyncPacketHandling = false;
@@ -358,6 +384,7 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
                 }
 
                 // After OnClientConnected, so the listener knows the connection before its first call is dispatched.
+                qConnection.Link.AttachServer(this, qConnection);
                 if (_asyncPacketHandling)
                     qConnection.StreamHandler.PollContinuously(qConnection);
                 return;
