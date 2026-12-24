@@ -10,6 +10,9 @@ public sealed record AudioConfiguration
     /// <summary>Of everything at the start, see <see cref="IAudio.Volume"/>.</summary>
     public f32 Volume { get; init; } = 1;
 
+    /// <summary>Whether it starts silent, see <see cref="IAudio.Muted"/>.</summary>
+    public bool Muted { get; init; }
+
     /// <summary>How many sounds are heard at once, up to 256. Of more, the quietest are left out.</summary>
     public i32 MaxVoices { get; init; } = 64;
 

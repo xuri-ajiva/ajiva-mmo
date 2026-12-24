@@ -15,6 +15,9 @@ public interface IAudio
     /// <summary>Of everything, from 0. Above 1 loud scenes are compressed audibly.</summary>
     f32 Volume { get; set; }
 
+    /// <summary>Silences everything and keeps the <see cref="Volume"/>. Sounds go on unheard, so loops are there again afterwards.</summary>
+    bool Muted { get; set; }
+
     /// <summary>Set once per frame from the camera.</summary>
     void SetListener(AudioListener listener);
 
@@ -39,6 +42,7 @@ public interface IAudio
 public sealed class NoAudio : IAudio
 {
     public f32 Volume { get; set; } = 1;
+    public bool Muted { get; set; }
 
     public void SetListener(AudioListener listener)
     {

@@ -21,6 +21,7 @@ public sealed class AudioPlayer : IAudio
     private readonly Dictionary<u32, SoundLoop> _loops = [];
     private AudioListener _listener = new(Vector3.Zero, Vector3.UnitX);
     private f32 _volume;
+    private bool _muted;
     private u32 _nextLoop;
 
     /// <summary>Whether the mixer knows all loops, the volume and the listener as they are.</summary>
@@ -31,6 +32,7 @@ public sealed class AudioPlayer : IAudio
         _backend = backend;
         _logger = logger;
         _volume = configuration.Volume;
+        _muted = configuration.Muted;
     }
 
     public f32 Volume
@@ -44,6 +46,21 @@ public sealed class AudioPlayer : IAudio
         {
             using var scope = _sync.EnterScope();
             _volume = value;
+            if (Sync()) Send(VolumeCommand);
+        }
+    }
+
+    public bool Muted
+    {
+        get
+        {
+            using var scope = _sync.EnterScope();
+            return _muted;
+        }
+        set
+        {
+            using var scope = _sync.EnterScope();
+            _muted = value;
             if (Sync()) Send(VolumeCommand);
         }
     }
@@ -147,7 +164,7 @@ public sealed class AudioPlayer : IAudio
         if (_isInSync) _isInSync = _backend.TrySubmit(command, 0);
     }
 
-    private AudioCommand VolumeCommand => new() { Kind = AudioCommandKind.Volume, Volume = _volume };
+    private AudioCommand VolumeCommand => new() { Kind = AudioCommandKind.Volume, Volume = _muted ? 0 : _volume };
 
     private AudioCommand ListenerCommand => new()
     {

@@ -76,6 +76,22 @@ public sealed class AudioPlayerTests : IDisposable
     }
 
     [Fact]
+    public void MutedNothingIsHeardAndLoopsAreThereAgainAfterwards()
+    {
+        var player = new AudioPlayer(_backend, new AudioConfiguration { Muted = true, Volume = 0.5f }, NullLogger<AudioPlayer>.Instance);
+        using var loop = player.Loop(Constant);
+        Assert.Equal(Vector2.Zero, _backend.Mix());
+
+        player.Muted = false;
+        Assert.Equal(new Vector2(0.125f), _backend.Mix());
+        player.Muted = true;
+        player.Volume = 1;
+        Assert.Equal(Vector2.Zero, _backend.Mix());
+        player.Muted = false;
+        Assert.Equal(new Vector2(0.25f), _backend.Mix());
+    }
+
+    [Fact]
     public void WithoutDeviceOnlyLoopsAreRemembered()
     {
         _backend.IsRunning = false;

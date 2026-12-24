@@ -145,6 +145,7 @@ public sealed class ArenaSoundsTests
         public List<float> Volumes { get; } = [];
         public List<SoundLoop> Loops { get; } = [];
         public float Volume { get; set; } = 1;
+        public bool Muted { get; set; }
 
         public void SetListener(AudioListener listener)
         {
