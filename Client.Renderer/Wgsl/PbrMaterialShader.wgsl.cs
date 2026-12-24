@@ -180,7 +180,8 @@ public partial class PbrMaterialShader
         return vec3(vertices.Items[vertex + 3u].y, vertices.Items[vertex + 4u]);
     }
 
-    private MaterialTargets ShadeTriangle(u32 index, vec4 fragCoord)
+    /// <param name="isMain">Whether it is the pixel's main surface, which shows its pattern in detail.</param>
+    private MaterialTargets ShadeTriangle(u32 index, vec4 fragCoord, bool isMain)
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
@@ -245,7 +246,7 @@ public partial class PbrMaterialShader
 
         var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, P, geometricNormal,
             ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Right - at.Weights),
-            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights));
+            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights), !isMain);
         baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
 
         var N = pattern.Normal;
@@ -469,7 +470,7 @@ public partial class PbrMaterialShader
             }
         }
 
-        var shaded = ShadeTriangle(id - 1u, v.Position);
+        var shaded = ShadeTriangle(id - 1u, v.Position, isMain);
         var share = f32(coverage) / sampleCount;
         var worldNormal = vec4(0.0f);
         if (isMain)

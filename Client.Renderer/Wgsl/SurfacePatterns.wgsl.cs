@@ -31,8 +31,12 @@ public static partial class SurfacePatterns
     /// <param name="scale">Units of the pattern per metre; natural ones are life-size at 1.</param>
     /// <param name="wetness">From 0 to 1; only natural patterns get wet: darker, and smooth where water stands.</param>
     /// <param name="right">How far the position moves to the next pixel on the right, and <paramref name="below"/> to that below.</param>
-    public static PatternedSurface PatternAt(u32 pattern, f32 scale, f32 wetness, vec3 position, vec3 normal, vec3 right, vec3 below)
+    /// <param name="plain">Whether averages are enough for natural patterns, for what covers only a part of a pixel.</param>
+    public static PatternedSurface PatternAt(u32 pattern, f32 scale, f32 wetness, vec3 position, vec3 normal, vec3 right, vec3 below,
+        bool plain)
     {
+        // So large that no detail is left.
+        const f32 plainPixel = 1000.0f;
         if (pattern == 0u)
         {
             return new PatternedSurface(vec3(1.0f), 1.0f, normal);
@@ -46,7 +50,7 @@ public static partial class SurfacePatterns
         }
 
         // Seen flat, a pixel is much longer than wide. Its length alone would blur too much.
-        var pixel = mix(min(pixelRight, pixelBelow), max(pixelRight, pixelBelow), 0.6f) * scale;
+        var pixel = select(mix(min(pixelRight, pixelBelow), max(pixelRight, pixelBelow), 0.6f) * scale, plainPixel, plain);
         var ground = vec2(position.x, position.z) * scale;
         if (pattern == 2u)
         {
@@ -68,7 +72,7 @@ public static partial class SurfacePatterns
             return Meadow(ground, pixel, wetness, normal);
         }
 
-        return Bark(position * scale, max(length(right), length(below)) * scale, wetness, normal);
+        return Bark(position * scale, select(max(length(right), length(below)) * scale, plainPixel, plain), wetness, normal);
     }
 
     /// <summary>Three numbers from 0 to 1 for each cell of a grid.</summary>
@@ -108,6 +112,36 @@ public static partial class SurfacePatterns
         var place = vec2(position.x, position.z);
         var apart = vec2(37.0f, 17.0f);
         return mix(Noise(place + apart * slice), Noise(place + apart * (slice + 1.0f)), t * t * (3.0f - 2.0f * t));
+    }
+
+    /// <summary><see cref="Noise"/>, and in yz how fast it changes.</summary>
+    public static vec3 NoiseAndSlope(vec2 position)
+    {
+        var corner = floor(position);
+        var t = position - corner;
+        var s = t * t * (3.0f - 2.0f * t);
+        var a = CellRandom(corner).x;
+        var b = CellRandom(corner + vec2(1.0f, 0.0f)).x;
+        var c = CellRandom(corner + vec2(0.0f, 1.0f)).x;
+        var d = CellRandom(corner + vec2(1.0f, 1.0f)).x;
+        var above = mix(a, b, s.x);
+        var below = mix(c, d, s.x);
+        var steep = 6.0f * t * (1.0f - t);
+        return vec3(mix(above, below, s.y), steep.x * mix(b - a, d - c, s.y), steep.y * (below - above));
+    }
+
+    /// <summary><see cref="NoiseInSpace"/>, and in yzw how fast it changes.</summary>
+    public static vec4 NoiseAndSlopeInSpace(vec3 position)
+    {
+        var slice = floor(position.y);
+        var t = position.y - slice;
+        var s = t * t * (3.0f - 2.0f * t);
+        var place = vec2(position.x, position.z);
+        var apart = vec2(37.0f, 17.0f);
+        var lower = NoiseAndSlope(place + apart * slice);
+        var upper = NoiseAndSlope(place + apart * (slice + 1.0f));
+        var both = mix(lower, upper, s);
+        return vec4(both.x, both.y, 6.0f * t * (1.0f - t) * (upper.x - lower.x), both.z);
     }
 
     /// <summary>
@@ -282,17 +316,23 @@ public static partial class SurfacePatterns
         return new PatternedSurface(color, mix(0.95f, 0.7f, wetness), normal);
     }
 
-    /// <summary>How far the bark of a standing trunk sticks out, from 0 to 1.</summary>
-    public static f32 BarkHeight(vec3 at)
+    /// <summary>How far the bark of a standing trunk sticks out, from 0 to 1, and in yzw how fast that changes per metre.</summary>
+    public static vec4 BarkHeight(vec3 at)
     {
-        var ridges = abs(NoiseInSpace(at * vec3(17.0f, 2.3f, 17.0f)) * 2.0f - 1.0f);
-        return ridges * 0.7f + 0.3f * NoiseInSpace(at * vec3(60.0f, 13.0f, 60.0f));
+        var wide = vec3(17.0f, 2.3f, 17.0f);
+        var narrow = vec3(60.0f, 13.0f, 60.0f);
+        var ridges = NoiseAndSlopeInSpace(at * wide);
+        var cracks = NoiseAndSlopeInSpace(at * narrow);
+        var side = ridges.x * 2.0f - 1.0f;
+        // The bottom of a furrow is round.
+        var turn = side / max(abs(side), 0.1f);
+        return vec4(abs(side) * 0.7f + 0.3f * cracks.x, ridges.yzw * wide * (1.4f * turn) + cracks.yzw * narrow * 0.3f);
     }
 
     /// <summary>Furrowed bark with a film of algae, on trunks that stand upright.</summary>
     public static PatternedSurface Bark(vec3 at, f32 pixel, f32 wetness, vec3 normal)
     {
-        const f32 step = 0.004f;
+        const f32 depth = 0.0088f;
         var algae = smoothstep(0.5f, 0.75f, NoiseInSpace(at * vec3(1.9f, 0.7f, 1.9f)));
         var tint = mix(vec3(1.0f, 0.97f, 0.95f), vec3(0.9f, 1.08f, 0.8f), algae);
         var shown = Resolved(0.05f, pixel);
@@ -301,11 +341,9 @@ public static partial class SurfacePatterns
         if (shown > 0.0f)
         {
             var there = BarkHeight(at);
-            var slope = vec3(BarkHeight(at + vec3(step, 0.0f, 0.0f)), BarkHeight(at + vec3(0.0f, step, 0.0f)),
-                BarkHeight(at + vec3(0.0f, 0.0f, step))) - there;
-            slope = slope - normal * dot(slope, normal);
-            bent = normalize(normal - slope * 2.2f * shown);
-            height = mix(0.5f, there, shown);
+            var slope = there.yzw - normal * dot(there.yzw, normal);
+            bent = normalize(normal - slope * (depth * shown));
+            height = mix(0.5f, there.x, shown);
         }
 
         var color = tint * (0.45f + 1.1f * height) * mix(1.0f, 0.6f, wetness);
