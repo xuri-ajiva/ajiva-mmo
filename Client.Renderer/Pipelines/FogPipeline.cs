@@ -62,6 +62,9 @@ internal sealed class FogPipeline : IDisposable
     private Fog? _lastSettings;
     private Vector3 _prevPosition, _prevForward;
 
+    /// <summary>Puts the banks back to where they were before the wind carried them.</summary>
+    public void ResetDrift() => _patchDrift = default;
+
     /// <summary>Drops temporal reprojection history so the next frame starts fresh (e.g. after switching render worlds).</summary>
     public void ResetHistory()
     {

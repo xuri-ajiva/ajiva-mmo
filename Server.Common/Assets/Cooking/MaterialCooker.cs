@@ -65,7 +65,8 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         bool? DoubleSided = null,
         SurfacePattern? Pattern = null,
         f32? PatternScale = null,
-        f32? Wetness = null);
+        f32? Wetness = null,
+        f32? Retroreflection = null);
 
     public static bool IsMaterial(string path) => path.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
 
@@ -181,6 +182,12 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
                 null => @base.Wetness,
                 >= 0 and <= 1 and var wetness => wetness,
                 var wetness => throw new InvalidDataException($"{context}: wetness is {wetness}, but has to be from 0 to 1."),
+            },
+            Retroreflection = source.Retroreflection switch
+            {
+                null => @base.Retroreflection,
+                >= 0 and <= 1 and var share => share,
+                var share => throw new InvalidDataException($"{context}: retroreflection is {share}, but has to be from 0 to 1."),
             },
         };
 

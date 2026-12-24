@@ -22,7 +22,9 @@ public partial struct LightData(
     u32 shadowIndex,
     f32 shadowStrength,
     // How wide a texel of the map is at 1 metre.
-    f32 shadowTexel
+    f32 shadowTexel,
+    // See ShaderCommon.ConeShare; zero for a light that shines in every direction.
+    vec4 cone
 );
 
 [GenerateWgsl]

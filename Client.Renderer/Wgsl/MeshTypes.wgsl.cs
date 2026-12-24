@@ -28,7 +28,7 @@ public partial struct PbrMaterial(
     u32 pattern,
     f32 patternScale,
     f32 wetness,
-    u32 padding0
+    f32 retroreflection
 );
 
 [GenerateWgsl]

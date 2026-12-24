@@ -948,7 +948,11 @@ public sealed class LevelCooker(
                     ? new LevelLightMotion(m.Kind, m.Radius ?? 0f, m.Speed ?? 1f, m.Phase ?? 0f, m.BobAmplitude ?? 0f,
                         m.IntensityAmplitude ?? 0f)
                     : null,
-                tags);
+                tags,
+                l.InnerAngle ?? 0f,
+                l.OuterAngle ?? 45f);
+            if (light is not { InnerAngle: >= 0, OuterAngle: <= 90 } || light.InnerAngle >= light.OuterAngle)
+                throw new InvalidDataException($"{context}.light: innerAngle has to be less than outerAngle, and both from 0 to 90.");
         }
 
         LevelProbe? probe = null;
@@ -1239,7 +1243,9 @@ public sealed class LevelCooker(
         f32? Intensity = null,
         f32? Radius = null,
         bool? CastShadows = null,
-        LevelLightMotionSource? Motion = null);
+        LevelLightMotionSource? Motion = null,
+        f32? InnerAngle = null,
+        f32? OuterAngle = null);
 
     private sealed record LevelProbeSource(
         f32[]? Size = null,

@@ -152,10 +152,14 @@ internal static class LevelNodeInspector
 
     private static bool DrawLight(LevelDocument doc, LevelNode node, JsonObject light)
     {
-        var changed = JsonFields.Color(light, "color", "Color", Vector3.One) |
+        var changed = JsonFields.Choice(light, "type", "Kind", LevelLightKind.Point) |
+                      JsonFields.Color(light, "color", "Color", Vector3.One) |
                       JsonFields.Drag(light, "intensity", "Intensity", 3, 0.1f, 0, 5000) |
                       JsonFields.Drag(light, "radius", "Radius", 10, 0.1f, 0.1f, 500) |
                       JsonFields.Checkbox(light, "castShadows", "Casts shadows", true);
+        if (string.Equals((string?)light["type"], nameof(LevelLightKind.Spot), StringComparison.OrdinalIgnoreCase))
+            changed |= JsonFields.Slider(light, "innerAngle", "Full up to", 0, 0, 90, "%.0f deg") |
+                       JsonFields.Slider(light, "outerAngle", "None from", 45, 0, 90, "%.0f deg");
         var motion = light["motion"] as JsonObject;
         var moves = motion is not null;
         if (ImGui.Checkbox("Moves or flickers", ref moves))

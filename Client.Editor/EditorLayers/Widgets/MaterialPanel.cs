@@ -229,6 +229,7 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         Check("baseColor", JsonFields.ColorAlpha(source, "baseColor", "Color", start.BaseColorFactor));
         Check("metallic", JsonFields.Slider(source, "metallic", "Metallic", start.MetallicFactor, 0, 1, "%.2f"));
         Check("roughness", JsonFields.Slider(source, "roughness", "Roughness", start.RoughnessFactor, 0, 1, "%.2f"));
+        Check("retroreflection", JsonFields.Slider(source, "retroreflection", "Reflects back", start.Retroreflection, 0, 1, "%.2f"));
         Check("normalScale", JsonFields.Slider(source, "normalScale", "Normal strength", start.NormalScale, 0, 2, "%.2f"));
         Check("occlusionStrength", JsonFields.Slider(source, "occlusionStrength", "Occlusion", start.OcclusionStrength, 0, 1, "%.2f"));
 

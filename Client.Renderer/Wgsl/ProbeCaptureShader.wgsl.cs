@@ -229,7 +229,7 @@ public partial class ProbeCaptureShader
             }
 
             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
-            var radiance = light.Color * (falloff / max(distanceSqr, 1e-4f));
+            var radiance = light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, normalize(toLight)) / max(distanceSqr, 1e-4f));
             if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
             {
                 radiance = radiance * ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,

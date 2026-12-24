@@ -372,7 +372,7 @@ public partial class FogScatterShader
                                 var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distSqr) / lamp.Radius, 4.0f)), 2.0f);
                                 var phase = FogCommon.FogPhase(ub.Anisotropy, -sin(angle));
                                 var weight = StartRamp(t) * exp(min((ub.Height - samplePos.y) * ub.InverseFalloff, 4.0f));
-                                lampSum += falloff * phase * LampAt(lamp, samplePos) * weight;
+                                lampSum += falloff * phase * LampAt(lamp, samplePos) * weight * ShaderCommon.ConeShare(lamp.Cone, normalize(lamp.Position - samplePos));
                             }
 
                             var avgInScatter = (lampSum * dAngle / h) / cellLength;

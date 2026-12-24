@@ -90,6 +90,29 @@ public static partial class ShaderCommon
         return (kD * baseColor / 3.14159265359f + specular) * radiance * NdotL;
     }
 
+    /// <summary>What of a light goes in a direction.</summary>
+    /// <param name="cone">
+    /// For spot lights, their direction divided by how much the cosine falls from their inner to their outer angle, and in
+    /// w what makes the share 0 at the outer one. Zero for all others.
+    /// </param>
+    /// <param name="toLight">Of length 1.</param>
+    public static f32 ConeShare(vec4 cone, vec3 toLight)
+    {
+        var share = clamp(1.0f + cone.w - dot(cone.xyz, toLight), 0.0f, 1.0f);
+        return share * share;
+    }
+
+    /// <summary>What reflective sheeting sends back towards the light, spread around it by about 2 degrees.</summary>
+    /// <param name="share">Of the light that arrives.</param>
+    public static vec3 Retroreflect(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, f32 share)
+    {
+        const f32 spread = 0.04f; // In radians.
+        const f32 peak = 99.47f; // 1 / (2 pi spread^2), so that no more comes back than arrived.
+        // 1 - cos is half the squared angle, but too coarse in floats for angles this small.
+        var apart = V - L;
+        return baseColor * radiance * (share * peak * exp(-0.5f * dot(apart, apart) / (spread * spread)) * max(dot(N, L), 0.0f));
+    }
+
     /// <summary>
     /// Geometric specular anti-aliasing (Tokuyoshi and Kaplanyan, in Filament's form): where the normal turns quickly
     /// across a pixel, widen the highlight so it covers the pixel instead of sparkling between frames.

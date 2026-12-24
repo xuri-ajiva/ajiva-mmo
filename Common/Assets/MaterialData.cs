@@ -104,6 +104,9 @@ public sealed partial record MaterialData
     /// <summary>From 0 for dry to 1; for patterns that can be wet.</summary>
     public f32 Wetness { get; init; }
 
+    /// <summary>The share of light that is sent back to where it comes from, as road signs do, from 0 to 1. Multiplied with the base color.</summary>
+    public f32 Retroreflection { get; init; }
+
     /// <summary>Every texture this material uses, each once.</summary>
     [MemoryPackIgnore]
     public IEnumerable<AssetId> Textures =>

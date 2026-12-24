@@ -184,6 +184,15 @@ public enum LevelLightMotionKind : u8
     /// <see cref="LevelLightMotion.Speed"/> times its light per second. Every client decides that for its own camera.
     /// </summary>
     Approach = 3,
+
+    /// <summary>Flashes <see cref="LevelLightMotion.Speed"/> times a second, like the warning lamps of road works.</summary>
+    Blink = 4,
+
+    /// <summary>
+    /// Carried by whoever looks, like the headlights of their car: its position and direction are seen from their eyes,
+    /// ahead being -Z and level with the ground. Others don't see it.
+    /// </summary>
+    Carried = 5,
 }
 
 /// <summary>Client-side procedural animation for a level light (no server simulation needed).</summary>
@@ -197,6 +206,8 @@ public sealed partial record LevelLightMotion(
     f32 IntensityAmplitude = 0f);
 
 /// <summary>A static or client-animated light baked into the level's render blob.</summary>
+/// <param name="InnerAngle">Of a spot light, in degrees from its direction: up to here it is at its full intensity.</param>
+/// <param name="OuterAngle">Of a spot light, in degrees from its direction: from here on there is no light.</param>
 [MemoryPackable]
 public sealed partial record LevelLight(
     string Name,
@@ -208,7 +219,9 @@ public sealed partial record LevelLight(
     f32 Radius,
     bool CastShadows = true,
     LevelLightMotion? Motion = null,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    f32 InnerAngle = 0f,
+    f32 OuterAngle = 45f);
 
 /// <summary>Box-projected reflection and irradiance probe for indoor rooms and alcoves.</summary>
 [MemoryPackable]

@@ -67,10 +67,54 @@ public sealed class SceneLightsTests
 
         float IntensityAfter(float seconds, Vector3? viewer)
         {
-            lights.Animate(seconds, viewer: viewer);
+            lights.Animate(seconds, viewer: viewer is { } eyes ? (eyes, -Vector3.UnitZ) : null);
             return lights.PointColor(0).X;
         }
     }
+
+    [Fact]
+    public void A_warning_lamp_flashes()
+    {
+        var lights = new SceneLights();
+        lights.SetLevelLights([Lamp(new LevelLightMotion(LevelLightMotionKind.Blink, Speed: 2f))]);
+
+        List<float> seen = [];
+        for (var i = 0; i < 8; i++, lights.Animate(0.125f)) seen.Add(lights.PointColor(0).X);
+
+        Assert.Equal([1, 1, 0, 0, 1, 1, 0, 0], seen);
+    }
+
+    [Fact]
+    public void Headlights_go_where_the_viewer_goes_and_turn_level_with_the_ground()
+    {
+        var lights = new SceneLights();
+        lights.SetLevelLights([Lamp(new LevelLightMotion(LevelLightMotionKind.Carried)) with { Position = new Vector3(0.6f, -0.5f, -2) }]);
+        Assert.Equal(0, lights.PointCount); // Nobody is there to carry it.
+
+        lights.Animate(0, viewer: (new Vector3(10, 1.5f, 0), Vector3.Normalize(new Vector3(1, -1, 0))));
+
+        var light = Assert.Single(lights.Points.ToArray());
+        Assert.True(light.Moves);
+        Assert.True(Vector3.Distance(new Vector3(12, 1, 0.6f), light.Position) < 1e-4f, $"Got {light.Position}");
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(20, 1)]
+    [InlineData(40, 0)]
+    [InlineData(180, 0)]
+    public void A_spot_light_ends_at_its_outer_angle(float degrees, float share)
+    {
+        var cone = SceneLights.Cone(-Vector3.UnitY, innerAngle: 20, outerAngle: 40);
+        var (sin, cos) = MathF.SinCos(float.DegreesToRadians(degrees));
+
+        // As ShaderCommon.ConeShare does it, before it squares.
+        var toLight = new Vector3(sin, cos, 0);
+        Assert.Equal(share, Math.Clamp(1 + cone.W - (cone.X * toLight.X + cone.Y * toLight.Y + cone.Z * toLight.Z), 0, 1), 1e-3f);
+    }
+
+    private static LevelLight Lamp(LevelLightMotion motion) =>
+        new("Lamp", LevelLightKind.Point, Vector3.Zero, -Vector3.UnitZ, Vector3.One, 1f, 5f, Motion: motion);
 
     [Fact]
     public void Sparse_ecs_point_light_components_are_collected_with_rotated_offset_and_shadow_flag()

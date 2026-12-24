@@ -371,15 +371,20 @@ public partial class PbrMaterialShader
 
             // Inverse square, windowed to reach zero at the radius.
             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
+            var toLamp = normalize(toLight);
             // No closer than a centimetre: the lit color would exceed what half floats hold.
-            var radiance = light.Color * (falloff / max(distanceSqr, 1e-4f));
+            var radiance = light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, toLamp) / max(distanceSqr, 1e-4f));
             if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
             {
                 radiance = radiance * ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
                     uLightShadowSampler, P, geometricNormal, turn);
             }
 
-            color += ShaderCommon.ShadePbr(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
+            color += ShaderCommon.ShadePbr(N, V, toLamp, radiance, baseColor.rgb, metallic, roughness);
+            if (material.Retroreflection > 0.0f)
+            {
+                color += ShaderCommon.Retroreflect(N, V, toLamp, radiance, baseColor.rgb, material.Retroreflection);
+            }
         }
 
         const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1

@@ -17,7 +17,9 @@ using static BuiltIn;
 /// <remarks>
 /// Densities and coefficients follow Bruneton and Neyret, "Precomputed Atmospheric Scattering" (2008), with the ozone of
 /// Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique" (2020). Haze is twelve times as
-/// dense as there: an optical depth of 0.064, as on an ordinary clear day, instead of 0.005. Lengths are in kilometres.
+/// dense as there: an optical depth of 0.064, as on an ordinary clear day, instead of 0.005. Ozone takes red light as at 610
+/// nm, which is about what screens show as red, and not as at 680 nm, where it takes a quarter of that: after sunset that is
+/// the difference between a blue sky and a violet one. Lengths are in kilometres.
 /// The clouds are the overcast sky of the CIE (Moon and Spencer, "Illumination from a Non-uniform Sky", 1942).
 /// </remarks>
 [GenerateShader]
@@ -48,7 +50,7 @@ public partial class SkyShader
     private static vec3 Extinction(vec3 density)
     {
         return vec3(0.005802f, 0.013558f, 0.0331f) * density.x + vec3(0.0533f) * density.y +
-               vec3(0.00065f, 0.001881f, 0.000085f) * density.z;
+               vec3(0.0023f, 0.001881f, 0.000085f) * density.z;
     }
 
     /// <summary>The height above the ground at a distance along a ray.</summary>
@@ -107,25 +109,23 @@ public partial class SkyShader
     }
 
     /// <summary>The light of a layer of clouds, or of the ground below them, for sunlight of 1.</summary>
-    private f32 Clouds(f32 upward, f32 groundAlbedo)
+    /// <param name="fromSky">What the sky above the clouds sends down on them. After sunset it is all they get.</param>
+    private vec3 Clouds(f32 upward, f32 groundAlbedo, vec3 fromSky)
     {
         const f32 pi = 3.14159265359f;
         const f32 passing = 0.35f; // Of the sunlight, through a layer that hides the sun.
-        var onGround = passing * max(ub.ToSun.y, 0.0f);
+        var onGround = passing * (max(ub.ToSun.y, 0.0f) + fromSky);
         var zenith = onGround * 9.0f / (7.0f * pi);
-        return mix(onGround * groundAlbedo / pi, zenith * (1.0f + 2.0f * max(upward, 0.0f)) / 3.0f, step(0.0f, upward));
+        return mix(onGround * (groundAlbedo / pi), zenith * ((1.0f + 2.0f * max(upward, 0.0f)) / 3.0f), step(0.0f, upward));
     }
 
-    [ComputeShader]
-    [WorkgroupSize(8, 8)]
-    public void main([Builtin("global_invocation_id")] uvec3 id)
+    /// <summary>The light of the clear sky, or of the ground, from a direction, for sunlight of 1.</summary>
+    private vec3 Clear(vec3 view, f32 groundAlbedo)
     {
         const f32 pi = 3.14159265359f;
         const f32 steps = 24.0f;
         const f32 cameraHeight = 0.05f;
-        const f32 groundAlbedo = 0.25f;
         const f32 scatteredAgain = 0.6f; // Of the light scattered once, sent on in every direction alike.
-        var view = normalize(ShaderCommon.DirectionOf(id, f32(textureDimensions(uFaces).x)));
         var ground = DistanceToGround(cameraHeight, view.y);
         var length = ground;
         if (ground < 0.0f)
@@ -168,7 +168,24 @@ public partial class SkyShader
             light += through * arriving * (groundAlbedo / pi);
         }
 
-        light = mix(light, vec3(Clouds(view.y, groundAlbedo)), ub.Overcast);
+        return light;
+    }
+
+    [ComputeShader]
+    [WorkgroupSize(8, 8)]
+    public void main([Builtin("global_invocation_id")] uvec3 id)
+    {
+        const f32 pi = 3.14159265359f;
+        const f32 groundAlbedo = 0.25f;
+        var view = normalize(ShaderCommon.DirectionOf(id, f32(textureDimensions(uFaces).x)));
+        var light = Clear(view, groundAlbedo);
+        if (ub.Overcast > 0.0f)
+        {
+            // As if all of the sky were like its middle.
+            var fromSky = Clear(vec3(0.0f, 1.0f, 0.0f), groundAlbedo) * pi;
+            light = mix(light, Clouds(view.y, groundAlbedo, fromSky), ub.Overcast);
+        }
+
         textureStore(uFaces, id.xy, id.z, vec4(light * ub.Sunlight, 1.0f));
     }
 }

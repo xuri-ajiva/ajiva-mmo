@@ -90,8 +90,8 @@ public sealed class MaterialCookerTests : IDisposable
         var floor = Apply("""{ "pattern": "Mandelbrot", "patternScale": 0.0005 }""", MaterialCooker.Plain);
         Assert.Equal((SurfacePattern.Mandelbrot, 0.0005f), (floor.Pattern, floor.PatternScale));
         Assert.Equal(floor, Apply("{}", floor));
-        var road = Apply("""{ "pattern": "Asphalt", "wetness": 0.7 }""", MaterialCooker.Plain);
-        Assert.Equal((SurfacePattern.Asphalt, 1f, 0.7f), (road.Pattern, road.PatternScale, road.Wetness));
+        var road = Apply("""{ "pattern": "Asphalt", "wetness": 0.7, "retroreflection": 0.2 }""", MaterialCooker.Plain);
+        Assert.Equal((SurfacePattern.Asphalt, 1f, 0.7f, 0.2f), (road.Pattern, road.PatternScale, road.Wetness, road.Retroreflection));
         Assert.Equal(SurfacePattern.None, Apply("""{ "pattern": "None" }""", floor).Pattern);
     }
 
@@ -99,6 +99,7 @@ public sealed class MaterialCookerTests : IDisposable
     [InlineData("""{ "pattern": "Mandelbrod" }""", "pattern")]
     [InlineData("""{ "pattern": "Mandelbrot", "patternScale": 0 }""", "patternScale")]
     [InlineData("""{ "wetness": 1.5 }""", "wetness")]
+    [InlineData("""{ "retroreflection": -1 }""", "retroreflection")]
     [InlineData("""{ "base": "loop.material.json" }""", "its own base")]
     [InlineData("""{ "base": "missing.material.json" }""", "does not exist")]
     [InlineData("""{ "base": "../Props/box.obj" }""", "neither")]

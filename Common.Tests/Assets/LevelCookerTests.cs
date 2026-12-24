@@ -433,6 +433,20 @@ public sealed class LevelCookerTests
     }
 
     [Fact]
+    public void A_spot_light_has_its_angles_and_they_have_to_fit()
+    {
+        using var kit = new ProjectKit();
+        var (session, id) = kit.CookLevel("car.level.json",
+            """{ "nodes": [ { "light": { "type": "Spot", "innerAngle": 5, "outerAngle": 30, "motion": { "kind": "Carried" } } } ] }""");
+        var light = Assert.Single(ReadBlob<LevelRenderData>(session, session.Entries.Single(entry => entry.Id == id), AssetChannels.Render).Lights);
+        Assert.Equal((LevelLightKind.Spot, 5f, 30f, LevelLightMotionKind.Carried), (light.Kind, light.InnerAngle, light.OuterAngle, light.Motion!.Kind));
+
+        var error = Assert.Throws<InvalidDataException>(() => kit.CookLevel("bad.level.json",
+            """{ "nodes": [ { "light": { "type": "Spot", "innerAngle": 50 } } ] }"""));
+        Assert.Contains("innerAngle", error.Message);
+    }
+
+    [Fact]
     public void A_level_that_contains_itself_does_not_cook()
     {
         using var kit = new ProjectKit();

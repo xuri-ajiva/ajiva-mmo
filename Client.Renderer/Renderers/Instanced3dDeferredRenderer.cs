@@ -99,6 +99,13 @@ public class Instanced3dDeferredRenderer(
         _reflectionPipeline?.ResetHistory();
     }
 
+    /// <summary>Puts the fog back to where it was before the wind carried it, and lights that move back to where they started.</summary>
+    public void RestartMotion()
+    {
+        _fogPipeline?.ResetDrift();
+        _sceneLights.Restart();
+    }
+
     /// <summary>How many draws of <see cref="RenderWorld.DrawSources"/> were put at the end of the dynamic draws last frame.</summary>
     private i32 _extrasDrawn;
     private RenderableInstanceCollection? _sceneRenderCollection;
@@ -752,7 +759,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Chooses the lights' shadow maps and writes the lights with them.</summary>
     private void UpdateLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
-        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world, _view.Position);
+        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world, (_view.Position, _view.Rays.Forward));
         _sceneLights.AddParticleFlashLights(Particles.StepFlashLights(info.DeltaTime));
         _sceneLights.Scatter(ExtraLights, _sceneRenderCollection!.Meshes);
         var shadows = _lightShadowPipeline!;

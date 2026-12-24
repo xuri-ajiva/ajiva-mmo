@@ -411,6 +411,7 @@ internal static class ShotCommand
                 {
                     Look(view);
                     renderer.CutCamera();
+                    renderer.RestartMotion(); // So that a picture doesn't depend on those before it.
                     // Re-evaluate mood zones for this camera before applying any per-shot overrides.
                     renderer.ApplyLevelEnvironment = true;
                     renderer.ApplyActiveZones(view.PositionVector);
