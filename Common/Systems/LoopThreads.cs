@@ -11,10 +11,9 @@ namespace Common.Systems;
 [ExcludeFromInterception]
 public sealed class LoopThreads
 {
-    private readonly SemaphoreSlim _start = new(0);
+    private readonly Helper[] _helpers;
     private readonly ManualResetEventSlim _helpersDone = new();
     private readonly List<Exception> _exceptions = [];
-    private readonly i32 _helpers;
     private bool _started;
     private i32 _busy;
 
@@ -27,13 +26,14 @@ public sealed class LoopThreads
     public LoopThreads(i32 width)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
-        _helpers = width - 1;
+        _helpers = new Helper[width - 1];
+        for (var i = 0; i < _helpers.Length; i++) _helpers[i] = new Helper();
     }
 
     public static LoopThreads Shared { get; } = new(Environment.ProcessorCount);
 
     /// <summary>Most threads that work on one loop, the caller included.</summary>
-    public i32 Width => _helpers + 1;
+    public i32 Width => _helpers.Length + 1;
 
     /// <summary>
     /// Calls <paramref name="body"/> for 0 to <paramref name="count"/> - 1 in any order and returns when all are done.
@@ -44,7 +44,7 @@ public sealed class LoopThreads
     public void For(i32 count, Action<i32> body)
     {
         if (count <= 0) return;
-        if (count == 1 || _helpers == 0 || Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        if (count == 1 || _helpers.Length == 0 || Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
             RunAlone(count, body);
             return;
@@ -54,14 +54,16 @@ public sealed class LoopThreads
         {
             (_body, _count, _next) = (body, count, 0);
             (_activity, _instrumentation) = (Activity.Current, Instrumentation.Instance);
-            _activeHelpers = i32.Min(_helpers, count - 1);
+            var helpers = _helpers.AsSpan(0, i32.Min(_helpers.Length, count - 1));
+            _activeHelpers = helpers.Length;
             _helpersDone.Reset();
             StartThreads();
-            _start.Release(_activeHelpers);
+            foreach (var helper in helpers) helper.Call();
 
             RunItems();
             // Don't wait for helpers the system hasn't woken yet: there is nothing left for them to do.
-            while (_start.Wait(0)) HelperDone();
+            foreach (var helper in helpers)
+                if (helper.TakeBack()) HelperDone();
             _helpersDone.Wait();
             if (_exceptions.Count > 0) throw new AggregateException(_exceptions);
         }
@@ -103,18 +105,22 @@ public sealed class LoopThreads
     {
         if (_started) return;
         _started = true;
-        for (var i = 0; i < _helpers; i++)
-            new Thread(Help) { IsBackground = true, Name = $"Loop {i + 1}" }.Start();
+        for (var i = 0; i < _helpers.Length; i++)
+        {
+            var helper = _helpers[i];
+            new Thread(() => Help(helper)) { IsBackground = true, Name = $"Loop {i + 1}" }.Start();
+        }
     }
 
-    private void Help()
+    private void Help(Helper helper)
     {
         while (true)
         {
-            _start.Wait();
+            helper.WaitForCall();
             (Activity.Current, Instrumentation.Instance) = (_activity, _instrumentation);
             RunItems();
             (Activity.Current, Instrumentation.Instance) = (null, null);
+            helper.Finish();
             HelperDone();
         }
     }
@@ -122,5 +128,48 @@ public sealed class LoopThreads
     private void HelperDone()
     {
         if (Interlocked.Decrement(ref _activeHelpers) == 0) _helpersDone.Set();
+    }
+
+    /// <summary>
+    /// Wakes one helper thread. Each has its own signal: threads that wake up from a shared one queue for its lock, and
+    /// the loop waits for them.
+    /// </summary>
+    private sealed class Helper
+    {
+        /// <summary>A tick has several loops in a row, and going to sleep between them takes longer than this.</summary>
+        private static readonly i64 AwakeFor = Stopwatch.Frequency / 50_000; // 20 µs
+
+        private const i32 Awake = 0, Asleep = 1, Called = 2, Running = 3;
+
+        private readonly AutoResetEvent _wake = new(false);
+        private i32 _state;
+
+        /// <summary>For the loop's caller, while the helper is neither called nor running.</summary>
+        public void Call()
+        {
+            if (Interlocked.Exchange(ref _state, Called) == Asleep) _wake.Set();
+        }
+
+        /// <summary>True if the helper has not heard the call yet, and now won't.</summary>
+        public bool TakeBack() => Interlocked.CompareExchange(ref _state, Awake, Called) == Called;
+
+        /// <summary>For the helper's own thread. <see cref="Finish"/> goes with it.</summary>
+        public void WaitForCall()
+        {
+            while (true)
+            {
+                var since = Stopwatch.GetTimestamp();
+                do
+                {
+                    if (Volatile.Read(ref _state) == Called &&
+                        Interlocked.CompareExchange(ref _state, Running, Called) == Called) return;
+                    Thread.SpinWait(10);
+                } while (Stopwatch.GetTimestamp() - since < AwakeFor);
+
+                if (Interlocked.CompareExchange(ref _state, Asleep, Awake) == Awake) _wake.WaitOne();
+            }
+        }
+
+        public void Finish() => Volatile.Write(ref _state, Awake);
     }
 }
