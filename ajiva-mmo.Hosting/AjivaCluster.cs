@@ -11,7 +11,9 @@ using Server.Common.Rpc;
 /// <summary>A game to run in the cluster: its code, and the assets of its own.</summary>
 /// <param name="ServerModule">The assembly every worker loads (<see cref="GameModules"/>).</param>
 /// <param name="ClientModule">The assembly every client loads.</param>
-/// <param name="Content">The folder with its levels and prefabs, cooked into the asset store before the cluster starts.</param>
+/// <param name="Content">
+/// The project folder with its levels and prefabs: cooked into the asset store before the cluster starts, and opened by editors.
+/// </param>
 public sealed record GameDeployment(string ServerModule, string ClientModule, string Content);
 
 public static class AjivaCluster
@@ -95,7 +97,7 @@ public static class AjivaCluster
             .WithArgs("--ServerConfiguration:Roles", "Assets", "--AssetServer:Port", assets.Port.ToString(),
                 "--AssetServer:Store", assetStorePath)
             .WithLinkTokenKey(linkTokenKey)
-            .WithCookCommand(repoRoot, linkTokenKey, $"quic://localhost:{assets.Port}", buildConfiguration);
+            .WithCookCommand(repoRoot, linkTokenKey, $"quic://localhost:{assets.Port}", buildConfiguration, game);
         var assetEndpoint = assetServer.GetEndpoint("assets");
 
         if (game is not null)
@@ -141,6 +143,8 @@ public static class AjivaCluster
                     "--Assets:ReadOnlyBlobFolder", assetStorePath)
                 .WithGameModule(game?.ClientModule)
                 .WithLinkTokenKey(linkTokenKey);
+            if (game is not null)
+                editor.WithArgs("--Editor:Project", game.Content);
             if (!clients.AutoStartEditor || i > 1)
                 editor.WithExplicitStart();
         }

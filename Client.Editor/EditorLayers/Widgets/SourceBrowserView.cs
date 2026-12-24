@@ -10,7 +10,7 @@ using Server.Common.Assets.Cooking;
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>
-/// Project source-folder tree + icon grid for <c>Client/resources/</c> (<c>*.level.json</c>, <c>*.prefab.json</c>,
+/// Source-folder tree + icon grid of the opened project (<see cref="EditorPaths"/>; <c>*.level.json</c>, <c>*.prefab.json</c>,
 /// <c>*.material.json</c>, models, textures, sounds) with double-click open into Shadow Worlds, right-click Cook &amp; Publish, and drag-and-drop
 /// payloads (<c>AJIVA_ASSET_REF</c>) for Inspector fields.
 /// </summary>
@@ -25,6 +25,7 @@ internal sealed class SourceBrowserView(
         [".level.json", ".prefab.json", MaterialCooker.Suffix, ".obj", ".glb", ".gltf", ".fbx", ".png", ".jpg", ".jpeg", ".tga",
         SoundCooker.WavSuffix, SoundCooker.SettingsSuffix];
 
+    private readonly string _projectName = EditorPaths.ProjectName();
     private string _rootDir = EditorPaths.FindResourcesRoot();
     private string _selectedDir = EditorPaths.FindResourcesRoot();
     private string _filter = "";
@@ -67,7 +68,7 @@ internal sealed class SourceBrowserView(
 
     private void DrawFolderTree(string dir)
     {
-        var name = dir == _rootDir ? "resources" : Path.GetFileName(dir);
+        var name = dir == _rootDir ? _projectName : Path.GetFileName(dir);
         var subDirs = Directory.EnumerateDirectories(dir).OrderBy(d => d).ToArray();
         var flags = ImGuiTreeNodeFlags.OpenOnArrow | ImGuiTreeNodeFlags.SpanAvailWidth;
         if (dir == _rootDir) flags |= ImGuiTreeNodeFlags.DefaultOpen;

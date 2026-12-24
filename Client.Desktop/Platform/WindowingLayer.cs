@@ -34,7 +34,7 @@ public class WindowingLayer(
         if (config is { Width: { } w, Height: { } h })
             SDL.SetWindowSize(MainWindow, w, h);
         SDL.ShowWindow(MainWindow);
-        SDL.SetWindowTitle(MainWindow, $"Ajiva MMO {gpu.AdapterInfo.BackendType} {gpu.AdapterInfo.Device}");
+        SDL.SetWindowTitle(MainWindow, $"{config.Title} {gpu.AdapterInfo.BackendType} {gpu.AdapterInfo.Device}");
     }
 
     public SDLWindowPtr MainWindow { get; set; }

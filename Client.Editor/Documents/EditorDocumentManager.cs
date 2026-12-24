@@ -408,7 +408,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         {
             var roots = FindResourceFiles("*.prefab.json");
             if (roots.Count == 0)
-                ImGui.TextDisabled("No *.prefab.json found in Client/resources");
+                ImGui.TextDisabled("No *.prefab.json found in the project");
             foreach (var file in roots)
             {
                 if (ImGui.MenuItem(Path.GetRelativePath(Directory.GetCurrentDirectory(), file)))
@@ -422,7 +422,7 @@ internal sealed class EditorDocumentManager : IEditorWidget, IQuitGuard
         {
             var roots = FindResourceFiles("*.level.json");
             if (roots.Count == 0)
-                ImGui.TextDisabled("No *.level.json found in Client/resources");
+                ImGui.TextDisabled("No *.level.json found in the project");
             foreach (var file in roots)
             {
                 if (ImGui.MenuItem(Path.GetRelativePath(Directory.GetCurrentDirectory(), file)))

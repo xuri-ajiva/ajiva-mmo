@@ -53,6 +53,8 @@ builder.Configuration
     .AddEnvironmentVariables()
     .AddCommandLine(args);
 
+if (builder.Configuration[EditorPaths.ConfigurationKey] is { Length: > 0 } project)
+    EditorPaths.Open(project);
 
 LogWidget logWidget = new();
 
@@ -68,7 +70,9 @@ Log.Logger = new LoggerConfiguration()
 
 builder.AddServiceDefaults();
 builder.Services.AddSingleton(logWidget);
-builder.Services.AddSingleton(builder.Configuration.GetSection("Window").Get<WindowConfig>() ?? new WindowConfig());
+var window = builder.Configuration.GetSection("Window").Get<WindowConfig>() ?? new WindowConfig();
+window.Title = $"{EditorPaths.ProjectName()} - Ajiva Editor";
+builder.Services.AddSingleton(window);
 
 // The editor works on shader sources and publishes them; configuration can still turn that off.
 var clientConfiguration = new ClientConfiguration { ShadersFromSource = true };

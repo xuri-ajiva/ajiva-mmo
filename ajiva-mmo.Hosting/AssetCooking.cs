@@ -16,8 +16,9 @@ internal static class AssetCooking
     /// <param name="repoRoot">What the arguments' paths are relative to.</param>
     /// <param name="address">Where the asset server listens, as the cook connects to it.</param>
     /// <param name="buildConfiguration">Which build of the editor cooks.</param>
+    /// <param name="game">Whose content to suggest, and whose components prefabs may have.</param>
     public static IResourceBuilder<T> WithCookCommand<T>(this IResourceBuilder<T> assets, string repoRoot,
-        IResourceBuilder<ParameterResource> linkTokenKey, string address, string buildConfiguration) where T : IResource
+        IResourceBuilder<ParameterResource> linkTokenKey, string address, string buildConfiguration, GameDeployment? game) where T : IResource
     {
         var running = (UpdateCommandStateContext context) => context.ResourceSnapshot.State?.Text == KnownResourceStates.Running
             ? ResourceCommandState.Enabled
@@ -32,7 +33,7 @@ internal static class AssetCooking
                 IconName = "PaintBrush",
                 UpdateState = running,
             });
-        return assets.WithCommand("cook", "Cook", context => CookAsync(context, repoRoot, linkTokenKey.Resource, buildConfiguration, address),
+        return assets.WithCommand("cook", "Cook", context => CookAsync(context, repoRoot, linkTokenKey.Resource, buildConfiguration, address, game?.ClientModule),
             new CommandOptions
             {
                 Description = "Cook a folder of prefabs, levels and sounds, or one such file or a model, and publish it to this asset server. " +
@@ -43,7 +44,7 @@ internal static class AssetCooking
                     new InteractionInput
                     {
                         Name = "path", Label = "Path", InputType = InputType.Text, Required = true,
-                        Value = "Client/resources/Props",
+                        Value = game is null ? "Client/resources/Props" : Path.GetRelativePath(repoRoot, game.Content).Replace('\\', '/'),
                         Description = "A folder, a prefab, a level, a sound (*.wav) or a model, relative to the repository.",
                     },
                     new InteractionInput
@@ -65,11 +66,12 @@ internal static class AssetCooking
     }
 
     private static Task<ExecuteCommandResult> CookAsync(ExecuteCommandContext context, string repoRoot,
-        ParameterResource linkTokenKey, string buildConfiguration, string address)
+        ParameterResource linkTokenKey, string buildConfiguration, string address, string? gameModule)
     {
         List<string> arguments = [Path.GetFullPath(context.Arguments.GetString("path") ?? "", repoRoot), "--server", address];
         if (context.Arguments.GetString("source") is { Length: > 0 } source)
             arguments.AddRange("--source", Path.GetFullPath(source, repoRoot));
+        if (gameModule is not null) arguments.AddRange("--game", gameModule);
         foreach (var option in (string[])["scale", "bc7"])
         {
             if (context.Arguments.GetString(option) is { Length: > 0 } value) arguments.AddRange($"--{option}", value);
