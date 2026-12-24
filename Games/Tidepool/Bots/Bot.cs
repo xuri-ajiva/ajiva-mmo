@@ -38,20 +38,16 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
     private const f32 Arrived = 6;
 
     private readonly Random _random = new(seed);
-    private readonly Dictionary<u32, (Vector2 Direction, i64 Sent)> _steers = [];
-    private ITidePlayer? _server;
+    private readonly Course _course = new(TerrainMap.Tidepool);
 
-    // Where it is by the rules: at the start of _tick, going _direction.
-    private u64 _tick;
-    private Vector2 _at, _direction;
-    private bool _isSure;
+    /// <summary>When it asked for each direction that the server hasn't answered to.</summary>
+    private readonly Dictionary<u32, i64> _steers = [];
+
+    private ITidePlayer? _server;
 
     // What it asked for last.
     private Vector2 _wanted;
-    private u32 _steerNumber, _useNumber;
-
-    /// <summary>The number of the direction the server had last.</summary>
-    private u32 _steered;
+    private u32 _useNumber;
 
     private i64 _usedAt, _nextUse;
     private u64 _pauseUntil, _boardedAt, _nextPlan, _nextLook;
@@ -67,8 +63,8 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
     private bool _isFishing;
 
     public u32 Id { get; private set; }
-    public Vector2 At => _at;
-    public Craft Craft { get; private set; }
+    public Vector2 At => _course.At;
+    public Craft Craft => _course.Craft;
     public Observer? Observer => observer;
     public LinkClient Client => client;
     public bool IsPlaying => Id != 0 && client.IsConnected;
@@ -77,30 +73,22 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
 
     public void Welcome(u32 id, Vector2 at)
     {
-        (Id, _at, _tick) = (id, at, Now());
+        Id = id;
+        _course.Start(Now(), at);
         _nextUse = Stopwatch.GetTimestamp() + _random.NextInt64(Stopwatch.Frequency);
-        _nextLook = _tick + (u64)_random.Next(40, 80);
+        _nextLook = _course.Tick + (u64)_random.Next(40, 80);
         _boardedAt = 0;
     }
 
     public void Steered(u64 tick, u32 number, Vector2 at, Craft craft)
     {
-        // Told again with the same number, only its craft changed.
-        if (_steers.TryGetValue(number, out var steer) && number != _steered) world.Tally.Steered(Stopwatch.GetElapsedTime(steer.Sent));
-        // It went on in the old direction until then, unless that was before the last time it was told.
-        if (_isSure)
-        {
-            MoveTo(tick);
-            if (_tick == tick && _at != at)
-                world.Tally.WasWrong($"bot {Id} at {at} instead of {_at} in tick {tick}, {Craft} to {craft}, steer {_steered} to {number}, {_direction} to {steer.Direction}");
-        }
-
-        (_tick, _at, Craft, _steered) = (tick, at, craft, number);
-        _direction = steer.Direction;
-        _isSure = true;
-        _boardedAt = 0;
+        if (_steers.Remove(number, out var sent)) world.Tally.Steered(Stopwatch.GetElapsedTime(sent));
         foreach (var old in _steers.Keys)
             if (old < number) _steers.Remove(old);
+        var before = (Craft, _course.Number, _course.Direction);
+        if (!_course.Steered(tick, number, at, craft))
+            world.Tally.WasWrong($"bot {Id} at {at} in tick {tick}, {before.Craft} to {craft}, steer {before.Number} to {number}, {before.Direction} to {_course.Direction}");
+        _boardedAt = 0;
     }
 
     public void Used(u32 number)
@@ -136,12 +124,6 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
 
     private u64 Now() => world.Ticks.TickAt(Stopwatch.GetTimestamp());
 
-    private void MoveTo(u64 tick)
-    {
-        for (; _tick < tick; _tick++)
-            if (_direction != Vector2.Zero) _at = TerrainMap.Tidepool.Move(_at, _direction, Craft);
-    }
-
     /// <param name="spot">Of the hotspot.</param>
     /// <param name="everyone">For observers to look for.</param>
     public void Act(Vector2 spot, IReadOnlyList<Bot?> everyone)
@@ -156,8 +138,8 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
         }
 
         var now = Now();
-        if (now <= _tick) return;
-        MoveTo(now);
+        if (now <= _course.Tick) return;
+        _course.MoveTo(now);
         if (observer is not null && now >= _nextLook)
         {
             _nextLook = now + 100;
@@ -174,7 +156,7 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
                 Chase(now, spot);
                 break;
             case Role.Stander:
-                if (_target is null && _random.NextDouble() < 0.002) _target = Around(_at, 30, 150);
+                if (_target is null && _random.NextDouble() < 0.002) _target = Around(At, 30, 150);
                 if (_target is not null && GoTo(_target.Value)) (_target, _pauseUntil) = (null, now + (u64)_random.Next(100));
                 break;
             case Role.Angler:
@@ -204,11 +186,11 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
         if (_target is null)
         {
             if (!Follow(hotspot, now)) return;
-            _target = _at;
+            _target = At;
             for (var i = 0; i < 8; i++)
             {
                 var place = Around(spot, 0, 1.5f * HotspotPath.Radius);
-                if (!Route.IsClear(_at, place, Craft)) continue;
+                if (!Route.IsClear(At, place, Craft)) continue;
                 _target = place;
                 break;
             }
@@ -230,19 +212,19 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
         if (_isFishing) return;
         // Straight out from the beach where it started.
         _isFishing = true;
-        _server!.Cast(new Vector2((f32)Coast.XAt(_at.Y) + 3, _at.Y));
+        _server!.Cast(new Vector2((f32)Coast.XAt(At.Y) + 3, At.Y));
     }
 
     /// <returns>Whether it is there.</returns>
     private bool Follow(Route route, u64 now)
     {
-        if (_target is { } head && now < _nextPlan && Vector2.Distance(head, _at) > Arrived)
+        if (_target is { } head && now < _nextPlan && Vector2.Distance(head, At) > Arrived)
         {
-            Steer(head - _at);
+            Steer(head - At);
             return false;
         }
 
-        var leg = route.Next(_at, Craft);
+        var leg = route.Next(At, Craft);
         (_target, _nextPlan) = (leg.Head, now + 100);
         if (leg.Board is { } craft)
         {
@@ -253,16 +235,16 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
         }
 
         if (leg.Head is null) return true;
-        Steer(leg.Head.Value - _at);
+        Steer(leg.Head.Value - At);
         return false;
     }
 
     /// <returns>Whether it is there, or can't get any nearer.</returns>
     private bool GoTo(Vector2 place)
     {
-        var isStuck = _direction != Vector2.Zero && _wanted == _direction && TerrainMap.Tidepool.Move(_at, _direction, Craft) == _at;
-        var isThere = isStuck || Vector2.Distance(place, _at) < Arrived;
-        Steer(isThere ? Vector2.Zero : place - _at);
+        var isStuck = _course.Direction != Vector2.Zero && _wanted == _course.Direction && TerrainMap.Tidepool.Move(At, _course.Direction, Craft) == At;
+        var isThere = isStuck || Vector2.Distance(place, At) < Arrived;
+        Steer(isThere ? Vector2.Zero : place - At);
         return isThere;
     }
 
@@ -272,9 +254,9 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
         direction = TerrainMap.Unit(direction);
         if (direction == _wanted || direction != Vector2.Zero && Vector2.Dot(direction, _wanted) > 0.995f) return;
         _wanted = direction;
-        // What the server makes of it, which may differ in the last bit.
-        _steers[++_steerNumber] = (TerrainMap.Unit(direction), Stopwatch.GetTimestamp());
-        _server!.Steer(_steerNumber, direction);
+        var number = _course.Steer(direction, _course.Tick);
+        _steers[number] = Stopwatch.GetTimestamp();
+        _server!.Steer(number, direction);
     }
 
     private Vector2 Around(Vector2 middle, f32 from, f32 to)
@@ -291,8 +273,8 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
         const f32 margin = 2 * TideWorld.Step * (TideWorld.FarInterval + 2);
         foreach (var other in everyone)
         {
-            if (other is null || other == this || !other.IsPlaying || !other._isSure || Vector2.Distance(other._at, _at) > TideWorld.ViewRange - margin) continue;
-            world.Tally.LookedFor(seen.TryGetValue(other.Id, out var there) ? Vector2.Distance(there, other._at) : null);
+            if (other is null || other == this || !other.IsPlaying || !other._course.IsSure || Vector2.Distance(other.At, At) > TideWorld.ViewRange - margin) continue;
+            world.Tally.LookedFor(seen.TryGetValue(other.Id, out var there) ? Vector2.Distance(there, other.At) : null);
         }
     }
 }
