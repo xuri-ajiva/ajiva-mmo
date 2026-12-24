@@ -132,6 +132,19 @@ public sealed class SceneLightsTests
         if (seen) Assert.Equal((0.2f, 0.75f), (data[1].Size, data[1].Dullness));
     }
 
+    [Theory]
+    [InlineData(12, 1, 0)]
+    [InlineData(12, 0, 1)]
+    [InlineData(20, 1, 1)]
+    public void A_sun_without_light_is_a_lamp_that_reaches_nothing(float timeOfDay, float strength, int type)
+    {
+        var sun = new Sun(timeOfDay, Strength: strength);
+
+        var light = Assert.Single(new SceneLights().BuildForProbe(sun, null!, Vector3.Zero, 10).ToArray());
+
+        Assert.Equal((type, 0), ((int)light.Type, light.Radius));
+    }
+
     private static LevelLight Lamp(LevelLightMotion motion) =>
         new("Lamp", LevelLightKind.Point, Vector3.Zero, -Vector3.UnitZ, Vector3.One, 1f, 5f, Motion: motion);
 

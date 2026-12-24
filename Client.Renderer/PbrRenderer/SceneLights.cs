@@ -141,12 +141,7 @@ internal class SceneLights
     public ReadOnlySpan<LightData> Build(Sun sun, LightShadowPipeline shadows, in Frustum view)
     {
         _lightData.Clear();
-        var (toSun, sunColor) = (sun.ToSun, sun.Color);
-        _lightData.Add(new LightData
-        {
-            Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
-            Color = new vec3(sunColor.X, sunColor.Y, sunColor.Z),
-        });
+        _lightData.Add(DataOf(sun));
         for (var i = 0; i < _allPoints.Count; i++)
         {
             var point = _allPoints[i];
@@ -165,6 +160,18 @@ internal class SceneLights
         foreach (var point in _allPoints)
             if (point is { CastShadows: true, InProbes: true } && Reaches(point.Position, point.Radius, center, reach) && shadows.IsComingOn(point.Id)) return true;
         return false;
+    }
+
+    private static LightData DataOf(Sun sun)
+    {
+        var (toSun, color) = (sun.ToSun, sun.Color);
+        // At night and behind thick clouds it is a lamp that reaches nothing, so nobody looks for its shadows.
+        if (color == Vector3.Zero) return new LightData { Type = 1 };
+        return new LightData
+        {
+            Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
+            Color = new vec3(color.X, color.Y, color.Z),
+        };
     }
 
     private static LightData DataOf(in PointEntry point, LightShadowPipeline shadows)
@@ -190,12 +197,7 @@ internal class SceneLights
     public ReadOnlySpan<LightData> BuildForProbe(Sun sun, LightShadowPipeline shadows, Vector3 center, f32 reach)
     {
         _probeLightData.Clear();
-        var (toSun, sunColor) = (sun.ToSun, sun.Color);
-        _probeLightData.Add(new LightData
-        {
-            Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
-            Color = new vec3(sunColor.X, sunColor.Y, sunColor.Z),
-        });
+        _probeLightData.Add(DataOf(sun));
         for (var i = 0; i < _allPoints.Count; i++)
         {
             var point = _allPoints[i];
