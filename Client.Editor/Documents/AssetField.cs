@@ -54,8 +54,9 @@ internal static class AssetField
     /// <summary>Returns whether <paramref name="reference"/> changed now; a dialog calls <paramref name="set"/> later.</summary>
     /// <param name="required">What doesn't work while it is empty, or null if it may be.</param>
     /// <param name="setMaterial">Takes the material that goes with a mesh picked from a model.</param>
+    /// <param name="alternative">Another type that can be dropped on it.</param>
     public static bool Draw(string label, ref string reference, AssetType type, string? required, AssetFields fields,
-        Action<string> set, Action<string>? setMaterial = null)
+        Action<string> set, Action<string>? setMaterial = null, AssetType alternative = AssetType.None)
     {
         var note = NoteOn(reference, required, fields);
         if (note is { Broken: true }) ImGui.PushStyleColor(ImGuiCol.FrameBg, BrokenFrame);
@@ -63,11 +64,14 @@ internal static class AssetField
         var edited = ImGui.InputText(label, ref reference, 256);
         if (note is { Broken: true }) ImGui.PopStyleColor();
 
-        if (EditorDragDrop.TryAccept(type, out var dropped))
+        var took = type;
+        if (!EditorDragDrop.TryAccept(type, out var dropped) && alternative != AssetType.None && EditorDragDrop.TryAccept(alternative, out dropped))
+            took = alternative;
+        if (dropped is { Length: > 0 })
         {
-            if (type is AssetType.Mesh or AssetType.Material && ModelPartPicker.IsRawModelReference(dropped))
+            if (took is AssetType.Mesh or AssetType.Material && ModelPartPicker.IsRawModelReference(dropped))
             {
-                EditorDragDrop.PendingModelPick = new(dropped, type, fields.DocumentPath,
+                EditorDragDrop.PendingModelPick = new(dropped, took, fields.DocumentPath,
                     Path.Combine(Workspace.EditorPaths.FindResourcesRoot(), fields.UnsavedFolder), picked =>
                     {
                         set(fields.Listed(picked));
@@ -76,7 +80,7 @@ internal static class AssetField
             }
             else
             {
-                reference = fields.Dropped(dropped, type);
+                reference = fields.Dropped(dropped, took);
                 edited = true;
             }
         }

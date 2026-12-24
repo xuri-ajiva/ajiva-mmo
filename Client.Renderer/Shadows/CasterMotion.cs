@@ -11,8 +11,8 @@ namespace Client.Renderer.Shadows;
 internal sealed class CasterMotion
 {
     /// <summary>
-    /// Entities glide to their place and their transforms are put together anew every frame, so one at rest still
-    /// changes in the last digits. A point that moves less than this, in metres, since its last report hasn't moved.
+    /// Entities glide to their place, in ever smaller steps. A point that moves less than this, in metres, since its last
+    /// report hasn't moved.
     /// </summary>
     private const f32 Tolerance = 0.002f;
 
@@ -53,6 +53,10 @@ internal sealed class CasterMotion
         // Not whether it has more or less detail than before: DetailWalk knows whether that shows.
         var sameMesh = ReferenceEquals(known.Data, draw.Mesh.Data) && known.Mesh == mesh;
         (known.Data, known.Mesh) = (draw.Mesh.Data, mesh);
+
+        var version = draw.InstancesVersion;
+        if (sameMesh && version != 0 && version == known.Version) return;
+        known.Version = version;
 
         var instances = draw.InstanceInfos;
         if (known.Instances.Count > instances.Length)
@@ -104,6 +108,7 @@ internal sealed class CasterMotion
         public PbrMeshData? Data;
         public Vector4 Mesh; // Its sphere.
         public readonly List<(Matrix4x4 Transform, Vector4 Sphere)> Instances = [];
+        public u64 Version;
         public u32 SeenAt;
     }
 }

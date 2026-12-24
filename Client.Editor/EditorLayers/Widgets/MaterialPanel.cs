@@ -232,6 +232,10 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         Check("normalScale", JsonFields.Slider(source, "normalScale", "Normal strength", start.NormalScale, 0, 2, "%.2f"));
         Check("occlusionStrength", JsonFields.Slider(source, "occlusionStrength", "Occlusion", start.OcclusionStrength, 0, 1, "%.2f"));
 
+        ImGui.SeparatorText("Pattern");
+        Check("pattern", JsonFields.Choice(source, "pattern", "Pattern", start.Pattern));
+        Check("patternScale", JsonFields.Drag(source, "patternScale", "Units per metre", start.PatternScale, 0.0001f, 0.000001f, 1000, "%.6f"));
+
         ImGui.SeparatorText("Glow");
         Check("emissive", JsonFields.Color(source, "emissive", "Color", start.EmissiveFactor));
         Check("emissiveStrength", JsonFields.Drag(source, "emissiveStrength", "Strength", start.EmissiveStrength, 0.05f, 0, 1000));

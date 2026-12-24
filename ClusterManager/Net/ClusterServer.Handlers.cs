@@ -80,7 +80,7 @@ public partial class ClusterServer
             peer.HasRegion = true;
             try
             {
-                peer.Connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, _level);
+                peer.Connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, _level, configuration.WorldSeed);
             }
             catch (RpcException e)
             {

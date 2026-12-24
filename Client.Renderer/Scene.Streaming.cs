@@ -2,6 +2,7 @@ using System.Numerics;
 using Client.Renderer.Instancing;
 using Client.Renderer.Resources;
 using Common.Assets;
+using Common.Assets.Generation;
 using Interception;
 using Microsoft.Extensions.Logging;
 
@@ -44,7 +45,7 @@ public partial class Scene
     private sealed class StreamedLevels : IStreamedLevelHost
     {
         private readonly Scene _scene;
-        private readonly AssetId _root;
+        private readonly WorldRoot _root;
         private readonly LevelStreaming _streaming;
         private readonly Dictionary<StreamedLevel, StreamedPart> _parts = [];
         private RenderableInstanceCollection _collection;
@@ -56,7 +57,7 @@ public partial class Scene
         private volatile bool _lookedAround;
         private i32 _loading;
 
-        public StreamedLevels(Scene scene, AssetId root, RenderableInstanceCollection collection, LevelRenderData level)
+        public StreamedLevels(Scene scene, WorldRoot root, RenderableInstanceCollection collection, LevelRenderData level)
         {
             (_scene, _root, _collection, _level, _published) = (scene, root, collection, level, level);
             _streaming = new LevelStreaming(this);
@@ -214,7 +215,11 @@ public partial class Scene
             if (shown?.HasSameContent(closure) == true) return closure;
 
             var entries = closure.Assets.ToDictionary(entry => entry.Id);
-            var data = Placed(assets.Level(entries[closure.Root]), level);
+            var root = entries[closure.Root];
+            var generated = root.Type == AssetType.Generator ? GeneratedLevel.Of(root, assets.Source.Blobs, level.Seed) : null;
+            if (generated is not null)
+                _loader.Logger.LogInformation("Streamed level {Level} is generated: {Fingerprint}", level.Name, generated.Fingerprint());
+            var data = Placed(generated?.Render() ?? assets.Level(root), level);
             var objects = (u32)(Interlocked.Add(ref _streamedObjects, data.Geometry.Instances.Count) - data.Geometry.Instances.Count);
             draws = CreateStaticScene(assets, data.Geometry, entries, FirstStreamedObject + objects);
             foreach (var failure in await FillAsync(assets, draws, entries, token))

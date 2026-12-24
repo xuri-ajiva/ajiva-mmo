@@ -37,4 +37,28 @@ public sealed class FreeCameraTests
         // At once, so that the frame that took the input already shows it.
         Assert.NotEqual(movedView, camera.View.ViewMatrix);
     }
+
+    [Fact]
+    public void The_wheel_changes_the_speed_only_while_the_right_button_is_held()
+    {
+        var camera = new FreeCamera();
+        var before = camera.MovementSpeed;
+        Send(AjivaMouseEventType.Scroll, 1);
+        Assert.Equal(before, camera.MovementSpeed);
+
+        Send(AjivaMouseEventType.ButtonDown);
+        Send(AjivaMouseEventType.Scroll, 1);
+        Assert.True(camera.MovementSpeed > before);
+        for (var i = 0; i < 100; i++) Send(AjivaMouseEventType.Scroll, -1);
+        Assert.Equal(FreeCamera.MinMovementSpeed, camera.MovementSpeed);
+        for (var i = 0; i < 100; i++) Send(AjivaMouseEventType.Scroll, 100);
+        Assert.Equal(FreeCamera.MaxMovementSpeed, camera.MovementSpeed);
+
+        void Send(AjivaMouseEventType type, float deltaY = 0)
+        {
+            var data = new AjivaMouseEvent(type, AjivaMouseButton.Right, 0, 0, 0, deltaY);
+            var sent = new AjivaEvent<AjivaMouseEvent>(ref data, false);
+            camera.OnEvent(ref sent);
+        }
+    }
 }

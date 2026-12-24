@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Common.Assets;
+using Common.Assets.Generation;
 using Common.Ecs;
 using Common.Physics;
 using MemoryPack;
@@ -54,6 +55,7 @@ public sealed class LevelCooker(
             new JsonStringEnumConverter<LevelLightMotionKind>(),
             new JsonStringEnumConverter<PhysicsBodyKind>(),
             new JsonStringEnumConverter<SurfaceMaterial>(),
+            new JsonStringEnumConverter<GenerateWhen>(),
         },
     };
 
@@ -129,7 +131,7 @@ public sealed class LevelCooker(
 
     /// <summary>
     /// The files that a cook of a level copies into it, directly: prefabs that are part of its geometry. Not what it only
-    /// refers to: other levels, and prefabs that become entities.
+    /// refers to: other levels, and prefabs that become entities. What a generator makes of prefabs is the level's.
     /// </summary>
     /// <exception cref="InvalidDataException">The source is malformed.</exception>
     public static IReadOnlyList<string> FilesCopiedInto(string path)
@@ -149,8 +151,18 @@ public sealed class LevelCooker(
             {
                 if (node.Prefab is { Length: > 0 } prefab && ParseChannels(node.Channels, path) is { } channels &&
                     (channels & AssetChannels.Logic) == 0) Add(prefab);
+                if (node.Sublevel is { Generator: { } name, Parameters: { } parameters } && LevelGenerators.Find(name) is { } generator)
+                    foreach (var slot in generator.Fields.OfType<SlotField>().Where(field => field.Kind == GeneratorSlotKind.Geometry))
+                        AddPrefabs(parameters[slot.Name]);
                 AddAll(node.Children);
             }
+        }
+
+        void AddPrefabs(JsonNode? references)
+        {
+            foreach (var reference in (IEnumerable<JsonNode?>)(references as JsonArray) ?? [references])
+                if (reference is JsonValue value && value.TryGetValue<string>(out var text) &&
+                    ExpandAlias(text, aliases, path).EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase)) Add(text);
         }
 
         void Add(string reference) => files.Add(Path.GetFullPath(Path.Combine(directory, ExpandAlias(reference, aliases, path))));
@@ -262,6 +274,10 @@ public sealed class LevelCooker(
         public List<LevelProbe> Probes { get; } = [];
         public List<LevelZone> Zones { get; } = [];
         public List<LevelSubLevel> SubLevels { get; } = [];
+
+        /// <summary>The keys of what was generated for the level.</summary>
+        public HashSet<string> Generated { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         public List<LevelColliderInstance> Colliders { get; } = [];
         public List<LevelTriggerVolume> Triggers { get; } = [];
         public List<LevelSpawn> Spawns { get; } = [];
@@ -496,25 +512,19 @@ public sealed class LevelCooker(
     {
         var hasLevel = !string.IsNullOrWhiteSpace(sub.Level);
         var hasGenerator = !string.IsNullOrWhiteSpace(sub.Generator);
-        if (!hasLevel && !hasGenerator)
+        if (hasLevel == hasGenerator)
             throw new InvalidDataException($"{nodeContext}.sublevel: specify either \"level\" or \"generator\".");
+        if (!hasGenerator && (sub.Generate is not null || sub.Seed is not null || sub.Parameters is not null))
+            throw new InvalidDataException($"{nodeContext}.sublevel: \"generate\", \"seed\" and \"parameters\" need a \"generator\".");
 
-        if (sub.Embedded == true)
-        {
-            if (!hasLevel)
-                throw new InvalidDataException($"{nodeContext}.sublevel: procedural sub-levels cannot be embedded.");
-            if (ExpandAlias(sub.Level!, ctx.Aliases, nodeContext) is var file &&
-                file.EndsWith(LevelSuffix, StringComparison.OrdinalIgnoreCase) && TryResolveLevelFile(file, ctx.Directory) is null)
-                throw new InvalidDataException($"{nodeContext}: sub-level file '{file}' does not exist.");
-        }
+        if (sub.Embedded == true && hasLevel && ExpandAlias(sub.Level!, ctx.Aliases, nodeContext) is var file &&
+            file.EndsWith(LevelSuffix, StringComparison.OrdinalIgnoreCase) && TryResolveLevelFile(file, ctx.Directory) is null)
+            throw new InvalidDataException($"{nodeContext}: sub-level file '{file}' does not exist.");
 
         // Not a catalog dependency: each level loads, and loads again, on its own.
-        AssetId subId = default;
-        if (hasLevel)
-        {
-            var expanded = ExpandAlias(sub.Level!, ctx.Aliases, nodeContext);
-            subId = SoftLevel(expanded, ctx.Directory);
-        }
+        var subId = hasLevel
+            ? SoftLevel(ExpandAlias(sub.Level!, ctx.Aliases, nodeContext), ctx.Directory)
+            : Generate(sub, name, nodeContext, ctx);
 
         var lods = new List<LevelSubLevelLod>();
         foreach (var lod in sub.Lods ?? [])
@@ -532,7 +542,87 @@ public sealed class LevelCooker(
         var unloadDistance = sub.Embedded == true ? LevelSubLevel.AnyDistance : sub.UnloadDistance ?? loadDistance * 1.2f;
         ctx.SubLevels.Add(new LevelSubLevel(
             name, subId, sub.Generator, sub.Seed ?? 0, worldPos, worldRot,
-            boundsMin, boundsMax, loadDistance, unloadDistance, lods, tags, worldScale));
+            boundsMin, boundsMax, loadDistance, unloadDistance, lods, tags, worldScale,
+            UsesWorldSeed: sub is { Generate: GenerateWhen.Load, Seed: null }));
+    }
+
+    /// <summary>
+    /// Cooks what a generator makes for a node, or what others need to generate it themselves. It belongs to the level: it
+    /// is cooked when that is.
+    /// </summary>
+    private AssetId Generate(LevelSubLevelSource sub, string name, string nodeContext, WalkContext ctx)
+    {
+        Dictionary<AssetId, AssetChannels> dependencies = [];
+        GeneratorData data;
+        try
+        {
+            data = GeneratorSource.Read(sub.Generator!, sub.Parameters, Resolve)!;
+        }
+        catch (InvalidDataException e)
+        {
+            throw new InvalidDataException($"{nodeContext}.sublevel: {e.Message}", e);
+        }
+
+        var key = $"{ctx.LevelKey}/{name.ToLowerInvariant()}";
+        for (var other = 2; !ctx.Generated.Add(key); other++) key = $"{ctx.LevelKey}/{name.ToLowerInvariant()}-{other}";
+        var atLoad = sub.Generate == GenerateWhen.Load;
+        var id = atLoad ? AssetId.FromKey($"{key}/generator") : IdOf(key);
+        _levelBounds[id] = LevelGenerators.Get(data.Generator).Bounds(new GeneratorInput(data));
+        if (session.Keeps(IdOf(ctx.LevelKey))) return id;
+
+        AssetBlob[] blobs;
+        if (atLoad)
+            blobs = [session.WriteBlob(AssetChannels.Render | AssetChannels.Collision | AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(data))];
+        else
+        {
+            var level = GeneratedLevel.Of(data, sub.Seed ?? 0);
+            logger?.LogInformation("{Node}: '{Generator}' places {Pieces} pieces ({Fingerprint})", nodeContext, data.Generator,
+                level.PieceCount, level.Fingerprint());
+            blobs =
+            [
+                session.WriteBlob(AssetChannels.Render, 0, MemoryPackSerializer.Serialize(level.Render())),
+                session.WriteBlob(AssetChannels.Collision, 0, MemoryPackSerializer.Serialize(level.Collision())),
+                session.WriteBlob(AssetChannels.Logic, 0, MemoryPackSerializer.Serialize(level.Logic())),
+            ];
+        }
+
+        session.Add(new AssetEntry(id, atLoad ? AssetType.Generator : AssetType.Level, key, blobs,
+            [.. dependencies.Select(pair => new AssetDependency(pair.Key, pair.Value))]));
+        return id;
+
+        GeneratorAsset? Resolve(string reference, GeneratorSlotKind kind)
+        {
+            switch (kind)
+            {
+                case GeneratorSlotKind.Material:
+                    var material = ResolveMaterial(reference, ctx, nodeContext);
+                    AddDependency(dependencies, material, AssetChannels.Render);
+                    return new GeneratorAsset(material, []);
+                case GeneratorSlotKind.Entities:
+                    var prefab = ResolvePrefab(reference, ctx.LevelKey, ctx.Directory, ctx.Aliases, nodeContext);
+                    AddDependency(dependencies, prefab, LevelChannelPreset.Actor.ToChannels());
+                    return new GeneratorAsset(prefab, []);
+                case GeneratorSlotKind.Geometry:
+                    var geometry = ResolveAsset(reference, ctx.LevelKey, ctx.Directory, ctx.Aliases, out var type);
+                    var parts = type switch
+                    {
+                        AssetType.Mesh => GeneratorSource.PartOf(geometry, GetMeshBounds(geometry)),
+                        AssetType.Prefab when _prefabCooker.HasDataOf(geometry) =>
+                            GeneratorSource.PartsOf(_prefabCooker.DataOf(geometry), mesh => GetMeshBounds(mesh))!,
+                        AssetType.Prefab => throw new InvalidDataException($"The prefab '{reference}' isn't cooked in this session; name its file."),
+                        _ => throw new InvalidDataException($"'{reference}' is a {type}, not a mesh or a prefab."),
+                    };
+                    foreach (var part in parts)
+                    {
+                        AddDependency(dependencies, part.Mesh, AssetChannels.Render | AssetChannels.Collision);
+                        AddDependency(dependencies, part.Material, AssetChannels.Render);
+                    }
+
+                    return new GeneratorAsset(geometry, parts);
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
+            }
+        }
     }
 
     private void BakePrefabStatic(
@@ -546,53 +636,24 @@ public sealed class LevelCooker(
         string[]? tags,
         WalkContext ctx)
     {
-        var placements = new (Vector3 Position, Quaternion Rotation)[prefab.Entities.Count];
-        for (var i = 0; i < prefab.Entities.Count; i++)
+        foreach (var part in GeneratorSource.PartsOf(prefab, mesh => GetMeshBounds(mesh))!)
         {
-            var entity = prefab.Entities[i];
-            (Vector3 Position, Quaternion Rotation) parent =
-                entity.Parent < 0 ? (Vector3.Zero, Quaternion.Identity) : placements[entity.Parent];
-            var localPos = Vector3.Zero;
-            var localRot = Quaternion.Identity;
-            var localScale = Vector3.One;
-            Renderable? renderable = null;
-
-            foreach (var component in entity.Components)
+            var transform = part.Transform * nodeWorldMatrix;
+            var localBounds = (part.BoundsMin, part.BoundsMax);
+            if ((channels & AssetChannels.Render) != 0 && !part.Material.IsEmpty)
             {
-                if (component.Type == Position.ComponentTypeId)
-                    localPos = ComponentTypes.Get<Position>().Read(component.Data).Value;
-                else if (component.Type == Rotation.ComponentTypeId)
-                    localRot = ComponentTypes.Get<Rotation>().Read(component.Data).Value;
-                else if (component.Type == Scale.ComponentTypeId)
-                    localScale = ComponentTypes.Get<Scale>().Read(component.Data).Value;
-                else if (component.Type == Renderable.ComponentTypeId)
-                    renderable = ComponentTypes.Get<Renderable>().Read(component.Data);
-            }
-
-            var entityPos = parent.Position + Vector3.Transform(localPos, parent.Rotation);
-            var entityRot = Quaternion.Normalize(parent.Rotation * localRot);
-            placements[i] = (entityPos, entityRot);
-
-            if (renderable is not { } r || r.Mesh.IsEmpty) continue;
-            var entityMatrix = Matrix4x4.CreateScale(localScale) *
-                               Matrix4x4.CreateFromQuaternion(entityRot) *
-                               Matrix4x4.CreateTranslation(entityPos) *
-                               nodeWorldMatrix;
-            var localBounds = GetMeshBounds(r.Mesh);
-            if ((channels & AssetChannels.Render) != 0 && !r.Material.IsEmpty)
-            {
-                ctx.StaticInstances.Add(new StaticMeshInstance(r.Mesh, r.Material, entityMatrix, castShadows ? r.Shadows : ShadowCasting.Off));
-                ctx.MeshBounds[r.Mesh] = localBounds;
-                AddDependency(ctx.Dependencies, r.Mesh, AssetChannels.Render);
-                AddDependency(ctx.Dependencies, r.Material, AssetChannels.Render);
+                ctx.StaticInstances.Add(new StaticMeshInstance(part.Mesh, part.Material, transform, castShadows ? part.Shadows : ShadowCasting.Off));
+                ctx.MeshBounds[part.Mesh] = localBounds;
+                AddDependency(ctx.Dependencies, part.Mesh, AssetChannels.Render);
+                AddDependency(ctx.Dependencies, part.Material, AssetChannels.Render);
             }
 
             if ((channels & AssetChannels.Collision) != 0)
             {
-                var (worldMin, worldMax) = ModelCooker.TransformBounds(localBounds, entityMatrix);
+                var (worldMin, worldMax) = ModelCooker.TransformBounds(localBounds, transform);
                 ctx.Colliders.Add(new LevelColliderInstance(
-                    r.Mesh, entityMatrix, worldMin, worldMax, bodyKind, materialIndex, anchor, tags));
-                AddDependency(ctx.Dependencies, r.Mesh, AssetChannels.Collision);
+                    part.Mesh, transform, worldMin, worldMax, bodyKind, materialIndex, anchor, tags));
+                AddDependency(ctx.Dependencies, part.Mesh, AssetChannels.Collision);
             }
         }
     }
@@ -1222,7 +1283,9 @@ public sealed class LevelCooker(
         string? Level = null,
         bool? Embedded = null,
         string? Generator = null,
+        GenerateWhen? Generate = null,
         u64? Seed = null,
+        JsonObject? Parameters = null,
         f32[]? BoundsMin = null,
         f32[]? BoundsMax = null,
         f32? LoadDistance = null,

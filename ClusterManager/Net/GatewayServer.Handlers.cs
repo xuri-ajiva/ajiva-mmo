@@ -45,7 +45,7 @@ public partial class GatewayServer
             logger.LogInformation("Client {ClientId} joined from {EndPoint}", clientId, connection.RemoteEndPoint);
             TrySend(connection, client =>
             {
-                client.LoadLevel(_level, _gridInfo);
+                client.LoadLevel(_level, _gridInfo, configuration.WorldSeed);
                 client.ServerList(Cluster.FindGameServers());
             });
         }
@@ -57,7 +57,7 @@ public partial class GatewayServer
         {
             _level = level;
             foreach (var connection in _joined.Keys.ToArray()) // TrySend may remove
-                TrySend(connection, client => client.LoadLevel(level, _gridInfo));
+                TrySend(connection, client => client.LoadLevel(level, _gridInfo, configuration.WorldSeed));
         }
     }
 

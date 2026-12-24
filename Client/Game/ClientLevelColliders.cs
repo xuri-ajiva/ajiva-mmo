@@ -29,7 +29,7 @@ public sealed class ClientLevelColliders : IStreamedLevelHost, IAssetRevisionLis
     private readonly ConcurrentQueue<(Part Part, CancellationTokenSource Load, LevelColliderSet Colliders)> _loaded = new();
     private readonly ConcurrentQueue<IReadOnlySet<AssetId>?> _revisions = new();
     private Part? _root;
-    private AssetId _rootId;
+    private WorldRoot _rootId;
     private bool _changed;
 
     public ClientLevelColliders(IAssetSource assets, ILogger logger)
@@ -44,15 +44,15 @@ public sealed class ClientLevelColliders : IStreamedLevelHost, IAssetRevisionLis
     public string? LevelName { get; private set; }
 
     /// <summary>Goes to another level. What there is of the one before stays until the new one has loaded.</summary>
-    public void SetLevel(string? name)
+    public void SetLevel(string? name, u64 worldSeed = 0)
     {
-        if (name == LevelName) return;
+        if (name == LevelName && worldSeed == _rootId.Seed) return;
         LevelName = name;
         _streaming.SetOuter([]);
         _root?.Load.Cancel();
         _root = null;
+        _rootId = name is null ? default : WorldRoot.Of(name, worldSeed);
         if (name is null) return;
-        _rootId = LevelColliders.LevelAssetId(name);
         Start(_root = new Part(null));
     }
 
@@ -101,7 +101,7 @@ public sealed class ClientLevelColliders : IStreamedLevelHost, IAssetRevisionLis
     }
 
     private bool IsAffected(Part part, IReadOnlySet<AssetId>? changed) =>
-        changed is null || changed.Contains(part.Level?.Level ?? _rootId) || part.Colliders?.ClosureAssets.Overlaps(changed) == true;
+        changed is null || changed.Contains(part.Level?.Level ?? _rootId.Level) || part.Colliders?.ClosureAssets.Overlaps(changed) == true;
 
     private void Start(Part part)
     {
@@ -112,7 +112,9 @@ public sealed class ClientLevelColliders : IStreamedLevelHost, IAssetRevisionLis
         {
             try
             {
-                _loaded.Enqueue((part, load, await LevelColliders.LoadOneAsync(_assets, root, part.Level, token: load.Token)));
+                var colliders = await LevelColliders.LoadOneAsync(_assets, root, part.Level, token: load.Token);
+                foreach (var generated in colliders.Generated) _logger.LogInformation("Collision is generated of {Generated}", generated);
+                _loaded.Enqueue((part, load, colliders));
             }
             catch (OperationCanceledException) when (load.IsCancellationRequested)
             {

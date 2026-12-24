@@ -105,6 +105,33 @@ public sealed class RenderableBuilderTests : IAsyncLifetime
     }
 
     [Fact]
+    public void Entities_arrive_exactly_and_then_their_draw_stays_as_it_is()
+    {
+        var turned = Quaternion.CreateFromYawPitchRoll(1, 0.4f, 0.2f);
+        var entity = Spawn(new Vector3(100, 2, -300));
+        _world.Rotation.Set(entity, new Rotation(Quaternion.Identity));
+        _world.Scale.Set(entity, new Scale { Value = new Vector3(0.01f) });
+        Frame();
+        var draw = Assert.Single(_target.Meshes);
+
+        _world.Position.Set(entity, new Position(new Vector3(104, 2, -300)));
+        _world.Rotation.Set(entity, new Rotation(turned));
+        for (var i = 0; i < 100; i++) Frame();
+        Assert.Equal(Matrix4x4.CreateScale(0.01f) * Matrix4x4.CreateFromQuaternion(turned) * Matrix4x4.CreateTranslation(104, 2, -300),
+            draw.InstanceInfos[0].GetTransform());
+
+        var version = draw.InstancesVersion;
+        Assert.NotEqual(0ul, version);
+        for (var i = 0; i < 5; i++) Frame();
+        Assert.Equal(version, draw.InstancesVersion);
+
+        _world.Position.Set(entity, new Position(new Vector3(105, 2, -300)));
+        Frame();
+        Assert.NotEqual(version, draw.InstancesVersion);
+        Assert.InRange(draw.InstanceInfos[0].GetTransform().Translation.X, 104.1f, 105);
+    }
+
+    [Fact]
     public async Task Drawing_while_another_thread_changes_the_world_under_its_lock()
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(1));

@@ -27,7 +27,7 @@ public enum LevelLoadPhase { Loading, Streaming, Loaded, Failed }
 /// The latest asset level load, for tools. <see cref="StartedAt"/> is a <see cref="Stopwatch"/> timestamp;
 /// <see cref="Duration"/> is set once the load ends.
 /// </summary>
-public sealed record LevelLoadStatus(string Level, AssetId Root, LevelLoadPhase Phase, i64 StartedAt)
+public sealed record LevelLoadStatus(string Level, WorldRoot Root, LevelLoadPhase Phase, i64 StartedAt)
 {
     public TimeSpan? Duration { get; init; }
     public u64 Revision { get; init; }
@@ -96,7 +96,8 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
     /// <summary>Draws meshes that are still uploading as the built-in cube stretched to each instance's bounds.</summary>
     public bool DrawPendingMeshes { get; set; } = true;
 
-    public void LoadLevel(string levelName)
+    /// <param name="worldSeed">Of the cluster the level is played in, for what is generated anew for each.</param>
+    public void LoadLevel(string levelName, u64 worldSeed = 0)
     {
         if (_assets is null)
         {
@@ -104,7 +105,7 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
             return;
         }
 
-        StartAssetLevelLoad(levelName);
+        StartAssetLevelLoad(levelName, WorldRoot.Of(levelName, worldSeed));
     }
 
     /// <summary>
@@ -135,10 +136,10 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
     /// Unloads the level and loads it again from scratch. The load starts after the unload's trim, so the level's GPU
     /// resources are released and uploaded again instead of reused from the cache.
     /// </summary>
-    public void ReloadLevel(string levelName)
+    public void ReloadLevel(string levelName, u64 worldSeed = 0)
     {
         UnloadLevel();
-        _loader.AfterFrame(() => LoadLevel(levelName));
+        _loader.AfterFrame(() => LoadLevel(levelName, worldSeed));
     }
 
     /// <summary>
@@ -181,33 +182,32 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
     /// <param name="Complete">False if some meshes or textures failed and the level is drawn with fallbacks.</param>
     private readonly record struct LoadedLevel(AssetClosure Closure, bool Complete);
 
-    private void StartAssetLevelLoad(string levelName)
+    private void StartAssetLevelLoad(string levelName, WorldRoot root)
     {
         var session = new LevelSession();
         var previous = Interlocked.Exchange(ref _level, session);
         previous?.Cancel();
-        _ = Task.Run(() => RunAssetLevelAsync(levelName, session), CancellationToken.None);
+        _ = Task.Run(() => RunAssetLevelAsync(levelName, root, session), CancellationToken.None);
     }
 
     /// <summary>Loads the level, then keeps it at the latest revision until the session ends.</summary>
-    private async Task RunAssetLevelAsync(string levelName, LevelSession session)
+    private async Task RunAssetLevelAsync(string levelName, WorldRoot root, LevelSession session)
     {
         var source = _assets!.Source;
-        var root = LevelAssetId(levelName);
         source.Follow(session);
         try
         {
-            var loaded = await LoadAssetLevelAsync(levelName, session.Ended);
+            var loaded = await LoadAssetLevelAsync(levelName, root, session.Ended);
             await foreach (var (changed, heardAt) in session.Revisions.ReadAllAsync(session.Ended))
             {
                 if (loaded is { } level)
                 {
                     if (level.Closure.IsAffectedBy(changed))
-                        loaded = await UpdateAssetLevelAsync(levelName, level, heardAt, session.Ended);
+                        loaded = await UpdateAssetLevelAsync(levelName, root, level, heardAt, session.Ended);
                 }
-                else if (changed is null || changed.Contains(root))
+                else if (changed is null || changed.Contains(root.Level))
                 {
-                    loaded = await LoadAssetLevelAsync(levelName, session.Ended);
+                    loaded = await LoadAssetLevelAsync(levelName, root, session.Ended);
                 }
             }
         }
@@ -221,29 +221,28 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
     }
 
     /// <returns>What is drawn now, or null if the level could not be loaded.</returns>
-    private async Task<LoadedLevel?> LoadAssetLevelAsync(string levelName, CancellationToken token)
+    private async Task<LoadedLevel?> LoadAssetLevelAsync(string levelName, WorldRoot root, CancellationToken token)
     {
         var assets = _assets!;
-        var root = LevelAssetId(levelName);
         var status = new LevelLoadStatus(levelName, root, LevelLoadPhase.Loading, Stopwatch.GetTimestamp());
         AssetLevel = status;
         LoadedLevel? loaded = null;
         try
         {
-            _loader.Logger.LogInformation("Loading level {Level} ({Root}) from the asset catalog", levelName, root);
+            _loader.Logger.LogInformation("Loading level {Level} ({Root}) from the asset catalog", levelName, root.Level);
             var resolveStart = Stopwatch.GetTimestamp();
-            var closure = await assets.Source.ResolveAsync(root, 0, AssetChannels.Render, token);
+            var closure = await assets.Source.ResolveAsync(root.Level, 0, AssetChannels.Render, token);
             // Fetch only level + material metadata first so draws appear immediately and mesh/texture downloads overlap GPU uploads.
             await assets.Source.FetchAsync(
                 closure.Assets
-                    .Where(entry => entry.Id == root || entry.Type == AssetType.Material)
+                    .Where(entry => entry.Id == root.Level || entry.Type == AssetType.Material)
                     .SelectMany(entry => entry.Blobs)
                     .Where(AssetResources.IsRenderBlob)
                     .Select(blob => blob.Hash),
                 token);
             var resolvedAt = Stopwatch.GetTimestamp();
             var entries = closure.Assets.ToDictionary(entry => entry.Id);
-            var levelData = assets.Level(entries[root]);
+            var levelData = assets.Level(entries[root.Level]);
             var level = CreateStaticScene(assets, levelData.Geometry, entries);
             if (token.IsCancellationRequested)
             {
@@ -255,7 +254,7 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
             var visibleAssets = new HashSet<AssetId>(level.MeshUsers.Keys);
             visibleAssets.UnionWith(level.TextureUsers.Keys);
             var remainingBlobs = closure.Assets
-                .Where(entry => entry.Id != root && entry.Type != AssetType.Material)
+                .Where(entry => entry.Id != root.Level && entry.Type != AssetType.Material)
                 .OrderByDescending(entry => visibleAssets.Contains(entry.Id))
                 .SelectMany(entry => entry.Blobs)
                 .Where(AssetResources.IsRenderBlob)
@@ -317,7 +316,7 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
     /// stayed the same, and draws it once everything has uploaded. If that fails, the current one stays.
     /// </summary>
     /// <returns>What is drawn from the next frame on.</returns>
-    private async Task<LoadedLevel> UpdateAssetLevelAsync(string levelName, LoadedLevel current, i64 heardAt,
+    private async Task<LoadedLevel> UpdateAssetLevelAsync(string levelName, WorldRoot root, LoadedLevel current, i64 heardAt,
         CancellationToken token)
     {
         var assets = _assets!;
@@ -352,7 +351,7 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
                 var streamed = _streamed;
                 Replace(collection, streamed?.MoveTo(collection, levelData) ?? levelData, streamed);
                 var duration = Stopwatch.GetElapsedTime(heardAt);
-                AssetLevel = new LevelLoadStatus(levelName, closure.Root, LevelLoadPhase.Loaded, heardAt)
+                AssetLevel = new LevelLoadStatus(levelName, root, LevelLoadPhase.Loaded, heardAt)
                 {
                     Revision = closure.Revision, Assets = closure.Assets.Count, Draws = next.Buffers.Length,
                     Uploads = next.MeshUsers.Count + next.TextureUsers.Count, Duration = duration,
@@ -680,7 +679,7 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
         var cubeMat = new PbrMaterial(
             baseColorFactor: new vec4(0.85f, 0.85f, 0.9f, 1.0f), metallicFactor: 0.9f, roughnessFactor: 0.2f,
             occlusionStrength: 1, objectId: 12, materialId: 3, emissiveFactor: new vec3(0), normalScale: 1,
-            textureFlags: 0, alphaCutoff: 0.5f, alphaMode: 0);
+            textureFlags: 0, alphaCutoff: 0.5f, alphaMode: 0, pattern: 0, patternScale: 0, padding0: 0, padding1: 0);
         return
         [
             new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), floorMat, floor),

@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Text;
+using Common.Assets.Generation;
 using Common.Ecs;
 using MemoryPack;
 
@@ -15,10 +17,9 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
     /// <param name="wanted">Takes the world bounds (min, max) of a level that is streamed by distance; null takes all.</param>
     /// <exception cref="AssetLoadException">The level can't be loaded.</exception>
     /// <exception cref="InvalidDataException">The asset isn't a level, or its logic blob is broken.</exception>
-    public static async Task<LevelEntities> LoadAsync(IAssetSource assets, string levelName,
+    public static async Task<LevelEntities> LoadAsync(IAssetSource assets, WorldRoot root,
         Func<Vector3, Vector3, bool>? wanted = null, CancellationToken token = default)
     {
-        var root = LevelColliders.LevelAssetId(levelName);
         HashSet<BlobHash> content = [];
         HashSet<AssetId> read = [];
         List<(LevelSpawn, PrefabData)> spawns = [];
@@ -43,16 +44,27 @@ public sealed record LevelEntities(IReadOnlyList<(LevelSpawn Spawn, PrefabData P
 
         async Task<IReadOnlyList<StreamedLevel>> LoadOneAsync(StreamedLevel? place)
         {
-            var id = place?.Level ?? root;
+            var id = place?.Level ?? root.Level;
             read.Add(id);
             var closure = await assets.LoadAsync(id, 0, AssetChannels.Logic, token: token);
             var level = closure.Assets.First(asset => asset.Id == id);
-            if (level.Type != AssetType.Level) throw new InvalidDataException($"Asset {level.Name} ({id}) is not a level.");
+            if (level.Type is not (AssetType.Level or AssetType.Generator)) throw new InvalidDataException($"Asset {level.Name} ({id}) is not a level.");
             var logic = level.Blobs.FirstOrDefault(blob => (blob.Channel & AssetChannels.Logic) != 0);
             if (logic.Hash == default) return [];
 
-            content.Add(logic.Hash);
-            var data = PrefabAssets.Read<LevelLogicData>(assets, level, logic);
+            LevelLogicData data;
+            if (level.Type == AssetType.Generator)
+            {
+                var generated = GeneratedLevel.Of(level, assets.Blobs, place?.Seed ?? root.Seed);
+                content.Add(BlobHash.Compute(Encoding.UTF8.GetBytes(generated.Fingerprint())));
+                data = generated.Logic();
+            }
+            else
+            {
+                content.Add(logic.Hash);
+                data = PrefabAssets.Read<LevelLogicData>(assets, level, logic);
+            }
+
             foreach (var spawn in data.Spawns)
                 await AddSpawnAsync(place is null ? spawn : place.Placement.Place(spawn) with { Name = $"{place.Name}/{spawn.Name}" });
             return StreamedLevel.In(data.SubLevels, root, place);

@@ -9,7 +9,7 @@ namespace Common.Tests.Assets;
 /// <summary>Which streamed levels are there around a viewer, and what they are once loaded.</summary>
 public sealed class LevelStreamingTests
 {
-    private static readonly AssetId Root = AssetId.FromKey("world/level");
+    private static readonly WorldRoot Root = WorldRoot.Of("world", 0);
 
     private static LevelSubLevel Sub(string level, Vector3 position, f32 load = 50, f32 unload = 60) =>
         new(level, AssetId.FromKey($"{level}/level"), null, 0, position, Quaternion.Identity,
@@ -112,14 +112,14 @@ public sealed class LevelStreamingTests
         // Far outside of what the house knew of the room when it was cooked, and on one side of the border only.
         Func<Vector3, Vector3, bool> wanted = (_, max) => max.X > 900;
         var before = new CookedSource(house.Store, catalog);
-        Assert.Empty((await LevelColliders.LoadAsync(before, "house", wanted, TestContext.Current.CancellationToken)).Colliders);
+        Assert.Empty((await LevelColliders.LoadAsync(before, WorldRoot.Of("house", 0), wanted, TestContext.Current.CancellationToken)).Colliders);
 
         var (changed, _) = kit.CookLevel("room.level.json", Room(1000), store: house.Store);
         var after = new CookedSource(house.Store, changed.BuildCatalog(catalog));
-        var colliders = await LevelColliders.LoadAsync(after, "house", wanted, TestContext.Current.CancellationToken);
+        var colliders = await LevelColliders.LoadAsync(after, WorldRoot.Of("house", 0), wanted, TestContext.Current.CancellationToken);
         Assert.Equal([995, 1005], colliders.Colliders.Select(collider => collider.Transform.Position.X).Order());
         Assert.Same(colliders.Colliders[0].Shape, colliders.Colliders[1].Shape);
-        var entities = await LevelEntities.LoadAsync(after, "house", token: TestContext.Current.CancellationToken);
+        var entities = await LevelEntities.LoadAsync(after, WorldRoot.Of("house", 0), token: TestContext.Current.CancellationToken);
         Assert.Equal(["A/Boss", "B/Boss"], entities.Spawns.Select(spawn => spawn.Spawn.Name).Order());
         Assert.All(entities.Spawns, spawn => Assert.InRange(spawn.Spawn.Position.X, 990, 1010));
 
@@ -158,7 +158,7 @@ public sealed class LevelStreamingTests
         Assert.Equal((1, 2), (HealthOf(before), HealthOf(after)));
 
         Task<LevelEntities> LoadAsync(AssetCatalog revision) =>
-            LevelEntities.LoadAsync(new CookedSource(house.Store, revision), "house", token: TestContext.Current.CancellationToken);
+            LevelEntities.LoadAsync(new CookedSource(house.Store, revision), WorldRoot.Of("house", 0), token: TestContext.Current.CancellationToken);
 
         static i32 HealthOf(LevelEntities entities) => ComponentTypes.Get<Health>().Read(Assert.Single(entities.Spawns).Prefab.Entities
             .SelectMany(entity => entity.Components).Single(component => component.Type == Health.ComponentTypeId).Data).Current;
@@ -208,8 +208,8 @@ public sealed class LevelStreamingTests
                 { "name": "B", "position": [-5, 1, 2], "rotation": [90, 0, 0], "scale": [2, 2, 2], {{b}} }
                 """));
             var source = new CookedSource(session);
-            return (await LevelColliders.LoadAsync(source, "house", token: TestContext.Current.CancellationToken),
-                await LevelEntities.LoadAsync(source, "house", token: TestContext.Current.CancellationToken));
+            return (await LevelColliders.LoadAsync(source, WorldRoot.Of("house", 0), token: TestContext.Current.CancellationToken),
+                await LevelEntities.LoadAsync(source, WorldRoot.Of("house", 0), token: TestContext.Current.CancellationToken));
         }
 
         static string Level(string nodes) => $$"""
@@ -263,14 +263,14 @@ public sealed class LevelStreamingTests
         var source = new CookedSource(session);
         var token = TestContext.Current.CancellationToken;
 
-        var colliders = await LevelColliders.LoadAsync(source, "world", (min, _) => min.X < 100, token);
+        var colliders = await LevelColliders.LoadAsync(source, WorldRoot.Of("world", 0), (min, _) => min.X < 100, token);
         Assert.Equal(new Vector3(10, 0, 0), Assert.Single(colliders.Colliders).Transform.Position);
         Assert.StartsWith("Lost: ", Assert.Single(colliders.Problems));
         // It loads again once the missing one is published.
         Assert.Contains(AssetId.FromKey("lost/level"), colliders.ClosureAssets);
         Assert.Contains(AssetId.FromKey("house/level"), colliders.ClosureAssets);
 
-        var entities = await LevelEntities.LoadAsync(source, "world", (min, _) => min.X < 100, token);
+        var entities = await LevelEntities.LoadAsync(source, WorldRoot.Of("world", 0), (min, _) => min.X < 100, token);
         Assert.Equal("Near/Boss", Assert.Single(entities.Spawns).Spawn.Name);
         Assert.StartsWith("Lost: ", Assert.Single(entities.Problems));
         Assert.Contains(AssetId.FromKey("lost/level"), entities.Assets);

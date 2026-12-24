@@ -39,6 +39,7 @@ using static BuiltIn;
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(ProbeCommon))]
@@ -240,6 +241,10 @@ public partial class PbrMaterialShader
             baseColor = baseColor * textureSampleGrad(uBaseColorTexture, uSampler, ShaderCommon.UvFor(flags, TEX_BASECOLOR, uv0, uv1),
                 ShaderCommon.UvFor(flags, TEX_BASECOLOR, uv0Dx, uv1Dx), ShaderCommon.UvFor(flags, TEX_BASECOLOR, uv0Dy, uv1Dy));
         }
+
+        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, P,
+            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Right - at.Weights),
+            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights)), baseColor.a);
 
         var N = geometricNormal;
         if (ShaderCommon.HasTexture(flags, TEX_NORMAL))

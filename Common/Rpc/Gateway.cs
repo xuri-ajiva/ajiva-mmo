@@ -17,10 +17,11 @@ public interface IGateway : IRpcSystem
 }
 
 /// <summary>Implemented by game clients; called by the gateway after <see cref="IGateway.Join"/>.</summary>
-[RpcSystem("gateway.client", 1)]
+[RpcSystem("gateway.client", 2)]
 public interface IGatewayClient : IRpcSystem
 {
-    void LoadLevel(string levelName, SpacialGridInfo gridInfo);
+    /// <param name="worldSeed">What is generated anew for each cluster comes from it; the servers have the same.</param>
+    void LoadLevel(string levelName, SpacialGridInfo gridInfo, u64 worldSeed);
 
     /// <summary>The full list of game servers to connect to, as Link addresses (<c>host:port</c> means QUIC).</summary>
     void ServerList(string[] endpoints);

@@ -1,0 +1,34 @@
+// One floor, 32 km wide, with the Mandelbrot set on it. At the origin it has ever finer detail, so it shows how near the
+// camera gets before its near plane cuts the floor away. The other marked places have ever finer detail too, but further
+// out, where 32 bit positions are coarser: at the mirror image, 4 km away, the same lines break up near the floor.
+// Posts stand 1 m, 10 m, 100 m, 1 km and 10 km from the origin along x.
+{
+  "assets": {
+    "cube": "../Props/cube.obj",
+    "mandelbrot": "../Materials/mandelbrot.material.json",
+    "marble": "../Materials/marble.material.json"
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 11, "sunriseHeading": 25 },
+    "sky": { "enabled": true, "brightness": 1 },
+    "autoExposure": { "enabled": true }
+  },
+
+  "nodes": [
+    { "name": "Floor", "sublevel": {
+      "generator": "floor", "embedded": true,
+      "parameters": { "size": 32768, "block": "@cube#mesh/Cube", "material": "@mandelbrot", "postMaterial": "@marble" }
+    } },
+    { "name": "Fork", "position": [-202.19273, 0, -87.42698], "children": [
+      { "name": "Post", "position": [1, 1, 0], "scale": [0.1, 2, 0.1], "mesh": "@cube#mesh/Cube", "material": "@marble" }
+    ] },
+    { "name": "Mirror image", "position": [0, 0, -4000], "children": [
+      { "name": "Post", "position": [-1, 1, 0], "scale": [0.1, 2, 0.1], "mesh": "@cube#mesh/Cube", "material": "@marble" }
+    ] },
+    { "name": "Needle", "position": [-4000, 0, -2000], "children": [
+      { "name": "Post", "position": [-1, 1, 0], "scale": [0.1, 2, 0.1], "mesh": "@cube#mesh/Cube", "material": "@marble" }
+    ] },
+    { "name": "PlayerSpawn", "position": [0, 1, 4], "marker": "player_spawn", "tags": ["player_spawn"] }
+  ]
+}

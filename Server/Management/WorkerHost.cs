@@ -43,14 +43,14 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
     public ClusterManagerClient Client { get; set; } = null!;
 
     /// <summary>Replaces the running game instance, if any, with a new one for <paramref name="serverId"/>.</summary>
-    public void StartInstance(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level = null)
+    public void StartInstance(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level = null, u64 worldSeed = 0)
     {
         lock (_levelLock) _level = level;
         _ = Task.Run(async () =>
         {
             try
             {
-                await ReplaceInstanceAsync(serverId, gridInfo, assignment);
+                await ReplaceInstanceAsync(serverId, gridInfo, assignment, worldSeed);
             }
             catch (Exception e)
             {
@@ -69,7 +69,7 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
         }
     }
 
-    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment)
+    private async Task ReplaceInstanceAsync(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, u64 worldSeed)
     {
         await _instanceLock.WaitAsync();
         try
@@ -89,6 +89,7 @@ public sealed class WorkerHost(ILogger<WorkerHost> logger, IServiceProvider prov
             config.Id = serverId;
             config.TickSchedule = schedule;
             config.InitialRegion = assignment;
+            config.WorldSeed = worldSeed;
             string? level;
             lock (_levelLock) config.Level = level = _level;
 

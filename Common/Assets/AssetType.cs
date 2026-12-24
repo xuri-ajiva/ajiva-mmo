@@ -25,6 +25,12 @@ public enum AssetType : u16
 
     /// <summary>A short sound (<see cref="SoundBlobHeader"/>), only on the <see cref="AssetChannels.Audio"/> channel.</summary>
     Sound = 9,
+
+    /// <summary>
+    /// A level that is made of a seed wherever it is loaded (<see cref="Generation.GeneratorData"/>, for all channels).
+    /// Depends on everything it may use.
+    /// </summary>
+    Generator = 10,
 }
 
 /// <summary>

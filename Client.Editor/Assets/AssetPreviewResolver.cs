@@ -12,6 +12,9 @@ namespace Client.Editor.Assets;
 /// </summary>
 public static class AssetPreviewResolver
 {
+    /// <summary>How many meshes of a model are searched for one that is named without its place among them.</summary>
+    private const i32 MeshesSearched = 1024;
+
     /// <summary>Parses a 32-hex <see cref="AssetId"/> string (such as one dragged from the Catalog).</summary>
     public static bool TryParseDirectId(string? reference, out AssetId id)
     {
@@ -70,7 +73,7 @@ public static class AssetPreviewResolver
                             }
                             else
                             {
-                                for (var idx = 0; idx < 32; idx++)
+                                for (var idx = 0; idx < MeshesSearched; idx++)
                                 {
                                     var candidate = AssetId.FromKey($"{prefix}/mesh/{idx}/{rest}");
                                     if (catalogContains(candidate)) return candidate;

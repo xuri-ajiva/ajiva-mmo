@@ -29,6 +29,7 @@ using static BuiltIn;
 [WgslImport(typeof(LightsBuffer))]
 [WgslImport(typeof(ShadowUniforms))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(ShadowCommon))]
 public partial class ProbeCaptureShader
 {
@@ -132,6 +133,8 @@ public partial class ProbeCaptureShader
 
         var material = materials.Items[v.MaterialIndex];
         var flags = material.TextureFlags;
+        var positionDx = dpdx(v.WorldPosition.xyz);
+        var positionDy = dpdy(v.WorldPosition.xyz);
 
         var baseColorTexel = textureSample(uBaseColorTexture, uSampler, ShaderCommon.UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
         var normalTexel = textureSample(uNormalTexture, uSampler, ShaderCommon.UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1));
@@ -140,6 +143,8 @@ public partial class ProbeCaptureShader
         var occlusionTexel = textureSample(uOcclusionTexture, uSampler, ShaderCommon.UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
 
         var baseColor = material.BaseColorFactor;
+        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, v.WorldPosition.xyz,
+            positionDx, positionDy), baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;

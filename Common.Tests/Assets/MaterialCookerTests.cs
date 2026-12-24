@@ -82,7 +82,20 @@ public sealed class MaterialCookerTests : IDisposable
         Assert.Throws<InvalidDataException>(() => MaterialCooker.Apply(JsonNode.Parse("""{ "normalTexCoord": 2 }""")!.AsObject(), from, (_, _) => b));
     }
 
+    [Fact]
+    public void A_pattern_comes_from_the_base_unless_the_file_names_one()
+    {
+        MaterialData Apply(string source, MaterialData from) => MaterialCooker.Apply(JsonNode.Parse(source)!.AsObject(), from, (_, _) => default);
+
+        var floor = Apply("""{ "pattern": "Mandelbrot", "patternScale": 0.0005 }""", MaterialCooker.Plain);
+        Assert.Equal((SurfacePattern.Mandelbrot, 0.0005f), (floor.Pattern, floor.PatternScale));
+        Assert.Equal(floor, Apply("{}", floor));
+        Assert.Equal(SurfacePattern.None, Apply("""{ "pattern": "None" }""", floor).Pattern);
+    }
+
     [Theory]
+    [InlineData("""{ "pattern": "Mandelbrod" }""", "pattern")]
+    [InlineData("""{ "pattern": "Mandelbrot", "patternScale": 0 }""", "patternScale")]
     [InlineData("""{ "base": "loop.material.json" }""", "its own base")]
     [InlineData("""{ "base": "missing.material.json" }""", "does not exist")]
     [InlineData("""{ "base": "../Props/box.obj" }""", "neither")]

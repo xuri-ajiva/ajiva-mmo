@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using Common.Assets.Generation;
 using Common.Physics;
 using MemoryPack;
 
@@ -23,10 +24,9 @@ public static class LevelColliders
     /// </param>
     /// <exception cref="AssetLoadException">The level or one of its meshes can't be loaded.</exception>
     /// <exception cref="InvalidDataException">The asset isn't a level, or a blob is broken.</exception>
-    public static async Task<LevelColliderSet> LoadAsync(IAssetSource assets, string levelName,
+    public static async Task<LevelColliderSet> LoadAsync(IAssetSource assets, WorldRoot root,
         Func<Vector3, Vector3, bool>? wanted = null, CancellationToken token = default)
     {
-        var root = LevelAssetId(levelName);
         // A level can be there many times, and building a shape is most of the work.
         Dictionary<BlobHash, CollisionMesh> meshes = [];
         List<LevelColliderSet> sets = [await LoadOneAsync(assets, root, null, wanted, meshes, token)];
@@ -55,24 +55,24 @@ public static class LevelColliders
     }
 
     /// <summary>A level without those it streams; <see cref="LevelColliderSet.Streamed"/> names them.</summary>
-    /// <param name="root">The level the world was started with.</param>
     /// <param name="streamed">Load this one, which is streamed into it, instead.</param>
     /// <inheritdoc cref="LoadAsync"/>
-    public static Task<LevelColliderSet> LoadOneAsync(IAssetSource assets, AssetId root, StreamedLevel? streamed = null,
+    public static Task<LevelColliderSet> LoadOneAsync(IAssetSource assets, WorldRoot root, StreamedLevel? streamed = null,
         Func<Vector3, Vector3, bool>? wanted = null, CancellationToken token = default) =>
         LoadOneAsync(assets, root, streamed, wanted, [], token);
 
     /// <param name="loaded">The meshes that are there already; gets the others.</param>
-    private static async Task<LevelColliderSet> LoadOneAsync(IAssetSource assets, AssetId root, StreamedLevel? streamed,
+    private static async Task<LevelColliderSet> LoadOneAsync(IAssetSource assets, WorldRoot root, StreamedLevel? streamed,
         Func<Vector3, Vector3, bool>? wanted, Dictionary<BlobHash, CollisionMesh> loaded, CancellationToken token)
     {
-        var id = streamed?.Level ?? root;
+        var id = streamed?.Level ?? root.Level;
         var closure = await assets.LoadAsync(id, 0, AssetChannels.Collision, token: token);
         var entries = closure.Assets.ToDictionary(asset => asset.Id);
-        if (!entries.TryGetValue(id, out var level) || level.Type != AssetType.Level)
+        if (!entries.TryGetValue(id, out var level) || level.Type is not (AssetType.Level or AssetType.Generator))
             throw new InvalidDataException($"Asset {id} is not a level.");
 
-        var data = MemoryPackSerializer.Deserialize<LevelCollisionData>(Read(assets, level))
+        var generated = level.Type == AssetType.Generator ? GeneratedLevel.Of(level, assets.Blobs, streamed?.Seed ?? root.Seed) : null;
+        var data = generated?.Collision() ?? MemoryPackSerializer.Deserialize<LevelCollisionData>(Read(assets, level))
                    ?? throw new InvalidDataException($"Level {level.Name} has an empty collision blob.");
         if (streamed is { Placement: var placement })
             data = data with
@@ -93,7 +93,11 @@ public static class LevelColliders
         }
 
         var built = Build(data, meshes.GetValueOrDefault, wanted, closure.Revision);
-        return built with { ClosureAssets = entries.Keys.ToHashSet(), Streamed = StreamedLevel.In(data.SubLevels, root, streamed) };
+        return built with
+        {
+            ClosureAssets = entries.Keys.ToHashSet(), Streamed = StreamedLevel.In(data.SubLevels, root, streamed),
+            Generated = generated is null ? [] : [$"{streamed?.Name ?? level.Name} ({generated.Fingerprint()})"],
+        };
     }
 
     /// <param name="collisionBlob">A mesh's collision blob, or null when it has none.</param>
@@ -247,6 +251,11 @@ public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i
     /// <summary>Streamed levels that are missing, and why.</summary>
     public IReadOnlyList<string> Problems { get; init; } = [];
 
+    /// <summary>
+    /// The generated levels in it, with their fingerprints (<see cref="GeneratedLevel.Fingerprint"/>) for a log.
+    /// </summary>
+    public IReadOnlyList<string> Generated { get; init; } = [];
+
     /// <summary>Everything in the sets, at the revision of the first.</summary>
     public static LevelColliderSet Combine(IReadOnlyList<LevelColliderSet> sets) => sets is [var only] ? only :
         new([.. sets.SelectMany(set => set.Colliders)], sets.Sum(set => set.Skipped), sets[0].Revision)
@@ -257,5 +266,6 @@ public sealed record LevelColliderSet(IReadOnlyList<StaticCollider> Colliders, i
             ClosureAssets = sets.SelectMany(set => set.ClosureAssets).ToHashSet(),
             Streamed = [.. sets.SelectMany(set => set.Streamed)],
             Problems = [.. sets.SelectMany(set => set.Problems)],
+            Generated = [.. sets.SelectMany(set => set.Generated)],
         };
 }

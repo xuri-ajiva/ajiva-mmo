@@ -799,7 +799,7 @@ internal sealed class ShotLines(IAssetSource assets, Scene scene) : IDebugLineSo
     {
         (_physics, _level, _volumes) = (null, null, shot.Volumes);
         if (shot.Level is not { } name || !(shot.Colliders || shot.Volumes)) return;
-        _level = await LevelColliders.LoadAsync(assets, name);
+        _level = await LevelColliders.LoadAsync(assets, WorldRoot.Of(name, 0));
         if (!shot.Colliders) return;
         _physics = new PhysicsWorld();
         foreach (var collider in _level.Colliders)

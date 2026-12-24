@@ -1,0 +1,27 @@
+// One patch of generated forest, as the open world has them. Another seed is another forest.
+{
+  "assets": {
+    "cube": "../Props/cube.obj",
+    "shapes": "../Props/shapes.obj",
+    "stone": "../Props/shapes.obj#material/Stone",
+    "tree": "../Props/tree.prefab.json",
+    "bush": "../Props/bush.prefab.json",
+    "grass": "../Materials/grass.material.json"
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 9.4, "sunriseHeading": 25 },
+    "sky": { "enabled": true, "brightness": 1 },
+    "fog": { "enabled": true, "density": 0.004, "height": 0, "falloff": 40, "distance": 200, "skyStrength": 0.6 },
+    "autoExposure": { "enabled": true }
+  },
+
+  "nodes": [
+    { "name": "Ground", "position": [0, -1, 0], "scale": [200, 2, 200], "mesh": "@cube#mesh/Cube", "material": "@grass", "tags": ["outdoor", "anchor"] },
+    { "name": "Forest", "sublevel": {
+      "generator": "forest", "seed": 1, "embedded": true,
+      "parameters": { "radius": 60, "trees": ["@tree"], "plants": ["@bush"], "rocks": ["@shapes#mesh/Orb"], "rockMaterial": "@stone" }
+    } },
+    { "name": "PlayerSpawn", "position": [0, 1, 0], "marker": "player_spawn", "tags": ["player_spawn"] }
+  ]
+}

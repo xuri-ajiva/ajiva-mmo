@@ -1,5 +1,6 @@
 using System.Numerics;
 using Client.Game;
+using Client.Renderer.PbrRenderer;
 using Hexa.NET.ImGui;
 
 namespace Client.Editor.EditorLayers.Widgets;
@@ -37,6 +38,17 @@ internal sealed class CameraWidgets(PlayerCamera camera, WalkingPlayer player, P
         ImGui.SetItemTooltip("WASD walks, Shift runs, Space jumps, the right mouse button looks around.");
         if (player.State is { } state)
             ImGui.TextDisabled($"{state.Velocity.Length():F1} m/s, {(state.IsGrounded ? "on the ground" : "in the air")}");
+
+        ImGui.SeparatorText("Flying");
+        var speed = camera.FlyingSpeed;
+        if (ImGui.SliderFloat("Speed", ref speed, FreeCamera.MinMovementSpeed, FreeCamera.MaxMovementSpeed, "%.4g m/s", ImGuiSliderFlags.Logarithmic))
+            camera.FlyingSpeed = speed;
+        ImGui.SetItemTooltip("Also the mouse wheel while the right button is held. Shift is faster.");
+        var position = camera.ControlledPosition;
+        ImGui.TextUnformatted($"{position.X:F4}, {position.Y:F4}, {position.Z:F4}");
+        var farthest = MathF.Max(MathF.Abs(position.X), MathF.Max(MathF.Abs(position.Y), MathF.Abs(position.Z)));
+        ImGui.TextDisabled($"Positions here are {(MathF.BitIncrement(farthest) - farthest) * 1000:G3} mm apart");
+        ImGui.SetItemTooltip("They are 32 bit floats, so the farther from the origin, the coarser. Slower than one step a frame doesn't move.");
 
         ImGui.SeparatorText("Detached camera");
         var detached = camera.Detached;

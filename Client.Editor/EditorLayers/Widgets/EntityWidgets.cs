@@ -205,12 +205,13 @@ public class EntityWidgets(
                 {
                     ref var selectedInstance = ref selectedBuffer.InstanceInfos[(i32)_selectedInstanceId];
                     ImGui.Text($"Instance");
-                    ImGui.DragFloat4($"##Position", ref selectedInstance.Transform0Ref, 0.1f);
-                    ImGui.DragFloat4($"##Rotation", ref selectedInstance.Transform1Ref, 0.1f);
-                    ImGui.DragFloat4($"##Scale", ref selectedInstance.Transform2Ref, 0.1f);
-                    ImGui.DragFloat4($"##ScaleA", ref selectedInstance.Transform3Ref, 0.1f);
+                    var edited = ImGui.DragFloat4($"##Position", ref selectedInstance.Transform0Ref, 0.1f);
+                    edited |= ImGui.DragFloat4($"##Rotation", ref selectedInstance.Transform1Ref, 0.1f);
+                    edited |= ImGui.DragFloat4($"##Scale", ref selectedInstance.Transform2Ref, 0.1f);
+                    edited |= ImGui.DragFloat4($"##ScaleA", ref selectedInstance.Transform3Ref, 0.1f);
                     ImGui.Text("Highlight Color");
-                    ImGui.ColorEdit4($"##HighlightColor", ref selectedInstance.HighlightColorRef);
+                    edited |= ImGui.ColorEdit4($"##HighlightColor", ref selectedInstance.HighlightColorRef);
+                    if (edited) selectedBuffer.InstancesEdited();
                 }
             }
 

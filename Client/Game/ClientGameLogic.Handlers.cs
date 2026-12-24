@@ -8,9 +8,9 @@ public partial class ClientGameLogic
 {
     private readonly HashSet<ComponentTypeId> _unknownComponents = [];
 
-    public void LoadLevel(string levelName)
+    public void LoadLevel(string levelName, u64 worldSeed)
     {
-        _scene.LoadLevel(levelName);
+        _scene.LoadLevel(levelName, worldSeed);
     }
 
     /// <summary>

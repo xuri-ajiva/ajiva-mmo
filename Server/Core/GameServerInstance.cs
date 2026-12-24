@@ -24,6 +24,8 @@ public class GameServerInstanceConfig
     public RegionAssignment InitialRegion { get; set; } = new();
     /// <summary>The level assigned by the cluster manager, if any; overrides <see cref="ServerConfiguration.Level"/>.</summary>
     public string? Level { get; set; }
+    /// <summary>The cluster manager's; see <see cref="Common.Assets.WorldRoot"/>.</summary>
+    public u64 WorldSeed { get; set; }
     /// <summary>When this instance's ticks happen; synced with the cluster manager before the instance starts.</summary>
     public TickSchedule TickSchedule { get; set; } = new(0, TimeSpan.FromMilliseconds(50));
 

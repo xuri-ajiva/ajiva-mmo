@@ -216,14 +216,18 @@ public sealed partial record LevelZone(
 public readonly partial record struct LevelSubLevelLod(f32 Distance, AssetId Level);
 
 /// <summary>
-/// Another level that is part of this one, by <see cref="Level"/> (or <see cref="Generator"/>): whoever loads this
-/// level loads the latest version of that one, once it is near. It isn't a catalog dependency of the parent level.
+/// Another level that is part of this one: whoever loads this level loads the latest version of that one, once it is
+/// near. It isn't a catalog dependency of the parent level.
 /// </summary>
+/// <param name="Level">An <see cref="AssetType.Level"/>, or an <see cref="AssetType.Generator"/> that makes one.</param>
+/// <param name="Generator">The name of what made it or makes it; null if nothing did.</param>
+/// <param name="Seed">For an <see cref="AssetType.Generator"/>.</param>
 /// <param name="BoundsMin">
 /// In the sub-level's own space, as <paramref name="BoundsMax"/>. Measured when the parent is cooked, so they are out
 /// of date once the sub-level grows.
 /// </param>
 /// <param name="LoadDistance"><see cref="AnyDistance"/> if it is always there with the parent.</param>
+/// <param name="UsesWorldSeed">Its seed comes from that of the world and its place in there instead (<see cref="WorldRoot"/>).</param>
 [MemoryPackable]
 public sealed partial record LevelSubLevel(
     string Name,
@@ -238,7 +242,8 @@ public sealed partial record LevelSubLevel(
     f32 UnloadDistance,
     IReadOnlyList<LevelSubLevelLod> Lods,
     IReadOnlyList<string>? Tags,
-    Vector3 Scale)
+    Vector3 Scale,
+    bool UsesWorldSeed = false)
 {
     public const f32 AnyDistance = f32.PositiveInfinity;
 }

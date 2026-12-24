@@ -112,15 +112,34 @@ public sealed class DetailWalkTests
         var walk = Walk(Lamp(DetailViewKind.Picture), far);
         var seen = _mesh.Sight;
 
-        Assert.False(walk.LookOn(draws, TimeSpan.Zero));
-        Assert.False(walk.LookOn(draws, TimeSpan.Zero));
+        Assert.False(walk.LookOn(draws, [], TimeSpan.Zero));
+        Assert.False(walk.LookOn(draws, [], TimeSpan.Zero));
         Assert.Equal(seen, _mesh.Sight);
-        Assert.True(walk.LookOn(draws, TimeSpan.Zero));
+        Assert.True(walk.LookOn(draws, [], TimeSpan.Zero));
         Assert.True(_mesh.Sight > seen);
 
         walk.Clear();
-        Assert.False(walk.LookOn(draws, TimeSpan.Zero));
-        Assert.True(walk.LookOn(draws, TimeSpan.MaxValue));
+        Assert.False(walk.LookOn(draws, [], TimeSpan.Zero));
+        Assert.True(walk.LookOn(draws, [], TimeSpan.MaxValue));
+    }
+
+    [Fact]
+    public async Task Moving_draws_take_several_frames_too_and_may_come_and_go()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        using var crowd = Draw(gpu, AlphaMode.Opaque, [.. Enumerable.Repeat(At(20), 200), At(11)]);
+        using var other = Draw(gpu, AlphaMode.Opaque, At(20));
+        var walk = Walk(Lamp(DetailViewKind.Picture), other);
+        var seen = _mesh.Sight;
+
+        Assert.False(walk.LookOn([], [crowd], TimeSpan.Zero));
+        Assert.Equal(seen, _mesh.Sight);
+        Assert.False(walk.LookOn([], [crowd], TimeSpan.Zero));
+        Assert.True(_mesh.Sight > seen, "The last one is near.");
+        Assert.True(walk.LookOn([], [crowd], TimeSpan.Zero));
+
+        Assert.False(walk.LookOn([], [other, crowd], TimeSpan.Zero), "One more has come.");
+        Assert.True(walk.LookOn([], [crowd], TimeSpan.Zero));
     }
 
     [Fact]

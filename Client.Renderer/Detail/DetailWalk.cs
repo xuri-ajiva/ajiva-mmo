@@ -55,7 +55,14 @@ public sealed class DetailWalk
     private readonly List<i32> _near = []; // Those that see the draw.
     private readonly List<(StreamedAsset Texture, f32 PerUnit)> _textures = [];
 
+    /// <summary>How many instances of a moving draw to look at before looking at the clock.</summary>
+    private const i32 InstancesAtOnce = 128;
+
     private i32 _next;
+
+    // Moving draws come and go between frames, so their places in the list say nothing.
+    private readonly HashSet<PbrInstancedMeshBuffer> _looked = [];
+    private (PbrInstancedMeshBuffer? Draw, i32 Next) _partly;
 
     private struct Looker
     {
@@ -69,7 +76,8 @@ public sealed class DetailWalk
     public void Clear()
     {
         _views.Clear();
-        _next = 0;
+        _looked.Clear();
+        (_next, _partly) = (0, default);
     }
 
     /// <returns>Its number, for <see cref="ChangesFor"/>.</returns>
@@ -92,28 +100,44 @@ public sealed class DetailWalk
     /// <param name="moving">Whether they are drawn into sun shadows anew every frame.</param>
     public void Look(IReadOnlyList<PbrInstancedMeshBuffer> draws, bool moving)
     {
-        foreach (var draw in draws) Look(draw, moving);
+        foreach (var draw in draws) Look(draw, moving, draw.InstanceInfos);
     }
 
     /// <summary>
-    /// Like <see cref="Look(IReadOnlyList{PbrInstancedMeshBuffer}, bool)"/> for draws that don't move, going on where the
-    /// last call stopped.
+    /// Like <see cref="Look(IReadOnlyList{PbrInstancedMeshBuffer}, bool)"/> for draws that don't move and then for those
+    /// that do, going on where the last call stopped.
     /// </summary>
     /// <param name="most">Stops after about this long.</param>
     /// <returns>Whether that was all of them.</returns>
-    public bool LookOn(IReadOnlyList<PbrInstancedMeshBuffer> draws, TimeSpan most)
+    public bool LookOn(IReadOnlyList<PbrInstancedMeshBuffer> draws, IReadOnlyList<PbrInstancedMeshBuffer> moving, TimeSpan most)
     {
         var start = Stopwatch.GetTimestamp();
         while (_next < draws.Count)
         {
-            Look(draws[_next++], moving: false);
-            if (_next % 16 == 0 && Stopwatch.GetElapsedTime(start) >= most) break;
+            var draw = draws[_next++];
+            Look(draw, moving: false, draw.InstanceInfos);
+            if (_next % 16 == 0 && Stopwatch.GetElapsedTime(start) >= most) return false;
         }
 
-        return _next >= draws.Count;
+        foreach (var draw in moving)
+        {
+            if (_looked.Contains(draw)) continue;
+            var next = ReferenceEquals(_partly.Draw, draw) ? _partly.Next : 0;
+            while (next < draw.InstanceInfos.Length)
+            {
+                var end = Math.Min(next + InstancesAtOnce, draw.InstanceInfos.Length);
+                Look(draw, moving: true, draw.InstanceInfos[next..end]);
+                _partly = (draw, next = end);
+                if (Stopwatch.GetElapsedTime(start) >= most) return false;
+            }
+
+            _looked.Add(draw);
+        }
+
+        return true;
     }
 
-    private void Look(PbrInstancedMeshBuffer draw, bool moving)
+    private void Look(PbrInstancedMeshBuffer draw, bool moving, ReadOnlySpan<SceneInstance> instances)
     {
         if (draw.MeshPending) return;
         var mesh = draw.Mesh.Data.Detail is { Steps.Length: > 0 } detail ? detail : null;
@@ -145,7 +169,7 @@ public sealed class DetailWalk
         var shapePassing = mesh?.PassingError ?? 0;
         f32 texturePassing = 0;
         foreach (var (texture, perUnit) in _textures) texturePassing = MathF.Max(texturePassing, texture.PassingError * perUnit);
-        foreach (ref readonly var instance in draw.InstanceInfos)
+        foreach (ref readonly var instance in instances)
         {
             var transform = instance.GetTransform();
             var center = Vector3.Transform(geometry.Center, transform);

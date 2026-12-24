@@ -62,6 +62,7 @@ public sealed class EntityDraws(NClientEcsWorld world)
         foreach (var entry in _entries)
         {
             var instances = entry.Draw.InstanceInfos;
+            entry.Draw.InstancesEdited();
             for (var i = 0; i < entry.Count; i++)
                 instances[i].HighlightColorRef = grid is not null && world.Position.TryGet(entry[i], out var at)
                     ? ChunkColor(grid.GetChunkCoord(at.Value, at.Level))
