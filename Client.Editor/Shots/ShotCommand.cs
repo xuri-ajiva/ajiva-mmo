@@ -460,7 +460,7 @@ internal static class ShotCommand
                     var details = scene.Assets!.Details.State;
                     logger.LogInformation("{Camera} settled after {Milliseconds} ms, with {Megabytes:F1} MB of meshes and textures, {Refused:F1} MB more don't fit",
                         view.Name, time.ElapsedMilliseconds, details.Bytes / 1048576.0, details.RefusedBytes / 1048576.0);
-                    if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, timer, timedFrames), renderer.CameraMeshlets ?? default));
+                    if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, view, timer, timedFrames), renderer.CameraMeshlets ?? default));
                 }
 
                 return timings;
@@ -579,7 +579,7 @@ internal static class ShotCommand
         }
 
         /// <summary>Renders <paramref name="frames"/> frames and returns the median of each time.</summary>
-        private async Task<GpuFrameTimes> TimeAsync(ShotFile shot, GpuTimer timer, u32 frames)
+        private async Task<GpuFrameTimes> TimeAsync(ShotFile shot, ShotCamera view, GpuTimer timer, u32 frames)
         {
             (renderer.GpuTimer, renderer.CountMeshlets) = (timer, true);
             try
@@ -587,6 +587,7 @@ internal static class ShotCommand
                 var samples = new List<GpuFrameTimes>();
                 for (var i = 0; i < frames; i++)
                 {
+                    camera.SetPosition(view.PositionVector + view.StepVector * i);
                     Frame(shot);
                     samples.Add(await timer.ReadAsync(gpu.Queue) ??
                                 throw new InvalidOperationException("The renderer timed no pass."));
@@ -738,7 +739,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
         if (shot.Cameras is not { Length: > 0 }) throw new InvalidDataException("It has no cameras.");
         if (shot is { Level: not null, Document: not null }) throw new InvalidDataException("It names a level and a document.");
         if (shot.Width == 0 || shot.Height == 0) throw new InvalidDataException("Width and height must be above 0.");
-        foreach (var camera in shot.Cameras) _ = camera.PositionVector;
+        foreach (var camera in shot.Cameras) _ = (camera.PositionVector, camera.StepVector);
         foreach (var entity in shot.Entities ?? []) _ = (entity.PositionVector, entity.RotationQuaternion, entity.ScaleVector);
         return shot.Document is { } document
             ? shot with { Document = Path.GetFullPath(document, Path.GetDirectoryName(Path.GetFullPath(path))!) }
@@ -835,10 +836,12 @@ internal sealed class ShotLines(IAssetSource assets, Scene scene) : IDebugLineSo
 /// <param name="Observes">
 /// Another camera this one looks at from outside: only what that one sees is drawn, and its view as lines.
 /// </param>
+/// <param name="Step">How far it moves from one timed frame to the next, to measure what is only drawn when it does.</param>
 internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f32 Pitch = 0, f32? Fov = null,
-    ShotCamera? Observes = null)
+    ShotCamera? Observes = null, f32[]? Step = null)
 {
     public Vector3 PositionVector => ShotFile.ToVector(Position, default, $"Camera {Name}'s position");
+    public Vector3 StepVector => ShotFile.ToVector(Step, default, $"Camera {Name}'s step");
 }
 
 /// <param name="Rotation">Yaw, pitch and roll in degrees.</param>

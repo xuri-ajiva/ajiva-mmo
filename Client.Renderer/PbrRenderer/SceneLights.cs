@@ -221,12 +221,12 @@ internal class SceneLights
     }
 
     private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null, bool inProbes = true, Vector4 cone = default,
-        f32 size = 0, f32 dullness = 0)
+        f32 size = 0, f32 dullness = 0, Vector3 direction = default, f32 outerAngle = 180)
     {
         var id = explicitId ?? (u64)_allPoints.Count;
         _allPoints.Add(new PointEntry(id, position, color, radius, castShadows, inProbes, cone, size, dullness));
         if (castShadows)
-            _shadowPoints.Add(new ShadowLight(id, position, radius, moves));
+            _shadowPoints.Add(new ShadowLight(id, position, radius, moves, direction, outerAngle));
     }
 
     private void AddEntityLights(NClientEcsWorld world)
@@ -301,10 +301,12 @@ internal class SceneLights
                 }
             }
 
+            var isSpot = light.Kind == LevelLightKind.Spot;
             Add(position, light.Color * intensity, light.Radius, moves, light.CastShadows,
                 inProbes: light.Motion?.Kind is not (LevelLightMotionKind.Approach or LevelLightMotionKind.Blink or LevelLightMotionKind.Carried),
-                cone: light.Kind == LevelLightKind.Spot ? Cone(direction, light.InnerAngle, light.OuterAngle) : default,
-                size: light.Size, dullness: 1 - light.Highlights);
+                cone: isSpot ? Cone(direction, light.InnerAngle, light.OuterAngle) : default,
+                size: light.Size, dullness: 1 - light.Highlights,
+                direction: isSpot ? direction : default, outerAngle: isSpot ? light.OuterAngle : 180);
         }
     }
 

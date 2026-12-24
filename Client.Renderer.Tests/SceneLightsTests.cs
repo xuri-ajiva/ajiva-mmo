@@ -133,6 +133,21 @@ public sealed class SceneLightsTests
     }
 
     [Theory]
+    [InlineData(LevelLightKind.Spot, 25)]
+    [InlineData(LevelLightKind.Point, 180)]
+    public void Shadows_of_a_spot_light_are_drawn_only_where_it_shines(LevelLightKind kind, float angle)
+    {
+        var lights = new SceneLights();
+        lights.SetLevelLights([Lamp(new LevelLightMotion(LevelLightMotionKind.Carried)) with { Kind = kind, OuterAngle = 25 }]);
+        lights.Animate(0, viewer: (Vector3.Zero, Vector3.UnitX));
+
+        var light = Assert.Single(lights.Points.ToArray());
+
+        Assert.Equal(angle, light.OuterAngle);
+        if (kind == LevelLightKind.Spot) Assert.True(Vector3.Distance(Vector3.UnitX, light.Direction) < 1e-4f, $"Got {light.Direction}");
+    }
+
+    [Theory]
     [InlineData(12, 1, 0)]
     [InlineData(12, 0, 1)]
     [InlineData(20, 1, 1)]

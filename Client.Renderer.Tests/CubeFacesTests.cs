@@ -29,6 +29,34 @@ public sealed class CubeFacesTests
     }
 
     [Fact]
+    public void The_angle_to_a_face_is_that_to_the_nearest_direction_it_shows()
+    {
+        const int steps = 60;
+        var random = new Random(5);
+        for (var i = 0; i < 40; i++)
+        {
+            var direction = Vector3.Normalize(new Vector3(random.NextSingle(), random.NextSingle(), random.NextSingle()) - new Vector3(0.5f));
+            for (var face = 0; face < CubeFaces.Count; face++)
+            {
+                var matrix = CubeFaces.ViewProjection(face, Vector3.Zero, Near, Far);
+                var right = new Vector3(matrix.M11, matrix.M21, matrix.M31);
+                var up = new Vector3(matrix.M12, matrix.M22, matrix.M32);
+                var forward = new Vector3(matrix.M14, matrix.M24, matrix.M34);
+                var nearest = MathF.PI;
+                for (var x = -steps; x <= steps; x++)
+                    for (var y = -steps; y <= steps; y++)
+                    {
+                        var shown = Vector3.Normalize(forward + right * x / steps + up * y / steps);
+                        nearest = MathF.Min(nearest, MathF.Acos(Math.Clamp(Vector3.Dot(shown, direction), -1, 1)));
+                    }
+
+                var angle = CubeFaces.AngleTo(face, direction);
+                Assert.True(angle <= nearest + 1e-3f && angle >= nearest - 0.02f, $"{direction} to face {face}: {angle}, not {nearest}");
+            }
+        }
+    }
+
+    [Fact]
     public void Depth_runs_from_one_at_the_near_plane_to_zero_at_the_reach()
     {
         for (var face = 0; face < CubeFaces.Count; face++)
