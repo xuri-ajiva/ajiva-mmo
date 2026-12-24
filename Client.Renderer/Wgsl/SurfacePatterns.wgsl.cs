@@ -31,9 +31,10 @@ public static partial class SurfacePatterns
     /// <param name="scale">Units of the pattern per metre; natural ones are life-size at 1.</param>
     /// <param name="wetness">From 0 to 1; only natural patterns get wet: darker, and smooth where water stands.</param>
     /// <param name="right">How far the position moves to the next pixel on the right, and <paramref name="below"/> to that below.</param>
+    /// <param name="toViewer">From the position to the camera.</param>
     /// <param name="plain">Whether averages are enough for natural patterns, for what covers only a part of a pixel.</param>
     public static PatternedSurface PatternAt(u32 pattern, f32 scale, f32 wetness, vec3 position, vec3 normal, vec3 right, vec3 below,
-        bool plain)
+        vec3 toViewer, bool plain)
     {
         // So large that no detail is left.
         const f32 plainPixel = 1000.0f;
@@ -59,7 +60,13 @@ public static partial class SurfacePatterns
 
         if (pattern == 3u)
         {
-            return Gravel(ground, pixel, wetness, normal);
+            var longest = vec2(right.x, right.z) * scale;
+            if (pixelBelow > pixelRight)
+            {
+                longest = vec2(below.x, below.z) * scale;
+            }
+
+            return GravelAlong(ground, longest, select(min(pixelRight, pixelBelow) * scale, plainPixel, plain), wetness, normal, toViewer);
         }
 
         if (pattern == 4u)
@@ -230,15 +237,56 @@ public static partial class SurfacePatterns
         return new PatternedSurface(color, mix(rough, 0.11f, film), bent);
     }
 
+    /// <summary>
+    /// <see cref="Gravel"/> in a pixel that is longer than wide. Looked up at several places along it, stones show about
+    /// as far away as they do from above.
+    /// </summary>
+    /// <param name="longest">The pixel's longer side, on the ground.</param>
+    /// <param name="width">Of its shorter side.</param>
+    public static PatternedSurface GravelAlong(vec2 at, vec2 longest, f32 width, f32 wetness, vec3 normal, vec3 toViewer)
+    {
+        const f32 most = 6.0f;
+        const f32 stone = 0.028f;
+        var height = length(longest);
+        // One place is enough for each half stone, and where none show.
+        var places = select(clamp(ceil(height / max(width, stone * 0.5f)), 1.0f, most), 1.0f, width > 2.0f * stone);
+        var pixel = max(width, height / places);
+        var color = vec3(0.0f);
+        var bent = vec3(0.0f);
+        var rough = 0.0f;
+        for (var i = 0.0f; i < places; i += 1.0f)
+        {
+            var part = Gravel(at + longest * ((i + 0.5f) / places - 0.5f), pixel, wetness, normal);
+            color += part.Color;
+            bent += part.Normal;
+            rough += part.Roughness;
+        }
+
+        // Seen flat, stones show the sides that face the viewer. The average of many has to lean that way, or it would
+        // be darker in the viewer's own light than the stones close by.
+        var hidden = 1.0f - Resolved(stone, pixel);
+        var across = vec2(toViewer.x, toViewer.z);
+        var away = max(length(across), 1e-4f);
+        var lean = 0.12f * exp(-3.5f * abs(toViewer.y) / away) * hidden;
+        var leaning = bent / places + vec3(across.x, 0.0f, across.y) * (lean / away);
+        return new PatternedSurface(color / places, rough / places, normalize(leaning));
+    }
+
     /// <summary>Loose crushed stone.</summary>
     public static PatternedSurface Gravel(vec2 at, f32 pixel, f32 wetness, vec3 normal)
     {
         const f32 size = 0.028f;
         var tone = 0.75f + 0.5f * Noise(at * 1.7f);
+        // Of the stones below.
+        var average = vec3(0.846f, 0.827f, 0.815f);
         var color = vec3(tone * 0.8f);
         var tilt = vec2(0.0f, 0.0f);
         var shown = Resolved(size, pixel);
-        if (shown > 0.0f)
+        if (shown <= 0.0f)
+        {
+            color = color * average;
+        }
+        else
         {
             // Bent a little, so edges are not straight.
             var bend = vec2(Noise(at * 60.0f), Noise(at * 60.0f + 31.0f)) - 0.5f;
@@ -248,7 +296,7 @@ public static partial class SurfacePatterns
             var kind = fract(stone.w * 17.31f);
             var big = (0.6f + 0.6f * stone.w) * (0.55f + 0.75f * smoothstep(0.1f, 0.6f, stone.z)) * mix(vec3(0.92f, 0.98f, 1.08f), vec3(1.12f, 1.0f, 0.86f), kind);
             var grit = vec3(0.16f + 0.4f * small.w) * smoothstep(0.0f, 0.4f, small.z);
-            color = color * mix(vec3(1.0f), mix(grit, big, top) * 1.45f, shown);
+            color = color * mix(average, mix(grit, big, top) * 1.45f, shown);
             // Each stone lies its own way.
             var way = vec2(stone.w, kind) * 2.0f - 1.0f;
             tilt = (way * 0.5f - vec2(stone.x, stone.y) * 0.8f) * shown * top;

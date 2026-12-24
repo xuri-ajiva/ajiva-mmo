@@ -142,7 +142,7 @@ public partial class PbrDepthPrepassShader
         }
 
         var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition,
-            normalize(v.WorldNormal), positionDx, positionDy, false);
+            normalize(v.WorldNormal), positionDx, positionDy, ubScene.CameraPosition - v.WorldPosition, false);
         var N = pattern.Normal;
         if ((flags & TEX_NORMAL) != 0u)
         {

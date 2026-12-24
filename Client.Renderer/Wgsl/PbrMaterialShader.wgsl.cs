@@ -256,7 +256,7 @@ public partial class PbrMaterialShader
 
         var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, P, geometricNormal,
             ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Right - at.Weights),
-            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights), !isMain);
+            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights), ubScene.CameraPosition - P, !isMain);
         baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
 
         var N = pattern.Normal;

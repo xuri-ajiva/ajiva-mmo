@@ -158,7 +158,7 @@ public partial class PbrGBufferShader
         // --- Base Color & Alpha ---
         var baseColor = material.BaseColorFactor;
         var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition.xyz,
-            v.WorldNormal, positionDx, positionDy, false);
+            v.WorldNormal, positionDx, positionDy, ubScene.CameraPosition - v.WorldPosition.xyz, false);
         baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {

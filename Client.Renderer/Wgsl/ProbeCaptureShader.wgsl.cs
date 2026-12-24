@@ -146,7 +146,7 @@ public partial class ProbeCaptureShader
         var geometricNormal = normalize(v.WorldNormal);
         var baseColor = material.BaseColorFactor;
         var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition.xyz,
-            geometricNormal, positionDx, positionDy, false);
+            geometricNormal, positionDx, positionDy, ubCapture.ProbePosition - v.WorldPosition.xyz, false);
         baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
