@@ -78,6 +78,14 @@ public abstract class LinkTransportStream(Stream stream, i64 id) : IAsyncDisposa
     /// <summary>Tells the peer nothing more will be written. Data already written is still delivered.</summary>
     public abstract void CompleteWrites();
 
+    /// <summary>
+    /// What awaits a read of this stream from now on never blocks, so the transport may continue it on the thread that
+    /// received the data. A transport that can't make use of that ignores it.
+    /// </summary>
+    public virtual void ContinueReadsInline()
+    {
+    }
+
     public virtual ValueTask DisposeAsync() => Stream.DisposeAsync();
 
     public override string ToString() => $"{GetType().Name}({Id})";

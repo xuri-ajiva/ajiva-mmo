@@ -65,8 +65,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     private readonly Queue<LinkMuxStream> _ready = new();
     private readonly Channel<LinkMuxStream> _accepted =
         Channel.CreateUnbounded<LinkMuxStream>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
-        { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+    private readonly LinkWakeSignal _wake = new();
     private readonly TaskCompletionSource _closeSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _stop = new();
     private readonly LinkMuxStream _handshake;
@@ -246,8 +245,8 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                     case WorkKind.None:
                         if (_outputLength > 0)
                             await FlushOutputAsync();
-                        if (!await _wake.Reader.WaitToReadAsync()) return;
-                        _wake.Reader.TryRead(out _);
+                        if (Volatile.Read(ref _terminal) is not null) return;
+                        await _wake.WaitAsync();
                         break;
                     case WorkKind.Ping:
                         await WriteControlAsync(ControlKind.Ping, null);
@@ -331,7 +330,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
         _ready.Enqueue(stream);
     }
 
-    private void Wake() => _wake.Writer.TryWrite(true);
+    private void Wake() => _wake.Set();
 
     [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
     private async ValueTask WriteFrameAsync(u32 channel, ReadOnlyMemory<u8> payload)
@@ -557,7 +556,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
             }
         }
 
-        _wake.Writer.TryComplete();
+        Wake(); // the writer sees that it is over
         _accepted.Writer.TryComplete();
         _closeSent.TrySetResult();
         _stop.Cancel();

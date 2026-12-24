@@ -126,14 +126,27 @@ public class GameServerInstance(
             if (traced.Tick != 0 && info.Ticks != traced.Tick)
                 trace.Activity?.SetTag("ajiva.tick.requested", traced.Tick); // the call came too late for it
             RpcTraceContext.LimitConnections(trace.Activity, TracedTickConnections);
-            systemManager.Tick(info);
+            TickSystems(info);
         }
         else
         {
-            systemManager.Tick(info);
+            TickSystems(info);
         }
 
         metrics.SetWorldSize(_networkSystem.PlayerCount, _world.EntityCount);
+    }
+
+    private void TickSystems(UpdateInfo info)
+    {
+        _networkSystem.HoldSends();
+        try
+        {
+            systemManager.Tick(info);
+        }
+        finally
+        {
+            _networkSystem.SendHeld();
+        }
     }
 
     /// <summary>

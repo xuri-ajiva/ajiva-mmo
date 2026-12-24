@@ -58,11 +58,18 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     private readonly Instrumentation? _instrumentation;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly LinkSendBuffer _sendBuffer = new(SendBufferLimit);
+    private readonly LinkSendHold _hold = new();
     private readonly ConcurrentDictionary<IRpcSystemDescriptor, LinkSendBuffer> _systemSendBuffers = new();
     private readonly ConcurrentDictionary<Type, LinkStream> _outbound = new();
+
+    /// <summary>Those of <see cref="_outbound"/>. Replaced when one is added.</summary>
+    private volatile LinkStream[] _outboundStreams = [];
     private readonly ConcurrentDictionary<Type, RecordingOutbound> _recordingOutbound = new();
     private volatile LinkRecordingTarget? _recording;
     private readonly ConcurrentDictionary<i64, InboundChannel> _inbound = new();
+
+    /// <summary>The channels of <see cref="_inbound"/> that <see cref="Poll"/> dispatches. Guarded by <see cref="_modeLock"/>.</summary>
+    private InboundChannel[] _polled = [];
     private readonly ConcurrentBag<Task> _tasks = [];
     private readonly TaskCompletionSource<LinkDisconnectInfo> _closed =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -224,7 +231,9 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 : _sendBuffer;
             _outbound[descriptor.SystemType] = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
                 sendBuffer, OnSendBufferFull, new LinkChannelCounters(descriptor, LinkDirection.Transmit),
-                descriptor.MaxPayloadBytes, connection: this);
+                descriptor.MaxPayloadBytes, connection: this,
+                hold: descriptor.DispatchMode == RpcDispatch.OnArrival ? null : _hold);
+            _outboundStreams = [.. _outbound.Values];
         }
     }
 
@@ -307,6 +316,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 {
                     if (_inbound.Values.Any(c => c.MappingId == id) || !_inbound.TryAdd(stream.Id, channel))
                         throw new RpcProtocolException($"Peer opened a second stream for {_registry.Describe(mapping.SystemId)}.");
+                    if (!channel.OnArrival) _polled = [.. _polled, channel];
                     if (channel.OnArrival)
                         StartChannelLoop(channel, _owner);
                     else if (_mode == PollMode.Continuous)
@@ -381,11 +391,34 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             }
 
             _mode = PollMode.Manual;
-            foreach (var channel in _inbound.Values)
-            {
-                if (!channel.OnArrival)
-                    PollChannel(channel, context);
-            }
+            foreach (var channel in _polled) PollChannel(channel, context);
+        }
+    }
+
+    /// <summary>
+    /// From now on calls wait for <see cref="SendHeld"/>, so that everything a tick has for the peer leaves together.
+    /// Systems that are dispatched on arrival (<see cref="RpcDispatch.OnArrival"/>) are exempt: they measure time.
+    /// </summary>
+    public void HoldSends() => _hold.Active = true;
+
+    /// <summary>
+    /// Ends <see cref="HoldSends"/> and hands the calls that waited to the transport on this thread, as far as it takes
+    /// them at once. Doesn't wait for the network. Call it without holding locks.
+    /// </summary>
+    public void SendHeld()
+    {
+        _hold.Active = false;
+        Interlocked.MemoryBarrier(); // see LinkStream.FlushUnlessHeld
+        if (!_hold.AnyWaiting) return;
+        _hold.AnyWaiting = false;
+        LinkSendScheduler.Collect();
+        try
+        {
+            foreach (var stream in _outboundStreams) stream.SendHeld();
+        }
+        finally
+        {
+            LinkSendScheduler.RunCollected();
         }
     }
 

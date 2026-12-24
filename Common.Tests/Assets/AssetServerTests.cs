@@ -217,6 +217,9 @@ public sealed class AssetServerTests : IAsyncDisposable
         _catalogs.Publish(new AssetCatalog(1, [Entry("same", one), Entry("differs", one)]));
         await ConnectAsync();
         Proxy<IAssetCatalog>().FollowRevisions(true);
+        // Publishing is another system, whose calls may overtake this one: wait until the server has answered here.
+        Proxy<IAssetCatalog>().ListAssets(1, 0, AssetType.None);
+        Assert.IsType<FakeClient.AssetsReceived>(await _client.NextCatalogEvent(Token));
 
         Proxy<IAssetPublish>().Publish(1, 1, [Entry("same", one), Entry("differs", two), Entry("new", one)], []);
 

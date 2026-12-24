@@ -67,43 +67,44 @@ public sealed class LinkDispatchTests
             await server.Link.DisposeAsync();
         }
     }
+}
 
-    private sealed class Receiver : IPolledCalls, IArrivalCalls
+/// <summary>Keeps the values it is called with.</summary>
+internal sealed class Receiver : IPolledCalls, IArrivalCalls, ISecondPolledCalls
+{
+    private readonly List<i32> _seen = [];
+    private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public List<i32> Seen
     {
-        private readonly List<i32> _seen = [];
-        private TaskCompletionSource _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-        public List<i32> Seen
+        get
         {
-            get
-            {
-                lock (_seen) return [.. _seen];
-            }
+            lock (_seen) return [.. _seen];
         }
+    }
 
-        public void Call(i32 value)
+    public void Call(i32 value)
+    {
+        lock (_seen)
         {
+            _seen.Add(value);
+            _changed.TrySetResult();
+            _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    public async Task<List<i32>> TakeAsync(i32 count, CancellationToken token)
+    {
+        while (true)
+        {
+            Task changed;
             lock (_seen)
             {
-                _seen.Add(value);
-                _changed.TrySetResult();
-                _changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (_seen.Count >= count) return [.. _seen];
+                changed = _changed.Task;
             }
-        }
 
-        public async Task<List<i32>> TakeAsync(i32 count, CancellationToken token)
-        {
-            while (true)
-            {
-                Task changed;
-                lock (_seen)
-                {
-                    if (_seen.Count >= count) return [.. _seen];
-                    changed = _changed.Task;
-                }
-
-                await changed.WaitAsync(token);
-            }
+            await changed.WaitAsync(token);
         }
     }
 }

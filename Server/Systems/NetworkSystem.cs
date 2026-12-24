@@ -78,6 +78,18 @@ public partial class NetworkSystem(
 
     public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
 
+    /// <summary>
+    /// The tick starts: what its systems tell the players is kept, so that each player gets it in one packet at the end.
+    /// </summary>
+    public void HoldSends() => _server.HoldSends();
+
+    /// <summary>The tick is over. Call it without the world's lock.</summary>
+    public void SendHeld()
+    {
+        using var send = Instrumentation.NamedTrace("SendHeld");
+        _server.SendHeld(LoopThreads.Shared);
+    }
+
     public void Tick(UpdateInfo info)
     {
         using var poll = Instrumentation.NamedTrace("PollPackets");

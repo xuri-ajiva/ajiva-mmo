@@ -3,6 +3,7 @@ using System.Net;
 using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Common.Rpc;
+using Common.Systems;
 using Interception;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -28,6 +29,10 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
     private ILinkTransportListener? _listener;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<LinkServerConnection, byte> _connections = new();
+
+    /// <summary>Those that <see cref="HoldSends"/> holds.</summary>
+    private readonly List<LinkServerConnection> _held = [];
+    private Action<i32>? _sendHeld;
     private readonly ConcurrentDictionary<Task, byte> _pendingAccepts = new();
     private Task? _listenTask;
     private i32 _disposed;
@@ -210,6 +215,23 @@ public sealed class LinkServer(ILinkTransport transport, IPEndPoint endPoint, IS
         foreach (var connection in _connections.Keys)
             connection.StreamHandler.Poll(connection);
     }
+
+    /// <summary>
+    /// From now on the calls to the clients that are connected wait for <see cref="SendHeld"/>; see
+    /// <see cref="LinkConnection.HoldSends"/>. For the start of a tick.
+    /// </summary>
+    public void HoldSends()
+    {
+        _held.Clear();
+        foreach (var (connection, _) in _connections)
+        {
+            connection.Link.HoldSends();
+            _held.Add(connection);
+        }
+    }
+
+    /// <summary>Ends <see cref="HoldSends"/> and sends what waited, on <paramref name="threads"/>. For the end of a tick.</summary>
+    public void SendHeld(LoopThreads threads) => threads.For(_held.Count, _sendHeld ??= i => _held[i].Link.SendHeld());
 
     /// <summary>New connections are only dispatched when <see cref="HandlePackets"/> is called.</summary>
     public void UseManualPacketHandling() => _asyncPacketHandling = false;
@@ -454,6 +476,7 @@ public sealed class LinkServerConnection : LinkPeer, IAsyncDisposable, IDisposab
 
     internal Lock EventLock { get; } = new();
     public override IStreamHandler StreamHandler => _streamHandler;
+    internal LinkConnection Link => _streamHandler;
     public IPEndPoint? RemoteEndPoint { get; }
     public LinkDisconnectInfo? LastDisconnect { get; private set; }
     public bool IsClosed => _streamHandler.IsClosed;

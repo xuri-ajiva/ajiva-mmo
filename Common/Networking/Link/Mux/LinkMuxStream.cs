@@ -18,12 +18,7 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
     /// <summary>The connection's reader stops reading the socket once this much waits here.</summary>
     private const i32 IncomingPauseThreshold = 1024 * 1024;
 
-    private static readonly PipeOptions IncomingOptions = new(
-        pauseWriterThreshold: IncomingPauseThreshold,
-        resumeWriterThreshold: IncomingPauseThreshold / 2,
-        minimumSegmentSize: 16 * 1024,
-        useSynchronizationContext: false);
-
+    private readonly ReaderScheduler _readerScheduler = new();
     private readonly LinkMuxConnection _owner;
     private readonly bool _canWrite;
     private ManualResetValueTaskSourceCore<bool> _write;
@@ -38,10 +33,20 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
         _owner = owner;
         _canWrite = canWrite;
         Channel = channel;
-        Incoming = canRead ? new Pipe(IncomingOptions) : null;
+        Incoming = canRead
+            ? new Pipe(new PipeOptions(
+                readerScheduler: _readerScheduler,
+                pauseWriterThreshold: IncomingPauseThreshold,
+                resumeWriterThreshold: IncomingPauseThreshold / 2,
+                minimumSegmentSize: 16 * 1024,
+                useSynchronizationContext: false))
+            : null;
     }
 
     internal u32 Channel { get; }
+
+    /// <summary>See <see cref="LinkTransportStream.ContinueReadsInline"/>.</summary>
+    internal void ContinueReadsInline() => _readerScheduler.Inline = true;
 
     /// <summary>Written only by the connection's reader, read only by <see cref="ReadAsync(Memory{byte},CancellationToken)"/>.</summary>
     internal Pipe? Incoming { get; }
@@ -202,10 +207,22 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
     public override string ToString() => $"LinkMuxStream({Channel})";
+
+    private sealed class ReaderScheduler : PipeScheduler
+    {
+        public volatile bool Inline;
+
+        public override void Schedule(Action<object?> action, object? state)
+        {
+            if (Inline) action(state);
+            else ThreadPool.Schedule(action, state);
+        }
+    }
 }
 
 [ExcludeFromInterception]
 internal sealed class LinkMuxTransportStream(LinkMuxStream stream) : LinkTransportStream(stream, stream.Channel)
 {
     public override void CompleteWrites() => stream.CompleteWrites();
+    public override void ContinueReadsInline() => stream.ContinueReadsInline();
 }

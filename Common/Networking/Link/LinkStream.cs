@@ -71,6 +71,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// <summary>No pause threshold: FlushAsync always completes synchronously, so senders are never blocked.</summary>
     private static readonly PipeOptions OutboundPipeOptions = new(
         pool: Segments,
+        readerScheduler: LinkSendScheduler.Instance,
         pauseWriterThreshold: 0,
         resumeWriterThreshold: 0,
         minimumSegmentSize: SegmentSize,
@@ -84,10 +85,15 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     private readonly i32 _maxPayloadBytes;
     private readonly CancellationToken _token;
     private readonly object _traceKey;
+    private readonly LinkSendHold? _hold;
     private readonly Pipe? _outbound, _inbound;
     private readonly Lock _writeLock = new();
     private readonly Task _writerTask = Task.CompletedTask, _readerTask = Task.CompletedTask;
     private volatile bool _closed;
+
+    /// <summary>Calls in the pipe that the pump doesn't know of yet. Guarded by the write lock.</summary>
+    private bool _held;
+
     private i32 _disposed;
 
     /// <param name="onTerminated">
@@ -105,12 +111,14 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// The connection this stream belongs to, which <see cref="RpcTraceContext.LimitConnections"/> counts; this
     /// stream alone if <c>null</c>.
     /// </param>
+    /// <param name="hold">While it is active, calls wait for <see cref="SendHeld"/>. <c>null</c> to always send at once.</param>
     internal LinkStream(LinkTransportStream stream, ILogger logger, Action<LinkStream, Exception?> onTerminated,
         CancellationToken token, LinkSendBuffer? sendBuffer = null, Action<LinkStream>? onSendBufferFull = null,
         LinkChannelCounters? counters = null, i32 maxPayloadBytes = RpcLimits.DefaultMaxPayloadBytes,
-        object? connection = null)
+        object? connection = null, LinkSendHold? hold = null)
     {
         _traceKey = connection ?? this;
+        _hold = hold;
         Counters = counters;
         _transport = stream;
         _logger = logger;
@@ -129,6 +137,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
         if (stream.CanRead)
         {
             _inbound = new Pipe(InboundPipeOptions);
+            stream.ContinueReadsInline(); // PumpInAsync only copies
             _readerTask = Task.Run(PumpInAsync, CancellationToken.None);
         }
     }
@@ -164,7 +173,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
                     var writer = _outbound!.Writer;
                     WriteHeader(writer, methodId, trace, (i64)message.Length);
                     foreach (var memory in message) writer.Write(memory.Span);
-                    Flush(writer);
+                    FlushUnlessHeld(writer);
                 }
                 catch (Exception e)
                 {
@@ -206,7 +215,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
                         writer.Write(call.Payload.Span);
                     }
 
-                    Flush(writer);
+                    FlushUnlessHeld(writer);
                 }
                 catch (Exception e)
                 {
@@ -257,6 +266,40 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
         MessageHeader.Write(writer, (u8)methodId, MessageFlags.TraceContext, (u32)(RpcTraceContext.Size + length));
         context.Write(writer.GetSpan(RpcTraceContext.Size));
         writer.Advance(RpcTraceContext.Size);
+    }
+
+    /// <summary>Call under the write lock.</summary>
+    private void FlushUnlessHeld(PipeWriter writer)
+    {
+        if (_hold is { Active: true } hold)
+        {
+            _held = true;
+            hold.AnyWaiting = true;
+            // The hold may have ended meanwhile, without SendHeld seeing this call.
+            Interlocked.MemoryBarrier();
+            if (hold.Active) return;
+        }
+
+        _held = false;
+        Flush(writer);
+    }
+
+    /// <summary>Sends the calls that were held. Call once the hold is no longer active, so that none is left behind.</summary>
+    internal void SendHeld()
+    {
+        using var scope = _writeLock.EnterScope();
+        if (!_held) return;
+        _held = false;
+        if (_closed) return; // CompleteWrites sends them, and a lost connection doesn't need them
+        try
+        {
+            Flush(_outbound!.Writer);
+        }
+        catch (InvalidOperationException e)
+        {
+            _closed = true;
+            _logger.LogDebug(e, "Stream {StreamId} ended before its held calls were sent", Id);
+        }
     }
 
     /// <summary>Hands what was written to the pump, and throws if that has stopped.</summary>
@@ -317,18 +360,26 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     // (PipeReader.CopyToAsync / Stream.CopyToAsync allocate per awaited write/read). Transport reads and writes get
     // CancellationToken.None on purpose: a cancellable token makes QuicStream box its registration state on
     // every operation. They are unblocked by the connection closing or the stream being disposed instead;
-    // _token is only used for the pipe side and to tell a shutdown from a failure.
+    // _token is only used for the pipe side and to tell a shutdown from a failure. The outbound pipe is read once per
+    // tick and player, so it is registered once for all reads there.
 
     private async Task PumpOutAsync()
     {
         Exception? error = null;
         var reader = _outbound!.Reader;
         var stream = _transport.Stream;
+        await using var stop = _token.UnsafeRegister(static r => ((PipeReader)r!).CancelPendingRead(), reader);
         try
         {
             while (true)
             {
-                var result = await reader.ReadAsync(_token);
+                var result = await reader.ReadAsync();
+                if (_token.IsCancellationRequested)
+                {
+                    reader.AdvanceTo(result.Buffer.Start);
+                    return;
+                }
+
                 var all = result.Buffer.Length <= MaxWriteBatch;
                 var buffer = all ? result.Buffer : result.Buffer.Slice(0, MaxWriteBatch);
                 // Read before AdvanceTo: afterwards the segments go back to the pipe's pool and Length is garbage.
