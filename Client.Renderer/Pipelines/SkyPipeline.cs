@@ -38,7 +38,7 @@ internal sealed class SkyPipeline : IDisposable
     private readonly AjivaBuffer<SkyShader.SkyUniforms> _uniforms;
     private readonly BindGroup _skyGroup, _irradianceGroup;
     private readonly BindGroup[] _downsampleGroups, _reflectionGroups;
-    private (Vector3 ToSun, Vector3 Sunlight)? _current;
+    private (Vector3 ToSun, Vector3 Sunlight, f32 Overcast)? _current;
 
     public SkyPipeline(ResourceManager loader, SkyShaders shaders)
     {
@@ -154,11 +154,11 @@ internal sealed class SkyPipeline : IDisposable
     public void Update(Queue queue, Sun sun, SkyLight settings, GpuTimer? timer)
     {
         var sunlight = settings.Enabled ? Sun.ColorAboveAir * Math.Max(settings.Brightness, 0f) : Vector3.Zero;
-        var wanted = (sun.ToSun, sunlight);
+        var wanted = (sun.ToSun, sunlight, Math.Clamp(settings.Overcast, 0f, 1f));
         if (_current == wanted) return;
         _current = wanted;
 
-        var uniforms = new SkyShader.SkyUniforms { ToSunRef = sun.ToSun, SunlightRef = sunlight };
+        var uniforms = new SkyShader.SkyUniforms { ToSunRef = wanted.ToSun, SunlightRef = sunlight, Overcast = wanted.Item3 };
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<SkyShader.SkyUniforms>(ref uniforms));
 

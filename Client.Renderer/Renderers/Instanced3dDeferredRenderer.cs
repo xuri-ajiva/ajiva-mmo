@@ -230,6 +230,11 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Where the sun stands and with it the color of its light.</summary>
     public Sun Sun { get; set; } = new();
 
+    /// <summary>What of <see cref="Sun"/> gets through the clouds of <see cref="SkyLight"/>.</summary>
+    private Sun _shiningSun = new();
+
+    private (Sun Sun, f32 Overcast) _cloudedSun = (new Sun(), 0);
+
     /// <summary>Whether the time of day runs, at <see cref="SunSpeed"/>.</summary>
     public bool SunMoves { get; set; }
 
@@ -492,6 +497,12 @@ public class Instanced3dDeferredRenderer(
         SyncLevelData();
         ApplyActiveZones();
         if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
+        if (_cloudedSun != (Sun, SkyLight.Overcast))
+        {
+            _cloudedSun = (Sun, SkyLight.Overcast);
+            _shiningSun = Sun with { Strength = Sun.Strength * (1 - Math.Clamp(SkyLight.Overcast, 0f, 1f)) };
+        }
+
         UniformUpdate(info, target, sceneViewport);
 
         // The builders keep their own draws in DynamicInstances, so the extras go after them and out again first.
@@ -548,14 +559,14 @@ public class Instanced3dDeferredRenderer(
 
         using (var commands = CreateEncoder("Fog_Encoder"))
         {
-            _fogPipeline!.Draw(commands, target.Queue, Fog, _view, Sun.ToSun, Sun.Color, AmbientColor, _forwardPipeline!,
-                _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
+            _fogPipeline!.Draw(commands, target.Queue, Fog, _view, _shiningSun.ToSun, _shiningSun.Color, AmbientColor, _forwardPipeline!,
+                _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, info.DeltaTime, GpuTimer);
             commands.FinishAndSubmit(target.Queue);
         }
 
         using (var commands = CreateEncoder("Particles_Simulate_Encoder"))
         {
-            _particlePipeline!.Simulate(commands, target.Queue, Particles, info.DeltaTime, info.TotalTime, _view, Sun,
+            _particlePipeline!.Simulate(commands, target.Queue, Particles, info.DeltaTime, info.TotalTime, _view, _shiningSun,
                 _forwardPipeline!, _sunShadowPipeline!, _skyPipeline!, _fogPipeline!,
                 GpuTimer?.Pass(RenderPassNames.ParticlesSimulate));
             commands.FinishAndSubmit(target.Queue);
@@ -730,7 +741,7 @@ public class Instanced3dDeferredRenderer(
         var surroundings = ActiveWorld.IsLive ? _sceneRenderCollection!.Meshes : DynamicInstances.Meshes;
         if (_probePipeline is { } probes) probes.TexelError = MeshDetail.ShadowTexelError;
         _probePipeline?.Update(queue, surroundings, _scene.DrawPendingMeshes, _scene.PendingUploads > 0,
-            _scene.Assets is not null, _sceneLights, Sun, SkyLight, AmbientColor, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
+            _scene.Assets is not null, _sceneLights, _shiningSun, SkyLight, AmbientColor, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
     }
 
     /// <summary>Chooses the lights' shadow maps and writes the lights with them.</summary>
@@ -745,7 +756,7 @@ public class Instanced3dDeferredRenderer(
         shadows.Update(settings, MeshDetail.ShadowTexelError, _sceneLights.Points, _sceneRenderCollection.Meshes, _scene.DrawPendingMeshes,
             DynamicInstances.Meshes, view, _view.Position, PixelsPerRadian(_view, sceneViewport),
             info.DeltaTime);
-        var lights = _sceneLights.Build(Sun, shadows, view);
+        var lights = _sceneLights.Build(_shiningSun, shadows, view);
         var hasGpuParticleLights = Particles.Enabled && Particles.ParticleLights &&
                                    _particlePipeline is { HasResolvedLights: true };
         var gpuLightCount = hasGpuParticleLights ? ParticlePipeline.MaxParticleLights : 0u;
@@ -1083,7 +1094,7 @@ public class Instanced3dDeferredRenderer(
             UpRef = new Vector4(up, 0),
             ToSunRef = Sun.ToSun,
             SunRadius = sunRadius,
-            SunRadianceRef = sunRadius > 0 ? Sun.Color / (MathF.PI * sunRadius * sunRadius) : Vector3.Zero,
+            SunRadianceRef = sunRadius > 0 ? _shiningSun.Color / (MathF.PI * sunRadius * sunRadius) : Vector3.Zero,
             SkyEnabled = SkyLight.Enabled ? 1u : 0u,
             // A perspective projection maps a view depth d to M43 / d - M33.
             DepthScale = _view.ProjectionMatrix.M43,

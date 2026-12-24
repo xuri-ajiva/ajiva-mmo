@@ -90,7 +90,8 @@ public sealed partial record LevelSun(
 public sealed partial record LevelSky(
     [property: PaddingFree<bool>] bool? Enabled = null,
     [property: PaddingFree<f32>] f32? Brightness = null,
-    AssetId Cubemap = default);
+    AssetId Cubemap = default,
+    [property: PaddingFree<f32>] f32? Overcast = null);
 
 [MemoryPackable]
 public sealed partial record LevelFog(
@@ -107,7 +108,10 @@ public sealed partial record LevelFog(
     [property: PaddingFree<f32>] f32? StartDistance = null,
     [property: PaddingFree<f32>] f32? FadeDistance = null,
     [property: PaddingFree<f32>] f32? TemporalBlend = null,
-    [property: PaddingFree<f32>] f32? BeamSaturation = null);
+    [property: PaddingFree<f32>] f32? BeamSaturation = null,
+    [property: PaddingFree<f32>] f32? Patchiness = null,
+    [property: PaddingFree<f32>] f32? PatchSize = null,
+    [property: PaddingFree<Vector3>] Vector3? Wind = null);
 
 public enum LevelToneMapper : u8
 {

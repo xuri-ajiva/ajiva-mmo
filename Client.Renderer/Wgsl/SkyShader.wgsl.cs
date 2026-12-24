@@ -12,12 +12,13 @@ using static BuiltIn;
 /// <summary>
 /// The light of a clear sky from every direction, without the sun itself, into a cube map: sunlight that air and haze
 /// scatter once on the way to a camera near the ground, plus a share for light scattered more often. Below the horizon
-/// lies a plain grey ground.
+/// lies a plain grey ground. Clouds, as far as there are any, are one even layer in front of all that.
 /// </summary>
 /// <remarks>
 /// Densities and coefficients follow Bruneton and Neyret, "Precomputed Atmospheric Scattering" (2008), with the ozone of
 /// Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique" (2020). Haze is twelve times as
 /// dense as there: an optical depth of 0.064, as on an ordinary clear day, instead of 0.005. Lengths are in kilometres.
+/// The clouds are the overcast sky of the CIE (Moon and Spencer, "Illumination from a Non-uniform Sky", 1942).
 /// </remarks>
 [GenerateShader]
 [WgslImport(typeof(ShaderCommon))]
@@ -25,7 +26,8 @@ public partial class SkyShader
 {
     public partial struct SkyUniforms(
         vec3 toSun,
-        f32 padding0,
+        // The share of the sky that clouds cover.
+        f32 overcast,
         // Of the sun above the atmosphere, on a surface facing it.
         vec3 sunlight,
         f32 padding1
@@ -104,6 +106,16 @@ public partial class SkyShader
         return exp(-depth);
     }
 
+    /// <summary>The light of a layer of clouds, or of the ground below them, for sunlight of 1.</summary>
+    private f32 Clouds(f32 upward, f32 groundAlbedo)
+    {
+        const f32 pi = 3.14159265359f;
+        const f32 passing = 0.35f; // Of the sunlight, through a layer that hides the sun.
+        var onGround = passing * max(ub.ToSun.y, 0.0f);
+        var zenith = onGround * 9.0f / (7.0f * pi);
+        return mix(onGround * groundAlbedo / pi, zenith * (1.0f + 2.0f * max(upward, 0.0f)) / 3.0f, step(0.0f, upward));
+    }
+
     [ComputeShader]
     [WorkgroupSize(8, 8)]
     public void main([Builtin("global_invocation_id")] uvec3 id)
@@ -156,6 +168,7 @@ public partial class SkyShader
             light += through * arriving * (groundAlbedo / pi);
         }
 
+        light = mix(light, vec3(Clouds(view.y, groundAlbedo)), ub.Overcast);
         textureStore(uFaces, id.xy, id.z, vec4(light * ub.Sunlight, 1.0f));
     }
 }

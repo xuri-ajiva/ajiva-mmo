@@ -51,6 +51,12 @@ internal sealed class FogPipeline : IDisposable
         TextureView LightShadows0, TextureView LightShadows1, TextureView LightShadows2, Sampler LightShadowSampler);
 
     private bool _writeSecond;
+
+    /// <summary>After this much drift the noise in <see cref="FogScatterShader"/> is the same again.</summary>
+    private const f32 PatchDriftPeriod = 256;
+
+    private Vector3 _patchDrift;
+
     private bool _hasHistory;
     private u32 _frameIndex;
     private Fog? _lastSettings;
@@ -134,12 +140,16 @@ internal sealed class FogPipeline : IDisposable
 
     /// <summary>Records the fog of this frame. Shadow maps must be drawn and the lights sorted into clusters.</summary>
     /// <param name="sunColor">The sun's light at the ground, for the fog past the grid.</param>
+    /// <param name="deltaTime">In seconds, for the wind.</param>
     public void Draw(CommandEncoder commands, Queue queue, Fog settings, in CameraView camera, Vector3 toSun,
         Vector3 sunColor, Vector3 ambient, ForwardPlusPipeline lighting, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows, GpuTimer? timer)
+        LightShadowPipeline lightShadows, f32 deltaTime, GpuTimer? timer)
     {
         var distance = DistanceOf(settings);
         var (forward, right, up) = camera.Rays;
+        var patchFrequency = 1 / Math.Max(settings.PatchSize, 0.1f);
+        _patchDrift += settings.Wind * (deltaTime * patchFrequency);
+        _patchDrift = new Vector3(Wrap(_patchDrift.X), Wrap(_patchDrift.Y), Wrap(_patchDrift.Z));
         var uniforms = new FogUniforms
         {
             CameraPositionRef = camera.Position,
@@ -161,6 +171,9 @@ internal sealed class FogPipeline : IDisposable
             StartDistance = Math.Max(settings.StartDistance, 0f),
             FadeDistance = Math.Max(settings.FadeDistance, 0f),
             BeamSaturation = Math.Max(settings.BeamSaturation, 0f),
+            Patchiness = Math.Clamp(settings.Patchiness, 0f, 1f),
+            PatchDriftRef = _patchDrift,
+            PatchFrequency = patchFrequency,
         };
         queue.WriteBuffer(_uniforms.Buffer, _uniforms.OffsetBytes,
             new ReadOnlySpan<FogUniforms>(ref uniforms));
@@ -232,6 +245,8 @@ internal sealed class FogPipeline : IDisposable
         pass.SetBindGroup(0, _integrateGroups[current]);
         pass.DispatchWorkgroups((Width + 7) / 8, (Height + 7) / 8, 1);
     }
+
+    private static f32 Wrap(f32 drift) => drift - MathF.Floor(drift / PatchDriftPeriod) * PatchDriftPeriod;
 
     /// <summary>Roberts' R3 low-discrepancy sequence in [0, 1)^3 so consecutive frames sample evenly across each cell.</summary>
     private static Vector3 JitterFor(u32 frame)

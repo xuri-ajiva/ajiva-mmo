@@ -32,5 +32,10 @@ public partial struct FogUniforms(
     f32 startDistance,
     f32 fadeDistance,
     f32 beamSaturation,
-    f32 padding1
+    // From 0 for even fog to 1 for banks with clear air between them.
+    f32 patchiness,
+    // How far the wind has carried the banks, in multiples of their size, from 0 to 256.
+    vec3 patchDrift,
+    // One over the size of the largest banks, per metre.
+    f32 patchFrequency
 );

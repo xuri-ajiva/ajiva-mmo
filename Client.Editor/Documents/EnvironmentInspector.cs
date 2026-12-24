@@ -20,7 +20,8 @@ internal static class EnvironmentInspector
             JsonFields.Slider(sun, "sunriseHeading", "Sunrise heading", Defaults.Sun.SunriseHeading, 0, 360, "%.0f°")),
         ("sky", "Sky", sky =>
             JsonFields.Checkbox(sky, "enabled", "Enabled", Defaults.SkyLight.Enabled) |
-            JsonFields.Drag(sky, "brightness", "Brightness", Defaults.SkyLight.Brightness, 0.02f, 0, 10)),
+            JsonFields.Drag(sky, "brightness", "Brightness", Defaults.SkyLight.Brightness, 0.02f, 0, 10) |
+            JsonFields.Slider(sky, "overcast", "Overcast", Defaults.SkyLight.Overcast, 0, 1, "%.2f")),
         ("fog", "Fog", fog =>
             JsonFields.Checkbox(fog, "enabled", "Enabled", Defaults.Fog.Enabled) |
             JsonFields.Drag(fog, "density", "Density", Defaults.Fog.Density, 0.001f, 0, 1) |
@@ -34,7 +35,10 @@ internal static class EnvironmentInspector
             JsonFields.Drag(fog, "sunStrength", "Sun strength", Defaults.Fog.SunStrength, 0.02f, 0, 20) |
             JsonFields.Drag(fog, "lampStrength", "Lamp strength", Defaults.Fog.LampStrength, 0.02f, 0, 20) |
             JsonFields.Drag(fog, "skyStrength", "Sky strength", Defaults.Fog.SkyStrength, 0.02f, 0, 20) |
-            JsonFields.Drag(fog, "beamSaturation", "Beam saturation", Defaults.Fog.BeamSaturation, 0.02f, 0, 5)),
+            JsonFields.Drag(fog, "beamSaturation", "Beam saturation", Defaults.Fog.BeamSaturation, 0.02f, 0, 5) |
+            JsonFields.Slider(fog, "patchiness", "Patchiness", Defaults.Fog.Patchiness, 0, 1, "%.2f") |
+            JsonFields.Drag(fog, "patchSize", "Patch size", Defaults.Fog.PatchSize, 0.1f, 0.5f, 500) |
+            JsonFields.Vector(fog, "wind", "Wind", Defaults.Fog.Wind, 0.05f, -50, 50)),
         ("colorGrading", "Color grading", grading =>
             JsonFields.Drag(grading, "exposure", "Exposure", Defaults.ColorGrading.Exposure, 0.01f, 0, 20) |
             JsonFields.Choice(grading, "toneMapper", "Tone mapper", Defaults.ColorGrading.ToneMapper)),

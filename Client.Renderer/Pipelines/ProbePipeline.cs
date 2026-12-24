@@ -106,7 +106,7 @@ internal sealed class ProbePipeline : IDisposable
     /// <summary>Something changed somewhere, so each probe has to look whether it is near.</summary>
     private bool _lookAround;
     private readonly StaticDraws _staticDraws = new(shaded: true);
-    private (Vector3 ToSun, Vector3 Sunlight)? _skySignature;
+    private (Vector3 ToSun, Vector3 Sunlight, f32 Overcast)? _skySignature;
 
     /// <summary>See <see cref="MeshDetail"/>; used from the next capture on.</summary>
     public f32 TexelError { get; set; }
@@ -434,7 +434,7 @@ internal sealed class ProbePipeline : IDisposable
 
         _lookAround |= !_staticDraws.Update(staticDraws, drawPending, out var changes) || !changes.IsEmpty;
         var sunlight = skyLight.Enabled ? Sun.ColorAboveAir * Math.Max(skyLight.Brightness, 0f) : Vector3.Zero;
-        var skySig = (sun.ToSun, sunlight);
+        var skySig = (sun.ToSun, sunlight, skyLight.Overcast);
         if (_skySignature != skySig) Invalidate();
         _skySignature = skySig;
 

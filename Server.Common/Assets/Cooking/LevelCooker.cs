@@ -988,13 +988,14 @@ public sealed class LevelCooker(
         var skyCubemap = env.Sky?.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default;
         return new LevelEnvironment(
             Sun: env.Sun is { } s ? new LevelSun(s.TimeOfDay, s.SunriseHeading) : null,
-            Sky: env.Sky is { } sk ? new LevelSky(sk.Enabled, sk.Brightness, skyCubemap) : null,
+            Sky: env.Sky is { } sk ? new LevelSky(sk.Enabled, sk.Brightness, skyCubemap, sk.Overcast) : null,
             Fog: env.Fog is { } f
                 ? new LevelFog(
                     f.Enabled, f.Density, f.Height, f.Falloff,
                     f.Color is null ? null : ToVector3(f.Color, Vector3.One, $"{context}.environment.fog.color"),
                     f.Anisotropy, f.Distance, f.SunStrength, f.LampStrength, f.SkyStrength,
-                    f.StartDistance, f.FadeDistance, f.TemporalBlend, f.BeamSaturation)
+                    f.StartDistance, f.FadeDistance, f.TemporalBlend, f.BeamSaturation, f.Patchiness, f.PatchSize,
+                    f.Wind is null ? null : ToVector3(f.Wind, Vector3.Zero, $"{context}.environment.fog.wind"))
                 : null,
             ColorGrading: env.ColorGrading is { } cg ? new LevelColorGrading(cg.Exposure, cg.ToneMapper) : null,
             AutoExposure: env.AutoExposure is { } ae
@@ -1143,7 +1144,7 @@ public sealed class LevelCooker(
         LevelReflectionsSource? Reflections = null);
 
     private sealed record LevelSunSource(f32? TimeOfDay = null, f32? SunriseHeading = null);
-    private sealed record LevelSkySource(bool? Enabled = null, f32? Brightness = null, string? Cubemap = null);
+    private sealed record LevelSkySource(bool? Enabled = null, f32? Brightness = null, string? Cubemap = null, f32? Overcast = null);
 
     private sealed record LevelFogSource(
         bool? Enabled = null,
@@ -1159,7 +1160,10 @@ public sealed class LevelCooker(
         f32? StartDistance = null,
         f32? FadeDistance = null,
         f32? TemporalBlend = null,
-        f32? BeamSaturation = null);
+        f32? BeamSaturation = null,
+        f32? Patchiness = null,
+        f32? PatchSize = null,
+        f32[]? Wind = null);
 
     private sealed record LevelColorGradingSource(f32? Exposure = null, LevelToneMapper? ToneMapper = null);
 

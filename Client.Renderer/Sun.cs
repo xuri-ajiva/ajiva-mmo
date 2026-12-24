@@ -5,7 +5,8 @@ namespace Client.Renderer;
 /// <summary>The sun on a fixed daily arc: up at 6:00, highest at noon, down at 18:00.</summary>
 /// <param name="TimeOfDay">In hours; before 6 and after 18 the sun gives no light.</param>
 /// <param name="SunriseHeading">Where the sun comes up, in degrees around the up axis: 0 is +X, 90 is +Z.</param>
-public sealed record Sun(f32 TimeOfDay = 10.2933f, f32 SunriseHeading = 0f)
+/// <param name="Strength">What clouds let through of its direct light, from 0 to 1.</param>
+public sealed record Sun(f32 TimeOfDay = 10.2933f, f32 SunriseHeading = 0f, f32 Strength = 1f)
 {
     public const f32 Sunrise = 6f, Sunset = 18f;
 
@@ -56,7 +57,7 @@ public sealed record Sun(f32 TimeOfDay = 10.2933f, f32 SunriseHeading = 0f)
             // Kasten and Young, "Revised optical air mass tables and approximation formula" (1989).
             var degrees = f32.RadiansToDegrees(MathF.Asin(MathF.Min(sine, 1f)));
             var airMass = 1f / (sine + 0.50572f * MathF.Pow(degrees + 6.07995f, -1.6364f));
-            return HighColor * Vector3.Exp(Extinction * (ReferenceAirMass - airMass));
+            return HighColor * Vector3.Exp(Extinction * (ReferenceAirMass - airMass)) * Strength;
         }
     }
 }

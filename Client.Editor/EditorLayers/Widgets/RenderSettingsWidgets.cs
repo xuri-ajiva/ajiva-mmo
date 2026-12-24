@@ -303,13 +303,16 @@ public sealed class RenderSettingsWidgets(
         var brightness = settings.Brightness;
         if (ImGui.SliderFloat("Brightness", ref brightness, 0f, 4f)) settings = settings with { Brightness = brightness };
         Tooltip("Scales the background, the light from the sky and what surfaces reflect of it. 1 fits the sun.");
+        var overcast = settings.Overcast;
+        if (ImGui.SliderFloat("Overcast", ref overcast, 0f, 1f)) settings = settings with { Overcast = overcast };
+        Tooltip("How much of the sky clouds cover. At 1 it is evenly grey and the sun gives no direct light.");
         if (settings != renderer.SkyLight) renderer.SkyLight = settings;
 
         var ambient = renderer.AmbientColor;
         if (ImGui.ColorEdit3("Extra light", ref ambient, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr))
             renderer.AmbientColor = Vector3.Max(ambient, Vector3.Zero);
         Tooltip("Linear light from every direction alike, on top of the sky's.");
-        ImGui.TextColored(Muted, "Clear sky for where the sun stands; calculated again only when that changes.");
+        ImGui.TextColored(Muted, "The sky for where the sun stands; calculated again only when that changes.");
     }
 
     private void RenderFog()
@@ -362,6 +365,13 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.SliderFloat("Lamps##fog", ref lamps, 0f, 10f)) settings = settings with { LampStrength = lamps };
         if (ImGui.SliderFloat("Sky##fog", ref sky, 0f, 4f)) settings = settings with { SkyStrength = sky };
         Tooltip("How much of each light shows in the fog. 1 is physically based, but rooms get the sky's light too, so there less looks better.");
+        var (patchiness, patchSize, wind) = (settings.Patchiness, settings.PatchSize, settings.Wind);
+        if (ImGui.SliderFloat("Patchiness##fog", ref patchiness, 0f, 1f)) settings = settings with { Patchiness = patchiness };
+        Tooltip("0 hangs evenly in the air, 1 is banks with clear air between them.");
+        if (ImGui.SliderFloat("Patch size (m)##fog", ref patchSize, 0.5f, 100f, "%.1f", ImGuiSliderFlags.Logarithmic))
+            settings = settings with { PatchSize = patchSize };
+        if (ImGui.DragFloat3("Wind (m/s)##fog", ref wind, 0.05f)) settings = settings with { Wind = wind };
+        Tooltip("Carries the banks along.");
         if (settings != renderer.Fog) renderer.Fog = settings;
     }
 

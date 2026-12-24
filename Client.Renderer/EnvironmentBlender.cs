@@ -107,7 +107,7 @@ public static class EnvironmentBlender
         {
             var targetBrightness = sk.Enabled == false ? 0f : sk.Brightness ?? sky.Brightness;
             var enabled = sk.Enabled is { } e ? (w >= 0.5f ? e : sky.Enabled) : sky.Enabled;
-            sky = new SkyLight(enabled, Lerp(sky.Brightness, targetBrightness, w));
+            sky = new SkyLight(enabled, Lerp(sky.Brightness, targetBrightness, w), Lerp(sky.Overcast, sk.Overcast, w));
         }
 
         var fog = current.Fog;
@@ -132,7 +132,10 @@ public static class EnvironmentBlender
                 StartDistance: Lerp(fog.StartDistance, f.StartDistance, w),
                 FadeDistance: Lerp(fog.FadeDistance, f.FadeDistance, w),
                 TemporalBlend: Lerp(fog.TemporalBlend, f.TemporalBlend, w),
-                BeamSaturation: Lerp(fog.BeamSaturation, f.BeamSaturation, w));
+                BeamSaturation: Lerp(fog.BeamSaturation, f.BeamSaturation, w),
+                Patchiness: Lerp(fog.Patchiness, f.Patchiness, w),
+                PatchSize: Lerp(fog.PatchSize, f.PatchSize, w),
+                Wind: f.Wind is { } wind ? Vector3.Lerp(fog.Wind, wind, w) : fog.Wind);
         }
 
         var grading = current.ColorGrading;
