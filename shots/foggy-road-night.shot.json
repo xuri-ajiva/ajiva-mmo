@@ -1,0 +1,4 @@
+// The road works at nightfall, in the light of one's own car.
+{ "level": "foggy-road-night", "width": 1200, "height": 1600, "particles": { "warmupSeconds": 2 }, "cameras": [
+  { "name": "foggy-road-night", "position": [8.41, 1.25, -45.82], "yaw": 110.0, "pitch": -1, "fov": 50 },
+  { "name": "foggy-road-night-close", "position": [3.82, 1.25, -34.70], "yaw": 109.6, "pitch": -2, "fov": 50 } ] }

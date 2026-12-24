@@ -1,0 +1,43 @@
+// The foggy road at nightfall, for someone who drives it the other way and comes to road works.
+{
+  "assets": {
+    "beacon": "../Props/Roadside/guide-beacon.shape.json",
+    "lamp": "../Props/Roadside/warning-lamp.shape.json",
+    "chevrons": "../Props/Roadside/chevron-board.shape.json",
+    "roadWorks": "../Props/Roadside/road-works-sign.shape.json",
+    "speedLimit": "../Props/Roadside/speed-limit-30.shape.json"
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 18.3 },
+    "sky": { "brightness": 70, "overcast": 0.9 },
+    "ambientColor": [0, 0, 0],
+    "fog": {
+      "enabled": true, "density": 0.006, "height": 4, "falloff": 45, "distance": 110, "color": [0.93, 0.96, 1], "lampStrength": 0.25,
+      "patchiness": 0.85, "patchSize": 15, "wind": [2.2, 0.1, -0.8]
+    },
+    "reflections": { "enabled": true },
+    "rain": { "strength": 0.35 },
+    "autoExposure": { "enabled": false },
+    "colorGrading": { "exposure": 14 },
+    "bloom": { "strength": 0.1 }
+  },
+
+  "nodes": [
+    { "name": "Road", "sublevel": { "level": "foggy-road.level.json", "embedded": true } },
+    { "name": "Beacon1", "position": [3.72, -0.04, -38.02], "rotation": [156.8, 0, 0], "model": "@beacon", "tags": ["outdoor"] },
+    { "name": "Beacon2", "position": [0.84, -0.04, -29.28], "rotation": [163.1, 0, 0], "model": "@beacon", "tags": ["outdoor"], "children": [
+      { "name": "Lamp", "position": [0, 1.28, 0], "model": "@lamp", "children": [
+        { "name": "LampLight", "position": [0, 0.25, 0.1], "light": { "color": [1, 0.42, 0.03], "intensity": 0.35, "radius": 9, "castShadows": false, "motion": { "kind": "Blink", "speed": 1.1, "phase": 0 } } } ] } ] },
+    { "name": "Beacon3", "position": [-0.55, -0.03, -21.18], "rotation": [171.0, 0, 0], "model": "@beacon", "tags": ["outdoor"], "children": [
+      { "name": "Lamp", "position": [0, 1.28, 0], "model": "@lamp", "children": [
+        { "name": "LampLight", "position": [0, 0.25, 0.1], "light": { "color": [1, 0.42, 0.03], "intensity": 0.35, "radius": 9, "castShadows": false, "motion": { "kind": "Blink", "speed": 1.1, "phase": 0.5 } } } ] } ] },
+    { "name": "Chevrons", "position": [-2.21, 0.00, -24.67], "rotation": [160.0, 0, 0], "model": "@chevrons", "tags": ["outdoor"] },
+    { "name": "RoadWorks", "position": [0.65, 0.10, -34.83], "rotation": [165.0, 0, 0], "model": "@roadWorks", "tags": ["outdoor"] },
+    { "name": "SpeedLimit", "position": [4.20, -0.10, -16.63], "rotation": [-177.4, 0, 0], "model": "@speedLimit", "tags": ["outdoor"] },
+    { "name": "LeftHeadlight", "position": [-0.6, -0.55, 0], "rotation": [0, -1.5, 0], "light": {
+      "type": "Spot", "innerAngle": 3, "outerAngle": 38, "color": [1, 0.87, 0.68], "intensity": 30, "radius": 80, "motion": { "kind": "Carried" } } },
+    { "name": "RightHeadlight", "position": [0.6, -0.55, 0], "rotation": [-2, -1.5, 0], "light": {
+      "type": "Spot", "innerAngle": 3, "outerAngle": 38, "color": [1, 0.87, 0.68], "intensity": 30, "radius": 80, "motion": { "kind": "Carried" } } }
+  ]
+}

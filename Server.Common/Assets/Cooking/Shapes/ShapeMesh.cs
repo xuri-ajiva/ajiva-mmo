@@ -128,6 +128,34 @@ internal sealed class ShapeMesh(string name, f32 detailWorth = 1)
         }
     }
 
+    /// <summary>A flat board with a convex outline that goes counter-clockwise, seen from its front at +Z.</summary>
+    public void Plate(ReadOnlySpan<Vector2> outline, f32 depth, Vector3 middle, Quaternion rotation)
+    {
+        var (min, max) = (outline[0], outline[0]);
+        foreach (var point in outline) (min, max) = (Vector2.Min(min, point), Vector2.Max(max, point));
+        foreach (var side in (ReadOnlySpan<f32>)[1, -1])
+        {
+            var first = (u32)_positions.Count;
+            foreach (var point in outline)
+                Vertex(Place(point, side), Vector3.Transform(Vector3.UnitZ * side, rotation), (point - min) / (max - min));
+            for (var i = 1u; i + 1 < outline.Length; i++)
+            {
+                if (side > 0) Triangle(first, first + i, first + i + 1);
+                else Triangle(first, first + i + 1, first + i);
+            }
+        }
+
+        for (var i = 0; i < outline.Length; i++)
+        {
+            var (from, to) = (outline[i], outline[(i + 1) % outline.Length]);
+            var way = Vector2.Normalize(to - from);
+            var normal = Vector3.Transform(new Vector3(way.Y, -way.X, 0), rotation);
+            Quad(Vertex(Place(from, -1), normal), Vertex(Place(to, -1), normal), Vertex(Place(to, 1), normal), Vertex(Place(from, 1), normal));
+        }
+
+        Vector3 Place(Vector2 point, f32 side) => middle + Vector3.Transform(new Vector3(point, side * depth / 2), rotation);
+    }
+
     public void Box(Vector3 middle, Vector3 size, Quaternion rotation)
     {
         foreach (var axis in (ReadOnlySpan<Vector3>)[Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ])
