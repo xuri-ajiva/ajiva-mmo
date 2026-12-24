@@ -42,8 +42,11 @@ public class ChunkSystem(
     /// <summary>The serialized <see cref="ChunkVisibility.Deliveries"/>.</summary>
     private RpcCall?[] _calls = [];
 
-    /// <summary>The next delivery or player that a thread takes.</summary>
+    /// <summary>The next delivery or player that no thread has taken.</summary>
     private i32 _next;
+
+    /// <summary>How many of those a thread takes at a time.</summary>
+    private const i32 Portion = 8;
 
     public Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
@@ -121,8 +124,12 @@ public class ChunkSystem(
     {
         var sender = _senders[index];
         var deliveries = _visibility.Deliveries;
-        while (Interlocked.Increment(ref _next) - 1 is var next && next < deliveries.Count)
-            _calls[next] = sender.Serialize(config.Id, deliveries[next], _tick);
+        while (Interlocked.Add(ref _next, Portion) - Portion is var start && start < deliveries.Count)
+        {
+            var end = i32.Min(start + Portion, deliveries.Count);
+            for (var next = start; next < end; next++)
+                _calls[next] = sender.Serialize(config.Id, deliveries[next], _tick);
+        }
     }
 
     /// <summary>Takes players until none are left.</summary>
@@ -130,8 +137,11 @@ public class ChunkSystem(
     private void SendToPlayers(i32 index)
     {
         var sender = _senders[index];
-        while (Interlocked.Increment(ref _next) - 1 is var next && next < _players.Count)
-            sender.SendTo(_players[next], _calls);
+        while (Interlocked.Add(ref _next, Portion) - Portion is var start && start < _players.Count)
+        {
+            var end = i32.Min(start + Portion, _players.Count);
+            for (var next = start; next < end; next++) sender.SendTo(_players[next], _calls);
+        }
     }
 
     /// <summary>The player left: its entity leaves its chunk, which the players that see it are told like any change.</summary>

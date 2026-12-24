@@ -12,6 +12,12 @@ namespace Common.Systems;
 [ExcludeFromInterception]
 public sealed class LoopThreads
 {
+    /// <summary>
+    /// Most items a thread takes at a time. With few, the threads get in each other's way over the count; a loop always
+    /// has at least four portions per thread, so that none waits long for the slowest.
+    /// </summary>
+    private const i32 MaxPortion = 64;
+
     private readonly Helper[] _helpers;
     private readonly ManualResetEventSlim _helpersDone = new();
     private readonly List<Exception> _exceptions = [];
@@ -19,7 +25,7 @@ public sealed class LoopThreads
     private i32 _busy;
 
     private Action<i32> _body = null!;
-    private i32 _count, _next, _activeHelpers;
+    private i32 _count, _next, _portion, _activeHelpers;
     private Activity? _activity;
     private Instrumentation? _instrumentation;
     private LinkSendBatch? _sendBatch;
@@ -60,6 +66,7 @@ public sealed class LoopThreads
             var helpers = _helpers.AsSpan(0, i32.Min(_helpers.Length, count - 1));
             _sendBatch = LinkSendBatch.Current;
             _activeHelpers = helpers.Length;
+            _portion = i32.Clamp(count / ((helpers.Length + 1) * 4), 1, MaxPortion);
             _helpersDone.Reset();
             StartThreads();
             foreach (var helper in helpers) helper.Call();
@@ -95,7 +102,11 @@ public sealed class LoopThreads
     {
         try
         {
-            while (Interlocked.Increment(ref _next) - 1 is var item && item < _count) _body(item);
+            while (Interlocked.Add(ref _next, _portion) - _portion is var start && start < _count)
+            {
+                var end = i32.Min(start + _portion, _count);
+                for (var item = start; item < end; item++) _body(item);
+            }
         }
         catch (Exception e)
         {
