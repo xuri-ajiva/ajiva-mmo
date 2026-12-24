@@ -29,6 +29,22 @@ public sealed class CasterMotionTests
     }
 
     [Fact]
+    public async Task Draws_that_count_their_changes_are_compared_only_after_one()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        var (vertices, indices) = MeshletBuilderTests.Sphere(8);
+        using var draw = MeshletPipelineTests.Draw(gpu.Loader, vertices, indices, false, new Vector3(1, 0, 0));
+        var motion = new CasterMotion();
+        draw.CountInstancesChange();
+        Moved(motion, draw);
+
+        Place(draw, 0, new Vector3(3, 0, 0));
+        Assert.Empty(Moved(motion, draw));
+        draw.CountInstancesChange();
+        Assert.Equal([1f, 3f], Moved(motion, draw));
+    }
+
+    [Fact]
     public async Task Steps_too_small_to_see_count_once_they_add_up()
     {
         await using var gpu = await TestGpu.StartAsync();

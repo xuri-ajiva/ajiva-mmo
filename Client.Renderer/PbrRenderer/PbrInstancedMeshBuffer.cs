@@ -19,12 +19,28 @@ public sealed class PbrInstancedMeshBuffer(
     private readonly ResourceManager _loader = mesh.Loader;
     private PbrMaterial _material = material;
     private u32 _instanceCapacity;
+    private u64 _writtenVersion;
 
     public PbrMesh Mesh { get; set; } = mesh;
     public ref PbrMaterial Material => ref _material;
 
     public readonly List<SceneInstance> _instanceInfos = [..instanceInfos];
     public Span<SceneInstance> InstanceInfos => CollectionsMarshal.AsSpan(_instanceInfos);
+
+    /// <summary>
+    /// Goes up when the instances change, so that whoever follows them only looks again then. 0 if whoever changes them
+    /// doesn't count: then they can be different any time.
+    /// </summary>
+    public u64 InstancesVersion { get; private set; }
+
+    /// <summary>Has to be called from now on, whenever something changes the instances.</summary>
+    public void CountInstancesChange() => InstancesVersion++;
+
+    /// <summary>For tools, which don't know whether the draw's owner counts changes.</summary>
+    public void InstancesEdited()
+    {
+        if (InstancesVersion != 0) InstancesVersion++;
+    }
 
     /// <summary>The first of its instances in <see cref="SceneBuffers.Instances"/>.</summary>
     public u32 FirstInstance { get; private set; }
@@ -63,12 +79,13 @@ public sealed class PbrInstancedMeshBuffer(
     public AjivaTexture? OcclusionTexture;
     public AjivaTexture? EmissiveTexture;
 
-    /// <summary>Writes the material and every instance.</summary>
+    /// <summary>Writes the material, and every instance unless they are as they were.</summary>
     public void Write()
     {
         WriteMaterial();
         var instances = InstanceInfos;
-        if (instances.IsEmpty) return;
+        if (instances.IsEmpty || (InstancesVersion != 0 && InstancesVersion == _writtenVersion)) return;
+        _writtenVersion = InstancesVersion;
 
         var buffer = _loader.SceneBuffers.Instances;
         if (_instanceCapacity < instances.Length)

@@ -50,6 +50,10 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     /// <summary>Whose <see cref="_shown"/> it is; an index can belong to a new entity by now.</summary>
     private EntityId[] _shownIds = [];
 
+    /// <summary>What the instances were last made from, and whether every entity had arrived where it should be.</summary>
+    private (u64 Position, u64 Rotation, u64 Scale) _placed;
+    private bool _atRest;
+
     // Reusable per-frame pose evaluation buffers, grown to the largest active skeleton.
     private BonePose[] _poseA = [];
     private BonePose[] _poseB = [];
@@ -95,6 +99,7 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
             _skinnedDraws.Clear();
         }
 
+        _atRest = false;
         foreach (var look in _looks.Values) look.Entities.Clear();
         _seenSkinned.Clear();
         ForwardScan(_world);
@@ -195,9 +200,16 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     public void UpdateDrawEntities(UpdateInfo info, RenderableInstanceCollection target)
     {
         using var sync = _world.Sync.EnterScope();
+        var placed = (_world.Position.Revision, _world.Rotation.Revision, _world.Scale.Revision);
+        // The own entity comes and goes with first person.
+        var hidesOwn = _camera is { IsFirstPerson: true } && _world.OwnNetEntities.Count > 0;
+        if (_atRest && placed == _placed && !hidesOwn) return;
+        (_placed, _atRest) = (placed, !hidesOwn);
+
         f32 sFrame = 1f - MathF.Pow(0.01f, info.DeltaTime * _smoothingFrames);
         foreach (var (draw, entities) in _groups)
         {
+            var changed = draw._instanceInfos.Count != entities.Count;
             if (draw._instanceInfos.Count < entities.Count)
             {
                 draw._instanceInfos.AddRange(Enumerable.Repeat(new SceneInstance(),
@@ -208,7 +220,10 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 draw._instanceInfos.RemoveRange(entities.Count, draw._instanceInfos.Count - entities.Count);
             }
 
-            CoreLoop(entities, draw, _world, sFrame);
+            changed |= CoreLoop(entities, draw, _world, sFrame);
+            if (!changed) continue;
+            draw.CountInstancesChange();
+            _atRest = false;
         }
 
         foreach (var skinned in _activeSkinned)
@@ -220,7 +235,9 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
                 draw._instanceInfos.Add(new SceneInstance());
             }
 
-            UpdateSingleInstance(skinned.Entity, draw, _world, sFrame);
+            if (!UpdateSingleInstance(skinned.Entity, draw, _world, sFrame)) continue;
+            draw.CountInstancesChange();
+            _atRest = false;
         }
     }
 
@@ -299,43 +316,40 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         Array.Resize(ref _skinMatrices, boneCount);
     }
 
-    internal void CoreLoop(List<EntityId> entities, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs,
+    /// <returns>Whether any instance changed.</returns>
+    internal bool CoreLoop(List<EntityId> entities, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs,
         f32 sFrame) => _CoreLoop(entities, dynamicMesh, ecs, sFrame);
 
     [ExcludeFromInterception]
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
-    private void _CoreLoop(List<EntityId> entities, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs,
+    private bool _CoreLoop(List<EntityId> entities, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs,
         f32 sFrame)
     {
+        var changed = false;
         for (var i = 0; i < entities.Count; i++)
-            WriteInstance(entities[i], ref dynamicMesh.InstanceInfos[i], ecs, sFrame);
+            changed |= WriteInstance(entities[i], ref dynamicMesh.InstanceInfos[i], ecs, sFrame);
+        return changed;
     }
 
     [ExcludeFromInterception]
-    private void UpdateSingleInstance(EntityId entity, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs, f32 sFrame) =>
+    private bool UpdateSingleInstance(EntityId entity, PbrInstancedMeshBuffer dynamicMesh, NClientEcsWorld ecs, f32 sFrame) =>
         WriteInstance(entity, ref dynamicMesh.InstanceInfos[0], ecs, sFrame);
 
     [ExcludeFromInterception]
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
-    private void WriteInstance(EntityId entity, ref SceneInstance instance, NClientEcsWorld ecs, f32 sFrame)
+    private bool WriteInstance(EntityId entity, ref SceneInstance instance, NClientEcsWorld ecs, f32 sFrame)
     {
-        if (ecs.TryGetPlacement(entity, out var transform))
+        var next = default(Matrix4x4);
+        if (ecs.TryGetPlacement(entity, out var transform) && !(_camera is { IsFirstPerson: true } && ecs.IsOwnEntity(entity)))
         {
-            if (_camera is { IsFirstPerson: true } && ecs.IsOwnEntity(entity))
-            {
-                instance.SetTransform(default);
-                return;
-            }
-
             ref var shown = ref _shown[entity.Index];
             if (_shownIds[entity.Index] != entity) (shown, _shownIds[entity.Index]) = (default, entity);
-            shown = SmoothStep(shown, transform.Scale, transform.Rotation, transform.Position, sFrame);
-            instance.SetTransform(shown);
+            next = shown = SmoothStep(shown, transform.Scale, transform.Rotation, transform.Position, sFrame);
         }
-        else
-        {
-            instance.SetTransform(default);
-        }
+
+        if (instance.GetTransform() == next) return false;
+        instance.SetTransform(next);
+        return true;
     }
 
     private f32 _smoothingFrames = 10f;
@@ -345,10 +359,10 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
     [MethodImpl(MethodImplOptions.AggressiveInlining | MethodImplOptions.AggressiveOptimization)]
     private static Matrix4x4 SmoothStep(Matrix4x4 current, Vector3 tarScale, Quaternion tarRot, Vector3 tarPos, f32 t)
     {
-        if (current == default)
-            return Matrix4x4.CreateScale(tarScale) *
-                   Matrix4x4.CreateFromQuaternion(tarRot) *
-                   Matrix4x4.CreateTranslation(tarPos);
+        var target = Matrix4x4.CreateScale(tarScale) *
+                     Matrix4x4.CreateFromQuaternion(tarRot) *
+                     Matrix4x4.CreateTranslation(tarPos);
+        if (current == default || current == target || IsNear(current, target)) return target;
         // Decompose matrices into components
         Matrix4x4.Decompose(current, out var curScale, out var curRot, out var curPos);
 
@@ -361,6 +375,21 @@ public class UnifiedRenderableInstanceCollectionBuilder(NClientEcsWorld world, R
         return Matrix4x4.CreateScale(newScale) *
                Matrix4x4.CreateFromQuaternion(newRot) *
                Matrix4x4.CreateTranslation(newPos);
+    }
+
+    /// <summary>Whether the rest of the way is too short to see.</summary>
+    private static bool IsNear(in Matrix4x4 current, in Matrix4x4 target)
+    {
+        const f32 share = 1e-4f; // Of the entity's size.
+        // Far out, steps smaller than this get lost in the position's last digits.
+        var away = MathF.Max(1e-4f, target.Translation.Length() * 1e-6f);
+        return Vector3.DistanceSquared(current.Translation, target.Translation) <= away * away &&
+               IsNearRow(current.X.AsVector3(), target.X.AsVector3()) &&
+               IsNearRow(current.Y.AsVector3(), target.Y.AsVector3()) &&
+               IsNearRow(current.Z.AsVector3(), target.Z.AsVector3());
+
+        static bool IsNearRow(Vector3 current, Vector3 target) =>
+            Vector3.DistanceSquared(current, target) <= share * share * target.LengthSquared();
     }
 
     public void RequestReBuild()

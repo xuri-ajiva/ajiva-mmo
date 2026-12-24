@@ -640,9 +640,8 @@ public class Instanced3dDeferredRenderer(
 
         // About a millisecond at 60 frames per second.
         var most = DetailInterval == TimeSpan.Zero ? TimeSpan.MaxValue : TimeSpan.FromSeconds(Math.Clamp(deltaTime / 16, 0.0005, 0.02));
-        if (!_detailWalk.LookOn(_sceneRenderCollection!.Meshes, most)) return;
+        if (!_detailWalk.LookOn(_sceneRenderCollection!.Meshes, DynamicInstances.Meshes, most)) return;
         _looking = false;
-        _detailWalk.Look(DynamicInstances.Meshes, moving: true);
         for (var i = 0; i < _probePipeline!.LookedAt; i++) _probePipeline.EndLook(i, _detailWalk.IsWaiting(1 + i));
         for (var i = 0; i < Math.Min(sun.Cascades.Length, _firstLight - _firstCascade); i++)
             sun.Invalidate(i, _detailWalk.ChangesFor(_firstCascade + i));
