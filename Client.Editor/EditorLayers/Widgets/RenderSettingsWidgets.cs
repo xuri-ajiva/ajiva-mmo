@@ -417,7 +417,7 @@ public sealed class RenderSettingsWidgets(
     private void RenderReflections()
     {
         var settings = renderer.Reflections;
-        var available = renderer.RenderPath == RenderPath.ForwardPlus;
+        var available = renderer.RenderPath != RenderPath.Deferred;
         var on = settings.Enabled && available;
         if (!Section(on ? "Reflections" : "Reflections (off)", "reflections", on ? Time(RenderPassNames.Reflections) : null)) return;
 
@@ -440,7 +440,7 @@ public sealed class RenderSettingsWidgets(
         if (!ReferenceEquals(settings, renderer.Reflections)) renderer.Reflections = settings;
         ImGui.TextColored(Muted, available
             ? "Rays through the depth buffer, one per pixel and frame; probes and the sky where they meet nothing."
-            : "Forward+ only.");
+            : "Not with deferred.");
     }
 
     private void RenderTransparency()

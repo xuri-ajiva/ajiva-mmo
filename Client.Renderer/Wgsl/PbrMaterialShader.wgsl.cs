@@ -34,6 +34,8 @@ using static BuiltIn;
 [WgslImport(typeof(LightsBuffer))]
 [WgslImport(typeof(ClusterLights))]
 [WgslImport(typeof(ShadowUniforms))]
+[WgslImport(typeof(FogUniforms))]
+[WgslImport(typeof(SkyDiffuseUniforms))]
 [WgslImport(typeof(SurfaceWork))]
 [WgslImport(typeof(SurfaceWorkBuffer))]
 [WgslImport(typeof(ProbeData))]
@@ -44,6 +46,7 @@ using static BuiltIn;
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(ProbeCommon))]
+[WgslImport(typeof(FogCommon))]
 public partial class PbrMaterialShader
 {
     public partial struct Varyings(
@@ -84,6 +87,13 @@ public partial class PbrMaterialShader
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private ShadowUniforms ubShadow;
+
+    // For the fog in front of what surfaces mirror.
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private FogUniforms ubFog;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private SkyDiffuseUniforms ubSky;
 
     // One layer per cascade.
     [Group(0)] private readonly texture_depth_2d_array uShadowMap = null!;
@@ -398,6 +408,7 @@ public partial class PbrMaterialShader
         var skyReflectionRaw = textureSampleLevel(uSkyReflection, uSkySampler, reflectDir, roughness * lastSkyLevel).rgb;
         var envReflection = vec3(0.0f);
         var probeRemaining = 1.0f;
+        var toCamera = length(ubScene.CameraPosition - P);
         for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
         {
             var slot = ProbeCommon.ProbeSlot(probesBuffer.Order0, probesBuffer.Order1, pi);
@@ -407,12 +418,16 @@ public partial class PbrMaterialShader
             {
                 var take = min(pw, probeRemaining);
                 var boxDir = ProbeCommon.BoxProjectedDirection(probe, P, reflectDir);
-                envReflection += textureSampleLevel(uProbeReflections, uSkySampler, boxDir, slot, roughness * lastSkyLevel).rgb * take;
+                var probeReflection = textureSampleLevel(uProbeReflections, uSkySampler, boxDir, slot, roughness * lastSkyLevel).rgb;
+                envReflection += FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, probeReflection, P, reflectDir, toCamera,
+                    ProbeCommon.BoxDistance(probe, P, reflectDir)) * take;
                 probeRemaining = probeRemaining - take;
             }
         }
 
-        envReflection += skyReflectionRaw * probeRemaining;
+        const f32 toSky = 1e5f;
+        envReflection += FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, skyReflectionRaw, P, reflectDir, toCamera, toSky) *
+                         probeRemaining;
         var skyReflection = (envReflection + ubScene.AmbientColor) * mirrored * ao;
         return new MaterialTargets(vec4(color, 1.0f), vec4(albedo, metallic), vec4(N * 0.5f + 0.5f, 1.0f),
             vec4(skyReflection, roughness));

@@ -11,7 +11,7 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Adds the sky's and indirect light to what <see cref="PbrMaterialShader"/> shaded, and writes the lit color. Alpha is how
+/// Adds the sky's and indirect light, and what is mirrored from elsewhere on the screen, to what <see cref="PbrMaterialShader"/> shaded, and writes the lit color. Alpha is how
 /// much of the pixel geometry covers.
 /// </summary>
 [GenerateShader]
@@ -42,6 +42,10 @@ public partial class IndirectCompositeShader
 
     // From IndirectLightPipeline, one texel per pixel: indirect light in rgb, sky visibility in alpha.
     [Group(0)] private readonly texture_2d<f32> uIndirectLight = null!;
+
+    // From ReflectionPipeline: light mirrored from elsewhere on the screen in rgb, how much of all that is in alpha. A
+    // single texel while there is none.
+    [Group(0)] private readonly texture_2d<f32> uReflections = null!;
 
     // Single-sample G-buffer depth for reconstructing world position when sampling local room probes.
     [Group(0)] private readonly texture_depth_2d uDepth = null!;
@@ -112,8 +116,13 @@ public partial class IndirectCompositeShader
 
         envDiffuse += skyDiffuseRaw * probeRemaining;
         var skyDiffuse = (envDiffuse + ubScene.AmbientColor) * (indirectLight.a * (1.0f - metallic));
-        var color = direct.rgb + (skyDiffuse + indirectLight.rgb) * albedo.rgb +
-                    mirroredSky.rgb * ShaderCommon.ReflectionVisibility(NdotV, indirectLight.a, roughness);
+        // Rays that met something on the screen know what is in the way; the rest is mirrored from around the scene.
+        var reflections = textureLoad(uReflections, min(pixel, vec2i(textureDimensions(uReflections)) - 1), 0);
+        var reflectedShare = ShaderCommon.ReflectedShare(NdotV, roughness);
+        // Metals keep their base color in the albedo.
+        var mirrored = mix(vec3(0.04f), albedo.rgb / direct.a, metallic) * reflectedShare.x + reflectedShare.y;
+        var color = direct.rgb + (skyDiffuse + indirectLight.rgb) * albedo.rgb + reflections.rgb * mirrored * direct.a +
+                    mirroredSky.rgb * ((1.0f - reflections.a) * ShaderCommon.ReflectionVisibility(NdotV, indirectLight.a, roughness));
         return vec4(color, direct.a);
     }
 }

@@ -94,7 +94,7 @@ public class GBuffer : IDisposable
         return result && depthTarget.HasValue;
     }
 
-    /// <summary>Roughness in green, which the Forward+ prepass writes besides <see cref="TryGetForwardPassViews"/>.</summary>
+    /// <summary>Roughness in green, which Forward+ and the visibility path write besides <see cref="TryGetForwardPassViews"/>.</summary>
     public bool TryGetSurfaceView(out ColorTargetView surfaceView) => _framebuffer.TryGetColorTarget(2, out surfaceView);
 
     /// <summary>

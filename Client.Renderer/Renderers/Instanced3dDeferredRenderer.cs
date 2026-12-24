@@ -181,7 +181,7 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Screen-space ambient occlusion and indirect light, Forward+ only; read every frame.</summary>
     public IndirectLighting IndirectLighting { get; set; } = new();
 
-    /// <summary>Whether surfaces mirror what is on the screen, Forward+ only; read every frame.</summary>
+    /// <summary>Whether surfaces mirror what is on the screen, not with deferred; read every frame.</summary>
     public Reflections Reflections { get; set; } = new();
 
     /// <summary>Needs <see cref="ParticleSystem.Enabled"/>; read every frame.</summary>
@@ -821,16 +821,19 @@ public class Instanced3dDeferredRenderer(
             }
 
             _visibilityPipeline.Shade(commands, queue, _cameraView!, _sunShadowPipeline!, _skyPipeline!,
-                _lightShadowPipeline!, _probePipeline!, GpuTimer);
+                _lightShadowPipeline!, _probePipeline!, _fogPipeline!, GpuTimer);
+            if (Reflections.Enabled) _visibilityPipeline.ResolveRoughness(commands, GpuTimer?.Pass(RenderPassNames.Reflections));
             commands.FinishAndSubmit(queue);
         }
 
         if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _view.ViewMatrix, _view.ProjectionMatrix,
                 GpuTimer, out var indirectLight)) return;
 
+        var reflections = _reflectionPipeline!.Apply(queue, Reflections, _view.ViewMatrix, _view.ProjectionMatrix, _fogPipeline!,
+            _skyPipeline!, GpuTimer);
         using (var commands = CreateEncoder("Visibility_Composite_Encoder"))
         {
-            _visibilityPipeline.AddIndirectLight(commands, indirectLight, _skyPipeline!, _probePipeline!,
+            _visibilityPipeline.AddIndirectLight(commands, indirectLight, reflections, _skyPipeline!, _probePipeline!,
                 GpuTimer?.Pass(RenderPassNames.IndirectComposite));
             commands.FinishAndSubmit(queue);
         }

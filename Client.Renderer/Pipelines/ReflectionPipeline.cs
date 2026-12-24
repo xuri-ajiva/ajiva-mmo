@@ -18,11 +18,11 @@ internal readonly record struct ReflectionShaders(INearestDepthShader NearestDep
 }
 
 /// <summary>
-/// What surfaces mirror of the screen, between the Forward+ prepass and the lit pass: one ray per pixel
+/// What surfaces mirror of the screen, once depth, normals and roughness are known: one ray per smooth pixel
 /// (<see cref="ReflectionTraceShader"/>), averaged over neighbours and frames (<see cref="ReflectionAccumulateShader"/>).
 /// </summary>
 /// <remarks>
-/// The light comes from the previous frame's lit color, which is still in the G-buffer until the lit pass resolves over
+/// The light comes from the previous frame's lit color, which is still in the G-buffer until this frame's is written over
 /// it. It holds that frame's reflections, so mirrors in mirrors get one deeper every frame. The fog is not in it, so the
 /// rays add their own.
 /// </remarks>
@@ -129,7 +129,7 @@ internal sealed class ReflectionPipeline : IDisposable
     /// <summary>
     /// Finds what surfaces mirror this frame: light in rgb, and in alpha how much of the mirrored light that is.
     /// <see cref="None"/> while <paramref name="settings"/> turns reflections off or the G-buffer has no size. Must run after
-    /// the prepass and before the lit pass.
+    /// the depth, normals and roughness of the G-buffer are drawn and before the lit color is.
     /// </summary>
     /// <param name="fog">Of the last frame.</param>
     public TextureView Apply(Queue queue, Reflections settings, Matrix4x4 view, Matrix4x4 projection, FogPipeline fog,

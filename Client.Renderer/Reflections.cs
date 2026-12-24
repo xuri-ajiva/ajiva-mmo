@@ -2,7 +2,7 @@ namespace Client.Renderer;
 
 /// <summary>
 /// Surfaces mirror what is on the screen, found by following rays through the depth buffer. Where a ray leaves the
-/// screen or passes behind something, the reflection probes and the sky fill in. Forward+ only.
+/// screen or passes behind something, the reflection probes and the sky fill in. Not with deferred.
 /// </summary>
 /// <param name="Enabled">When off, surfaces mirror only probes and the sky.</param>
 /// <param name="MaxRoughness">
@@ -16,7 +16,7 @@ namespace Client.Renderer;
 /// </param>
 public sealed record Reflections(
     bool Enabled = false,
-    f32 MaxRoughness = 0.7f,
+    f32 MaxRoughness = 0.4f,
     f32 Thickness = 0.4f,
     u32 MaxSteps = 96,
     u32 Frames = 32);

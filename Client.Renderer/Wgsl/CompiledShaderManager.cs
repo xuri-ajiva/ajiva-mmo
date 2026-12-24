@@ -41,6 +41,7 @@ public sealed class CompiledShaderManager : IShaderManager
         new SurfaceSortShader(),
         new PbrMaterialShader(),
         new IndirectCompositeShader(),
+        new SurfaceRoughnessShader(),
         new DrawArgumentsShader(),
         new MeshletIndexShader(),
         new DeferredShader(),
