@@ -380,7 +380,8 @@ public partial class PbrMaterialShader
                     uLightShadowSampler, P, geometricNormal, turn);
             }
 
-            color += ShaderCommon.ShadePbr(N, V, toLamp, radiance, baseColor.rgb, metallic, roughness);
+            color += ShaderCommon.ShadeLamp(N, V, toLamp, radiance, baseColor.rgb, metallic, roughness,
+                light.Size / sqrt(max(distanceSqr, 1e-4f)), light.Dullness);
             if (material.Retroreflection > 0.0f)
             {
                 color += ShaderCommon.Retroreflect(N, V, toLamp, radiance, baseColor.rgb, material.Retroreflection);

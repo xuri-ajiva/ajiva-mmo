@@ -156,6 +156,8 @@ internal static class LevelNodeInspector
                       JsonFields.Color(light, "color", "Color", Vector3.One) |
                       JsonFields.Drag(light, "intensity", "Intensity", 3, 0.1f, 0, 5000) |
                       JsonFields.Drag(light, "radius", "Radius", 10, 0.1f, 0.1f, 500) |
+                      JsonFields.Drag(light, "size", "Size", 0, 0.01f, 0, 10) |
+                      JsonFields.Slider(light, "highlights", "Highlights", 1, 0, 1, "%.2f") |
                       JsonFields.Checkbox(light, "castShadows", "Casts shadows", true);
         if (string.Equals((string?)light["type"], nameof(LevelLightKind.Spot), StringComparison.OrdinalIgnoreCase))
             changed |= JsonFields.Slider(light, "innerAngle", "Full up to", 0, 0, 90, "%.0f deg") |

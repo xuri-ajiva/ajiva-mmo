@@ -33,10 +33,12 @@ internal class SceneLights
         Vector3 Color,
         f32 Radius,
         bool CastShadows,
-        // Probes keep what they see, so they leave out what depends on who looks.
-        bool ForViewer,
+        // Probes keep what they see, so they leave out what comes and goes.
+        bool InProbes,
         // See LightData.
-        Vector4 Cone);
+        Vector4 Cone,
+        f32 Size,
+        f32 Dullness);
 
     public u32 LightCount => (u32)_lightData.Count;
 
@@ -150,15 +152,7 @@ internal class SceneLights
             var point = _allPoints[i];
             var reach = new Vector3(point.Radius);
             if (point.Color == Vector3.Zero || !view.Intersects(point.Position - reach, point.Position + reach)) continue;
-            var light = new LightData
-            {
-                Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
-                Type = 1,
-                Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
-                Radius = point.Radius,
-                ConeRef = point.Cone,
-            };
-            if (point.CastShadows) shadows.Apply(point.Id, ref light);
+            var light = DataOf(point, shadows);
             _lightData.Add(light);
         }
 
@@ -169,8 +163,24 @@ internal class SceneLights
     public bool AnyComingOn(LightShadowPipeline shadows, Vector3 center, f32 reach)
     {
         foreach (var point in _allPoints)
-            if (point is { CastShadows: true, ForViewer: false } && Reaches(point.Position, point.Radius, center, reach) && shadows.IsComingOn(point.Id)) return true;
+            if (point is { CastShadows: true, InProbes: true } && Reaches(point.Position, point.Radius, center, reach) && shadows.IsComingOn(point.Id)) return true;
         return false;
+    }
+
+    private static LightData DataOf(in PointEntry point, LightShadowPipeline shadows)
+    {
+        var light = new LightData
+        {
+            Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
+            Type = 1,
+            Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
+            Radius = point.Radius,
+            ConeRef = point.Cone,
+            Size = point.Size,
+            Dullness = point.Dullness,
+        };
+        if (point.CastShadows) shadows.Apply(point.Id, ref light);
+        return light;
     }
 
     private static bool Reaches(Vector3 position, f32 radius, Vector3 center, f32 reach) =>
@@ -189,16 +199,8 @@ internal class SceneLights
         for (var i = 0; i < _allPoints.Count; i++)
         {
             var point = _allPoints[i];
-            if (point.ForViewer || !Reaches(point.Position, point.Radius, center, reach)) continue;
-            var light = new LightData
-            {
-                Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
-                Type = 1,
-                Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
-                Radius = point.Radius,
-                ConeRef = point.Cone,
-            };
-            if (point.CastShadows) shadows.Apply(point.Id, ref light);
+            if (!point.InProbes || !Reaches(point.Position, point.Radius, center, reach)) continue;
+            var light = DataOf(point, shadows);
             _probeLightData.Add(light);
         }
 
@@ -216,10 +218,11 @@ internal class SceneLights
         }
     }
 
-    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null, bool forViewer = false, Vector4 cone = default)
+    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null, bool inProbes = true, Vector4 cone = default,
+        f32 size = 0, f32 dullness = 0)
     {
         var id = explicitId ?? (u64)_allPoints.Count;
-        _allPoints.Add(new PointEntry(id, position, color, radius, castShadows, forViewer, cone));
+        _allPoints.Add(new PointEntry(id, position, color, radius, castShadows, inProbes, cone, size, dullness));
         if (castShadows)
             _shadowPoints.Add(new ShadowLight(id, position, radius, moves));
     }
@@ -297,8 +300,9 @@ internal class SceneLights
             }
 
             Add(position, light.Color * intensity, light.Radius, moves, light.CastShadows,
-                forViewer: light.Motion?.Kind is LevelLightMotionKind.Approach or LevelLightMotionKind.Carried,
-                cone: light.Kind == LevelLightKind.Spot ? Cone(direction, light.InnerAngle, light.OuterAngle) : default);
+                inProbes: light.Motion?.Kind is not (LevelLightMotionKind.Approach or LevelLightMotionKind.Blink or LevelLightMotionKind.Carried),
+                cone: light.Kind == LevelLightKind.Spot ? Cone(direction, light.InnerAngle, light.OuterAngle) : default,
+                size: light.Size, dullness: 1 - light.Highlights);
         }
     }
 

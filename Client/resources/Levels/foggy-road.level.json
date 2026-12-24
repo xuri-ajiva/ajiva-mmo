@@ -47,10 +47,10 @@
     { "name": "Lantern", "position": [3.75, -0.1, -11], "rotation": [180, 0, 0], "model": "@lantern", "tags": ["outdoor"], "children": [
       { "name": "LanternLight", "position": [0.92, 3.33, 0], "rotation": [0, -90, 0], "light": {
         "type": "Spot", "innerAngle": 45, "outerAngle": 86,
-        "color": [1, 0.72, 0.4], "intensity": 5, "radius": 16, "motion": { "kind": "Approach", "radius": 6, "speed": 1.6 } } },
+        "color": [1, 0.72, 0.4], "intensity": 5, "radius": 16, "size": 0.16, "highlights": 0.03, "motion": { "kind": "Approach", "radius": 6, "speed": 1.6 } } },
       { "name": "LanternGlass", "position": [0.92, 3.13, 0], "rotation": [0, 90, 0], "light": {
         "type": "Spot", "innerAngle": 24, "outerAngle": 34, "castShadows": false,
-        "color": [1, 0.74, 0.44], "intensity": 0.25, "radius": 0.6, "motion": { "kind": "Approach", "radius": 6, "speed": 1.6 } } }
+        "color": [1, 0.74, 0.44], "intensity": 0.25, "radius": 0.6, "highlights": 0, "motion": { "kind": "Approach", "radius": 6, "speed": 1.6 } } }
     ] },
     { "name": "PlayerSpawn", "position": [0.5, 0.5, 6], "marker": "player_spawn", "tags": ["player_spawn"] }
   ]

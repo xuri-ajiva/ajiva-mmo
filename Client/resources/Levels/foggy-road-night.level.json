@@ -28,10 +28,10 @@
     { "name": "Beacon1", "position": [3.72, -0.04, -38.02], "rotation": [156.8, 0, 0], "model": "@beacon", "tags": ["outdoor"] },
     { "name": "Beacon2", "position": [0.84, -0.04, -29.28], "rotation": [163.1, 0, 0], "model": "@beacon", "tags": ["outdoor"], "children": [
       { "name": "Lamp", "position": [0, 1.28, 0], "model": "@lamp", "children": [
-        { "name": "LampLight", "position": [0, 0.25, 0.1], "light": { "color": [1, 0.42, 0.03], "intensity": 0.35, "radius": 9, "castShadows": false, "motion": { "kind": "Blink", "speed": 1.1, "phase": 0 } } } ] } ] },
+        { "name": "LampLight", "position": [0, 0.25, 0.1], "light": { "color": [1, 0.42, 0.03], "intensity": 0.35, "radius": 9, "size": 0.09, "highlights": 0.15, "castShadows": false, "motion": { "kind": "Blink", "speed": 1.1, "phase": 0 } } } ] } ] },
     { "name": "Beacon3", "position": [-0.55, -0.03, -21.18], "rotation": [171.0, 0, 0], "model": "@beacon", "tags": ["outdoor"], "children": [
       { "name": "Lamp", "position": [0, 1.28, 0], "model": "@lamp", "children": [
-        { "name": "LampLight", "position": [0, 0.25, 0.1], "light": { "color": [1, 0.42, 0.03], "intensity": 0.35, "radius": 9, "castShadows": false, "motion": { "kind": "Blink", "speed": 1.1, "phase": 0.5 } } } ] } ] },
+        { "name": "LampLight", "position": [0, 0.25, 0.1], "light": { "color": [1, 0.42, 0.03], "intensity": 0.35, "radius": 9, "size": 0.09, "highlights": 0.15, "castShadows": false, "motion": { "kind": "Blink", "speed": 1.1, "phase": 0.5 } } } ] } ] },
     { "name": "Chevrons", "position": [-2.21, 0.00, -24.67], "rotation": [160.0, 0, 0], "model": "@chevrons", "tags": ["outdoor"] },
     { "name": "RoadWorks", "position": [0.65, 0.10, -34.83], "rotation": [165.0, 0, 0], "model": "@roadWorks", "tags": ["outdoor"] },
     { "name": "SpeedLimit", "position": [4.20, -0.10, -16.63], "rotation": [-177.4, 0, 0], "model": "@speedLimit", "tags": ["outdoor"] },

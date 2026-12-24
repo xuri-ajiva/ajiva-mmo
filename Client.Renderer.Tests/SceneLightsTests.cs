@@ -113,6 +113,25 @@ public sealed class SceneLightsTests
         Assert.Equal(share, Math.Clamp(1 + cone.W - (cone.X * toLight.X + cone.Y * toLight.Y + cone.Z * toLight.Z), 0, 1), 1e-3f);
     }
 
+    [Theory]
+    [InlineData(LevelLightMotionKind.None, true)]
+    [InlineData(LevelLightMotionKind.Flicker, true)]
+    [InlineData(LevelLightMotionKind.Blink, false)]
+    [InlineData(LevelLightMotionKind.Approach, false)]
+    [InlineData(LevelLightMotionKind.Carried, false)]
+    public void Probes_see_only_lights_that_stay_on(LevelLightMotionKind kind, bool seen)
+    {
+        var lights = new SceneLights();
+        lights.SetLevelLights([Lamp(new LevelLightMotion(kind, Radius: 100, Speed: 0)) with { CastShadows = false, Size = 0.2f, Highlights = 0.25f }]);
+        lights.Animate(0, viewer: (Vector3.Zero, -Vector3.UnitZ));
+
+        // Unshadowed, so it asks nothing of the shadow maps.
+        var data = lights.BuildForProbe(new Sun(), null!, Vector3.Zero, 10);
+
+        Assert.Equal(seen ? 2 : 1, data.Length);
+        if (seen) Assert.Equal((0.2f, 0.75f), (data[1].Size, data[1].Dullness));
+    }
+
     private static LevelLight Lamp(LevelLightMotion motion) =>
         new("Lamp", LevelLightKind.Point, Vector3.Zero, -Vector3.UnitZ, Vector3.One, 1f, 5f, Motion: motion);
 

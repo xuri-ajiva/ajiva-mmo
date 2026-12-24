@@ -236,7 +236,8 @@ public partial class ProbeCaptureShader
                     uLightShadowSampler, P, geometricNormal, turn);
             }
 
-            color += ShaderCommon.ShadePbr(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
+            color += ShaderCommon.ShadeLamp(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness,
+                light.Size / sqrt(max(distanceSqr, 1e-4f)), light.Dullness);
         }
 
         // Clamp extreme single-texel HDR spikes so prefiltered reflections stay free of ringing/fireflies.

@@ -950,9 +950,13 @@ public sealed class LevelCooker(
                     : null,
                 tags,
                 l.InnerAngle ?? 0f,
-                l.OuterAngle ?? 45f);
+                l.OuterAngle ?? 45f,
+                l.Size ?? 0f,
+                l.Highlights ?? 1f);
             if (light is not { InnerAngle: >= 0, OuterAngle: <= 90 } || light.InnerAngle >= light.OuterAngle)
                 throw new InvalidDataException($"{context}.light: innerAngle has to be less than outerAngle, and both from 0 to 90.");
+            if (light is not { Size: >= 0, Highlights: >= 0 and <= 1 })
+                throw new InvalidDataException($"{context}.light: size can't be negative, and highlights has to be from 0 to 1.");
         }
 
         LevelProbe? probe = null;
@@ -1245,7 +1249,9 @@ public sealed class LevelCooker(
         bool? CastShadows = null,
         LevelLightMotionSource? Motion = null,
         f32? InnerAngle = null,
-        f32? OuterAngle = null);
+        f32? OuterAngle = null,
+        f32? Size = null,
+        f32? Highlights = null);
 
     private sealed record LevelProbeSource(
         f32[]? Size = null,

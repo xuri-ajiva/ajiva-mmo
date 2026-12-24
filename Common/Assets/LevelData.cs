@@ -208,6 +208,11 @@ public sealed partial record LevelLightMotion(
 /// <summary>A static or client-animated light baked into the level's render blob.</summary>
 /// <param name="InnerAngle">Of a spot light, in degrees from its direction: up to here it is at its full intensity.</param>
 /// <param name="OuterAngle">Of a spot light, in degrees from its direction: from here on there is no light.</param>
+/// <param name="Size">Half as wide as what glows, in metres. Smooth surfaces mirror a big light as a soft spot, a small one as a sharp and bright one.</param>
+/// <param name="Highlights">
+/// How strongly surfaces mirror it, from 0 to 1. Less than 1 for a lamp whose model is much dimmer than its light, or is
+/// mirrored itself.
+/// </param>
 [MemoryPackable]
 public sealed partial record LevelLight(
     string Name,
@@ -221,7 +226,9 @@ public sealed partial record LevelLight(
     LevelLightMotion? Motion = null,
     IReadOnlyList<string>? Tags = null,
     f32 InnerAngle = 0f,
-    f32 OuterAngle = 45f);
+    f32 OuterAngle = 45f,
+    f32 Size = 0f,
+    f32 Highlights = 1f);
 
 /// <summary>Box-projected reflection and irradiance probe for indoor rooms and alcoves.</summary>
 [MemoryPackable]
