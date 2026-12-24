@@ -19,6 +19,7 @@
         <Project Path="Games/AimArena/Tests/AimArena.Tests.csproj" />
     </Folder>
     <Folder Name="/Games/Tidepool/">
+        <Project Path="Games/Tidepool/Bots/Tidepool.Bots.csproj" />
         <Project Path="Games/Tidepool/Server/Tidepool.Server.csproj" />
         <Project Path="Games/Tidepool/Shared/Tidepool.Shared.csproj" />
         <Project Path="Games/Tidepool/Tests/Tidepool.Tests.csproj" />
