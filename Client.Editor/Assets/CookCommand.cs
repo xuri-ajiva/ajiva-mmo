@@ -14,7 +14,8 @@ namespace Client.Editor.Assets;
 /// <c>Client.Editor cook &lt;model&gt; --source &lt;folder&gt; (--store &lt;folder&gt; | --server &lt;address&gt;) [--key &lt;prefix&gt;] [--scale &lt;f&gt;] [--bc7 &lt;0-4&gt;]</c>
 /// or <c>Client.Editor cook &lt;name&gt;.prefab.json (--store … | --server …) [--key &lt;key&gt;] [--source &lt;folder&gt;]</c>
 /// or <c>Client.Editor cook &lt;folder&gt; (--store … | --server …) [--source &lt;folder&gt;]</c>:
-/// cooks a model, a prefab (<see cref="PrefabCooker"/>) or every prefab under a folder and publishes the result as the
+/// cooks a model, a prefab (<see cref="PrefabCooker"/>), a sound (<see cref="SoundCooker"/>) or every prefab, level and
+/// sound under a folder and publishes the result as the
 /// next catalog revision, without opening a window: into a store folder it locks (<see cref="StoreCookTarget"/>), or
 /// to the asset server serving it (<see cref="ServerCookTarget"/>). Prefabs bring the model files they name into the
 /// same revision (<see cref="ModelSources"/>, keyed below the source folder, which defaults to the prefab's folder or
@@ -27,6 +28,7 @@ internal static class CookCommand
         "usage: cook <model> --source <folder> <target> [--key <prefix>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict]\n" +
         "       cook <name>.prefab.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict]\n" +
         "       cook <name>.level.json <target> [--key <key>] [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict] [--allow-new-tags]\n" +
+        "       cook <name>.wav <target> [--source <folder>]   (with the settings in <name>.sound.json, if there are any)\n" +
         "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict] [--allow-new-tags]\n" +
         "       cook --shaders <target>   (the shaders this editor was built with)\n" +
         "target: --store <folder>     write the store folder directly (fails while an asset server serves it)\n" +
@@ -157,7 +159,8 @@ internal static class CookCommand
         }
 
         var folder = model is not null && Directory.Exists(model);
-        var authored = folder || model is not null && (SourceCook.IsPrefabFile(model) || SourceCook.IsLevelFile(model));
+        var authored = folder || model is not null && (SourceCook.IsPrefabFile(model) ||
+            SourceCook.IsLevelFile(model) || SourceCook.IsSoundFile(model));
         if ((store is null) == (server is null))
         {
             error = "Give either --store or --server.";
@@ -173,7 +176,7 @@ internal static class CookCommand
             return error.Length == 0;
         }
 
-        error = model is null ? "Name a model, a prefab, a level, or a folder."
+        error = model is null ? "Name a model, a prefab, a level, a sound, or a folder."
             : folder && key is not null ? "A folder takes no --key; keys come from the file names."
             : !authored && source is null ? "A model needs --source."
             : "";

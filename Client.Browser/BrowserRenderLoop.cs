@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices.JavaScript;
+using Client.Audio;
 using Client.Common;
 using Client.Game;
 using Client.Networking;
@@ -28,6 +29,7 @@ internal sealed class BrowserRenderLoop(
     GpuUploadQueue uploadQueue,
     Scene scene,
     ICamera camera,
+    IAudio audio,
     LayerStack layerStack,
     PlayerInputSystem playerInput,
     BrowserInputBridge inputBridge,
@@ -85,6 +87,7 @@ internal sealed class BrowserRenderLoop(
                 networkManager.Poll();
                 gameLogic.Update(info);
                 layerStack.Update(info);
+                audio.SetListener(CameraListener.Of(camera.View));
                 uploadQueue.RunFrame();
                 RenderFrame(info, context, surface, canvas);
                 if (frames % 10 == 0)

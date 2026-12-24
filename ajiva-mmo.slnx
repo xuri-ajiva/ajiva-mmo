@@ -28,6 +28,7 @@
         <File Path="native/Natives.targets" />
     </Folder>
     <Folder Name="/Tests/">
+        <Project Path="Client.Audio.Tests/Client.Audio.Tests.csproj" />
         <Project Path="Client.Editor.Tests/Client.Editor.Tests.csproj" />
         <Project Path="Client.Renderer.Tests/Client.Renderer.Tests.csproj" />
         <Project Path="Client.WebGpu.Tests/Client.WebGpu.Tests.csproj" />
@@ -38,6 +39,8 @@
     </Folder>
     <Project Path="ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj" />
     <Project Path="ajiva-mmo.Hosting/ajiva-mmo.Hosting.csproj" />
+    <Project Path="Client.Audio.Demo/Client.Audio.Demo.csproj" />
+    <Project Path="Client.Audio/Client.Audio.csproj" />
     <Project Path="Client.Browser/Client.Browser.csproj" />
     <Project Path="Client.Desktop/Client.Desktop.csproj" />
     <Project Path="Client.Editor/Client.Editor.csproj" />

@@ -2,8 +2,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
+using Client.Audio;
 using Client.Editor.Assets;
 using Client.Editor.Management;
+using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Resources;
 using Common.Assets;
@@ -19,13 +21,15 @@ namespace Client.Editor.EditorLayers.Widgets;
 /// Browses the catalog: assets listed by type, the dependency tree of the one picked (from its closure, metadata
 /// only), and the decoded blob of the node selected in the tree. Only the selected asset's own blobs are fetched.
 /// Shows for every asset whether it is on the GPU, cached or only on the server (<see cref="AssetInventory"/>).
-/// Prefabs can be spawned, levels loaded, and textures previewed and exported from here.
+/// Prefabs can be spawned, levels loaded, textures previewed and exported, and sounds played from here.
 /// </summary>
 public sealed class AssetBrowserWidgets(
     AssetClient client,
     Scene scene,
     ManagementClient management,
     ResourceManager loader,
+    SoundAssets sounds,
+    IAudio audio,
     ILogger<AssetBrowserWidgets> logger) : IEditorWidget, IDisposable
 {
     /// <summary>Below the editor's working directory.</summary>
@@ -58,6 +62,9 @@ public sealed class AssetBrowserWidgets(
     private AssetId _selected;
     private Task<Detail>? _detail;
 
+    /// <summary>The picked sound while it repeats.</summary>
+    private SoundLoop? _loop;
+
     /// <summary>The selected texture's export; results in the written file's path.</summary>
     private Task<string>? _export;
 
@@ -80,7 +87,7 @@ public sealed class AssetBrowserWidgets(
     {
         if (!_windowOpen)
         {
-            _preview.Clear();
+            ClearPreview();
             return;
         }
 
@@ -92,7 +99,17 @@ public sealed class AssetBrowserWidgets(
 
     internal void SetTypeFilter(AssetType type) => _type = type;
 
-    internal void ClearPreview() => _preview.Clear();
+    internal void ClearPreview()
+    {
+        _preview.Clear();
+        StopLoop();
+    }
+
+    private void StopLoop()
+    {
+        _loop?.Dispose();
+        _loop = null;
+    }
 
     /// <summary>Whether <paramref name="id"/> is present in the most recently fetched asset catalog listing.</summary>
     internal bool ContainsAsset(AssetId id) => _catalogIds.Contains(id);
@@ -290,6 +307,7 @@ public sealed class AssetBrowserWidgets(
 
     private void Pick(AssetSummary asset)
     {
+        StopLoop();
         _root = asset;
         _closure = client.ResolveAsync(asset.Id, _listing!.Result.Revision, AssetChannels.All);
         _resolved = null;
@@ -378,7 +396,27 @@ public sealed class AssetBrowserWidgets(
                           "Live Tools > Cluster & Network can keep them."
                         : "There is no connection to the cluster manager.");
                 break;
+            case AssetType.Sound:
+                RenderSoundActions();
+                break;
         }
+    }
+
+    private void RenderSoundActions()
+    {
+        var sound = sounds.Get(_root.Id);
+        ImGui.BeginDisabled(sound is null);
+        if (ImGui.Button("Play")) audio.Play(sound!);
+        ImGui.SetItemTooltip("Plays the latest revision at full volume, as heard from up close.");
+        ImGui.SameLine();
+        var isLooping = _loop is not null;
+        if (ImGui.Checkbox("Repeat", ref isLooping))
+        {
+            StopLoop();
+            if (isLooping) _loop = audio.Loop(sound!);
+        }
+
+        ImGui.EndDisabled();
     }
 
     /// <param name="path">The ids above this node; a dependency cycle stops here instead of recursing forever.</param>
@@ -577,6 +615,11 @@ public sealed class AssetBrowserWidgets(
                     texture = TextureBlobHeader.Read(bytes, blob.ContentSize);
                     AddFields(texture, "", lines, Name);
                     break;
+                case AssetType.Sound:
+                    var sound = SoundBlobHeader.Read(bytes);
+                    lines.Add(("Duration (s)", ((f64)sound.Frames / sound.SampleRate).ToString("F3", CultureInfo.InvariantCulture)));
+                    AddFields(sound, "", lines, Name);
+                    break;
                 case AssetType.Shader:
                     var shader = MemoryPackSerializer.Deserialize<ShaderData>(bytes)!;
                     lines.Add(("Class", shader.Name));
@@ -601,7 +644,11 @@ public sealed class AssetBrowserWidgets(
         _ => $"{bytes / (1024.0 * 1024):0.0} MiB",
     };
 
-    public void Dispose() => _preview.Dispose();
+    public void Dispose()
+    {
+        StopLoop();
+        _preview.Dispose();
+    }
 
     private static void DescribePrefab(PrefabData prefab, List<(string, string)> lines, Func<AssetId, string> name)
     {

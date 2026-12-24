@@ -5,15 +5,17 @@ using Server.Common.Assets.Cooking;
 namespace Client.Editor.Assets;
 
 /// <summary>What to cook from source files, and how.</summary>
-/// <param name="Path">A model, a material (<c>*.material.json</c>), a prefab, a level (<c>*.level.json</c>), or a folder of prefabs/levels.</param>
-/// <param name="Source">Where models and textures are keyed from; null for the project a level, prefab or material is in, or the folder.</param>
+/// <param name="Path">A model, a material (<c>*.material.json</c>), a sound (<see cref="SoundCooker"/>), a prefab, a level (<c>*.level.json</c>), or a folder of
+/// prefabs, levels and sounds.</param>
+/// <param name="Source">Where models, textures and sounds are keyed from; null for the project a level, prefab, material or sound is in, or the
+/// folder.</param>
 /// <param name="Key">The key of a single model, prefab, or level; null for its file name. Not for folders.</param>
 internal sealed record SourceCookInput(string Path, string? Source = null, string? Key = null, f32 Scale = 1,
     i32 Bc7UberLevel = 1, bool Strict = false, i32 MaxTextureResolution = 4096, bool AllowNewTags = false);
 
 /// <summary>
-/// Cooks a model, a prefab (<see cref="PrefabCooker"/>), a level (<see cref="LevelCooker"/>), or every prefab/level
-/// under a folder. Referenced models and prefabs are cooked into the same session. Lives in the editor because the
+/// Cooks a model, a sound, a prefab (<see cref="PrefabCooker"/>), a level (<see cref="LevelCooker"/>), or every prefab,
+/// level and sound under a folder. Referenced models and prefabs are cooked into the same session. Lives in the editor because the
 /// editor knows the shaders' vertex layouts.
 /// </summary>
 internal static class SourceCook
@@ -27,6 +29,7 @@ internal static class SourceCook
     public static bool IsLevelFile(string path) => path.EndsWith(LevelSuffix, StringComparison.OrdinalIgnoreCase);
 
     public static bool IsMaterialFile(string path) => MaterialCooker.IsMaterial(path);
+    public static bool IsSoundFile(string path) => SoundCooker.IsSound(path);
 
     /// <summary>The folder everything <see cref="Cook"/> reads is in.</summary>
     public static string SourceFolder(SourceCookInput input)
@@ -35,8 +38,9 @@ internal static class SourceCook
         var start = Directory.Exists(input.Path)
             ? Path.GetFullPath(input.Path)
             : Path.GetDirectoryName(Path.GetFullPath(input.Path))!;
-        // Levels, prefabs and materials refer to files in the folders next to theirs.
-        if (IsLevelFile(input.Path) || IsPrefabFile(input.Path) || IsMaterialFile(input.Path) || Directory.Exists(input.Path))
+        // Levels, prefabs and materials refer to files in the folders next to theirs, and games to sounds by their place.
+        if (IsLevelFile(input.Path) || IsPrefabFile(input.Path) || IsMaterialFile(input.Path) || IsSoundFile(input.Path) ||
+            Directory.Exists(input.Path))
         {
             if (AssetProject.FindUpwards(start) is { } project) return project.RootDirectory;
             if (FindTagRoot(start) is { } tagRoot) return tagRoot;
@@ -81,6 +85,8 @@ internal static class SourceCook
         if (!Directory.Exists(source)) throw new InvalidDataException($"The source folder {source} does not exist.");
 
         var files = new SourceFiles(source);
+        if (!folder && IsSoundFile(input.Path)) return $"{new SoundCooker(session, files).Cook(input.Path)} ({Path.GetFileName(input.Path)})";
+
         var unity = new UnityMaterialLibrary(source);
         logger.LogInformation("Source {Source}: {Materials} Unity materials", source, unity.Count);
         var materials = unity.Count > 0 ? unity : null;
@@ -117,14 +123,22 @@ internal static class SourceCook
                 .Order(StringComparer.Ordinal).Select(path => (Path: path, Key: LevelKey(path))).ToList()
             : [];
 
-        if (prefabs.Count == 0 && levels.Count == 0)
-            throw new InvalidDataException($"No *{PrefabSuffix} or *{LevelSuffix} files under {input.Path}.");
+        List<string> sounds = folder
+            ? [.. Directory.EnumerateFiles(input.Path, "*", SearchOption.AllDirectories).Where(IsSoundFile)
+                .Select(SoundCooker.WavOf).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)]
+            : [];
+
+        if (prefabs.Count == 0 && levels.Count == 0 && sounds.Count == 0)
+            throw new InvalidDataException($"No *{PrefabSuffix}, *{LevelSuffix} or *{SoundCooker.WavSuffix} files under {input.Path}.");
         if (prefabs.GroupBy(prefab => prefab.Key).FirstOrDefault(group => group.Count() > 1) is { } duplicatePrefab)
             throw new InvalidDataException($"Several prefabs would get the key {duplicatePrefab.Key}: " +
                                            $"{string.Join(", ", duplicatePrefab.Select(prefab => prefab.Path))}");
         if (levels.GroupBy(level => level.Key).FirstOrDefault(group => group.Count() > 1) is { } duplicateLevel)
             throw new InvalidDataException($"Several levels would get the key {duplicateLevel.Key}: " +
                                            $"{string.Join(", ", duplicateLevel.Select(level => level.Path))}");
+
+        var soundCooker = new SoundCooker(session, files);
+        foreach (var path in sounds) logger.LogInformation("Sound {Path}: {Id}", files.Relative(path), soundCooker.Cook(path));
 
         foreach (var (path, key) in prefabs)
         {
@@ -160,13 +174,12 @@ internal static class SourceCook
                 LevelsIn(Path.GetDirectoryName(Path.GetFullPath(input.Path))!), logger);
         }
 
-        return (prefabs.Count, levels.Count) switch
+        return (prefabs.Count, levels.Count, sounds.Count) switch
         {
-            (1, 0) => prefabs[0].Key,
-            (0, 1) => levels[0].Key,
-            (> 0, 0) => $"{prefabs.Count} prefabs",
-            (0, > 0) => $"{levels.Count} levels",
-            _ => $"{prefabs.Count} prefabs, {levels.Count} levels",
+            (1, 0, 0) => prefabs[0].Key,
+            (0, 1, 0) => levels[0].Key,
+            _ => string.Join(", ", new[] { (prefabs.Count, "prefabs"), (levels.Count, "levels"), (sounds.Count, "sounds") }
+                .Where(kind => kind.Item1 > 0).Select(kind => $"{kind.Item1} {kind.Item2}")),
         };
 
         LevelCooker LevelsIn(string directory) => new(session, known, models, ResolveTags(directory, source, logger),

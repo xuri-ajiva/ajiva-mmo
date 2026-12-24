@@ -35,7 +35,7 @@ internal static class AssetCooking
         return assets.WithCommand("cook", "Cook", context => CookAsync(context, repoRoot, linkTokenKey.Resource, buildConfiguration, address),
             new CommandOptions
             {
-                Description = "Cook a prefab folder, a prefab or a model and publish it to this asset server. " +
+                Description = "Cook a folder of prefabs, levels and sounds, or one such file or a model, and publish it to this asset server. " +
                               "Runs the editor as last built.",
                 IconName = "BoxArrowUp",
                 Arguments =
@@ -44,7 +44,7 @@ internal static class AssetCooking
                     {
                         Name = "path", Label = "Path", InputType = InputType.Text, Required = true,
                         Value = "Client/resources/Props",
-                        Description = "A folder of *.prefab.json, a prefab or a model, relative to the repository.",
+                        Description = "A folder, a prefab, a level, a sound (*.wav) or a model, relative to the repository.",
                     },
                     new InteractionInput
                     {

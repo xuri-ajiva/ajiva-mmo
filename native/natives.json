@@ -1,5 +1,27 @@
 {
   "libs": {
+    "audio": {
+      "package": "Ajiva.Native.Audio",
+      "upstreamVersion": "1.0.0",
+      "description": "The audio mixer and its output on a device of the desktop.",
+      "sidecar": "audio",
+      "packageConfig": "release",
+      "configs": {
+        "release": {
+          "flags": [ "CMAKE_BUILD_TYPE=Release" ]
+        },
+        "debug": {
+          "flags": [ "CMAKE_BUILD_TYPE=RelWithDebInfo" ]
+        }
+      },
+      "rids": {
+        "win-x64": {
+          "flags": [ "CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded" ],
+          "outputs": [ "ajiva_audio.dll" ],
+          "symbols": [ "ajiva_audio.pdb" ]
+        }
+      }
+    },
     "bcenc": {
       "package": "Ajiva.Native.BcEnc",
       "upstreamVersion": "0.0.0",

@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
+using Client.Audio;
 using Client.Browser;
 using Client.Common;
 using Client.Game;
@@ -81,6 +82,9 @@ builder.Services.AddService<LayerStack>();
 builder.Services.AddSingleton<PlayerInputSystem>();
 builder.Services.AddSingleton<BrowserInputBridge>();
 builder.Services.AddSingleton<Instanced3dDeferredRenderer>();
+if (BrowserAudioBackend.IsSupported) builder.Services.AddAudio<BrowserAudioBackend>(builder.Configuration);
+else builder.Services.AddSingleton<IAudio, NoAudio>();
+builder.Services.AddSingleton<SoundAssets>();
 builder.Services.AddSingleton<BrowserRenderLoop>();
 
 using var host = builder.Build();
@@ -88,11 +92,23 @@ await host.StartAsync();
 try
 {
     var loop = host.Services.GetRequiredService<BrowserRenderLoop>();
+    if (args.Contains("audiotest")) _ = TestAudioAsync(host.Services);
     await loop.RunAsync(canvasSelector);
 }
 finally
 {
     await host.StopAsync();
+}
+
+// Plays the test sounds after the first click, with ?arg=audiotest.
+static async Task TestAudioAsync(IServiceProvider services)
+{
+    var logger = services.GetRequiredService<ILogger<AudioPlayer>>();
+    if (services.GetService<AudioPlayer>() is not { } player) return;
+    while (player.Stats is null) await Task.Delay(100);
+    var listener = CameraListener.Of(services.GetRequiredService<ICamera>().View);
+    await AudioTest.RunAsync(player, listener, what => logger.LogInformation("{What} | {Stats}", what, player.Stats), default);
+    logger.LogInformation("Audio test done | {Stats}", player.Stats);
 }
 
 namespace Client.Browser

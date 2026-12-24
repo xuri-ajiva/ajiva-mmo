@@ -1,7 +1,9 @@
 ﻿using System.Diagnostics.CodeAnalysis;
+using Client.Audio;
 using Client.Common;
 using Common.Config;
 using Client.Desktop.Platform;
+using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Renderers;
 using Client.UI;
@@ -21,6 +23,9 @@ public class
         builder, clientConfiguration)
     {
         var services = builder.Services;
+        services.AddAudioDevice(builder.Configuration);
+        services.AddHostedService<CameraListener>();
+        services.AddSingleton<SoundAssets>();
         services.AddSingleton<PlatformSystem>();
         services.AddService<AjivaImGuiLayer>();
         services.AddService<WindowingLayer>();
