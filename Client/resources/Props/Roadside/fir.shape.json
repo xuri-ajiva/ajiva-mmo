@@ -1,0 +1,1 @@
+{ "seed": 2, "parts": [ { "name": "Wood", "material": "../../Materials/fir.material.json", "tree": { "height": 17, "radius": 0.22, "crownStart": 0.08, "crownWidth": 0.2, "branches": 150, "spread": 82, "lift": -0.04, "crooked": 0.05, "needles": 0.16 } } ] }

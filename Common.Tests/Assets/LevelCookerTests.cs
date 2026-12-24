@@ -171,7 +171,10 @@ public sealed class LevelCookerTests
               },
               "environment": {
                 "sun": { "timeOfDay": 17.2, "sunriseHeading": 45 },
-                "fog": { "enabled": true, "density": 0.04, "color": [0.9, 0.8, 1.0] },
+                "fog": { "enabled": true, "density": 0.04, "color": [0.9, 0.8, 1.0], "patchiness": 0.6, "patchSize": 9, "wind": [2, 0, 1] },
+                "sky": { "overcast": 1 },
+                "reflections": { "enabled": true, "maxRoughness": 0.5 },
+                "rain": { "strength": 0.4 },
                 "colorGrading": { "exposure": 1.3, "toneMapper": "AgX" }
               },
               "nodes": [
@@ -219,7 +222,7 @@ public sealed class LevelCookerTests
                     },
                     {
                       "name": "RoomProbe",
-                      "probe": { "size": [12, 6, 12], "blendDistance": 1.5, "priority": 2 },
+                      "probe": { "size": [12, 6, 12], "blendDistance": 1.5, "priority": 2, "skipsInside": true },
                       "tags": ["indoor"]
                     },
                     {
@@ -293,11 +296,15 @@ public sealed class LevelCookerTests
         Assert.NotNull(render.Environment);
         Assert.Equal(17.2f, render.Environment.Sun?.TimeOfDay);
         Assert.Equal(LevelToneMapper.AgX, render.Environment.ColorGrading?.ToneMapper);
+        Assert.Equal((0.6f, 9f, new Vector3(2, 0, 1)),
+            (render.Environment.Fog?.Patchiness, render.Environment.Fog?.PatchSize, render.Environment.Fog?.Wind));
+        Assert.Equal((1f, 0.4f), (render.Environment.Sky?.Overcast, render.Environment.Rain?.Strength));
+        Assert.Equal(new LevelReflections(true, 0.5f), render.Environment.Reflections);
         var light = Assert.Single(render.Lights);
         Assert.Equal("Lantern", light.Name);
         Assert.False(light.CastShadows);
         Assert.Equal(LevelLightMotionKind.Flicker, light.Motion?.Kind);
-        Assert.Single(render.Probes);
+        Assert.True(Assert.Single(render.Probes).SkipsInside);
         Assert.Single(render.Zones);
 
         // Dynamic spawn, marker, script slots, preload
@@ -423,6 +430,21 @@ public sealed class LevelCookerTests
         var error = Assert.Throws<InvalidDataException>(() => kit.CookLevel("house.level.json",
             """{ "nodes": [ { "sublevel": { "level": "gone.level.json", "embedded": true } } ] }"""));
         Assert.Contains("gone.level.json", error.Message);
+    }
+
+    [Fact]
+    public void A_spot_light_has_its_angles_and_they_have_to_fit()
+    {
+        using var kit = new ProjectKit();
+        var (session, id) = kit.CookLevel("car.level.json",
+            """{ "nodes": [ { "light": { "type": "Spot", "innerAngle": 5, "outerAngle": 30, "size": 0.2, "highlights": 0.5, "motion": { "kind": "Carried" } } } ] }""");
+        var light = Assert.Single(ReadBlob<LevelRenderData>(session, session.Entries.Single(entry => entry.Id == id), AssetChannels.Render).Lights);
+        Assert.Equal((LevelLightKind.Spot, 5f, 30f, LevelLightMotionKind.Carried), (light.Kind, light.InnerAngle, light.OuterAngle, light.Motion!.Kind));
+        Assert.Equal((0.2f, 0.5f), (light.Size, light.Highlights));
+
+        var error = Assert.Throws<InvalidDataException>(() => kit.CookLevel("bad.level.json",
+            """{ "nodes": [ { "light": { "type": "Spot", "innerAngle": 50 } } ] }"""));
+        Assert.Contains("innerAngle", error.Message);
     }
 
     [Fact]

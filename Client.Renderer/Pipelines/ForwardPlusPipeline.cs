@@ -14,13 +14,13 @@ namespace Client.Renderer.Pipelines;
 /// <summary>
 /// Forward+ opaque rendering in three steps:
 /// <list type="number">
-/// <item>a prepass, one sample per pixel, writes the G-buffer's depth, normals and ids
+/// <item>a prepass, one sample per pixel, writes the G-buffer's depth, normals, roughness and ids
 /// (<see cref="PbrDepthPrepassShader"/>);
 /// transparency, gizmos and picking test against those, as they do after the deferred G-buffer pass;</item>
 /// <item>a compute pass sorts the lights into view clusters (<see cref="ClusterLightCullingShader"/>);</item>
 /// <item>the caller renders the sun's shadow cascades (<see cref="SunShadowPipeline"/>);</item>
 /// <item>between these and the lit pass, the caller computes ambient occlusion and indirect light from the prepass
-/// (<see cref="IndirectLightPipeline"/>);</item>
+/// (<see cref="IndirectLightPipeline"/>) and what surfaces mirror (<see cref="ReflectionPipeline"/>);</item>
 /// <item>a multisampled pass with its own depth draws each mesh lit by its cluster's lights
 /// (<see cref="PbrForwardShader"/>) and resolves into the G-buffer's lit-color target.</item>
 /// </list>
@@ -86,7 +86,7 @@ public sealed class ForwardPlusPipeline : IDisposable
 
     internal readonly record struct LitSceneGroupKey(
         Buffer Lights, u64 LightsSize, Buffer Clusters, u64 ClustersSize, TextureView IndirectLight,
-        Buffer ShadowUniforms, u64 ShadowOffset, u64 ShadowSize, TextureView ShadowMap, Sampler ShadowSampler,
+        TextureView Reflections, Buffer ShadowUniforms, u64 ShadowOffset, u64 ShadowSize, TextureView ShadowMap, Sampler ShadowSampler,
         TextureView GlassMap, Sampler GlassSampler, Buffer SkyDiffuse, TextureView SkyReflection, Sampler SkySampler,
         TextureView LightShadows0, TextureView LightShadows1, TextureView LightShadows2, Sampler LightShadowSampler,
         Buffer FogUniforms, u64 FogOffset, u64 FogSize, TextureView FogView,
@@ -131,6 +131,7 @@ public sealed class ForwardPlusPipeline : IDisposable
         [
             new() { Format = gBuffer.WorldNormalFormat, WriteMask = ColorWriteMask.All },
             new() { Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All },
+            new() { Format = gBuffer.MetallicRoughnessAoFormat, WriteMask = ColorWriteMask.All },
         ];
         var lit = (litModule, forwardShader.VertexEntryPoint, forwardShader.FragmentEntryPoint);
         var prepass = (prepassModule, prepassShader.VertexEntryPoint, prepassShader.FragmentEntryPoint);
@@ -276,7 +277,8 @@ public sealed class ForwardPlusPipeline : IDisposable
         out RenderPassEncoder pass)
     {
         var loadOp = load ? LoadOp.Load : LoadOp.Clear;
-        if (!_gBuffer.TryGetForwardPassViews(out _, out var normal, out var objectId, out var depth))
+        if (!_gBuffer.TryGetForwardPassViews(out _, out var normal, out var objectId, out var depth) ||
+            !_gBuffer.TryGetSurfaceView(out var surface))
         {
             pass = default;
             return false;
@@ -295,6 +297,10 @@ public sealed class ForwardPlusPipeline : IDisposable
                 new RenderPassColorAttachment
                 {
                     View = objectId.View, LoadOp = loadOp, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
+                },
+                new RenderPassColorAttachment
+                {
+                    View = surface.View, LoadOp = loadOp, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0),
                 },
             ],
             DepthStencilAttachment = new RenderPassDepthStencilAttachment
@@ -316,8 +322,9 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// has no size or <see cref="CullLights"/> hasn't run.
     /// </summary>
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
+    /// <param name="reflections">This frame's <see cref="ReflectionPipeline"/> result.</param>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
-    internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, SunShadowPipeline shadows,
+    internal bool TryBeginLitPass(CommandEncoder commands, TextureView indirectLight, TextureView reflections, SunShadowPipeline shadows,
         SkyPipeline sky, LightShadowPipeline lightShadows, FogPipeline fog, ProbePipeline probes,
         PassTimestampWrites? timestamps, out RenderPassEncoder pass)
     {
@@ -327,7 +334,7 @@ public sealed class ForwardPlusPipeline : IDisposable
             return false;
         }
 
-        var litKey = GetLitSceneGroupKey(indirectLight, shadows, sky, lightShadows, fog, probes);
+        var litKey = GetLitSceneGroupKey(indirectLight, reflections, shadows, sky, lightShadows, fog, probes);
         if (_litSceneBindGroup is null || _litSceneKey != litKey)
         {
             if (_litSceneBindGroup is not null) _loader.Retire(_litSceneBindGroup);
@@ -361,11 +368,11 @@ public sealed class ForwardPlusPipeline : IDisposable
         return true;
     }
 
-    internal LitSceneGroupKey GetLitSceneGroupKey(TextureView indirectLight, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows, FogPipeline fog, ProbePipeline probes)
+    internal LitSceneGroupKey GetLitSceneGroupKey(TextureView indirectLight, TextureView reflections,
+        SunShadowPipeline shadows, SkyPipeline sky, LightShadowPipeline lightShadows, FogPipeline fog, ProbePipeline probes)
     {
         var (lights, lightsSize) = Lights;
-        return new LitSceneGroupKey(lights, lightsSize, ClusterLights, _clusterLightsSize, indirectLight,
+        return new LitSceneGroupKey(lights, lightsSize, ClusterLights, _clusterLightsSize, indirectLight, reflections,
             shadows.ReceiverUniforms.Buffer, shadows.ReceiverUniforms.OffsetBytes, shadows.ReceiverUniforms.Size,
             shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
             sky.Diffuse, sky.ReflectionView, sky.Sampler,
@@ -380,7 +387,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// </summary>
     internal BindGroup CreateLitSceneGroup(in LitSceneGroupKey key) =>
         _forwardShader.CreateBindGroup0(_loader.Gpu.Device, _litSceneLayout, _sceneUniforms.Buffer,
-            key.Lights, key.Clusters, key.IndirectLight, key.ShadowUniforms, key.ShadowMap,
+            key.Lights, key.Clusters, key.IndirectLight, key.Reflections, key.ShadowUniforms, key.ShadowMap,
             key.ShadowSampler, key.GlassMap, key.GlassSampler, key.SkyDiffuse, key.SkyReflection, key.SkySampler,
             key.LightShadows0, key.LightShadows1, key.LightShadows2, key.LightShadowSampler, key.FogUniforms, key.FogView,
             key.Probes, key.ProbeReflections,

@@ -16,6 +16,7 @@ public static class RenderPassNames
     public const string LightShadows = "Light shadows";
     public const string IndirectLight = "Indirect light (bitmask)";
     public const string IndirectLightOff = "Indirect light (off)";
+    public const string Reflections = "Reflections";
     public const string ForwardLit = "Forward+ lit (4x MSAA)";
     public const string Visibility = "Visibility buffer (4x MSAA)";
     public const string VisibilityResolve = "Visibility resolve";

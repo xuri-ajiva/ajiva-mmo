@@ -37,6 +37,12 @@ namespace Client.Renderer;
 /// Pushes the color saturation of sun beams passing through stained glass: 1 is physically based, above 1 makes colored
 /// beams pop, 0 desaturates them.
 /// </param>
+/// <param name="Patchiness">
+/// How unevenly it hangs in the air: 0 is the same everywhere, 1 is banks twice as dense as <paramref name="Density"/>
+/// with clear air between them. Only up to <paramref name="Distance"/>; further away and in reflections it is even.
+/// </param>
+/// <param name="PatchSize">About how large the largest banks are, in metres. Finer wisps come with them.</param>
+/// <param name="Wind">Carries the banks along, in metres per second.</param>
 public sealed record Fog(
     bool Enabled = false,
     f32 Density = 0.02f,
@@ -51,4 +57,7 @@ public sealed record Fog(
     f32 StartDistance = 0f,
     f32 FadeDistance = 0f,
     f32 TemporalBlend = 0.9f,
-    f32 BeamSaturation = 1f);
+    f32 BeamSaturation = 1f,
+    f32 Patchiness = 0f,
+    f32 PatchSize = 14f,
+    Vector3 Wind = default);

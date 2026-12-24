@@ -40,14 +40,17 @@ public sealed record LightShadowSettings(
 /// <param name="Id">Unique among the lights of a frame and the same from frame to frame.</param>
 /// <param name="Radius">How far its light reaches.</param>
 /// <param name="Moves">Whether it is one that moves: without a shadow that stands out more, so it is preferred.</param>
-public readonly record struct ShadowLight(u64 Id, Vector3 Position, f32 Radius, bool Moves = false);
+/// <param name="Direction">Of a light that shines only that way, of length 1.</param>
+/// <param name="OuterAngle">How far from <paramref name="Direction"/> it shines, in degrees; 180 for everywhere.</param>
+public readonly record struct ShadowLight(u64 Id, Vector3 Position, f32 Radius, bool Moves = false,
+    Vector3 Direction = default, f32 OuterAngle = 180);
 
 /// <summary>Which map belongs to which light.</summary>
 /// <param name="Class">Index into <see cref="LightShadowSettings.Classes"/>.</param>
 /// <param name="Index">The map within its class.</param>
 public readonly record struct ShadowMapSlot(i32 Class, i32 Index);
 
-/// <summary>A map to draw this frame, all six faces, as seen from <paramref name="Light"/>.</summary>
+/// <summary>A map to draw this frame, every face that <paramref name="Light"/> reaches, as seen from it.</summary>
 public readonly record struct LightShadowDraw(ShadowMapSlot Slot, ShadowLight Light);
 
 /// <summary>How to shade with a light's map.</summary>

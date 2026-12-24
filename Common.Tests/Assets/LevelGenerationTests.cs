@@ -28,6 +28,8 @@ public sealed class LevelGenerationTests
         "rooms" => Data("rooms", ("block", 0, [Block]), ("wallMaterial", 0, [Stone]), ("floorMaterial", 0, [Stone]), ("corridorMaterial", 0, [Stone]),
             ("pillar", 0, [Block]), ("lampMaterial", 0, [Stone]), ("fire", 0, [Tree]), ("clutter", 0, [Tree])),
         "floor" => Data("floor", ("block", 0, [Block]), ("material", 0, [Stone]), ("postMaterial", 0, [Stone])),
+        "roadside" => Data("roadside", ("trees", 0, [Tree]), ("hillTrees", 0, [Tree]), ("bushes", 0, [Tree]), ("grass", 0, [Tree]), ("bankGrass", 0, [Tree]),
+            ("leaves", 0, [Tree]), ("post", 0, [Tree]), ("fencePost", 0, [Tree]), ("probes", 3, [])),
         _ => throw new ArgumentOutOfRangeException(nameof(generator), generator, null),
     };
 
@@ -62,6 +64,7 @@ public sealed class LevelGenerationTests
     [InlineData("forest", "2b50c259d796")]
     [InlineData("rooms", "4807fd08200b")]
     [InlineData("floor", "69993cd627e0")]
+    [InlineData("roadside", "6198ca20d159")]
     public void A_seed_makes_the_same_level_everywhere(string generator, string fingerprint) =>
         Assert.Equal(fingerprint, GeneratedLevel.Of(Sample(generator), 7).Fingerprint());
 
@@ -69,6 +72,7 @@ public sealed class LevelGenerationTests
     [InlineData("forest")]
     [InlineData("rooms")]
     [InlineData("floor")]
+    [InlineData("roadside")]
     public void Everything_is_inside_the_bounds_whatever_the_seed(string generator)
     {
         var data = Sample(generator);
@@ -81,6 +85,34 @@ public sealed class LevelGenerationTests
                 Assert.True(Vector3.Min(min - new Vector3(0.01f), collider.BoundsMin) == min - new Vector3(0.01f) &&
                             Vector3.Max(max + new Vector3(0.01f), collider.BoundsMax) == max + new Vector3(0.01f),
                     $"seed {seed}: {collider.BoundsMin} to {collider.BoundsMax} is not in {min} to {max}");
+        }
+    }
+
+    [Fact]
+    public void A_place_beside_a_road_is_found_again()
+    {
+        var road = new RoadShape();
+        for (var along = -20f; along < 140; along += 3.7f)
+        {
+            foreach (var right in (ReadOnlySpan<f32>)[-9, -2.3f, 0, 3.4f, 12])
+            {
+                var found = road.Nearest(road.At(along, right));
+                Assert.InRange(found.Right - right, -0.05f, 0.05f);
+                Assert.InRange(found.Along - along, -0.5f, 0.5f);
+            }
+        }
+    }
+
+    [Fact]
+    public void Nothing_but_leaves_lies_on_the_road()
+    {
+        var road = new RoadShape();
+        var level = GeneratedLevel.Of(Data("roadside", ("trees", 0, [Tree]), ("bushes", 0, [Tree]), ("grass", 0, [Tree]), ("bankGrass", 0, [Tree]),
+            ("post", 0, [Tree]), ("fencePost", 0, [Tree])), 3);
+        foreach (var piece in level.Render().Geometry.Instances)
+        {
+            var (_, right) = road.Nearest(new Vector2(piece.Transform.M41, piece.Transform.M43));
+            Assert.True(right < -road.Width / 2 || right > road.Width / 2, $"Something is {right} m from the middle.");
         }
     }
 

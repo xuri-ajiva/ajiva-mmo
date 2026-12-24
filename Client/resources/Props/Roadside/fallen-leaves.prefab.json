@@ -1,0 +1,6 @@
+{ "entities": [
+  {"components": {"Position": {"Value": [0, 0, 0]}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "fallen-leaves.shape.json#mesh/Brown", "Material": "fallen-leaves.shape.json#material/Brown"}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "fallen-leaves.shape.json#mesh/Pale", "Material": "fallen-leaves.shape.json#material/Pale"}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "fallen-leaves.shape.json#mesh/Dark", "Material": "fallen-leaves.shape.json#material/Dark"}}}
+] }

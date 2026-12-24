@@ -12,7 +12,7 @@ public static class LevelGenerators
     private static readonly Lock Gate = new();
 
     private static volatile Dictionary<string, LevelGenerator> _known =
-        new LevelGenerator[] { new ForestGenerator(), new RoomsGenerator(), new FloorGenerator() }
+        new LevelGenerator[] { new ForestGenerator(), new RoomsGenerator(), new FloorGenerator(), new RoadsideGenerator() }
             .ToDictionary(generator => generator.Name, StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyCollection<LevelGenerator> All => _known.Values;

@@ -77,8 +77,8 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
                 alphaMode: 0,
                 pattern: 0,
                 patternScale: 0,
-                padding0: 0,
-                padding1: 0);
+                wetness: 0,
+                retroreflection: 0);
             return new PbrInstancedMeshBuffer(_loader.DefaultPbrCapsuleMesh.Reference(), playerMat)
             {
                 CastsShadows = shadows == ShadowCasting.On,

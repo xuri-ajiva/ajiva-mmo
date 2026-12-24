@@ -93,8 +93,9 @@ public sealed class GeneratedLevel
         _lights.Add(new LevelLight(name, LevelLightKind.Point, position, -Vector3.UnitY, color, intensity, radius, castShadows));
 
     /// <summary>The renderer has room for few of these: only the rooms that matter should get one.</summary>
-    public void Probe(string name, Vector3 position, Vector3 size, f32 blendDistance, i32 priority = 0) =>
-        _probes.Add(new LevelProbe(name, position, Quaternion.Identity, size, blendDistance, priority));
+    public void Probe(string name, Vector3 position, Vector3 size, f32 blendDistance, i32 priority = 0,
+        bool skipsInside = false) =>
+        _probes.Add(new LevelProbe(name, position, Quaternion.Identity, size, blendDistance, priority, SkipsInside: skipsInside));
 
     public void Marker(string name, string role, Vector3 position, Quaternion rotation) =>
         _markers.Add(new LevelMarker(name, role, position, rotation));

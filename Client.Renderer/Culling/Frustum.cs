@@ -32,6 +32,16 @@ public readonly struct Frustum
         new Vector4(1, 0, 0, -min.X), new Vector4(-1, 0, 0, max.X), new Vector4(0, 1, 0, -min.Y),
         new Vector4(0, -1, 0, max.Y), new Vector4(0, 0, 1, -min.Z), new Vector4(0, 0, -1, max.Z));
 
+    /// <summary>A pyramid around a cone.</summary>
+    /// <param name="direction">Of length 1.</param>
+    /// <param name="angle">Between the direction and the cone's side, in radians; less than a right angle.</param>
+    public static Frustum Cone(Vector3 position, Vector3 direction, f32 angle, f32 near, f32 far)
+    {
+        var up = MathF.Abs(direction.Y) < 0.9f ? Vector3.UnitY : Vector3.UnitX;
+        return new Frustum(Matrix4x4.CreateLookAt(position, position + direction, up) *
+                           Matrix4x4.CreatePerspectiveFieldOfView(2 * angle, 1, near, far));
+    }
+
     public const i32 PlaneCount = 6;
 
     /// <summary>Writes the planes with unit normals, near and far last, for tests that need distances.</summary>

@@ -44,6 +44,7 @@ using static BuiltIn;
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(PatternedSurface))]
 [WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
@@ -86,6 +87,10 @@ public partial class PbrForwardShader
 
     // From IndirectLightPipeline, one texel per pixel: indirect light in rgb, sky visibility in alpha.
     [Group(0)] private readonly texture_2d<f32> uIndirectLight = null!;
+
+    // From ReflectionPipeline: light mirrored from elsewhere on the screen in rgb, how much of all that is in alpha. A
+    // single texel when there are none.
+    [Group(0)] private readonly texture_2d<f32> uReflections = null!;
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private ShadowUniforms ubShadow;
@@ -237,8 +242,9 @@ public partial class PbrForwardShader
             ShaderCommon.UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
 
         var baseColor = material.BaseColorFactor;
-        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, v.WorldPosition.xyz,
-            positionDx, positionDy), baseColor.a);
+        var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition.xyz,
+            geometricNormal, positionDx, positionDy, ubScene.CameraPosition - v.WorldPosition.xyz, false);
+        baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;
@@ -262,7 +268,7 @@ public partial class PbrForwardShader
             }
         }
 
-        var N = geometricNormal;
+        var N = pattern.Normal;
         if (ShaderCommon.HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
@@ -280,7 +286,7 @@ public partial class PbrForwardShader
         }
 
         var metallic = material.MetallicFactor;
-        var roughness = material.RoughnessFactor;
+        var roughness = material.RoughnessFactor * pattern.Roughness;
         var ao = 1.0f;
         if (ShaderCommon.HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {
@@ -336,6 +342,7 @@ public partial class PbrForwardShader
         var envReflection = vec3(0.0f);
         var envDiffuse = vec3(0.0f);
         var probeRemaining = 1.0f;
+        var toCamera = length(ubScene.CameraPosition - P);
         for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
         {
             var slot = ProbeCommon.ProbeSlot(probesBuffer.Order0, probesBuffer.Order1, pi);
@@ -345,16 +352,23 @@ public partial class PbrForwardShader
             {
                 var take = min(pw, probeRemaining);
                 var boxDir = ProbeCommon.BoxProjectedDirection(probe, P, reflectDir);
-                envReflection += textureSampleLevel(uProbeReflections, uSkySampler, boxDir, slot, roughness * lastSkyLevel).rgb * take;
+                var probeReflection = textureSampleLevel(uProbeReflections, uSkySampler, boxDir, slot, roughness * lastSkyLevel).rgb;
+                envReflection += FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, probeReflection, P, reflectDir, toCamera,
+                    ProbeCommon.BoxDistance(probe, P, reflectDir)) * take;
                 envDiffuse += ProbeCommon.ProbeDiffuse(probe, N) * take;
                 probeRemaining = probeRemaining - take;
             }
         }
 
-        envReflection += skyReflectionRaw * probeRemaining;
+        const f32 toSky = 1e5f;
+        envReflection += FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, skyReflectionRaw, P, reflectDir, toCamera, toSky) *
+                         probeRemaining;
         envDiffuse += skyDiffuseRaw * probeRemaining;
-        var skyReflection = (envReflection + ubScene.AmbientColor) *
-                            mirrored * (ao * ShaderCommon.ReflectionVisibility(NdotV, indirectLight.a, roughness));
+        // Rays that met something on the screen know what is in the way; the rest is mirrored from around the scene.
+        var reflections = textureLoad(uReflections, min(vec2i(floor(v.Position.xy)), vec2i(textureDimensions(uReflections)) - 1), 0);
+        var surroundings = (envReflection + ubScene.AmbientColor) *
+                           ((1.0f - reflections.a) * ShaderCommon.ReflectionVisibility(NdotV, indirectLight.a, roughness));
+        var skyReflection = (surroundings + reflections.rgb) * mirrored * ao;
         var skyDiffuse = (envDiffuse + ubScene.AmbientColor) * (indirectLight.a * (1.0f - metallic));
         var color = emissive + (skyDiffuse + indirectLight.rgb) * albedo;
 
@@ -412,15 +426,21 @@ public partial class PbrForwardShader
 
             // Inverse square, windowed to reach zero at the radius.
             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
+            var toLamp = normalize(toLight);
             // No closer than a centimetre: the lit color would exceed what half floats hold.
-            var radiance = light.Color * (falloff / max(distanceSqr, 1e-4f));
+            var radiance = light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, toLamp) / max(distanceSqr, 1e-4f));
             if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
             {
                 radiance = radiance * ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
                     uLightShadowSampler, P, geometricNormal, turn);
             }
 
-            color += ShaderCommon.ShadePbr(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
+            color += ShaderCommon.ShadeLamp(N, V, toLamp, radiance, baseColor.rgb, metallic, roughness,
+                light.Size / sqrt(max(distanceSqr, 1e-4f)), light.Dullness);
+            if (material.Retroreflection > 0.0f)
+            {
+                color += ShaderCommon.Retroreflect(N, V, toLamp, radiance, baseColor.rgb, material.Retroreflection);
+            }
         }
 
         if (material.AlphaMode == 2u /* Blend */)

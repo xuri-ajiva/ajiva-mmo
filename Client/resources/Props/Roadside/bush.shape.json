@@ -1,0 +1,1 @@
+{ "seed": 3, "parts": [ { "name": "Wood", "material": "../../Materials/twigs.material.json", "leafMaterial": "../../Materials/brown-leaves.material.json", "tree": { "height": 2.1, "radius": 0.028, "crownStart": 0.02, "crownWidth": 0.75, "branches": 34, "spread": 40, "lift": 0.1, "crooked": 0.2, "leaves": 0.8, "leafSize": 0.085 } } ] }

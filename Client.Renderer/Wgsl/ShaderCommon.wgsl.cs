@@ -74,6 +74,18 @@ public static partial class ShaderCommon
     /// <summary>Cook-Torrance GGX specular plus energy-conserving Lambert diffuse, for one light.</summary>
     public static vec3 ShadePbr(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, f32 metallic, f32 roughness)
     {
+        return ShadeLamp(N, V, L, radiance, baseColor, metallic, roughness, 0.0f, 0.0f);
+    }
+
+    /// <summary><see cref="ShadePbr"/> for a light that is no point.</summary>
+    /// <param name="spread">
+    /// The light's size divided by its distance. Its highlight gets that much wider and dimmer, like the picture of a
+    /// disc in a mirror (Karis, "Real Shading in Unreal Engine 4", 2013).
+    /// </param>
+    /// <param name="dullness">How much of the highlight is left out.</param>
+    public static vec3 ShadeLamp(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, f32 metallic, f32 roughness,
+        f32 spread, f32 dullness)
+    {
         var NdotL = max(dot(N, L), 0.0f);
         if (NdotL <= 0.0f)
         {
@@ -83,11 +95,34 @@ public static partial class ShaderCommon
         var H = normalize(V + L);
         var NdotV = max(dot(N, V), 0.0f);
         var F = FresnelSchlick(max(dot(V, H), 0.0f), mix(vec3(0.04f), baseColor, metallic));
-        var D = DistributionGGX(max(dot(N, H), 0.0f), roughness);
+        var D = DistributionGGX(max(dot(N, H), 0.0f), sqrt(min(roughness * roughness + 0.5f * spread, 1.0f)));
         var G = GeometrySchlickGGX(NdotV, roughness) * GeometrySchlickGGX(NdotL, roughness);
         var specular = D * G * F / (4.0f * NdotV * NdotL + 1e-5f);
         var kD = (vec3(1.0f) - F) * (1.0f - metallic);
-        return (kD * baseColor / 3.14159265359f + specular) * radiance * NdotL;
+        return (kD * baseColor / 3.14159265359f + specular * (1.0f - dullness)) * radiance * NdotL;
+    }
+
+    /// <summary>What of a light goes in a direction.</summary>
+    /// <param name="cone">
+    /// For spot lights, their direction divided by how much the cosine falls from their inner to their outer angle, and in
+    /// w what makes the share 0 at the outer one. Zero for all others.
+    /// </param>
+    /// <param name="toLight">Of length 1.</param>
+    public static f32 ConeShare(vec4 cone, vec3 toLight)
+    {
+        var share = clamp(1.0f + cone.w - dot(cone.xyz, toLight), 0.0f, 1.0f);
+        return share * share;
+    }
+
+    /// <summary>What reflective sheeting sends back towards the light, spread around it by about 2 degrees.</summary>
+    /// <param name="share">Of the light that arrives.</param>
+    public static vec3 Retroreflect(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, f32 share)
+    {
+        const f32 spread = 0.04f; // In radians.
+        const f32 peak = 99.47f; // 1 / (2 pi spread^2), so that no more comes back than arrived.
+        // 1 - cos is half the squared angle, but too coarse in floats for angles this small.
+        var apart = V - L;
+        return baseColor * radiance * (share * peak * exp(-0.5f * dot(apart, apart) / (spread * spread)) * max(dot(N, L), 0.0f));
     }
 
     /// <summary>

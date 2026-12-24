@@ -186,6 +186,64 @@ public partial class FogScatterShader
         return (ramp + full) / max(b - a, 1e-6f);
     }
 
+    /// <summary>A number from 0 to 1 for each corner of a grid that repeats every 64 cells.</summary>
+    private static f32 PatchCorner(vec3 corner)
+    {
+        // Hoskins, "Hash without Sine".
+        var p = fract((corner - floor(corner / 64.0f) * 64.0f + 0.5f) * 0.1031f);
+        var mixed = p + dot(p, vec3(p.z, p.y, p.x) + 31.32f);
+        return fract((mixed.x + mixed.y) * mixed.z);
+    }
+
+    /// <summary>Smooth noise from 0 to 1.</summary>
+    private static f32 PatchNoise(vec3 position)
+    {
+        var corner = floor(position);
+        var t = position - corner;
+        var s = t * t * (3.0f - 2.0f * t);
+        var bottom = mix(
+            mix(PatchCorner(corner), PatchCorner(corner + vec3(1.0f, 0.0f, 0.0f)), s.x),
+            mix(PatchCorner(corner + vec3(0.0f, 0.0f, 1.0f)), PatchCorner(corner + vec3(1.0f, 0.0f, 1.0f)), s.x), s.z);
+        var top = mix(
+            mix(PatchCorner(corner + vec3(0.0f, 1.0f, 0.0f)), PatchCorner(corner + vec3(1.0f, 1.0f, 0.0f)), s.x),
+            mix(PatchCorner(corner + vec3(0.0f, 1.0f, 1.0f)), PatchCorner(corner + vec3(1.0f, 1.0f, 1.0f)), s.x), s.z);
+        return mix(bottom, top, s.y);
+    }
+
+    /// <summary>
+    /// How dense the fog is at a point compared to its average: banks, frayed into wisps, that the wind carries along.
+    /// </summary>
+    /// <param name="cellSize">In metres; finer wisps than the grid can hold are left out.</param>
+    private f32 PatchAt(vec3 position, f32 cellSize)
+    {
+        if (ub.Patchiness <= 0.0f)
+        {
+            return 1.0f;
+        }
+
+        var place = position * ub.PatchFrequency;
+        // Bends the banks, so they trail off instead of being round.
+        var bend = PatchNoise((place - ub.PatchDrift) * 2.0f + 17.0f) - 0.5f;
+        place = place + vec3(bend, bend * -0.6f, bend * 0.8f) * 0.7f;
+        var sum = 0.0f;
+        var weights = 0.0f;
+        var weight = 1.0f;
+        var frequency = 1.0f;
+        for (var i = 0.0f; i < 5.0f; i += 1.0f)
+        {
+            // Small wisps are faster than the bank they are part of, so it changes on its way. In quarters, so that the
+            // noise repeats when the drift starts over.
+            var noise = PatchNoise((place - ub.PatchDrift * (1.0f + 0.25f * i)) * frequency);
+            var resolved = clamp(1.5f - cellSize * ub.PatchFrequency * frequency, 0.0f, 1.0f);
+            sum += mix(0.5f, noise, resolved) * weight;
+            weights += weight;
+            weight = weight * 0.55f;
+            frequency = frequency * 2.0f;
+        }
+
+        return mix(1.0f, 2.0f * smoothstep(0.32f, 0.68f, sum / weights), ub.Patchiness);
+    }
+
     [ComputeShader]
     [WorkgroupSize(4, 4, 4)]
     public void main([Builtin("global_invocation_id")] uvec3 id)
@@ -223,7 +281,8 @@ public partial class FogScatterShader
                 var activeCellStart = activeStart / stretch;
                 var activeMid = (activeStart + tEnd) * 0.5f;
                 var position = ub.CameraPosition + direction * activeMid;
-                var cellDensity = ub.Density * exp(min((ub.Height - position.y) * ub.InverseFalloff, 4.0f)) *
+                var bank = PatchAt(position, max(cellLength, activeMid * xyCellPerMetre));
+                var cellDensity = bank * ub.Density * exp(min((ub.Height - position.y) * ub.InverseFalloff, 4.0f)) *
                                   AverageStartRamp(tStart, tEnd);
 
                 var skySunLight = (ubSky.Light.rgb + ub.Ambient) * ub.SkyStrength;
@@ -313,11 +372,11 @@ public partial class FogScatterShader
                                 var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distSqr) / lamp.Radius, 4.0f)), 2.0f);
                                 var phase = FogCommon.FogPhase(ub.Anisotropy, -sin(angle));
                                 var weight = StartRamp(t) * exp(min((ub.Height - samplePos.y) * ub.InverseFalloff, 4.0f));
-                                lampSum += falloff * phase * LampAt(lamp, samplePos) * weight;
+                                lampSum += falloff * phase * LampAt(lamp, samplePos) * weight * ShaderCommon.ConeShare(lamp.Cone, normalize(lamp.Position - samplePos));
                             }
 
                             var avgInScatter = (lampSum * dAngle / h) / cellLength;
-                            lampScatter += lamp.Color * (avgInScatter * ub.LampStrength * ub.Density);
+                            lampScatter += lamp.Color * (avgInScatter * ub.LampStrength * ub.Density * bank);
                         }
                     }
                 }

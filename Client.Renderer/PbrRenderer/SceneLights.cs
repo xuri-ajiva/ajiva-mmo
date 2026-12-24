@@ -24,12 +24,21 @@ internal class SceneLights
     private const f32 MostExtraRadius = 6;
     private const i32 MostOverlap = 48;
 
+    /// <summary>How much of the time a blinking light is on.</summary>
+    private const f32 FlashShare = 0.35f;
+
     private readonly record struct PointEntry(
         u64 Id,
         Vector3 Position,
         Vector3 Color,
         f32 Radius,
-        bool CastShadows);
+        bool CastShadows,
+        // Probes keep what they see, so they leave out what comes and goes.
+        bool InProbes,
+        // See LightData.
+        Vector4 Cone,
+        f32 Size,
+        f32 Dullness);
 
     public u32 LightCount => (u32)_lightData.Count;
 
@@ -42,8 +51,14 @@ internal class SceneLights
     /// <summary>Total active point lights (shadow-casting and unshadowed).</summary>
     public i32 PointCount => _allPoints.Count;
 
+    /// <summary>With its intensity in it: zero for one that is off now.</summary>
+    internal Vector3 PointColor(i32 index) => _allPoints[index].Color;
+
     private f32 _time;
     private IReadOnlyList<LevelLight> _levelLights = [];
+
+    /// <summary>How far each of the level's lights is on, from 0 to 1.</summary>
+    private f32[] _levelLightsOn = [];
 
     private readonly List<PointEntry> _allPoints = [];
     private readonly List<ShadowLight> _shadowPoints = [];
@@ -59,17 +74,27 @@ internal class SceneLights
     public void SetLevelLights(IReadOnlyList<LevelLight>? lights)
     {
         _levelLights = lights ?? [];
+        _levelLightsOn = new f32[_levelLights.Count];
+        Animate(0);
+    }
+
+    /// <summary>Lights that move or blink begin again.</summary>
+    public void Restart()
+    {
+        _time = 0;
         Animate(0);
     }
 
     /// <summary>Moves on what the lights do over time, and takes in those of entities.</summary>
-    public void Animate(f32 deltaTime, NClientEcsWorld? world = null)
+    /// <param name="deltaTime">In seconds. At 0, lights that come on are fully on or off at once.</param>
+    /// <param name="viewer">Who <see cref="LevelLightMotionKind.Approach"/> and <see cref="LevelLightMotionKind.Carried"/> are about: where they are, and where they look.</param>
+    public void Animate(f32 deltaTime, NClientEcsWorld? world = null, (Vector3 Position, Vector3 Forward)? viewer = null)
     {
         _time += deltaTime;
         _allPoints.Clear();
         _shadowPoints.Clear();
 
-        AddLevelLights();
+        AddLevelLights(deltaTime, viewer);
 
         if (world is not null)
             AddEntityLights(world);
@@ -116,25 +141,13 @@ internal class SceneLights
     public ReadOnlySpan<LightData> Build(Sun sun, LightShadowPipeline shadows, in Frustum view)
     {
         _lightData.Clear();
-        var (toSun, sunColor) = (sun.ToSun, sun.Color);
-        _lightData.Add(new LightData
-        {
-            Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
-            Color = new vec3(sunColor.X, sunColor.Y, sunColor.Z),
-        });
+        _lightData.Add(DataOf(sun));
         for (var i = 0; i < _allPoints.Count; i++)
         {
             var point = _allPoints[i];
             var reach = new Vector3(point.Radius);
-            if (!view.Intersects(point.Position - reach, point.Position + reach)) continue;
-            var light = new LightData
-            {
-                Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
-                Type = 1,
-                Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
-                Radius = point.Radius,
-            };
-            if (point.CastShadows) shadows.Apply(point.Id, ref light);
+            if (point.Color == Vector3.Zero || !view.Intersects(point.Position - reach, point.Position + reach)) continue;
+            var light = DataOf(point, shadows);
             _lightData.Add(light);
         }
 
@@ -145,8 +158,36 @@ internal class SceneLights
     public bool AnyComingOn(LightShadowPipeline shadows, Vector3 center, f32 reach)
     {
         foreach (var point in _allPoints)
-            if (point.CastShadows && Reaches(point.Position, point.Radius, center, reach) && shadows.IsComingOn(point.Id)) return true;
+            if (point is { CastShadows: true, InProbes: true } && Reaches(point.Position, point.Radius, center, reach) && shadows.IsComingOn(point.Id)) return true;
         return false;
+    }
+
+    private static LightData DataOf(Sun sun)
+    {
+        var (toSun, color) = (sun.ToSun, sun.Color);
+        // At night and behind thick clouds it is a lamp that reaches nothing, so nobody looks for its shadows.
+        if (color == Vector3.Zero) return new LightData { Type = 1 };
+        return new LightData
+        {
+            Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
+            Color = new vec3(color.X, color.Y, color.Z),
+        };
+    }
+
+    private static LightData DataOf(in PointEntry point, LightShadowPipeline shadows)
+    {
+        var light = new LightData
+        {
+            Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
+            Type = 1,
+            Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
+            Radius = point.Radius,
+            ConeRef = point.Cone,
+            Size = point.Size,
+            Dullness = point.Dullness,
+        };
+        if (point.CastShadows) shadows.Apply(point.Id, ref light);
+        return light;
     }
 
     private static bool Reaches(Vector3 position, f32 radius, Vector3 center, f32 reach) =>
@@ -156,24 +197,12 @@ internal class SceneLights
     public ReadOnlySpan<LightData> BuildForProbe(Sun sun, LightShadowPipeline shadows, Vector3 center, f32 reach)
     {
         _probeLightData.Clear();
-        var (toSun, sunColor) = (sun.ToSun, sun.Color);
-        _probeLightData.Add(new LightData
-        {
-            Position = new vec3(-toSun.X, -toSun.Y, -toSun.Z),
-            Color = new vec3(sunColor.X, sunColor.Y, sunColor.Z),
-        });
+        _probeLightData.Add(DataOf(sun));
         for (var i = 0; i < _allPoints.Count; i++)
         {
             var point = _allPoints[i];
-            if (!Reaches(point.Position, point.Radius, center, reach)) continue;
-            var light = new LightData
-            {
-                Position = new vec3(point.Position.X, point.Position.Y, point.Position.Z),
-                Type = 1,
-                Color = new vec3(point.Color.X, point.Color.Y, point.Color.Z),
-                Radius = point.Radius,
-            };
-            if (point.CastShadows) shadows.Apply(point.Id, ref light);
+            if (!point.InProbes || !Reaches(point.Position, point.Radius, center, reach)) continue;
+            var light = DataOf(point, shadows);
             _probeLightData.Add(light);
         }
 
@@ -191,12 +220,13 @@ internal class SceneLights
         }
     }
 
-    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null)
+    private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null, bool inProbes = true, Vector4 cone = default,
+        f32 size = 0, f32 dullness = 0, Vector3 direction = default, f32 outerAngle = 180)
     {
         var id = explicitId ?? (u64)_allPoints.Count;
-        _allPoints.Add(new PointEntry(id, position, color, radius, castShadows));
+        _allPoints.Add(new PointEntry(id, position, color, radius, castShadows, inProbes, cone, size, dullness));
         if (castShadows)
-            _shadowPoints.Add(new ShadowLight(id, position, radius, moves));
+            _shadowPoints.Add(new ShadowLight(id, position, radius, moves, direction, outerAngle));
     }
 
     private void AddEntityLights(NClientEcsWorld world)
@@ -221,12 +251,13 @@ internal class SceneLights
         }
     }
 
-    private void AddLevelLights()
+    private void AddLevelLights(f32 deltaTime, (Vector3 Position, Vector3 Forward)? viewer)
     {
         for (var i = 0; i < _levelLights.Count; i++)
         {
             var light = _levelLights[i];
             var position = light.Position;
+            var direction = light.Direction;
             var intensity = light.Intensity;
             var moves = false;
 
@@ -248,11 +279,43 @@ internal class SceneLights
                         var wave = 0.65f * MathF.Sin(t) + 0.35f * MathF.Sin(t * 2.37f + 1.1f);
                         intensity = MathF.Max(0f, intensity * (1f + motion.IntensityAmplitude * wave));
                         break;
+                    case LevelLightMotionKind.Approach:
+                        ref var on = ref _levelLightsOn[i];
+                        var way = (viewer?.Position ?? new Vector3(f32.PositiveInfinity)) - position;
+                        var target = way.X * way.X + way.Z * way.Z <= motion.Radius * motion.Radius ? 1f : 0f;
+                        var step = deltaTime > 0 ? deltaTime * motion.Speed : 1f;
+                        on += Math.Clamp(target - on, -step, step);
+                        intensity *= on * on;
+                        break;
+                    case LevelLightMotionKind.Blink:
+                        var flash = _time * motion.Speed + motion.Phase;
+                        if (flash - MathF.Floor(flash) >= FlashShare) intensity = 0;
+                        break;
+                    case LevelLightMotionKind.Carried:
+                        if (viewer is not var (eyes, forward)) continue;
+                        var turn = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-forward.X, -forward.Z));
+                        position = eyes + Vector3.Transform(position, turn);
+                        direction = Vector3.Transform(direction, turn);
+                        moves = true;
+                        break;
                 }
             }
 
-            Add(position, light.Color * intensity, light.Radius, moves, light.CastShadows);
+            var isSpot = light.Kind == LevelLightKind.Spot;
+            Add(position, light.Color * intensity, light.Radius, moves, light.CastShadows,
+                inProbes: light.Motion?.Kind is not (LevelLightMotionKind.Approach or LevelLightMotionKind.Blink or LevelLightMotionKind.Carried),
+                cone: isSpot ? Cone(direction, light.InnerAngle, light.OuterAngle) : default,
+                size: light.Size, dullness: 1 - light.Highlights,
+                direction: isSpot ? direction : default, outerAngle: isSpot ? light.OuterAngle : 180);
         }
+    }
+
+    /// <summary>What <see cref="ShaderCommon.ConeShare"/> takes for a spot light.</summary>
+    internal static Vector4 Cone(Vector3 direction, f32 innerAngle, f32 outerAngle)
+    {
+        var outer = MathF.Cos(f32.DegreesToRadians(outerAngle));
+        var scale = 1 / MathF.Max(MathF.Cos(f32.DegreesToRadians(innerAngle)) - outer, 1e-4f);
+        return new Vector4(direction * scale, -outer * scale - 1);
     }
 
     private static Vector3 HueColor(f32 hue)

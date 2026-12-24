@@ -30,6 +30,7 @@ public static class ParticleEffects
     public const i32 TypeDebrisWhirlRock = 19;
     public const i32 TypeDebrisWhirlBrick = 20;
     public const i32 TypeDebrisWhirlGlass = 21;
+    public const i32 TypeDrizzle = 22;
 
     /// <summary>Creates the built-in particle type table registered by default on <see cref="ParticleSystem"/>.</summary>
     public static ParticleType[] BuildDefaultTypes() =>
@@ -346,6 +347,18 @@ public static class ParticleEffects
             LifeMin: 5f, LifeMax: 10f, SpinMin: -8f, SpinMax: 8f,
             Shape: ParticleShape.Chunk,
             CollideWithDepth: true, LitByScene: true),
+
+        // 22: Drizzle. Wider and fainter than the drops are, so that they don't fall between pixels.
+        new(
+            ColorStart: new(0.95f, 0.97f, 1f, 0.3f),
+            ColorEnd: new(0.95f, 0.97f, 1f, 0.3f),
+            FadeIn: 0.15f, FadeOut: 0.15f,
+            SizeStart: 0.0038f, SizeEnd: 0.0038f,
+            GravityScale: 0f, Drag: 0f, WindInfluence: 0f, TurbulenceStrength: 0.5f, TurbulenceFrequency: 0.4f,
+            Stretch: 0.2f, Softness: 0.02f,
+            LifeMin: 1.2f, LifeMax: 2f,
+            Shape: ParticleShape.Streak,
+            CollideWithDepth: true, DieOnCollide: true, NearFade: 2.5f),
     ];
 
     public static i32 DebrisTypeFor(DebrisKind kind, DebrisMotion motion) => (kind, motion) switch

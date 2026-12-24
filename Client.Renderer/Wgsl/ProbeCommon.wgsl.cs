@@ -54,6 +54,13 @@ public static partial class ProbeCommon
     public static vec3 BoxProjectedDirection(ProbeData probe, vec3 worldPos, vec3 worldDir)
     {
         var center = vec3(probe.InvRotRow0.w, probe.InvRotRow1.w, probe.InvRotRow2.w);
+        return normalize(worldPos - center + worldDir * BoxDistance(probe, worldPos, worldDir));
+    }
+
+    /// <summary>How far it is from a place inside <paramref name="probe"/>'s box to the box's wall.</summary>
+    public static f32 BoxDistance(ProbeData probe, vec3 worldPos, vec3 worldDir)
+    {
+        var center = vec3(probe.InvRotRow0.w, probe.InvRotRow1.w, probe.InvRotRow2.w);
         var rel = worldPos - center;
         var localP = vec3(
             dot(probe.InvRotRow0.xyz, rel),
@@ -73,14 +80,7 @@ public static partial class ProbeCommon
         var first = (halfSize - localP) * invR;
         var second = (-halfSize - localP) * invR;
         var furthest = max(first, second);
-        var dist = max(min(furthest.x, min(furthest.y, furthest.z)), 0.0f);
-        var hitLocal = localP + localR * dist;
-
-        // Transpose of invRot is the probe's world rotation.
-        var hitWorld = probe.InvRotRow0.xyz * hitLocal.x +
-                       probe.InvRotRow1.xyz * hitLocal.y +
-                       probe.InvRotRow2.xyz * hitLocal.z;
-        return normalize(hitWorld);
+        return max(min(furthest.x, min(furthest.y, furthest.z)), 0.0f);
     }
 
     /// <summary>Evaluates a probe's 9-band spherical harmonics diffuse irradiance along world normal <paramref name="N"/>.</summary>

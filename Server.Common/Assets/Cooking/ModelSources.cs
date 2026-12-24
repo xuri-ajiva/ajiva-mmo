@@ -1,5 +1,6 @@
 using System.Numerics;
 using Common.Assets;
+using Server.Common.Assets.Cooking.Shapes;
 
 namespace Server.Common.Assets.Cooking;
 
@@ -28,7 +29,7 @@ public sealed class ModelSources(
         new([".obj", ".fbx", ".gltf", ".glb", ".dae", ".blend", ".3ds"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Whether <paramref name="path"/> names a model file this cooker can import.</summary>
-    public static bool IsModel(string path) => ModelExtensions.Contains(Path.GetExtension(path));
+    public static bool IsModel(string path) => ModelExtensions.Contains(Path.GetExtension(path)) || ShapeModels.IsShape(path);
 
     /// <summary>Cooks <paramref name="modelPath"/> once per session and returns its cooked parts and scene.</summary>
     public CookedModel CookModel(string modelPath)
@@ -42,7 +43,7 @@ public sealed class ModelSources(
         if (!_cooked.TryGetValue(full, out var model))
         {
             var key = KeyOf(_prefix, relative);
-            _cooked[full] = model = _cooker.Cook(full, options with { KeyPrefix = key, TextureKeyPrefix = _prefix });
+            _cooked[full] = model = _cooker.Cook(full, options with { KeyPrefix = key, TextureKeyPrefix = _prefix }, CookMaterial);
             foreach (var bounds in model.Scene.Meshes) _meshBounds[bounds.Mesh] = (bounds.Min, bounds.Max);
         }
 

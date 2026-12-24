@@ -65,7 +65,7 @@ public static unsafe class MeshLevels
     private static Result Pack(MeshSource mesh, ReadOnlySpan<MeshOpt.Group> groups,
         ReadOnlySpan<MeshOpt.Cluster> clusters, ReadOnlySpan<u32> indices, bool split)
     {
-        var bounds = Nest(groups, clusters);
+        var bounds = Nest(groups, clusters, mesh.DetailWorth);
         var coarseError = split ? CoarseError(bounds, clusters, mesh.Indices.Length) : 0;
         var packer = new MeshletPacker(mesh.Positions);
         var detailMeshlet = 0;
@@ -101,7 +101,7 @@ public static unsafe class MeshLevels
     /// and has at least their errors. Otherwise a view could draw both a patch and what replaces it.
     /// </summary>
     private static (Vector3 Center, f32 Radius, f32 Error)[] Nest(ReadOnlySpan<MeshOpt.Group> groups,
-        ReadOnlySpan<MeshOpt.Cluster> clusters)
+        ReadOnlySpan<MeshOpt.Cluster> clusters, f32 worth)
     {
         var bounds = new (Vector3 Center, f32 Radius, f32 Error)[groups.Length];
         for (var i = 0; i < groups.Length; i++)
@@ -109,7 +109,7 @@ public static unsafe class MeshLevels
             var group = groups[i];
             bounds[i] = (group.Center, group.Radius, group.Error == f32.MaxValue
                 ? CookedMeshlet.NeverReplaced
-                : MathF.Max(group.Error, group.Radius * LeastErrorPerRadius));
+                : MathF.Max(group.Error * worth, group.Radius * LeastErrorPerRadius));
         }
 
         // A group comes after those it was made from.

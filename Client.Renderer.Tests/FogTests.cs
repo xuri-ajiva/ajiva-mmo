@@ -173,6 +173,35 @@ public sealed class FogTests
     }
 
     [Fact]
+    public async Task Patchy_fog_has_banks_and_clear_air_and_repeats_with_its_drift()
+    {
+        const float density = 0.02f;
+        await using var gpu = await TestGpu.StartAsync();
+        using var harness = new FogScatterHarness(gpu);
+        var uniforms = new FogUniforms
+        {
+            Density = density,
+            ForwardRef = Vector3.UnitZ,
+            Distance = 60f,
+            ColorRef = Vector3.One,
+            Patchiness = 1f,
+            PatchFrequency = 0.1f,
+        };
+
+        var passing = new List<float>();
+        for (var i = 0; i < 24; i++)
+            passing.Add((await harness.RunAsync(uniforms with { CameraPosition = new vec3(i * 37f, 0, i * 11f) }, Vector3.Zero, []))[^1].W);
+        var even = MathF.Exp(-density * 60f);
+        Assert.True(passing.Max() > even * 1.25f && passing.Min() < even * 0.8f, $"From {passing.Min()} to {passing.Max()}, even {even}.");
+        Assert.Equal(density * 60f, passing.Average(p => -MathF.Log(p)), 0.3f);
+
+        var carried = (await harness.RunAsync(uniforms with { PatchDrift = new vec3(3, 0, 0) }, Vector3.Zero, []))[^1].W;
+        var around = (await harness.RunAsync(uniforms with { PatchDrift = new vec3(256, 256, 256) }, Vector3.Zero, []))[^1].W;
+        Assert.NotEqual(passing[0], carried, 1e-3f);
+        Assert.Equal(passing[0], around, 2e-3f);
+    }
+
+    [Fact]
     public async Task Distant_point_light_does_not_sparkle_across_xy_froxels()
     {
         await using var gpu = await TestGpu.StartAsync();

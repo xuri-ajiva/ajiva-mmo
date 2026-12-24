@@ -1,0 +1,4 @@
+{ "entities": [
+  {"components": {"Position": {"Value": [0, 0, 0]}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "fir.shape.json#mesh/Wood", "Material": "fir.shape.json#material/Wood"}, "RigidBody": {"Type": "Static", "Shape": "Box", "Size": [0.4, 4, 0.4], "Material": "Wood"}}}
+] }

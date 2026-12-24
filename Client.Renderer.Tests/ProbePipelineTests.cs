@@ -19,6 +19,20 @@ public sealed class ProbePipelineTests
     private readonly SceneLights _lights = new();
     private Sun _sun = new();
 
+    [Theory]
+    [InlineData(3, 1, true)]
+    [InlineData(3, 3, false)] // Reaches out of the box's end.
+    [InlineData(-6, 1, false)]
+    [InlineData(0, 9, false)] // The box is inside of it.
+    public void Only_what_is_completely_inside_of_a_probes_box_counts_as_inside(float along, float half, bool inside)
+    {
+        // Turned by a quarter, the box is long in z.
+        var probe = new LevelProbe("Turned", new Vector3(10, 0, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI / 2), new Vector3(10, 4, 4));
+        var middle = new Vector3(10, 0, along);
+
+        Assert.Equal(inside, ProbePipeline.IsInside(probe, middle - new Vector3(half), middle + new Vector3(half)));
+    }
+
     [Fact]
     public async Task A_probe_gets_a_coarse_picture_first_and_a_sharp_one_once_nothing_it_sees_is_on_its_way()
     {

@@ -29,6 +29,7 @@ using static BuiltIn;
 [WgslImport(typeof(LightsBuffer))]
 [WgslImport(typeof(ShadowUniforms))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(PatternedSurface))]
 [WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(ShadowCommon))]
 public partial class ProbeCaptureShader
@@ -142,9 +143,11 @@ public partial class ProbeCaptureShader
         var emissiveTexel = textureSample(uEmissiveTexture, uSampler, ShaderCommon.UvFor(flags, TEX_EMISSIVE, v.TexCoord0, v.TexCoord1));
         var occlusionTexel = textureSample(uOcclusionTexture, uSampler, ShaderCommon.UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
 
+        var geometricNormal = normalize(v.WorldNormal);
         var baseColor = material.BaseColorFactor;
-        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, v.WorldPosition.xyz,
-            positionDx, positionDy), baseColor.a);
+        var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition.xyz,
+            geometricNormal, positionDx, positionDy, ubCapture.ProbePosition - v.WorldPosition.xyz, false);
+        baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;
@@ -155,8 +158,7 @@ public partial class ProbeCaptureShader
             discard();
         }
 
-        var N = normalize(v.WorldNormal);
-        var geometricNormal = N;
+        var N = pattern.Normal;
         if (ShaderCommon.HasTexture(flags, TEX_NORMAL))
         {
             var xy = normalTexel.xy * 2.0f - 1.0f;
@@ -172,7 +174,7 @@ public partial class ProbeCaptureShader
         }
 
         var metallic = material.MetallicFactor;
-        var roughness = material.RoughnessFactor;
+        var roughness = material.RoughnessFactor * pattern.Roughness;
         var ao = 1.0f;
         if (ShaderCommon.HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {
@@ -227,14 +229,15 @@ public partial class ProbeCaptureShader
             }
 
             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
-            var radiance = light.Color * (falloff / max(distanceSqr, 1e-4f));
+            var radiance = light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, normalize(toLight)) / max(distanceSqr, 1e-4f));
             if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
             {
                 radiance = radiance * ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
                     uLightShadowSampler, P, geometricNormal, turn);
             }
 
-            color += ShaderCommon.ShadePbr(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
+            color += ShaderCommon.ShadeLamp(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness,
+                light.Size / sqrt(max(distanceSqr, 1e-4f)), light.Dullness);
         }
 
         // Clamp extreme single-texel HDR spikes so prefiltered reflections stay free of ringing/fireflies.

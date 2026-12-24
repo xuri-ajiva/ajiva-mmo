@@ -1,0 +1,4 @@
+{ "seed": 4, "parts": [
+  { "name": "Brown", "material": "../../Materials/brown-leaves.material.json", "fallenLeaves": { "count": 34, "radius": 0.8 } },
+  { "name": "Pale", "material": "../../Materials/pale-leaves.material.json", "fallenLeaves": { "count": 14, "radius": 0.9 } },
+  { "name": "Dark", "material": "../../Materials/dark-leaves.material.json", "fallenLeaves": { "count": 34, "radius": 0.8 } } ] }

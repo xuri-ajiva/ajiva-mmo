@@ -948,7 +948,15 @@ public sealed class LevelCooker(
                     ? new LevelLightMotion(m.Kind, m.Radius ?? 0f, m.Speed ?? 1f, m.Phase ?? 0f, m.BobAmplitude ?? 0f,
                         m.IntensityAmplitude ?? 0f)
                     : null,
-                tags);
+                tags,
+                l.InnerAngle ?? 0f,
+                l.OuterAngle ?? 45f,
+                l.Size ?? 0f,
+                l.Highlights ?? 1f);
+            if (light is not { InnerAngle: >= 0, OuterAngle: <= 90 } || light.InnerAngle >= light.OuterAngle)
+                throw new InvalidDataException($"{context}.light: innerAngle has to be less than outerAngle, and both from 0 to 90.");
+            if (light is not { Size: >= 0, Highlights: >= 0 and <= 1 })
+                throw new InvalidDataException($"{context}.light: size can't be negative, and highlights has to be from 0 to 1.");
         }
 
         LevelProbe? probe = null;
@@ -956,7 +964,8 @@ public sealed class LevelCooker(
         {
             var size = ToVector3(p.Size, new Vector3(10, 6, 10), $"{context}.probe.size");
             probe = new LevelProbe(name, position, rotation, size * scale, p.BlendDistance ?? 1f, p.Priority ?? 0,
-                p.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default, tags);
+                p.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default, tags,
+                p.SkipsInside ?? false);
         }
 
         LevelZone? zone = null;
@@ -988,13 +997,14 @@ public sealed class LevelCooker(
         var skyCubemap = env.Sky?.Cubemap is { Length: > 0 } cubemap ? resolveTexture(cubemap) : default;
         return new LevelEnvironment(
             Sun: env.Sun is { } s ? new LevelSun(s.TimeOfDay, s.SunriseHeading) : null,
-            Sky: env.Sky is { } sk ? new LevelSky(sk.Enabled, sk.Brightness, skyCubemap) : null,
+            Sky: env.Sky is { } sk ? new LevelSky(sk.Enabled, sk.Brightness, skyCubemap, sk.Overcast) : null,
             Fog: env.Fog is { } f
                 ? new LevelFog(
                     f.Enabled, f.Density, f.Height, f.Falloff,
                     f.Color is null ? null : ToVector3(f.Color, Vector3.One, $"{context}.environment.fog.color"),
                     f.Anisotropy, f.Distance, f.SunStrength, f.LampStrength, f.SkyStrength,
-                    f.StartDistance, f.FadeDistance, f.TemporalBlend, f.BeamSaturation)
+                    f.StartDistance, f.FadeDistance, f.TemporalBlend, f.BeamSaturation, f.Patchiness, f.PatchSize,
+                    f.Wind is null ? null : ToVector3(f.Wind, Vector3.Zero, $"{context}.environment.fog.wind"))
                 : null,
             ColorGrading: env.ColorGrading is { } cg ? new LevelColorGrading(cg.Exposure, cg.ToneMapper) : null,
             AutoExposure: env.AutoExposure is { } ae
@@ -1008,7 +1018,9 @@ public sealed class LevelCooker(
                 : null,
             AmbientColor: env.AmbientColor is null
                 ? null
-                : ToVector3(env.AmbientColor, Vector3.Zero, $"{context}.environment.ambientColor"));
+                : ToVector3(env.AmbientColor, Vector3.Zero, $"{context}.environment.ambientColor"),
+            Reflections: env.Reflections is { } r ? new LevelReflections(r.Enabled, r.MaxRoughness, r.Thickness) : null,
+            Rain: env.Rain is { } rain ? new LevelRain(rain.Strength) : null);
     }
 
     private static AssetChannels? ParseChannels(JsonElement? element, string context)
@@ -1138,10 +1150,12 @@ public sealed class LevelCooker(
         LevelAutoExposureSource? AutoExposure = null,
         LevelBloomSource? Bloom = null,
         LevelIndirectLightingSource? IndirectLighting = null,
-        f32[]? AmbientColor = null);
+        f32[]? AmbientColor = null,
+        LevelReflectionsSource? Reflections = null,
+        LevelRainSource? Rain = null);
 
     private sealed record LevelSunSource(f32? TimeOfDay = null, f32? SunriseHeading = null);
-    private sealed record LevelSkySource(bool? Enabled = null, f32? Brightness = null, string? Cubemap = null);
+    private sealed record LevelSkySource(bool? Enabled = null, f32? Brightness = null, string? Cubemap = null, f32? Overcast = null);
 
     private sealed record LevelFogSource(
         bool? Enabled = null,
@@ -1157,7 +1171,10 @@ public sealed class LevelCooker(
         f32? StartDistance = null,
         f32? FadeDistance = null,
         f32? TemporalBlend = null,
-        f32? BeamSaturation = null);
+        f32? BeamSaturation = null,
+        f32? Patchiness = null,
+        f32? PatchSize = null,
+        f32[]? Wind = null);
 
     private sealed record LevelColorGradingSource(f32? Exposure = null, LevelToneMapper? ToneMapper = null);
 
@@ -1187,6 +1204,10 @@ public sealed class LevelCooker(
         u32? StepCount = null,
         f32? AoStrength = null,
         f32? IndirectStrength = null);
+
+    private sealed record LevelRainSource(f32? Strength = null);
+
+    private sealed record LevelReflectionsSource(bool? Enabled = null, f32? MaxRoughness = null, f32? Thickness = null);
 
     private sealed record LevelNodeSource(
         string? Name = null,
@@ -1227,13 +1248,18 @@ public sealed class LevelCooker(
         f32? Intensity = null,
         f32? Radius = null,
         bool? CastShadows = null,
-        LevelLightMotionSource? Motion = null);
+        LevelLightMotionSource? Motion = null,
+        f32? InnerAngle = null,
+        f32? OuterAngle = null,
+        f32? Size = null,
+        f32? Highlights = null);
 
     private sealed record LevelProbeSource(
         f32[]? Size = null,
         f32? BlendDistance = null,
         i32? Priority = null,
-        string? Cubemap = null);
+        string? Cubemap = null,
+        bool? SkipsInside = null);
 
     private sealed record LevelZoneSource(
         f32[]? Size = null,
@@ -1247,10 +1273,12 @@ public sealed class LevelCooker(
         LevelAutoExposureSource? AutoExposure = null,
         LevelBloomSource? Bloom = null,
         LevelIndirectLightingSource? IndirectLighting = null,
-        f32[]? AmbientColor = null)
+        f32[]? AmbientColor = null,
+        LevelReflectionsSource? Reflections = null,
+        LevelRainSource? Rain = null)
     {
         public LevelEnvironmentSource? ToEnvironmentSource() => Environment ?? new LevelEnvironmentSource(
-            Sun, Sky, Fog, ColorGrading, AutoExposure, Bloom, IndirectLighting, AmbientColor);
+            Sun, Sky, Fog, ColorGrading, AutoExposure, Bloom, IndirectLighting, AmbientColor, Reflections, Rain);
     }
 
     /// <summary><c>gravity</c> and <c>wind</c> turn with the node, so a room on its side falls towards its own floor.</summary>

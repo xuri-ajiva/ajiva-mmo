@@ -15,13 +15,28 @@ public enum AlphaMode : u8
     Blend,
 }
 
-/// <summary>A base color that the GPU calculates from where a surface is in the world.</summary>
+/// <summary>A surface that the GPU calculates from where it is in the world.</summary>
 public enum SurfacePattern : u8
 {
     None,
 
     /// <summary>The Mandelbrot set, with the point i at the world's origin.</summary>
     Mandelbrot,
+
+    /// <summary>A road surface of tar and crushed stone. Like all that follow life-size at a scale of 1, it can be wet.</summary>
+    Asphalt,
+
+    /// <summary>Loose crushed stone.</summary>
+    Gravel,
+
+    /// <summary>Fallen leaves on soil.</summary>
+    Litter,
+
+    /// <summary>Short, partly withered grass.</summary>
+    Meadow,
+
+    /// <summary>The bark of upright trunks.</summary>
+    Bark,
 }
 
 /// <summary>A texture slot: the texture asset and the UV set it is sampled with (glTF <c>texCoord</c>).</summary>
@@ -80,11 +95,17 @@ public sealed partial record MaterialData
     public f32 AlphaCutoff { get; init; } = 0.5f;
     public bool DoubleSided { get; init; }
 
-    /// <summary>Multiplied with the base color.</summary>
+    /// <summary>Multiplied with the base color; natural ones also with the roughness, and they bend the normal.</summary>
     public SurfacePattern Pattern { get; init; }
 
     /// <summary>Units of the pattern per metre.</summary>
     public f32 PatternScale { get; init; } = 1;
+
+    /// <summary>From 0 for dry to 1; for patterns that can be wet.</summary>
+    public f32 Wetness { get; init; }
+
+    /// <summary>The share of light that is sent back to where it comes from, as road signs do, from 0 to 1. Multiplied with the base color.</summary>
+    public f32 Retroreflection { get; init; }
 
     /// <summary>Every texture this material uses, each once.</summary>
     [MemoryPackIgnore]

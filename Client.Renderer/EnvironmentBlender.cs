@@ -12,11 +12,13 @@ public readonly record struct ResolvedEnvironment(
     AutoExposure AutoExposure,
     Bloom Bloom,
     IndirectLighting IndirectLighting,
-    Vector3 AmbientColor)
+    Vector3 AmbientColor,
+    Reflections Reflections,
+    Rain Rain)
 {
     public static ResolvedEnvironment Default { get; } = new(
         new Sun(), new SkyLight(), new Fog(), new ColorGrading(),
-        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero);
+        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero, new Reflections(), new Rain());
 }
 
 /// <summary>
@@ -106,7 +108,7 @@ public static class EnvironmentBlender
         {
             var targetBrightness = sk.Enabled == false ? 0f : sk.Brightness ?? sky.Brightness;
             var enabled = sk.Enabled is { } e ? (w >= 0.5f ? e : sky.Enabled) : sky.Enabled;
-            sky = new SkyLight(enabled, Lerp(sky.Brightness, targetBrightness, w));
+            sky = new SkyLight(enabled, Lerp(sky.Brightness, targetBrightness, w), Lerp(sky.Overcast, sk.Overcast, w));
         }
 
         var fog = current.Fog;
@@ -131,7 +133,10 @@ public static class EnvironmentBlender
                 StartDistance: Lerp(fog.StartDistance, f.StartDistance, w),
                 FadeDistance: Lerp(fog.FadeDistance, f.FadeDistance, w),
                 TemporalBlend: Lerp(fog.TemporalBlend, f.TemporalBlend, w),
-                BeamSaturation: Lerp(fog.BeamSaturation, f.BeamSaturation, w));
+                BeamSaturation: Lerp(fog.BeamSaturation, f.BeamSaturation, w),
+                Patchiness: Lerp(fog.Patchiness, f.Patchiness, w),
+                PatchSize: Lerp(fog.PatchSize, f.PatchSize, w),
+                Wind: f.Wind is { } wind ? Vector3.Lerp(fog.Wind, wind, w) : fog.Wind);
         }
 
         var grading = current.ColorGrading;
@@ -189,7 +194,19 @@ public static class EnvironmentBlender
             ? Vector3.Lerp(current.AmbientColor, amb, w)
             : current.AmbientColor;
 
-        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient);
+        var reflections = current.Reflections;
+        if (overlay.Reflections is { } r)
+        {
+            reflections = reflections with
+            {
+                Enabled = r.Enabled is { } e && w >= 0.5f ? e : reflections.Enabled,
+                MaxRoughness = Lerp(reflections.MaxRoughness, r.MaxRoughness, w),
+                Thickness = Lerp(reflections.Thickness, r.Thickness, w),
+            };
+        }
+
+        var rain = overlay.Rain is { } falling ? new Rain(Lerp(current.Rain.Strength, falling.Strength, w)) : current.Rain;
+        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient, reflections, rain);
     }
 
     private static f32 Lerp(f32 a, f32? b, f32 w) => b is { } target ? a + (target - a) * w : a;

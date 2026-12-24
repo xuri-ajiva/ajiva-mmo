@@ -38,7 +38,8 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
 {
     private readonly HashSet<AssetId> _cutoutTextures = [];
 
-    public CookedModel Cook(string modelPath, ModelCookOptions options)
+    /// <param name="cookMaterial">Cooks a material file that the model names, given the model's folder.</param>
+    public CookedModel Cook(string modelPath, ModelCookOptions options, Func<string, string?, AssetId>? cookMaterial = null)
     {
         var modelDirectory = Path.GetDirectoryName(Path.GetFullPath(modelPath))!;
         CheckObjMaterialLibraries(modelPath, modelDirectory, options);
@@ -55,7 +56,9 @@ public sealed class ModelCooker(CookSession session, SourceFiles files, UnityMat
             meshes[i] = CookMesh(model.Meshes[i], i, options);
             var material = model.MeshMaterials[i];
             if (!materials.ContainsKey(material))
-                materials[material] = CookMaterial(model.Materials[material], modelDirectory, options);
+                materials[material] = model.Materials[material].MaterialFile is { } file
+                    ? (cookMaterial ?? throw new InvalidDataException($"{modelPath} names the material {file}, but is cooked by itself."))(file, modelDirectory)
+                    : CookMaterial(model.Materials[material], modelDirectory, options);
         }
 
         List<(string Name, AssetId Id)> animations = new(model.AnimationClips.Count);

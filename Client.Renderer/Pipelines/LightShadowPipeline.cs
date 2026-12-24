@@ -140,18 +140,15 @@ internal sealed class LightShadowPipeline : IDisposable
         }
     }
 
-    private static void AddCasters(MeshletDrawList list, IReadOnlyList<PbrInstancedMeshBuffer> draws, bool drawPending, Vector3 min, Vector3 max)
+    private static void AddCasters(MeshletDrawList list, IReadOnlyList<PbrInstancedMeshBuffer> draws, bool drawPending, in Frustum reached)
     {
         foreach (var draw in draws)
         {
             if (!draw.CastsShadows || draw.Transparent || (draw.MeshPending && !drawPending)) continue;
-            if (draw.WorldBounds is var (from, to) && !Overlap(min, max, from, to)) continue;
+            if (draw.WorldBounds is var (from, to) && !reached.Intersects(from, to)) continue;
             // Opaque casters need no fragment shader, so no textures either.
             list.Add(draw, opaqueTextures: false);
         }
-
-        static bool Overlap(Vector3 min, Vector3 max, Vector3 from, Vector3 to) =>
-            min.X <= to.X && from.X <= max.X && min.Y <= to.Y && from.Y <= max.Y && min.Z <= to.Z && from.Z <= max.Z;
     }
 
     /// <remarks>
@@ -162,21 +159,28 @@ internal sealed class LightShadowPipeline : IDisposable
         IReadOnlyList<PbrInstancedMeshBuffer> staticCasters, bool drawPending,
         IReadOnlyList<PbrInstancedMeshBuffer> dynamicCasters, GpuTimer? timer)
     {
-        var position = draw.Light.Position;
-        var reach = new Vector3(Reach(draw.Light));
+        var light = draw.Light;
+        var position = light.Position;
+        var reach = new Vector3(Reach(light));
+        // Lookups reach a little past what is lit: they move along the normal, and blur.
+        var angle = f32.DegreesToRadians(light.OuterAngle + 4);
+        var reached = light.OuterAngle < 80
+            ? Frustum.Cone(position, light.Direction, angle, Near, Reach(light))
+            : Frustum.Box(position - reach, position + reach);
         var draws = cube.View.Draws;
         draws.Clear();
-        AddCasters(draws, staticCasters, drawPending, position - reach, position + reach);
-        AddCasters(draws, dynamicCasters, drawPending: true, position - reach, position + reach);
-        _meshlets.Cull(commands, queue, cube.View, Frustum.Box(position - reach, position + reach),
+        AddCasters(draws, staticCasters, drawPending, reached);
+        AddCasters(draws, dynamicCasters, drawPending: true, reached);
+        _meshlets.Cull(commands, queue, cube.View, reached,
             new Vector4(position, 1), LodScale.CubeFace(_maps[draw.Slot.Class].FaceSize, _texelError), null,
             draws.Batches.IsEmpty ? null : timer?.Pass(RenderPassNames.LightShadows));
 
         for (var face = 0; face < CubeFaces.Count; face++)
         {
+            if (light.OuterAngle < 180 && CubeFaces.AngleTo(face, light.Direction) > angle) continue;
             var uniforms = new ShadowDepthShader.CasterUniforms
             {
-                LightViewProjectionRef = CubeFaces.ViewProjection(face, position, Near, Reach(draw.Light)),
+                LightViewProjectionRef = CubeFaces.ViewProjection(face, position, Near, Reach(light)),
                 LeastDepth = f32.MinValue,
             };
             queue.WriteBuffer(cube.Uniforms[face].Buffer, cube.Uniforms[face].OffsetBytes,

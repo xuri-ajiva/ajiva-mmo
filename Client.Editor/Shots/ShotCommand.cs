@@ -270,6 +270,7 @@ internal static class ShotCommand
         Instanced3dDeferredRenderer renderer)
     {
         private const int SettleFrames = 32;
+        private const int MovingFrames = 60; // Longer than any average over frames goes back.
         private const int MostFrames = 500; // To wait for the shadow maps of many lights.
 
         // What the renderer does when a shot file leaves a setting out.
@@ -277,6 +278,7 @@ internal static class ShotCommand
         private readonly Fog _fog = renderer.Fog;
         private readonly Bloom _bloom = renderer.Bloom;
         private readonly IndirectLighting _indirectLighting = renderer.IndirectLighting;
+        private readonly Reflections _reflections = renderer.Reflections;
         private readonly Sun _sun = renderer.Sun;
         private readonly SkyLight _skyLight = renderer.SkyLight;
         private readonly SunShadows _sunShadows = renderer.SunShadows;
@@ -332,6 +334,8 @@ internal static class ShotCommand
             renderer.Fog = _fog;
             renderer.Bloom = _bloom;
             renderer.IndirectLighting = _indirectLighting;
+            renderer.Reflections = _reflections;
+            renderer.Rain = new Rain();
             renderer.Sun = _sun;
             renderer.SkyLight = _skyLight;
             renderer.SunShadows = _sunShadows;
@@ -364,6 +368,7 @@ internal static class ShotCommand
             if (shot.Fog is { } fog) renderer.Fog = fog with { Enabled = true };
             if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
             if (shot.IndirectLighting is { } indirect) renderer.IndirectLighting = indirect;
+            if (shot.Reflections is { } reflections) renderer.Reflections = reflections;
             if (shot.Sun is { } sun) renderer.Sun = sun;
             if (shot.SkyLight is { } sky) renderer.SkyLight = sky;
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
@@ -407,6 +412,7 @@ internal static class ShotCommand
                 {
                     Look(view);
                     renderer.CutCamera();
+                    renderer.RestartMotion(); // So that a picture doesn't depend on those before it.
                     // Re-evaluate mood zones for this camera before applying any per-shot overrides.
                     renderer.ApplyLevelEnvironment = true;
                     renderer.ApplyActiveZones(view.PositionVector);
@@ -438,13 +444,20 @@ internal static class ShotCommand
                         if (++settle >= SettleFrames) break;
                     }
 
+                    var moreFrames = view.Step is null ? 0 : MovingFrames;
                     if (shot.Particles is { } shotParticles)
                     {
                         SetupParticles(shotParticles);
-                        var warmupFrames = Math.Max(1, (i32)MathF.Ceiling(shotParticles.WarmupSeconds * 60f));
-                        for (var i = 0; i < warmupFrames; i++)
-                            Frame(shot, deltaOverride: 1f / 60f);
+                        moreFrames = Math.Max(Math.Max(moreFrames, 1), (i32)MathF.Ceiling(shotParticles.WarmupSeconds * 60f));
                     }
+
+                    for (var i = moreFrames; i > 0; i--)
+                    {
+                        camera.SetPosition(view.PositionVector - view.StepVector * i);
+                        Frame(shot, deltaOverride: shot.Particles is not null ? 1f / 60f : null);
+                    }
+
+                    camera.SetPosition(view.PositionVector);
 
                     var color = Frame(shot, deltaOverride: shot.Particles is not null ? 1f / 60f : null)
                                 ?? throw new InvalidOperationException("The renderer drew nothing.");
@@ -455,7 +468,7 @@ internal static class ShotCommand
                     var details = scene.Assets!.Details.State;
                     logger.LogInformation("{Camera} settled after {Milliseconds} ms, with {Megabytes:F1} MB of meshes and textures, {Refused:F1} MB more don't fit",
                         view.Name, time.ElapsedMilliseconds, details.Bytes / 1048576.0, details.RefusedBytes / 1048576.0);
-                    if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, timer, timedFrames), renderer.CameraMeshlets ?? default));
+                    if (timer is not null) timings.Add(new CameraTiming(view.Name, await TimeAsync(shot, view, timer, timedFrames), renderer.CameraMeshlets ?? default));
                 }
 
                 return timings;
@@ -468,6 +481,8 @@ internal static class ShotCommand
                 renderer.SetWorld(_world);
                 renderer.ApplyLevelEnvironment = true;
                 scene.UnloadLevel();
+                // Otherwise the next file's level seems to be the same one still, if it has the same environment.
+                renderer.SyncLevelData();
             }
         }
 
@@ -572,7 +587,7 @@ internal static class ShotCommand
         }
 
         /// <summary>Renders <paramref name="frames"/> frames and returns the median of each time.</summary>
-        private async Task<GpuFrameTimes> TimeAsync(ShotFile shot, GpuTimer timer, u32 frames)
+        private async Task<GpuFrameTimes> TimeAsync(ShotFile shot, ShotCamera view, GpuTimer timer, u32 frames)
         {
             (renderer.GpuTimer, renderer.CountMeshlets) = (timer, true);
             try
@@ -580,6 +595,7 @@ internal static class ShotCommand
                 var samples = new List<GpuFrameTimes>();
                 for (var i = 0; i < frames; i++)
                 {
+                    camera.SetPosition(view.PositionVector + view.StepVector * i);
                     Frame(shot);
                     samples.Add(await timer.ReadAsync(gpu.Queue) ??
                                 throw new InvalidOperationException("The renderer timed no pass."));
@@ -681,6 +697,9 @@ internal static class ShotCommand
 /// <param name="IndirectLighting">
 /// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
 /// </param>
+/// <param name="Reflections">
+/// For example <c>{ "enabled": true }</c>; the level's, or the renderer's default, when left out.
+/// </param>
 /// <param name="SunShadows">For example <c>{ "cascadeCount": 2 }</c>; the renderer's default when left out.</param>
 /// <param name="Sun">For example <c>{ "timeOfDay": 7.5 }</c>; mid-morning when left out.</param>
 /// <param name="SkyLight">For example <c>{ "brightness": 2 }</c>; the renderer's default when left out.</param>
@@ -703,7 +722,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
     AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
     bool Colliders = false, bool Volumes = false, string? Document = null, MeshDetail? MeshDetail = null,
-    SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null)
+    SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null, Reflections? Reflections = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -728,7 +747,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
         if (shot.Cameras is not { Length: > 0 }) throw new InvalidDataException("It has no cameras.");
         if (shot is { Level: not null, Document: not null }) throw new InvalidDataException("It names a level and a document.");
         if (shot.Width == 0 || shot.Height == 0) throw new InvalidDataException("Width and height must be above 0.");
-        foreach (var camera in shot.Cameras) _ = camera.PositionVector;
+        foreach (var camera in shot.Cameras) _ = (camera.PositionVector, camera.StepVector);
         foreach (var entity in shot.Entities ?? []) _ = (entity.PositionVector, entity.RotationQuaternion, entity.ScaleVector);
         return shot.Document is { } document
             ? shot with { Document = Path.GetFullPath(document, Path.GetDirectoryName(Path.GetFullPath(path))!) }
@@ -825,10 +844,15 @@ internal sealed class ShotLines(IAssetSource assets, Scene scene) : IDebugLineSo
 /// <param name="Observes">
 /// Another camera this one looks at from outside: only what that one sees is drawn, and its view as lines.
 /// </param>
+/// <param name="Step">
+/// How far it moves from one frame to the next, for pictures and times of what a moving camera sees. It gets to its
+/// position for the picture, and goes on from there while it is timed.
+/// </param>
 internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f32 Pitch = 0, f32? Fov = null,
-    ShotCamera? Observes = null)
+    ShotCamera? Observes = null, f32[]? Step = null)
 {
     public Vector3 PositionVector => ShotFile.ToVector(Position, default, $"Camera {Name}'s position");
+    public Vector3 StepVector => ShotFile.ToVector(Step, default, $"Camera {Name}'s step");
 }
 
 /// <param name="Rotation">Yaw, pitch and roll in degrees.</param>

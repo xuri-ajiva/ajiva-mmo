@@ -1,0 +1,57 @@
+// A wet country road in thick fog on a winter afternoon, after a photo. Walk under the lantern to light it.
+{
+  "assets": {
+    "road": "../Props/Roadside/country-road.shape.json",
+    "beech": "../Props/Roadside/beech.prefab.json",
+    "oak": "../Props/Roadside/oak.prefab.json",
+    "leaningOak": "../Props/Roadside/leaning-oak.prefab.json",
+    "sapling": "../Props/Roadside/sapling.prefab.json",
+    "fir": "../Props/Roadside/fir.prefab.json",
+    "bush": "../Props/Roadside/bush.prefab.json",
+    "leaves": "../Props/Roadside/fallen-leaves.prefab.json",
+    "grass": "../Props/Roadside/grass-tuft.prefab.json",
+    "dryGrass": "../Props/Roadside/dry-tuft.prefab.json",
+    "post": "../Props/Roadside/reflector-post.prefab.json",
+    "fencePost": "../Props/Roadside/fence-post.prefab.json",
+    "lantern": "../Props/Roadside/crook-lantern.shape.json",
+    "bench": "../Props/Roadside/bench.shape.json"
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 13 },
+    "sky": { "brightness": 1, "overcast": 1 },
+    "fog": {
+      "enabled": true, "density": 0.013, "height": 4, "falloff": 45, "distance": 110, "color": [0.93, 0.96, 1],
+      "patchiness": 0.85, "patchSize": 15, "wind": [2.2, 0.1, -0.8]
+    },
+    "reflections": { "enabled": true },
+    "rain": { "strength": 0.7 },
+    "autoExposure": { "enabled": false },
+    "colorGrading": { "exposure": 5.6 },
+    "bloom": { "strength": 0.06 }
+  },
+
+  "nodes": [
+    { "name": "Asphalt", "mesh": "@road#mesh/Asphalt", "material": "../Materials/wet-asphalt.material.json", "tags": ["outdoor", "anchor"] },
+    { "name": "LeftGravel", "mesh": "@road#mesh/LeftGravel", "material": "../Materials/wet-gravel.material.json", "tags": ["outdoor", "anchor"] },
+    { "name": "RightGravel", "mesh": "@road#mesh/RightGravel", "material": "../Materials/wet-gravel.material.json", "tags": ["outdoor", "anchor"] },
+    { "name": "Bank", "mesh": "@road#mesh/Bank", "material": "../Materials/leaf-litter.material.json", "tags": ["outdoor", "anchor"] },
+    { "name": "Meadow", "mesh": "@road#mesh/Meadow", "material": "../Materials/winter-meadow.material.json", "tags": ["outdoor", "anchor"] },
+    { "name": "Roadside", "sublevel": {
+      "generator": "roadside", "seed": 3, "embedded": true,
+      "parameters": {
+        "trees": ["@beech", "@beech", "@oak", "@sapling"], "edgeTrees": ["@leaningOak", "@oak", "@sapling"], "hillTrees": ["@fir", "@oak", "@fir"],
+        "bushes": ["@bush", "@bush", "@sapling"], "grass": ["@grass"], "bankGrass": ["@dryGrass", "@dryGrass", "@grass"], "probes": 8, "grassPerMetre": 26, "leaves": ["@leaves"], "post": "@post", "fencePost": "@fencePost"
+      }
+    } },
+    { "name": "Lantern", "position": [3.75, -0.1, -11], "rotation": [180, 0, 0], "model": "@lantern", "tags": ["outdoor"], "children": [
+      { "name": "LanternLight", "position": [0.92, 3.33, 0], "rotation": [0, -90, 0], "light": {
+        "type": "Spot", "innerAngle": 45, "outerAngle": 86,
+        "color": [1, 0.72, 0.4], "intensity": 5, "radius": 16, "size": 0.16, "highlights": 0.03, "motion": { "kind": "Approach", "radius": 6, "speed": 1.6 } } },
+      { "name": "LanternGlass", "position": [0.92, 3.13, 0], "rotation": [0, 90, 0], "light": {
+        "type": "Spot", "innerAngle": 24, "outerAngle": 34, "castShadows": false,
+        "color": [1, 0.74, 0.44], "intensity": 0.25, "radius": 0.6, "highlights": 0, "motion": { "kind": "Approach", "radius": 6, "speed": 1.6 } } }
+    ] },
+    { "name": "PlayerSpawn", "position": [0.5, 0.5, 6], "marker": "player_spawn", "tags": ["player_spawn"] }
+  ]
+}

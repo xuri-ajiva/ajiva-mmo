@@ -13,12 +13,13 @@ namespace Client.Renderer.Pipelines;
 /// <summary>The shaders of <see cref="VisibilityPipeline"/>; equal while none was reloaded.</summary>
 internal readonly record struct VisibilityShaders(IVisibilityShader Visibility, IVisibilityResolveShader Resolve,
     ISurfaceClassifyShader Classify, ISurfaceArgumentsShader Arguments, ISurfaceSortShader Sort,
-    IPbrMaterialShader Material, IIndirectCompositeShader Composite)
+    IPbrMaterialShader Material, ISurfaceRoughnessShader Roughness, IIndirectCompositeShader Composite)
 {
     public static VisibilityShaders From(IShaderManager shaders) => new(shaders.GetCurrentShader<IVisibilityShader>(),
         shaders.GetCurrentShader<IVisibilityResolveShader>(), shaders.GetCurrentShader<ISurfaceClassifyShader>(),
         shaders.GetCurrentShader<ISurfaceArgumentsShader>(), shaders.GetCurrentShader<ISurfaceSortShader>(),
-        shaders.GetCurrentShader<IPbrMaterialShader>(), shaders.GetCurrentShader<IIndirectCompositeShader>());
+        shaders.GetCurrentShader<IPbrMaterialShader>(), shaders.GetCurrentShader<ISurfaceRoughnessShader>(),
+        shaders.GetCurrentShader<IIndirectCompositeShader>());
 }
 
 /// <summary>
@@ -31,7 +32,9 @@ internal readonly record struct VisibilityShaders(IVisibilityShader Visibility, 
 /// (<see cref="PbrMaterialShader"/>);</item>
 /// <item>the caller computes indirect light from the G-buffer's depth and normals
 /// (<see cref="IndirectLightPipeline"/>);</item>
-/// <item><see cref="AddIndirectLight"/> adds that and writes the lit color (<see cref="IndirectCompositeShader"/>).</item>
+/// <item><see cref="ResolveRoughness"/> brings the roughness to the G-buffer, if the caller wants
+/// <see cref="ReflectionPipeline"/> to follow rays from smooth surfaces;</item>
+/// <item><see cref="AddIndirectLight"/> adds all that and writes the lit color (<see cref="IndirectCompositeShader"/>).</item>
 /// </list>
 /// </summary>
 /// <remarks>Camera, lights and clusters are <see cref="ForwardPlusPipeline"/>'s, so its lights are culled first.</remarks>
@@ -65,9 +68,9 @@ internal sealed class VisibilityPipeline : IDisposable
     private readonly GBuffer _gBuffer;
 
     private readonly BindGroupLayout _visibilityLayout, _resolveLayout, _classifyLayout, _argumentsLayout,
-        _sortLayout, _materialLayout, _compositeLayout;
+        _sortLayout, _materialLayout, _roughnessLayout, _compositeLayout;
     private readonly RenderPipeline _visibilityPipeline, _visibilityDoubleSidedPipeline, _resolvePipeline,
-        _materialPipeline, _compositePipeline;
+        _materialPipeline, _roughnessPipeline, _compositePipeline;
     private readonly ComputePipeline _classifyPipeline, _argumentsPipeline, _sortPipeline;
     private readonly Func<MeshletBucket, RenderPipeline> _visibilityPipelineFor;
     private readonly BindGroup _visibilityGroup;
@@ -135,6 +138,15 @@ internal sealed class VisibilityPipeline : IDisposable
                 shaders.Material.VertexEntryPoint, shaders.Material.FragmentEntryPoint, CullMode.None,
                 [Added(LightFormat), Added(gBuffer.BaseColorAlphaFormat), Added(gBuffer.WorldNormalFormat),
                     Added(LightFormat)], null, 1);
+        }
+
+        _roughnessLayout = shaders.Roughness.CreateBindGroupLayout0(device);
+        using (var layout = shaders.Roughness.CreatePipelineLayout(device, _roughnessLayout))
+        using (var module = shaders.Roughness.CreateShaderModule(device))
+        {
+            _roughnessPipeline = CreateRenderPipeline("Visibility_Roughness", layout, module,
+                shaders.Roughness.VertexEntryPoint, shaders.Roughness.FragmentEntryPoint, CullMode.None,
+                [new ColorTargetState { Format = gBuffer.MetallicRoughnessAoFormat, WriteMask = ColorWriteMask.All }], null, 1);
         }
 
         _compositeLayout = shaders.Composite.CreateBindGroupLayout0(device, probesBufferMinSize: 0);
@@ -255,7 +267,7 @@ internal sealed class VisibilityPipeline : IDisposable
     /// </summary>
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
     public void Shade(CommandEncoder commands, Queue queue, MeshletView view, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows, ProbePipeline probes, GpuTimer? timer)
+        LightShadowPipeline lightShadows, ProbePipeline probes, FogPipeline fog, GpuTimer? timer)
     {
         foreach (var group in _frameGroups) _loader.Retire(group);
         _frameGroups.Clear();
@@ -282,12 +294,13 @@ internal sealed class VisibilityPipeline : IDisposable
         pass.SetPipeline(_materialPipeline);
         pass.SetBindGroup(0, Keep(_shaders.Material.CreateBindGroup0(device, _materialLayout,
             _lighting.SceneUniforms.Buffer, lights, _lighting.ClusterLights, shadows.ReceiverUniforms.Buffer,
-            shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
+            fog.Uniforms.Buffer, sky.Diffuse, shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
             sky.ReflectionView, sky.Sampler, lightShadows.MapView(0), lightShadows.MapView(1), lightShadows.MapView(2),
             lightShadows.Sampler, _surfacesView!, _sorted.Ensure(0), probes.ProbesBuffer, probes.ReflectionArrayView,
             ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size,
             lightsBufferSize: lightsSize, ubShadowOffset: shadows.ReceiverUniforms.OffsetBytes,
-            ubShadowSize: shadows.ReceiverUniforms.Size, probesBufferSize: probes.ProbesBufferSize)));
+            ubShadowSize: shadows.ReceiverUniforms.Size, ubFogOffset: fog.Uniforms.OffsetBytes, ubFogSize: fog.Uniforms.Size,
+            probesBufferSize: probes.ProbesBufferSize)));
         _materials.BindScene(pass, view);
         MaterialTextureSet? bound = null;
         for (var i = 0; i < buckets.Length; i++)
@@ -301,9 +314,29 @@ internal sealed class VisibilityPipeline : IDisposable
             { View = target, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store, ClearValue = new Color(0, 0, 0, 0) };
     }
 
+    /// <summary>Records writing the roughness of <see cref="Shade"/>'s surfaces to <see cref="GBuffer.TryGetSurfaceView"/>.</summary>
+    public void ResolveRoughness(CommandEncoder commands, PassTimestampWrites? timestamps)
+    {
+        if (!_gBuffer.TryGetSurfaceView(out var surface)) return;
+        using var pass = commands.BeginRenderPass(new RenderPassDescriptor
+        {
+            Label = "Visibility_Roughness",
+            TimestampWrites = timestamps,
+            ColorAttachments =
+            [
+                new RenderPassColorAttachment { View = surface.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store },
+            ],
+        });
+        pass.SetPipeline(_roughnessPipeline);
+        pass.SetBindGroup(0, Keep(_shaders.Roughness.CreateBindGroup0(_loader.Gpu.Device, _roughnessLayout,
+            _directLightView!, _mirroredSkyView!)));
+        pass.Draw(3, 1, 0, 0);
+    }
+
     /// <summary>Records adding the sky's and indirect light to the result of <see cref="Shade"/>, into the lit color.</summary>
     /// <param name="indirectLight">This frame's <see cref="IndirectLightPipeline"/> result.</param>
-    public void AddIndirectLight(CommandEncoder commands, TextureView indirectLight, SkyPipeline sky,
+    /// <param name="reflections">This frame's <see cref="ReflectionPipeline"/> result.</param>
+    public void AddIndirectLight(CommandEncoder commands, TextureView indirectLight, TextureView reflections, SkyPipeline sky,
         ProbePipeline probes, PassTimestampWrites? timestamps)
     {
         if (!_gBuffer.TryGetPbrGBufferPassViews(out var albedo, out var normal, out _, out var color, out _, out var depth)) return;
@@ -319,7 +352,7 @@ internal sealed class VisibilityPipeline : IDisposable
         pass.SetPipeline(_compositePipeline);
         pass.SetBindGroup(0, Keep(_shaders.Composite.CreateBindGroup0(_loader.Gpu.Device, _compositeLayout,
             _lighting.SceneUniforms.Buffer, sky.Diffuse, _directLightView!, albedo.View, normal.View, _mirroredSkyView!,
-            indirectLight, depth.DepthOnlyView, probes.ProbesBuffer,
+            indirectLight, reflections, depth.DepthOnlyView, probes.ProbesBuffer,
             ubSceneOffset: _lighting.SceneUniforms.OffsetBytes, ubSceneSize: _lighting.SceneUniforms.Size,
             probesBufferSize: probes.ProbesBufferSize)));
         pass.Draw(3, 1, 0, 0);
@@ -456,11 +489,11 @@ internal sealed class VisibilityPipeline : IDisposable
         foreach (var group in _frameGroups) _loader.Retire(group);
         _loader.Retire(_visibilityGroup);
         foreach (var pipeline in (ReadOnlySpan<RenderPipeline>)[_visibilityPipeline, _visibilityDoubleSidedPipeline,
-                     _resolvePipeline, _materialPipeline, _compositePipeline]) _loader.Retire(pipeline);
+                     _resolvePipeline, _materialPipeline, _roughnessPipeline, _compositePipeline]) _loader.Retire(pipeline);
         foreach (var pipeline in (ReadOnlySpan<ComputePipeline>)[_classifyPipeline, _argumentsPipeline, _sortPipeline])
             _loader.Retire(pipeline);
         foreach (var layout in (ReadOnlySpan<BindGroupLayout>)[_visibilityLayout, _resolveLayout, _classifyLayout,
-                     _argumentsLayout, _sortLayout, _materialLayout, _compositeLayout]) _loader.Retire(layout);
+                     _argumentsLayout, _sortLayout, _materialLayout, _roughnessLayout, _compositeLayout]) _loader.Retire(layout);
         _tileUniforms.Dispose();
         foreach (var buffer in (ReadOnlySpan<GpuScratchBuffer>)[_bucketSets, _unsorted, _sorted, _totals, _arguments])
             buffer.Dispose();

@@ -71,6 +71,7 @@ public sealed class RenderSettingsWidgets(
         RenderSky();
         RenderFog();
         RenderIndirectLight();
+        RenderReflections();
         RenderTransparency();
         RenderGizmos();
         RenderBloom();
@@ -302,13 +303,16 @@ public sealed class RenderSettingsWidgets(
         var brightness = settings.Brightness;
         if (ImGui.SliderFloat("Brightness", ref brightness, 0f, 4f)) settings = settings with { Brightness = brightness };
         Tooltip("Scales the background, the light from the sky and what surfaces reflect of it. 1 fits the sun.");
+        var overcast = settings.Overcast;
+        if (ImGui.SliderFloat("Overcast", ref overcast, 0f, 1f)) settings = settings with { Overcast = overcast };
+        Tooltip("How much of the sky clouds cover. At 1 it is evenly grey and the sun gives no direct light.");
         if (settings != renderer.SkyLight) renderer.SkyLight = settings;
 
         var ambient = renderer.AmbientColor;
         if (ImGui.ColorEdit3("Extra light", ref ambient, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.Hdr))
             renderer.AmbientColor = Vector3.Max(ambient, Vector3.Zero);
         Tooltip("Linear light from every direction alike, on top of the sky's.");
-        ImGui.TextColored(Muted, "Clear sky for where the sun stands; calculated again only when that changes.");
+        ImGui.TextColored(Muted, "The sky for where the sun stands; calculated again only when that changes.");
     }
 
     private void RenderFog()
@@ -361,6 +365,13 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.SliderFloat("Lamps##fog", ref lamps, 0f, 10f)) settings = settings with { LampStrength = lamps };
         if (ImGui.SliderFloat("Sky##fog", ref sky, 0f, 4f)) settings = settings with { SkyStrength = sky };
         Tooltip("How much of each light shows in the fog. 1 is physically based, but rooms get the sky's light too, so there less looks better.");
+        var (patchiness, patchSize, wind) = (settings.Patchiness, settings.PatchSize, settings.Wind);
+        if (ImGui.SliderFloat("Patchiness##fog", ref patchiness, 0f, 1f)) settings = settings with { Patchiness = patchiness };
+        Tooltip("0 hangs evenly in the air, 1 is banks with clear air between them.");
+        if (ImGui.SliderFloat("Patch size (m)##fog", ref patchSize, 0.5f, 100f, "%.1f", ImGuiSliderFlags.Logarithmic))
+            settings = settings with { PatchSize = patchSize };
+        if (ImGui.DragFloat3("Wind (m/s)##fog", ref wind, 0.05f)) settings = settings with { Wind = wind };
+        Tooltip("Carries the banks along.");
         if (settings != renderer.Fog) renderer.Fog = settings;
     }
 
@@ -400,6 +411,35 @@ public sealed class RenderSettingsWidgets(
         if (!ReferenceEquals(settings, renderer.IndirectLighting)) renderer.IndirectLighting = settings;
         ImGui.TextColored(Muted, available
             ? "Visibility bitmask: ambient occlusion and one bounce of light from the last frame, half resolution."
+            : "Not with deferred.");
+    }
+
+    private void RenderReflections()
+    {
+        var settings = renderer.Reflections;
+        var available = renderer.RenderPath != RenderPath.Deferred;
+        var on = settings.Enabled && available;
+        if (!Section(on ? "Reflections" : "Reflections (off)", "reflections", on ? Time(RenderPassNames.Reflections) : null)) return;
+
+        ImGui.BeginDisabled(!available);
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled##reflections", ref enabled)) settings = settings with { Enabled = enabled };
+        var maxRoughness = settings.MaxRoughness;
+        if (ImGui.SliderFloat("Up to roughness##reflections", ref maxRoughness, 0f, 1f))
+            settings = settings with { MaxRoughness = maxRoughness };
+        Tooltip("Rougher surfaces mirror only probes and the sky.");
+        var thickness = settings.Thickness;
+        if (ImGui.DragFloat("Thickness (m)##reflections", ref thickness, 0.01f, 0.01f, 5f))
+            settings = settings with { Thickness = thickness };
+        Tooltip("How deep everything on the screen is assumed to be; rays pass behind that.");
+        var frames = (i32)settings.Frames;
+        if (ImGui.SliderInt("Frames##reflections", ref frames, 1, 64)) settings = settings with { Frames = (u32)frames };
+        Tooltip("How many frames are averaged: more is calmer, but slower to follow what changes.");
+        ImGui.EndDisabled();
+
+        if (!ReferenceEquals(settings, renderer.Reflections)) renderer.Reflections = settings;
+        ImGui.TextColored(Muted, available
+            ? "Rays through the depth buffer, one per pixel and frame; probes and the sky where they meet nothing."
             : "Not with deferred.");
     }
 

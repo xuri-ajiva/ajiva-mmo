@@ -27,8 +27,8 @@ public partial struct PbrMaterial(
     // Common.Assets.SurfacePattern, and its units per metre.
     u32 pattern,
     f32 patternScale,
-    u32 padding0,
-    u32 padding1
+    f32 wetness,
+    f32 retroreflection
 );
 
 [GenerateWgsl]

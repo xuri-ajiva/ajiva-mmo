@@ -1,0 +1,11 @@
+// A board that points around a bend to the right; turn it upside down for the left.
+{ "parts": [
+  {"name": "White", "material": "../../Materials/sheeting-white.material.json", "plate": {"outline": [[-0.75, 0.75], [0.75, 0.75], [0.75, 1.25], [-0.75, 1.25]], "depth": 0.01, "at": [0, 0, 0]}},
+  {"name": "Red", "material": "../../Materials/sheeting-red.material.json", "plate": {"outline": [[-0.7, 1.25], [-0.5, 1], [-0.3, 1], [-0.5, 1.25]], "depth": 0.002, "at": [0, 0, 0.007]}},
+  {"name": "Red", "plate": {"outline": [[-0.5, 0.75], [-0.3, 1], [-0.5, 1], [-0.7, 0.75]], "depth": 0.002, "at": [0, 0, 0.007]}},
+  {"name": "Red", "plate": {"outline": [[-0.2, 1.25], [0.0, 1], [0.2, 1], [0.0, 1.25]], "depth": 0.002, "at": [0, 0, 0.007]}},
+  {"name": "Red", "plate": {"outline": [[0.0, 0.75], [0.2, 1], [0.0, 1], [-0.2, 0.75]], "depth": 0.002, "at": [0, 0, 0.007]}},
+  {"name": "Red", "plate": {"outline": [[0.3, 1.25], [0.5, 1], [0.7, 1], [0.5, 1.25]], "depth": 0.002, "at": [0, 0, 0.007]}},
+  {"name": "Red", "plate": {"outline": [[0.5, 0.75], [0.7, 1], [0.5, 1], [0.3, 0.75]], "depth": 0.002, "at": [0, 0, 0.007]}},
+  {"name": "Steel", "material": "../../Materials/zinc.material.json", "tube": {"points": [[-0.55, -0.2, -0.04], [-0.55, 1.2, -0.04]], "radii": [0.03], "sides": 12}},
+  {"name": "Steel", "tube": {"points": [[0.55, -0.2, -0.04], [0.55, 1.2, -0.04]], "radii": [0.03], "sides": 12}} ] }

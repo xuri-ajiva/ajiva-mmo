@@ -1,0 +1,2 @@
+// Crooked, with some of last year's leaves.
+{ "seed": 5, "parts": [ { "name": "Wood", "material": "../../Materials/wet-bark.material.json", "leafMaterial": "../../Materials/brown-leaves.material.json", "tree": { "height": 15, "radius": 0.3, "crownStart": 0.24, "crownWidth": 0.38, "branches": 24, "spread": 58, "lift": 0.08, "crooked": 0.17, "leaves": 0.05 } } ] }

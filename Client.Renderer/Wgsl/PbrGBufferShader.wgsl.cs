@@ -22,6 +22,7 @@ using static BuiltIn;
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(PatternedSurface))]
 [WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 public partial class PbrGBufferShader
@@ -156,8 +157,9 @@ public partial class PbrGBufferShader
 
         // --- Base Color & Alpha ---
         var baseColor = material.BaseColorFactor;
-        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, v.WorldPosition.xyz,
-            positionDx, positionDy), baseColor.a);
+        var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition.xyz,
+            v.WorldNormal, positionDx, positionDy, ubScene.CameraPosition - v.WorldPosition.xyz, false);
+        baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;
@@ -173,7 +175,7 @@ public partial class PbrGBufferShader
         }
 
         // --- Normal Mapping ---
-        var finalWorldNormal = v.WorldNormal; // Start with interpolated geometric normal
+        var finalWorldNormal = pattern.Normal;
         if (ShaderCommon.HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
@@ -182,7 +184,7 @@ public partial class PbrGBufferShader
             var tangentNormal = vec3(xy * material.NormalScale, z);
 
             // Construct TBN matrix (Tangent, Bitangent, Normal)
-            var tbn = mat3x3f(normalize(v.WorldTangent), normalize(v.WorldBitangent), normalize(v.WorldNormal));
+            var tbn = mat3x3f(normalize(v.WorldTangent), normalize(v.WorldBitangent), normalize(pattern.Normal));
             // Transform tangent-space normal to world space
             finalWorldNormal = normalize(tbn * tangentNormal);
         }
@@ -198,7 +200,7 @@ public partial class PbrGBufferShader
 
         // --- Metallic, Roughness, Occlusion ---
         var metallic = material.MetallicFactor;
-        var roughness = material.RoughnessFactor;
+        var roughness = material.RoughnessFactor * pattern.Roughness;
         var ao = 1.0f;
 
         if (ShaderCommon.HasTexture(flags, TEX_METALLIC_ROUGHNESS))

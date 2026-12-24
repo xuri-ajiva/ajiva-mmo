@@ -34,15 +34,19 @@ using static BuiltIn;
 [WgslImport(typeof(LightsBuffer))]
 [WgslImport(typeof(ClusterLights))]
 [WgslImport(typeof(ShadowUniforms))]
+[WgslImport(typeof(FogUniforms))]
+[WgslImport(typeof(SkyDiffuseUniforms))]
 [WgslImport(typeof(SurfaceWork))]
 [WgslImport(typeof(SurfaceWorkBuffer))]
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(PatternedSurface))]
 [WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(ProbeCommon))]
+[WgslImport(typeof(FogCommon))]
 public partial class PbrMaterialShader
 {
     public partial struct Varyings(
@@ -83,6 +87,13 @@ public partial class PbrMaterialShader
 
     [Group(0), BindingMode(BindingType.Uniform)]
     private ShadowUniforms ubShadow;
+
+    // For the fog in front of what surfaces mirror.
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private FogUniforms ubFog;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private SkyDiffuseUniforms ubSky;
 
     // One layer per cascade.
     [Group(0)] private readonly texture_depth_2d_array uShadowMap = null!;
@@ -179,7 +190,8 @@ public partial class PbrMaterialShader
         return vec3(vertices.Items[vertex + 3u].y, vertices.Items[vertex + 4u]);
     }
 
-    private MaterialTargets ShadeTriangle(u32 index, vec4 fragCoord)
+    /// <param name="isMain">Whether it is the pixel's main surface, which shows its pattern in detail.</param>
+    private MaterialTargets ShadeTriangle(u32 index, vec4 fragCoord, bool isMain)
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
@@ -242,11 +254,12 @@ public partial class PbrMaterialShader
                 ShaderCommon.UvFor(flags, TEX_BASECOLOR, uv0Dx, uv1Dx), ShaderCommon.UvFor(flags, TEX_BASECOLOR, uv0Dy, uv1Dy));
         }
 
-        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, P,
+        var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, P, geometricNormal,
             ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Right - at.Weights),
-            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights)), baseColor.a);
+            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights), ubScene.CameraPosition - P, !isMain);
+        baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
 
-        var N = geometricNormal;
+        var N = pattern.Normal;
         if (ShaderCommon.HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
@@ -273,7 +286,7 @@ public partial class PbrMaterialShader
         }
 
         var metallic = material.MetallicFactor;
-        var roughness = material.RoughnessFactor;
+        var roughness = material.RoughnessFactor * pattern.Roughness;
         var ao = 1.0f;
         if (ShaderCommon.HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {
@@ -369,15 +382,21 @@ public partial class PbrMaterialShader
 
             // Inverse square, windowed to reach zero at the radius.
             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distanceSqr) / light.Radius, 4.0f)), 2.0f);
+            var toLamp = normalize(toLight);
             // No closer than a centimetre: the lit color would exceed what half floats hold.
-            var radiance = light.Color * (falloff / max(distanceSqr, 1e-4f));
+            var radiance = light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, toLamp) / max(distanceSqr, 1e-4f));
             if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
             {
                 radiance = radiance * ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
                     uLightShadowSampler, P, geometricNormal, turn);
             }
 
-            color += ShaderCommon.ShadePbr(N, V, normalize(toLight), radiance, baseColor.rgb, metallic, roughness);
+            color += ShaderCommon.ShadeLamp(N, V, toLamp, radiance, baseColor.rgb, metallic, roughness,
+                light.Size / sqrt(max(distanceSqr, 1e-4f)), light.Dullness);
+            if (material.Retroreflection > 0.0f)
+            {
+                color += ShaderCommon.Retroreflect(N, V, toLamp, radiance, baseColor.rgb, material.Retroreflection);
+            }
         }
 
         const f32 lastSkyLevel = 5.0f; // SkyPipeline.ReflectionLevels - 1
@@ -389,6 +408,7 @@ public partial class PbrMaterialShader
         var skyReflectionRaw = textureSampleLevel(uSkyReflection, uSkySampler, reflectDir, roughness * lastSkyLevel).rgb;
         var envReflection = vec3(0.0f);
         var probeRemaining = 1.0f;
+        var toCamera = length(ubScene.CameraPosition - P);
         for (var pi = 0u; pi < probesBuffer.Count && probeRemaining > 1e-4f; pi++)
         {
             var slot = ProbeCommon.ProbeSlot(probesBuffer.Order0, probesBuffer.Order1, pi);
@@ -398,12 +418,16 @@ public partial class PbrMaterialShader
             {
                 var take = min(pw, probeRemaining);
                 var boxDir = ProbeCommon.BoxProjectedDirection(probe, P, reflectDir);
-                envReflection += textureSampleLevel(uProbeReflections, uSkySampler, boxDir, slot, roughness * lastSkyLevel).rgb * take;
+                var probeReflection = textureSampleLevel(uProbeReflections, uSkySampler, boxDir, slot, roughness * lastSkyLevel).rgb;
+                envReflection += FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, probeReflection, P, reflectDir, toCamera,
+                    ProbeCommon.BoxDistance(probe, P, reflectDir)) * take;
                 probeRemaining = probeRemaining - take;
             }
         }
 
-        envReflection += skyReflectionRaw * probeRemaining;
+        const f32 toSky = 1e5f;
+        envReflection += FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, skyReflectionRaw, P, reflectDir, toCamera, toSky) *
+                         probeRemaining;
         var skyReflection = (envReflection + ubScene.AmbientColor) * mirrored * ao;
         return new MaterialTargets(vec4(color, 1.0f), vec4(albedo, metallic), vec4(N * 0.5f + 0.5f, 1.0f),
             vec4(skyReflection, roughness));
@@ -461,7 +485,7 @@ public partial class PbrMaterialShader
             }
         }
 
-        var shaded = ShadeTriangle(id - 1u, v.Position);
+        var shaded = ShadeTriangle(id - 1u, v.Position, isMain);
         var share = f32(coverage) / sampleCount;
         var worldNormal = vec4(0.0f);
         if (isMain)

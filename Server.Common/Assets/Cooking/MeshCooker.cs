@@ -22,6 +22,12 @@ public sealed class MeshSource
     /// <summary>Triangle list.</summary>
     public required u32[] Indices { get; init; }
 
+    /// <summary>
+    /// How many times more it counts what its coarser levels lose. Above 1 for loose pieces such as leaves and needles:
+    /// how far each is from what is left says little of how it looks when thousands are gone.
+    /// </summary>
+    public f32 DetailWorth { get; init; } = 1;
+
     /// <summary>Skeleton and per-vertex skin weights when this mesh is rigged; null for static meshes.</summary>
     public MeshSkinData? Skin { get; init; }
 }

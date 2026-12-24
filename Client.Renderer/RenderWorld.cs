@@ -34,6 +34,7 @@ public sealed class RenderWorld(
 
     /// <summary>The emitters that entities have, in <see cref="Particles"/>.</summary>
     public EntityEmitters Emitters => field ??= new EntityEmitters(World, Particles);
+    internal RainEmitter Rain => field ??= new RainEmitter(Particles);
 
     /// <summary>What draws entities besides <see cref="RenderBuilder"/>.</summary>
     public IReadOnlyList<IEntityDrawSource> DrawSources { get; } = drawSources ?? [];

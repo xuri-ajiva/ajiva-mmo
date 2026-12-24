@@ -1,0 +1,6 @@
+{ "entities": [
+  {"components": {"Position": {"Value": [0, 0, 0]}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "reflector-post.shape.json#mesh/White", "Material": "reflector-post.shape.json#material/White"}, "RigidBody": {"Type": "Static", "Shape": "Box", "Size": [0.12, 1.9, 0.1], "Material": "Wood"}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "reflector-post.shape.json#mesh/Black", "Material": "reflector-post.shape.json#material/Black"}}},
+  {"parent": 0, "components": {"Position": {"Value": [0, 0, 0]}, "Renderable": {"Mesh": "reflector-post.shape.json#mesh/Reflector", "Material": "reflector-post.shape.json#material/Reflector"}}}
+] }

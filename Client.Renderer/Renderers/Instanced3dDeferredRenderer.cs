@@ -81,6 +81,7 @@ public class Instanced3dDeferredRenderer(
         Bloom = new();
         AutoExposure = new();
         ColorGrading = new();
+        Reflections = new();
         AmbientColor = new(0.15f, 0.17f, 0.22f);
         CutCamera();
         _exposurePipeline?.ResetHistory();
@@ -95,6 +96,14 @@ public class Instanced3dDeferredRenderer(
     {
         _fogPipeline?.ResetHistory();
         _indirectLightPipeline?.ResetHistory();
+        _reflectionPipeline?.ResetHistory();
+    }
+
+    /// <summary>Puts the fog back to where it was before the wind carried it, and lights that move back to where they started.</summary>
+    public void RestartMotion()
+    {
+        _fogPipeline?.ResetDrift();
+        _sceneLights.Restart();
     }
 
     /// <summary>How many draws of <see cref="RenderWorld.DrawSources"/> were put at the end of the dynamic draws last frame.</summary>
@@ -125,6 +134,7 @@ public class Instanced3dDeferredRenderer(
     private ForwardPlusPipeline? _forwardPipeline;
     private VisibilityPipeline? _visibilityPipeline;
     private IndirectLightPipeline? _indirectLightPipeline;
+    private ReflectionPipeline? _reflectionPipeline;
     private SunShadowPipeline? _sunShadowPipeline;
     private MeshletPipeline? _meshletPipeline;
     private MeshletView? _cameraView;
@@ -163,15 +173,21 @@ public class Instanced3dDeferredRenderer(
     public Bloom Bloom { get; set; } = new();
 
     /// <summary>How opaque meshes are lit; read every frame.</summary>
-    public RenderPath RenderPath { get; set; } = RenderPath.ForwardPlus;
+    public RenderPath RenderPath { get; set; } = RenderPath.VisibilityBuffer;
 
     /// <summary>Leaves out opaque meshlets hidden behind nearer ones; read every frame.</summary>
     public bool OcclusionCulling { get; set; } = true;
 
-    /// <summary>Screen-space ambient occlusion and indirect light, Forward+ only; read every frame.</summary>
+    /// <summary>Screen-space ambient occlusion and indirect light, not with deferred; read every frame.</summary>
     public IndirectLighting IndirectLighting { get; set; } = new();
 
-    /// <summary>Shadows of the first directional light, Forward+ only; read every frame.</summary>
+    /// <summary>Whether surfaces mirror what is on the screen, not with deferred; read every frame.</summary>
+    public Reflections Reflections { get; set; } = new();
+
+    /// <summary>Needs <see cref="ParticleSystem.Enabled"/>; read every frame.</summary>
+    public Rain Rain { get; set; } = new();
+
+    /// <summary>Shadows of the first directional light, not with deferred; read every frame.</summary>
     public SunShadows SunShadows { get; set; } = new();
 
     /// <summary>Shadows of point lights, not with deferred; read every frame.</summary>
@@ -223,6 +239,11 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>Where the sun stands and with it the color of its light.</summary>
     public Sun Sun { get; set; } = new();
+
+    /// <summary>What of <see cref="Sun"/> gets through the clouds of <see cref="SkyLight"/>.</summary>
+    private Sun _shiningSun = new();
+
+    private (Sun Sun, f32 Overcast) _cloudedSun = (new Sun(), 0);
 
     /// <summary>Whether the time of day runs, at <see cref="SunSpeed"/>.</summary>
     public bool SunMoves { get; set; }
@@ -306,7 +327,7 @@ public class Instanced3dDeferredRenderer(
         nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_particlePipeline), nameof(_gizmoPipeline),
         nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView),
-        nameof(_visibilityPipeline), nameof(_skinningPipeline))]
+        nameof(_visibilityPipeline), nameof(_skinningPipeline), nameof(_reflectionPipeline))]
     private void CreatePipelines()
     {
         var compositor = _shaderManager.GetCurrentShader<ICompositorShader>();
@@ -377,6 +398,13 @@ public class Instanced3dDeferredRenderer(
             _indirectLightPipeline?.Dispose();
             _indirectLightPipeline = new IndirectLightPipeline(_loader, visibilityBitmask, indirectAccumulate, indirectDenoise,
                 colorDownsample, _sceneGBuffer!);
+        }
+
+        var reflectionShaders = ReflectionShaders.From(_shaderManager);
+        if (_reflectionPipeline?.IsUpToDate(reflectionShaders) != true)
+        {
+            _reflectionPipeline?.Dispose();
+            _reflectionPipeline = new ReflectionPipeline(_loader, reflectionShaders, _sceneGBuffer!);
         }
 
         var skyShaders = SkyShaders.From(_shaderManager);
@@ -479,6 +507,12 @@ public class Instanced3dDeferredRenderer(
         SyncLevelData();
         ApplyActiveZones();
         if (SunMoves) Sun = Sun.After(SunSpeed * info.DeltaTime);
+        if (_cloudedSun != (Sun, SkyLight.Overcast))
+        {
+            _cloudedSun = (Sun, SkyLight.Overcast);
+            _shiningSun = Sun with { Strength = Sun.Strength * (1 - Math.Clamp(SkyLight.Overcast, 0f, 1f)) };
+        }
+
         UniformUpdate(info, target, sceneViewport);
 
         // The builders keep their own draws in DynamicInstances, so the extras go after them and out again first.
@@ -495,6 +529,7 @@ public class Instanced3dDeferredRenderer(
         _extrasDrawn = draws.Count - built;
         draws.Tint();
         ActiveWorld.Emitters.Update(info.DeltaTime);
+        ActiveWorld.Rain.Update(Rain, Fog.Wind, _view.Position);
 
         UpdateScene(target.Queue, DynamicInstances);
         UpdateDetails(sceneViewport, info.DeltaTime);
@@ -535,14 +570,14 @@ public class Instanced3dDeferredRenderer(
 
         using (var commands = CreateEncoder("Fog_Encoder"))
         {
-            _fogPipeline!.Draw(commands, target.Queue, Fog, _view, Sun.ToSun, Sun.Color, AmbientColor, _forwardPipeline!,
-                _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
+            _fogPipeline!.Draw(commands, target.Queue, Fog, _view, _shiningSun.ToSun, _shiningSun.Color, AmbientColor, _forwardPipeline!,
+                _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, info.DeltaTime, GpuTimer);
             commands.FinishAndSubmit(target.Queue);
         }
 
         using (var commands = CreateEncoder("Particles_Simulate_Encoder"))
         {
-            _particlePipeline!.Simulate(commands, target.Queue, Particles, info.DeltaTime, info.TotalTime, _view, Sun,
+            _particlePipeline!.Simulate(commands, target.Queue, Particles, info.DeltaTime, info.TotalTime, _view, _shiningSun,
                 _forwardPipeline!, _sunShadowPipeline!, _skyPipeline!, _fogPipeline!,
                 GpuTimer?.Pass(RenderPassNames.ParticlesSimulate));
             commands.FinishAndSubmit(target.Queue);
@@ -708,6 +743,8 @@ public class Instanced3dDeferredRenderer(
         Bloom = resolved.Bloom;
         IndirectLighting = resolved.IndirectLighting;
         AmbientColor = resolved.AmbientColor;
+        Reflections = resolved.Reflections;
+        Rain = resolved.Rain;
     }
 
     private void UpdateProbes(Queue queue)
@@ -716,13 +753,13 @@ public class Instanced3dDeferredRenderer(
         var surroundings = ActiveWorld.IsLive ? _sceneRenderCollection!.Meshes : DynamicInstances.Meshes;
         if (_probePipeline is { } probes) probes.TexelError = MeshDetail.ShadowTexelError;
         _probePipeline?.Update(queue, surroundings, _scene.DrawPendingMeshes, _scene.PendingUploads > 0,
-            _scene.Assets is not null, _sceneLights, Sun, SkyLight, AmbientColor, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
+            _scene.Assets is not null, _sceneLights, _shiningSun, SkyLight, AmbientColor, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!, GpuTimer);
     }
 
     /// <summary>Chooses the lights' shadow maps and writes the lights with them.</summary>
     private void UpdateLights(UpdateInfo info, Queue queue, Extent3D sceneViewport)
     {
-        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world);
+        _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world, (_view.Position, _view.Rays.Forward));
         _sceneLights.AddParticleFlashLights(Particles.StepFlashLights(info.DeltaTime));
         _sceneLights.Scatter(ExtraLights, _sceneRenderCollection!.Meshes);
         var shadows = _lightShadowPipeline!;
@@ -731,7 +768,7 @@ public class Instanced3dDeferredRenderer(
         shadows.Update(settings, MeshDetail.ShadowTexelError, _sceneLights.Points, _sceneRenderCollection.Meshes, _scene.DrawPendingMeshes,
             DynamicInstances.Meshes, view, _view.Position, PixelsPerRadian(_view, sceneViewport),
             info.DeltaTime);
-        var lights = _sceneLights.Build(Sun, shadows, view);
+        var lights = _sceneLights.Build(_shiningSun, shadows, view);
         var hasGpuParticleLights = Particles.Enabled && Particles.ParticleLights &&
                                    _particlePipeline is { HasResolvedLights: true };
         var gpuLightCount = hasGpuParticleLights ? ParticlePipeline.MaxParticleLights : 0u;
@@ -784,16 +821,19 @@ public class Instanced3dDeferredRenderer(
             }
 
             _visibilityPipeline.Shade(commands, queue, _cameraView!, _sunShadowPipeline!, _skyPipeline!,
-                _lightShadowPipeline!, _probePipeline!, GpuTimer);
+                _lightShadowPipeline!, _probePipeline!, _fogPipeline!, GpuTimer);
+            if (Reflections.Enabled) _visibilityPipeline.ResolveRoughness(commands, GpuTimer?.Pass(RenderPassNames.Reflections));
             commands.FinishAndSubmit(queue);
         }
 
         if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _view.ViewMatrix, _view.ProjectionMatrix,
                 GpuTimer, out var indirectLight)) return;
 
+        var reflections = _reflectionPipeline!.Apply(queue, Reflections, _view.ViewMatrix, _view.ProjectionMatrix, _fogPipeline!,
+            _skyPipeline!, GpuTimer);
         using (var commands = CreateEncoder("Visibility_Composite_Encoder"))
         {
-            _visibilityPipeline.AddIndirectLight(commands, indirectLight, _skyPipeline!, _probePipeline!,
+            _visibilityPipeline.AddIndirectLight(commands, indirectLight, reflections, _skyPipeline!, _probePipeline!,
                 GpuTimer?.Pass(RenderPassNames.IndirectComposite));
             commands.FinishAndSubmit(queue);
         }
@@ -819,9 +859,11 @@ public class Instanced3dDeferredRenderer(
         if (!_indirectLightPipeline!.TryApply(queue, IndirectLighting, _view.ViewMatrix, _view.ProjectionMatrix,
                 GpuTimer, out var indirectLight)) return;
 
+        var reflections = _reflectionPipeline!.Apply(queue, Reflections, _view.ViewMatrix, _view.ProjectionMatrix, _fogPipeline!,
+            _skyPipeline!, GpuTimer);
         using (var commands = CreateEncoder("PBR_ForwardPlus_Lit_Encoder"))
         {
-            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, _sunShadowPipeline!, _skyPipeline!,
+            if (!_forwardPipeline.TryBeginLitPass(commands, indirectLight, reflections, _sunShadowPipeline!, _skyPipeline!,
                     _lightShadowPipeline!, _fogPipeline!, _probePipeline!, GpuTimer?.Pass(RenderPassNames.ForwardLit), out var litPass))
                 return;
             using (litPass) _forwardPipeline.Draw(litPass, _cameraView!, MeshletPhases.All, prepass: false);
@@ -933,7 +975,7 @@ public class Instanced3dDeferredRenderer(
             new Vector4(_cullView.Position, 1), CameraLodScale(sceneViewport), _depthPyramidIsCurrent ? (sceneViewport.Width, sceneViewport.Height) : null,
             draws.Batches.IsEmpty ? null : GpuTimer?.Pass(RenderPassNames.GeometryCulling));
         _transparentPipeline!.Draw(commands, _transparentView, _sunShadowPipeline!, _skyPipeline!, _lightShadowPipeline!,
-            _fogPipeline!, _probePipeline!, GpuTimer?.Pass(RenderPassNames.Transparent));
+            _fogPipeline!, _probePipeline!, _reflectionPipeline!, GpuTimer?.Pass(RenderPassNames.Transparent));
         commands.FinishAndSubmit(queue);
     }
 
@@ -1067,7 +1109,7 @@ public class Instanced3dDeferredRenderer(
             UpRef = new Vector4(up, 0),
             ToSunRef = Sun.ToSun,
             SunRadius = sunRadius,
-            SunRadianceRef = sunRadius > 0 ? Sun.Color / (MathF.PI * sunRadius * sunRadius) : Vector3.Zero,
+            SunRadianceRef = sunRadius > 0 ? _shiningSun.Color / (MathF.PI * sunRadius * sunRadius) : Vector3.Zero,
             SkyEnabled = SkyLight.Enabled ? 1u : 0u,
             // A perspective projection maps a view depth d to M43 / d - M33.
             DepthScale = _view.ProjectionMatrix.M43,
@@ -1110,6 +1152,7 @@ public class Instanced3dDeferredRenderer(
         _visibilityPipeline?.Dispose();
         _forwardPipeline?.Dispose();
         _indirectLightPipeline?.Dispose();
+        _reflectionPipeline?.Dispose();
         _sunShadowPipeline?.Dispose();
         _lightShadowPipeline?.Dispose();
         _samplingPipeline?.Dispose();
@@ -1137,6 +1180,7 @@ public class Instanced3dDeferredRenderer(
         _visibilityPipeline = null;
         _forwardPipeline = null;
         _indirectLightPipeline = null;
+        _reflectionPipeline = null;
         _sunShadowPipeline = null;
         _lightShadowPipeline = null;
         _samplingPipeline = null;

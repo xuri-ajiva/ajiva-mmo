@@ -152,10 +152,16 @@ internal static class LevelNodeInspector
 
     private static bool DrawLight(LevelDocument doc, LevelNode node, JsonObject light)
     {
-        var changed = JsonFields.Color(light, "color", "Color", Vector3.One) |
+        var changed = JsonFields.Choice(light, "type", "Kind", LevelLightKind.Point) |
+                      JsonFields.Color(light, "color", "Color", Vector3.One) |
                       JsonFields.Drag(light, "intensity", "Intensity", 3, 0.1f, 0, 5000) |
                       JsonFields.Drag(light, "radius", "Radius", 10, 0.1f, 0.1f, 500) |
+                      JsonFields.Drag(light, "size", "Size", 0, 0.01f, 0, 10) |
+                      JsonFields.Slider(light, "highlights", "Highlights", 1, 0, 1, "%.2f") |
                       JsonFields.Checkbox(light, "castShadows", "Casts shadows", true);
+        if (string.Equals((string?)light["type"], nameof(LevelLightKind.Spot), StringComparison.OrdinalIgnoreCase))
+            changed |= JsonFields.Slider(light, "innerAngle", "Full up to", 0, 0, 90, "%.0f deg") |
+                       JsonFields.Slider(light, "outerAngle", "None from", 45, 0, 90, "%.0f deg");
         var motion = light["motion"] as JsonObject;
         var moves = motion is not null;
         if (ImGui.Checkbox("Moves or flickers", ref moves))
@@ -169,7 +175,7 @@ internal static class LevelNodeInspector
         ImGui.Indent();
         ImGui.PushID("motion");
         changed |= JsonFields.Choice(motion, "kind", "Kind", LevelLightMotionKind.None, name => name.ToLowerInvariant()) |
-                   JsonFields.Drag(motion, "radius", "Orbit radius", 0, 0.05f, 0, 100) |
+                   JsonFields.Drag(motion, "radius", "Radius", 0, 0.05f, 0, 100) |
                    JsonFields.Drag(motion, "speed", "Speed", 1, 0.02f, -50, 50) |
                    JsonFields.Drag(motion, "phase", "Phase", 0, 0.02f, -10, 10) |
                    JsonFields.Drag(motion, "bobAmplitude", "Bob", 0, 0.02f, 0, 100) |
@@ -203,7 +209,8 @@ internal static class LevelNodeInspector
     private static bool DrawProbe(LevelDocument doc, LevelNode node, JsonObject probe) =>
         JsonFields.Vector(probe, "size", "Size", new Vector3(10, 6, 10), 0.1f, 0.5f, 500) |
         JsonFields.Drag(probe, "blendDistance", "Blend distance", 1, 0.05f, 0, 100) |
-        JsonFields.Integer(probe, "priority", "Priority", 0, -100, 100);
+        JsonFields.Integer(probe, "priority", "Priority", 0, -100, 100) |
+        JsonFields.Checkbox(probe, "skipsInside", "Leaves out what is inside", false);
 
     /// <summary>Another level that the node puts into this one.</summary>
     private static bool DrawLevel(LevelNode node, AssetFields assets)

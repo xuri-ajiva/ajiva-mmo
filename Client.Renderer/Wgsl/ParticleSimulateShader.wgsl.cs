@@ -483,7 +483,7 @@ public partial class ParticleSimulateShader
                                             }
 
                                             var falloff = pow(max(0.0f, 1.0f - pow(sqrt(distSq) / light.Radius, 4.0f)), 2.0f);
-                                            ambient = ambient + light.Color * (falloff / max(distSq, 0.04f) * 0.318309886f);
+                                            ambient = ambient + light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, normalize(toLight)) / max(distSq, 0.04f) * 0.318309886f);
                                         }
                                     }
                                 }

@@ -88,7 +88,8 @@ internal sealed class WboitPipeline : IDisposable
     /// <param name="shadows">Prepared for this frame, with its cascades rendered.</param>
     /// <param name="fog">Drawn for this frame.</param>
     public void Draw(CommandEncoder commands, MeshletView view, SunShadowPipeline shadows, SkyPipeline sky,
-        LightShadowPipeline lightShadows, FogPipeline fog, ProbePipeline probes, PassTimestampWrites? timestamps)
+        LightShadowPipeline lightShadows, FogPipeline fog, ProbePipeline probes, ReflectionPipeline reflections,
+        PassTimestampWrites? timestamps)
     {
         if (!_gBuffer.TryGetAlphaBlendViews(out _, out var accum, out var reveal, out var depth)) return;
 
@@ -114,8 +115,9 @@ internal sealed class WboitPipeline : IDisposable
         });
         if (!view.Drawable) return;
 
-        // Transparent surfaces don't use the indirect light, so any texture will do.
-        var key = _lighting.GetLitSceneGroupKey(_loader.DefaultTexture.View, shadows, sky, lightShadows, fog, probes);
+        // Transparent surfaces don't use the indirect light, so any texture will do. The screen shows what is
+        // behind them, not what they mirror.
+        var key = _lighting.GetLitSceneGroupKey(_loader.DefaultTexture.View, reflections.None, shadows, sky, lightShadows, fog, probes);
         if (_sceneGroup is null || _sceneGroupKey != key)
         {
             if (_sceneGroup is not null) _loader.Retire(_sceneGroup);

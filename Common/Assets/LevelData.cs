@@ -78,7 +78,9 @@ public sealed partial record LevelEnvironment(
     LevelAutoExposure? AutoExposure = null,
     LevelBloom? Bloom = null,
     LevelIndirectLighting? IndirectLighting = null,
-    [property: PaddingFree<Vector3>] Vector3? AmbientColor = null);
+    [property: PaddingFree<Vector3>] Vector3? AmbientColor = null,
+    LevelReflections? Reflections = null,
+    LevelRain? Rain = null);
 
 [MemoryPackable]
 public sealed partial record LevelSun(
@@ -89,7 +91,8 @@ public sealed partial record LevelSun(
 public sealed partial record LevelSky(
     [property: PaddingFree<bool>] bool? Enabled = null,
     [property: PaddingFree<f32>] f32? Brightness = null,
-    AssetId Cubemap = default);
+    AssetId Cubemap = default,
+    [property: PaddingFree<f32>] f32? Overcast = null);
 
 [MemoryPackable]
 public sealed partial record LevelFog(
@@ -106,7 +109,10 @@ public sealed partial record LevelFog(
     [property: PaddingFree<f32>] f32? StartDistance = null,
     [property: PaddingFree<f32>] f32? FadeDistance = null,
     [property: PaddingFree<f32>] f32? TemporalBlend = null,
-    [property: PaddingFree<f32>] f32? BeamSaturation = null);
+    [property: PaddingFree<f32>] f32? BeamSaturation = null,
+    [property: PaddingFree<f32>] f32? Patchiness = null,
+    [property: PaddingFree<f32>] f32? PatchSize = null,
+    [property: PaddingFree<Vector3>] Vector3? Wind = null);
 
 public enum LevelToneMapper : u8
 {
@@ -150,6 +156,17 @@ public sealed partial record LevelIndirectLighting(
     [property: PaddingFree<f32>] f32? AoStrength = null,
     [property: PaddingFree<f32>] f32? IndirectStrength = null);
 
+/// <summary>Whether surfaces mirror what is on the screen.</summary>
+[MemoryPackable]
+public sealed partial record LevelReflections(
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? MaxRoughness = null,
+    [property: PaddingFree<f32>] f32? Thickness = null);
+
+/// <param name="Strength">From 0 for none to 1.</param>
+[MemoryPackable]
+public sealed partial record LevelRain([property: PaddingFree<f32>] f32? Strength = null);
+
 public enum LevelLightKind : u8
 {
     Point = 0,
@@ -161,6 +178,21 @@ public enum LevelLightMotionKind : u8
     None = 0,
     Orbit = 1,
     Flicker = 2,
+
+    /// <summary>
+    /// Off until someone comes within <see cref="LevelLightMotion.Radius"/> metres of what is below it, then on at
+    /// <see cref="LevelLightMotion.Speed"/> times its light per second. Every client decides that for its own camera.
+    /// </summary>
+    Approach = 3,
+
+    /// <summary>Flashes <see cref="LevelLightMotion.Speed"/> times a second, like the warning lamps of road works.</summary>
+    Blink = 4,
+
+    /// <summary>
+    /// Carried by whoever looks, like the headlights of their car: its position and direction are seen from their eyes,
+    /// ahead being -Z and level with the ground. Others don't see it.
+    /// </summary>
+    Carried = 5,
 }
 
 /// <summary>Client-side procedural animation for a level light (no server simulation needed).</summary>
@@ -174,6 +206,13 @@ public sealed partial record LevelLightMotion(
     f32 IntensityAmplitude = 0f);
 
 /// <summary>A static or client-animated light baked into the level's render blob.</summary>
+/// <param name="InnerAngle">Of a spot light, in degrees from its direction: up to here it is at its full intensity.</param>
+/// <param name="OuterAngle">Of a spot light, in degrees from its direction: from here on there is no light.</param>
+/// <param name="Size">Half as wide as what glows, in metres. Smooth surfaces mirror a big light as a soft spot, a small one as a sharp and bright one.</param>
+/// <param name="Highlights">
+/// How strongly surfaces mirror it, from 0 to 1. Less than 1 for a lamp whose model is much dimmer than its light, or is
+/// mirrored itself.
+/// </param>
 [MemoryPackable]
 public sealed partial record LevelLight(
     string Name,
@@ -185,9 +224,17 @@ public sealed partial record LevelLight(
     f32 Radius,
     bool CastShadows = true,
     LevelLightMotion? Motion = null,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    f32 InnerAngle = 0f,
+    f32 OuterAngle = 45f,
+    f32 Size = 0f,
+    f32 Highlights = 1f);
 
 /// <summary>Box-projected reflection and irradiance probe for indoor rooms and alcoves.</summary>
+/// <param name="SkipsInside">
+/// Leaves out what stands completely inside of the box. The projection puts everything on the box's walls, so such things
+/// are mirrored in the wrong place; out in the open, where little else is mirrored, that shows.
+/// </param>
 [MemoryPackable]
 public sealed partial record LevelProbe(
     string Name,
@@ -197,7 +244,8 @@ public sealed partial record LevelProbe(
     f32 BlendDistance = 1f,
     i32 Priority = 0,
     AssetId Cubemap = default,
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    bool SkipsInside = false);
 
 /// <summary>Spatial volume overriding part of the level environment with smooth edge blending.</summary>
 [MemoryPackable]
