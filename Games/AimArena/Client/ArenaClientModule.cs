@@ -22,6 +22,8 @@ public sealed class ArenaClientModule : IGameModule
             var assets = provider.GetRequiredService<SoundAssets>();
             return new ArenaSounds(provider.GetRequiredService<IAudio>(), name => assets.Get(ArenaSounds.IdOf(name)));
         });
+        services.AddSingleton<IImpactListener>(provider => provider.GetRequiredService<ArenaSounds>());
+        services.AddSingleton<ArenaSteps>();
         services.AddGameLayer<ArenaPlay>();
         services.AddSingleton<IViewportOverlay, ArenaHud>();
     }

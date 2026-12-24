@@ -16,7 +16,7 @@ public sealed record ArenaStatus(i32 You, Weapon Weapon, i32 Ammo, PlayerScore[]
 /// The player's side of the arena: fires while the mouse button is down, tells the server, and shows the shot at once
 /// without waiting for it. Whether it hit is for the server to say.
 /// </summary>
-public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSounds sounds, ClientNetworkManager network,
+public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSounds sounds, ArenaSteps steps, ClientNetworkManager network,
     ClientPhysicsSystem physics, NClientEcsWorld world, PlayerCamera camera, MouseCapture? mouse = null) : IGameLayer, IEventHandler<AjivaMouseEvent>
 {
     /// <summary>How many shots at most make up for a slow frame.</summary>
@@ -27,9 +27,6 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSound
     private volatile ArenaStatus _status = new(0, Weapon.Pistol, 0, []);
     private bool _enabled = true;
     private u32 _shot;
-
-    /// <summary>Of the current frame, in seconds.</summary>
-    private f32 _now;
 
     /// <summary>The first tick, as they are shown, in which the weapon can fire again.</summary>
     private f64 _next;
@@ -62,9 +59,8 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSound
 
     public void Update(UpdateInfo info)
     {
-        _now = info.TotalTime;
+        sounds.Update(info.TotalTime);
         inbox.TakeIn(this);
-        sounds.Update(_now);
         var pressed = _pressed;
         _pressed = false;
         if (mouse is { Captured: false }) _held = false;
@@ -74,6 +70,7 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSound
             return;
         }
 
+        if (_status.You != 0) steps.Update(info.DeltaTime);
         if (_status.You == 0 || !(pressed || _held) || camera.Detached != DetachedCamera.None || physics.ShownTick is not { } shown ||
             network.GlobalTicks is not { } ticks) return;
         if (pressed && _status.Ammo == 0) sounds.Empty();
@@ -119,7 +116,7 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSound
     internal void ShowHit(Vector3 at)
     {
         effects.Hit(at);
-        sounds.Hit(_now);
+        sounds.Hit();
     }
 
     internal void ShowBreak(Vector3 at, TargetKind kind, i32 by, i32 points)
@@ -132,7 +129,7 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSound
     internal void ShowShot(i32 player, Weapon weapon, u32 shot, Vector3 from, Vector3 aim)
     {
         var own = player == _status.You;
-        sounds.Shot(player, weapon, from, own, _now);
+        sounds.Shot(player, weapon, from, own);
         var stats = WeaponStats.Of(weapon);
         // Beside the eye, where a weapon would be, so that the player sees its own shots from the side.
         var right = Vector3.Normalize(Vector3.Cross(aim, Vector3.UnitY) + new Vector3(1e-6f, 0, 0));

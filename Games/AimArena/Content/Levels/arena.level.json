@@ -6,7 +6,8 @@
   },
 
   "physicsMaterials": {
-    "stone": { "density": 2500, "friction": 0.5, "restitution": 0.3 }
+    "stone": { "density": 2500, "friction": 0.5, "restitution": 0.3 },
+    "metal": { "density": 7800, "friction": 0.4, "restitution": 0.3 }
   },
 
   "environment": {
@@ -38,10 +39,10 @@
     { "name": "WallSouth", "position": [48, 4, 70.5], "scale": [46, 8, 1], "mesh": "@cube#mesh/Cube", "material": "../Materials/wall.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
     { "name": "WallWest", "position": [25.5, 4, 48], "scale": [1, 8, 44], "mesh": "@cube#mesh/Cube", "material": "../Materials/wall.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
     { "name": "WallEast", "position": [70.5, 4, 48], "scale": [1, 8, 44], "mesh": "@cube#mesh/Cube", "material": "../Materials/wall.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
-    { "name": "RailNorth", "position": [48, 0.3, 33.8], "scale": [28.8, 0.6, 0.4], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
-    { "name": "RailSouth", "position": [48, 0.3, 62.2], "scale": [28.8, 0.6, 0.4], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
-    { "name": "RailWest", "position": [33.8, 0.3, 48], "scale": [0.4, 0.6, 28], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
-    { "name": "RailEast", "position": [62.2, 0.3, 48], "scale": [0.4, 0.6, 28], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
+    { "name": "RailNorth", "position": [48, 0.3, 33.8], "scale": [28.8, 0.6, 0.4], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
+    { "name": "RailSouth", "position": [48, 0.3, 62.2], "scale": [28.8, 0.6, 0.4], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
+    { "name": "RailWest", "position": [33.8, 0.3, 48], "scale": [0.4, 0.6, 28], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
+    { "name": "RailEast", "position": [62.2, 0.3, 48], "scale": [0.4, 0.6, 28], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
     { "name": "RailLightNorth", "position": [48, 0.62, 33.8], "scale": [28.8, 0.04, 0.12], "mesh": "@cube#mesh/Cube", "material": "../Materials/glow-white.material.json", "channels": "visual" },
     { "name": "RailLightSouth", "position": [48, 0.62, 62.2], "scale": [28.8, 0.04, 0.12], "mesh": "@cube#mesh/Cube", "material": "../Materials/glow-white.material.json", "channels": "visual" },
     { "name": "RailLightWest", "position": [33.8, 0.62, 48], "scale": [0.12, 0.04, 28.8], "mesh": "@cube#mesh/Cube", "material": "../Materials/glow-white.material.json", "channels": "visual" },
@@ -52,10 +53,10 @@
     { "name": "Column4", "position": [60.5, 1, 60.5], "scale": [1.2, 38, 1.2], "mesh": "@cube#mesh/Cube", "material": "../Materials/shaft.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
 
     // What is in the way, for targets and for shots.
-    { "name": "Beam1", "position": [47, 17, 44], "scale": [0.8, 0.8, 14], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
-    { "name": "Beam2", "position": [51, 10, 52], "scale": [0.8, 0.8, 16], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
-    { "name": "Beam3", "position": [46, 3, 46], "scale": [0.8, 0.8, 14], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
-    { "name": "Beam4", "position": [44, -5, 51], "scale": [0.8, 0.8, 14], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
+    { "name": "Beam1", "position": [47, 17, 44], "scale": [0.8, 0.8, 14], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
+    { "name": "Beam2", "position": [51, 10, 52], "scale": [0.8, 0.8, 16], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
+    { "name": "Beam3", "position": [46, 3, 46], "scale": [0.8, 0.8, 14], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
+    { "name": "Beam4", "position": [44, -5, 51], "scale": [0.8, 0.8, 14], "mesh": "@cube#mesh/Cube", "material": "../Materials/steel.material.json", "channels": "solid", "physics": { "body": "static", "material": "metal" } },
     { "name": "Slab1", "position": [52, 6, 42], "scale": [5, 0.4, 5], "rotation": [0, 0, 25], "mesh": "@cube#mesh/Cube", "material": "../Materials/wall.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
     { "name": "Slab2", "position": [43, -1, 54], "scale": [5, 0.4, 5], "rotation": [0, 0, -25], "mesh": "@cube#mesh/Cube", "material": "../Materials/wall.material.json", "channels": "solid", "physics": { "body": "static", "material": "stone" } },
 
