@@ -66,7 +66,18 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         SurfacePattern? Pattern = null,
         f32? PatternScale = null,
         f32? Wetness = null,
-        f32? Retroreflection = null);
+        f32? Retroreflection = null,
+        f32[]? Sheen = null,
+        f32? SheenRoughness = null,
+        f32? Clearcoat = null,
+        f32? ClearcoatRoughness = null,
+        f32? Iridescence = null,
+        f32? FilmThickness = null,
+        f32? FilmVariation = null,
+        f32? Strands = null,
+        f32[]? Subsurface = null,
+        f32? Knit = null,
+        f32[]? UnderColor = null);
 
     public static bool IsMaterial(string path) => path.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
 
@@ -189,7 +200,30 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
                 >= 0 and <= 1 and var share => share,
                 var share => throw new InvalidDataException($"{context}: retroreflection is {share}, but has to be from 0 to 1."),
             },
+            Sheen = Color(source.Sheen, @base.Sheen, "sheen", context),
+            SheenRoughness = Within(source.SheenRoughness, @base.SheenRoughness, 0, 1, "sheenRoughness", context),
+            Clearcoat = Within(source.Clearcoat, @base.Clearcoat, 0, 1, "clearcoat", context),
+            ClearcoatRoughness = Within(source.ClearcoatRoughness, @base.ClearcoatRoughness, 0, 1, "clearcoatRoughness", context),
+            Iridescence = Within(source.Iridescence, @base.Iridescence, 0, 1, "iridescence", context),
+            FilmThickness = Within(source.FilmThickness, @base.FilmThickness, 0, 5000, "filmThickness", context),
+            FilmVariation = Within(source.FilmVariation, @base.FilmVariation, 0, 5000, "filmVariation", context),
+            Strands = Within(source.Strands, @base.Strands, 0, 1, "strands", context),
+            Subsurface = Color(source.Subsurface, @base.Subsurface, "subsurface", context),
+            Knit = Within(source.Knit, @base.Knit, 0, 1, "knit", context),
+            UnderColor = Color(source.UnderColor, @base.UnderColor, "underColor", context),
         };
+
+    private static f32 Within(f32? value, f32 from, f32 least, f32 most, string name, string context) =>
+        value is not { } set ? from
+        : set >= least && set <= most ? set
+        : throw new InvalidDataException($"{context}: {name} is {set}, but has to be from {least} to {most}.");
+
+    private static Vector3 Color(f32[]? values, Vector3 from, string name, string context) => values switch
+    {
+        null => from,
+        [>= 0 and <= 1 and var r, >= 0 and <= 1 and var g, >= 0 and <= 1 and var b] => new Vector3(r, g, b),
+        _ => throw new InvalidDataException($"{context}: {name} needs 3 numbers from 0 to 1."),
+    };
 
     /// <param name="uv">The UV set; null for the base's, or the first one for a texture of its own.</param>
     private static TextureRef Slot(string? file, i32? uv, TextureRef from, TextureKind kind, Func<string, TextureKind, AssetId> texture)

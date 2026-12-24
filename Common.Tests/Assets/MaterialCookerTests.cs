@@ -95,7 +95,22 @@ public sealed class MaterialCookerTests : IDisposable
         Assert.Equal(SurfacePattern.None, Apply("""{ "pattern": "None" }""", floor).Pattern);
     }
 
+    [Fact]
+    public void Layers_come_from_the_base_unless_the_file_names_them()
+    {
+        MaterialData Apply(string source, MaterialData from) => MaterialCooker.Apply(JsonNode.Parse(source)!.AsObject(), from, (_, _) => default);
+
+        Assert.False(MaterialCooker.Plain.HasLayers);
+        var foil = Apply("""{ "clearcoat": 0.5, "iridescence": 1, "filmThickness": 300 }""", MaterialCooker.Plain);
+        Assert.Equal((true, 0.5f, 1f, 300f), (foil.HasLayers, foil.Clearcoat, foil.Iridescence, foil.FilmThickness));
+        var stocking = Apply("""{ "clearcoat": 0, "iridescence": 0, "knit": 0.7, "underColor": [0.6, 0.4, 0.3], "sheen": [0.1, 0.2, 0.3] }""", foil);
+        Assert.Equal((0f, 0f, 300f, 0.7f), (stocking.Clearcoat, stocking.Iridescence, stocking.FilmThickness, stocking.Knit));
+        Assert.Equal((new Vector3(0.6f, 0.4f, 0.3f), new Vector3(0.1f, 0.2f, 0.3f)), (stocking.UnderColor, stocking.Sheen));
+    }
+
     [Theory]
+    [InlineData("""{ "clearcoat": 1.5 }""", "clearcoat")]
+    [InlineData("""{ "sheen": [1, 1] }""", "sheen")]
     [InlineData("""{ "pattern": "Mandelbrod" }""", "pattern")]
     [InlineData("""{ "pattern": "Mandelbrot", "patternScale": 0 }""", "patternScale")]
     [InlineData("""{ "wetness": 1.5 }""", "wetness")]

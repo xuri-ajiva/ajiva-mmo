@@ -28,7 +28,23 @@ public partial struct PbrMaterial(
     u32 pattern,
     f32 patternScale,
     f32 wetness,
-    f32 retroreflection
+    f32 retroreflection,
+    // Not 0 if any of the following is, which are Common.Assets.MaterialData's; see SurfaceLayers.
+    u32 layers,
+    f32 clearcoat,
+    f32 clearcoatRoughness,
+    f32 iridescence,
+    vec3 sheen,
+    f32 sheenRoughness,
+    vec3 subsurface,
+    f32 strands,
+    vec3 underColor,
+    f32 knit,
+    // In nanometres.
+    f32 filmThickness,
+    f32 filmVariation,
+    u32 padding0,
+    u32 padding1
 );
 
 [GenerateWgsl]

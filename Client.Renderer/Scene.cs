@@ -676,10 +676,12 @@ public partial class Scene(ResourceManager loader, GpuUploadQueue uploads, IAsse
         }
 
         var floorMat = PbrMaterials.Placeholder();
-        var cubeMat = new PbrMaterial(
-            baseColorFactor: new vec4(0.85f, 0.85f, 0.9f, 1.0f), metallicFactor: 0.9f, roughnessFactor: 0.2f,
-            occlusionStrength: 1, objectId: 12, materialId: 3, emissiveFactor: new vec3(0), normalScale: 1,
-            textureFlags: 0, alphaCutoff: 0.5f, alphaMode: 0, pattern: 0, patternScale: 0, wetness: 0, retroreflection: 0);
+        var cubeMat = new PbrMaterial
+        {
+            BaseColorFactor = new vec4(0.85f, 0.85f, 0.9f, 1.0f), MetallicFactor = 0.9f, RoughnessFactor = 0.2f,
+            OcclusionStrength = 1, ObjectId = 12, MaterialId = 3, NormalScale = 1,
+            AlphaCutoff = 0.5f
+        };
         return
         [
             new PbrInstancedMeshBuffer(_loader.DefaultPbrCubeMesh.Reference(), floorMat, floor),

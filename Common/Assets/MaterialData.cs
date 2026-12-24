@@ -107,6 +107,44 @@ public sealed partial record MaterialData
     /// <summary>The share of light that is sent back to where it comes from, as road signs do, from 0 to 1. Multiplied with the base color.</summary>
     public f32 Retroreflection { get; init; }
 
+    /// <summary>Linear RGB of the light that fuzz on cloth scatters, most at grazing angles (<c>KHR_materials_sheen</c>).</summary>
+    public Vector3 Sheen { get; init; }
+
+    /// <summary>Low for velvet, which only glows at its edges; high for wool.</summary>
+    public f32 SheenRoughness { get; init; } = 0.5f;
+
+    /// <summary>How much of a clear varnish is on the surface, from 0 to 1 (<c>KHR_materials_clearcoat</c>). Normal maps don't bend it.</summary>
+    public f32 Clearcoat { get; init; }
+
+    public f32 ClearcoatRoughness { get; init; } = 0.08f;
+
+    /// <summary>How strongly a thin film colors what is mirrored, from 0 to 1, as on soap bubbles and holographic foil (<c>KHR_materials_iridescence</c>).</summary>
+    public f32 Iridescence { get; init; }
+
+    /// <summary>Of the film, in nanometres. The thicker, the more colors follow each other as the surface turns.</summary>
+    public f32 FilmThickness { get; init; } = 400;
+
+    /// <summary>How much thicker and thinner than <see cref="FilmThickness"/> the film is in places, in nanometres.</summary>
+    public f32 FilmVariation { get; init; }
+
+    /// <summary>1 for hair that runs along the V direction of the texture: highlights lie across the strands.</summary>
+    public f32 Strands { get; init; }
+
+    /// <summary>How far light gets around in the surface before it leaves, for red, green and blue, from 0 to 1. For skin red is the most.</summary>
+    public Vector3 Subsurface { get; init; }
+
+    /// <summary>
+    /// For sheer fabric, how much of <see cref="UnderColor"/> its yarn covers, seen straight on and at rest; 0 for everything
+    /// else. Stretched by its skeleton it covers less, and seen at an angle more.
+    /// </summary>
+    public f32 Knit { get; init; }
+
+    /// <summary>Linear RGB of what is under sheer fabric.</summary>
+    public Vector3 UnderColor { get; init; }
+
+    [MemoryPackIgnore]
+    public bool HasLayers => Sheen != Vector3.Zero || Clearcoat > 0 || Iridescence > 0 || Strands > 0 || Subsurface != Vector3.Zero || Knit > 0;
+
     /// <summary>Every texture this material uses, each once.</summary>
     [MemoryPackIgnore]
     public IEnumerable<AssetId> Textures =>

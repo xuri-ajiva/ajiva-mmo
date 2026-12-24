@@ -63,22 +63,15 @@ public sealed class EntityAppearances : IAssetRevisionListener, IDisposable
     {
         if (key.Mesh == BuiltInAssets.CapsuleMesh)
         {
-            var playerMat = new PbrMaterial(
-                baseColorFactor: new vec4(0.22f, 0.72f, 0.85f, 1.0f),
-                metallicFactor: 0.05f,
-                roughnessFactor: 0.55f,
-                occlusionStrength: 1,
-                objectId: 0,
-                materialId: 0,
-                emissiveFactor: new vec3(0),
-                normalScale: 1,
-                textureFlags: 0,
-                alphaCutoff: 0.5f,
-                alphaMode: 0,
-                pattern: 0,
-                patternScale: 0,
-                wetness: 0,
-                retroreflection: 0);
+            var playerMat = new PbrMaterial
+            {
+                BaseColorFactor = new vec4(0.22f, 0.72f, 0.85f, 1.0f),
+                MetallicFactor = 0.05f,
+                RoughnessFactor = 0.55f,
+                OcclusionStrength = 1,
+                NormalScale = 1,
+                AlphaCutoff = 0.5f
+            };
             return new PbrInstancedMeshBuffer(_loader.DefaultPbrCapsuleMesh.Reference(), playerMat)
             {
                 CastsShadows = shadows == ShadowCasting.On,

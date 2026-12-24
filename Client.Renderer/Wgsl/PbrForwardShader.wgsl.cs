@@ -46,6 +46,7 @@ using static BuiltIn;
 [WgslImport(typeof(ShaderCommon))]
 [WgslImport(typeof(PatternedSurface))]
 [WgslImport(typeof(SurfacePatterns))]
+[WgslImport(typeof(SurfaceLayers))]
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
 [WgslImport(typeof(SkyDiffuseCommon))]
@@ -65,7 +66,9 @@ public partial class PbrForwardShader
         u32 objectId,
         u32 instanceId,
         vec4 highlightColor,
-        u32 index
+        u32 index,
+        // See SkinningStretchShader.
+        f32 stretch
     );
 
     public partial struct LitTarget(
@@ -194,7 +197,8 @@ public partial class PbrForwardShader
             materials.Items[i.MaterialIndex].ObjectId,
             i.IndexInDraw,
             i.HighlightColor,
-            index
+            index,
+            abs(a.TangentW)
         );
     }
 
@@ -323,6 +327,31 @@ public partial class PbrForwardShader
 
         var P = v.WorldPosition.xyz;
         var V = normalize(ubScene.CameraPosition - P);
+        // Cloth, varnish, foil, hair, skin and knit; see SurfaceLayers.
+        var layered = material.Layers != 0u && ubScene.SurfaceView == 0u;
+        var film = 0.0f;
+        var cover = 1.0f;
+        var coatNormal = geometricNormal;
+        if (layered)
+        {
+            if (material.Iridescence > 0.0f)
+            {
+                film = max(material.FilmThickness + material.FilmVariation * (SurfacePatterns.Uneven(v.TexCoord0 * 9.0f) * 2.0f - 1.0f), 0.0f);
+            }
+
+            if (material.Knit > 0.0f)
+            {
+                cover = SurfaceLayers.KnitCover(material.Knit, v.Stretch, clamp(dot(N, V), 0.0f, 1.0f));
+                baseColor = vec4(mix(material.UnderColor, baseColor.rgb, cover), baseColor.a);
+            }
+        }
+
+        var strand = vec3(0.0f, 1.0f, 0.0f);
+        if (material.Strands > 0.0f)
+        {
+            strand = normalize(v.WorldBitangent);
+        }
+
         // Bounced light in rgb, the visible share of the sky in alpha.
         var indirectLight = textureLoad(uIndirectLight, vec2i(floor(v.Position.xy)), 0);
         if (material.AlphaMode == 2u /* Blend */)
@@ -333,13 +362,31 @@ public partial class PbrForwardShader
 
         var NdotV = clamp(dot(N, V), 0.0f, 1.0f);
         var reflectedShare = ShaderCommon.ReflectedShare(NdotV, roughness);
-        var mirrored = mix(vec3(0.04f), baseColor.rgb, metallic) * reflectedShare.x + reflectedShare.y;
+        var F0 = mix(vec3(0.04f), baseColor.rgb, metallic);
+        if (material.Iridescence > 0.0f)
+        {
+            F0 = SurfaceLayers.Iridescent(F0, material.Iridescence, NdotV, film);
+        }
+
+        var mirrored = F0 * reflectedShare.x + reflectedShare.y;
         // What a surface mirrors can't light the matt part below; metals have none.
         var albedo = baseColor.rgb * (ao * mix(1.0f - 0.04f * reflectedShare.x - reflectedShare.y, 1.0f, metallic));
+        var coat = 0.0f;
+        if (layered)
+        {
+            var fuzz = material.Sheen * (cover * SurfaceLayers.SheenShare(NdotV, material.SheenRoughness));
+            albedo = albedo * (1.0f - max(fuzz.r, max(fuzz.g, fuzz.b))) + fuzz * ao;
+            coat = SurfaceLayers.CoatShare(material.Clearcoat, clamp(dot(coatNormal, V), 0.0f, 1.0f));
+            albedo = albedo * (1.0f - coat);
+            mirrored = mirrored * (1.0f - coat);
+        }
+
         var reflectDir = reflect(-V, N);
         var skyReflectionRaw = textureSampleLevel(uSkyReflection, uSkySampler, reflectDir, roughness * lastSkyLevel).rgb;
         var skyDiffuseRaw = SkyDiffuseCommon.SkyDiffuse(ubSky, N);
         var envReflection = vec3(0.0f);
+        var coatDir = reflect(-V, coatNormal);
+        var coatReflection = vec3(0.0f);
         var envDiffuse = vec3(0.0f);
         var probeRemaining = 1.0f;
         var toCamera = length(ubScene.CameraPosition - P);
@@ -356,8 +403,19 @@ public partial class PbrForwardShader
                 envReflection += FogCommon.FoggedReflection(ubFog, ubSky.C0.rgb, probeReflection, P, reflectDir, toCamera,
                     ProbeCommon.BoxDistance(probe, P, reflectDir)) * take;
                 envDiffuse += ProbeCommon.ProbeDiffuse(probe, N) * take;
+                if (coat > 0.0f)
+                {
+                    coatReflection += textureSampleLevel(uProbeReflections, uSkySampler,
+                        ProbeCommon.BoxProjectedDirection(probe, P, coatDir), slot, material.ClearcoatRoughness * lastSkyLevel).rgb * take;
+                }
+
                 probeRemaining = probeRemaining - take;
             }
+        }
+
+        if (coat > 0.0f && probeRemaining > 1e-4f)
+        {
+            coatReflection += textureSampleLevel(uSkyReflection, uSkySampler, coatDir, material.ClearcoatRoughness * lastSkyLevel).rgb * probeRemaining;
         }
 
         const f32 toSky = 1e5f;
@@ -368,7 +426,7 @@ public partial class PbrForwardShader
         var reflections = textureLoad(uReflections, min(vec2i(floor(v.Position.xy)), vec2i(textureDimensions(uReflections)) - 1), 0);
         var surroundings = (envReflection + ubScene.AmbientColor) *
                            ((1.0f - reflections.a) * ShaderCommon.ReflectionVisibility(NdotV, indirectLight.a, roughness));
-        var skyReflection = (surroundings + reflections.rgb) * mirrored * ao;
+        var skyReflection = (surroundings + reflections.rgb) * mirrored * ao + coatReflection * (coat * ao);
         var skyDiffuse = (envDiffuse + ubScene.AmbientColor) * (indirectLight.a * (1.0f - metallic));
         var color = emissive + (skyDiffuse + indirectLight.rgb) * albedo;
 
@@ -413,7 +471,16 @@ public partial class PbrForwardShader
                         P, geometricNormal, L, viewDepth, turn);
                 }
 
-                color += ShaderCommon.ShadePbr(N, V, L, light.Color * shadow, baseColor.rgb, metallic, roughness);
+                if (layered)
+                {
+                    color += SurfaceLayers.Shade(material, N, coatNormal, V, L, strand, light.Color * shadow, baseColor.rgb, metallic,
+                        roughness, 0.0f, 0.0f, cover, film);
+                }
+                else
+                {
+                    color += ShaderCommon.ShadePbr(N, V, L, light.Color * shadow, baseColor.rgb, metallic, roughness);
+                }
+
                 continue;
             }
 
@@ -435,8 +502,17 @@ public partial class PbrForwardShader
                     uLightShadowSampler, P, geometricNormal, turn);
             }
 
-            color += ShaderCommon.ShadeLamp(N, V, toLamp, radiance, baseColor.rgb, metallic, roughness,
-                light.Size / sqrt(max(distanceSqr, 1e-4f)), light.Dullness);
+            var spread = light.Size / sqrt(max(distanceSqr, 1e-4f));
+            if (layered)
+            {
+                color += SurfaceLayers.Shade(material, N, coatNormal, V, toLamp, strand, radiance, baseColor.rgb, metallic, roughness,
+                    spread, light.Dullness, cover, film);
+            }
+            else
+            {
+                color += ShaderCommon.ShadeLamp(N, V, toLamp, radiance, baseColor.rgb, metallic, roughness, spread, light.Dullness);
+            }
+
             if (material.Retroreflection > 0.0f)
             {
                 color += ShaderCommon.Retroreflect(N, V, toLamp, radiance, baseColor.rgb, material.Retroreflection);

@@ -108,10 +108,10 @@ public sealed class DestructionDrawSource(ClientDestruction destruction, Resourc
         }
 
         var mesh = loader.CreatePbrMesh("Destructible", vertices.ToArray(), indices.ToArray());
-        var material = new PbrMaterial(
-            baseColorFactor: loose ? LooseColor : StandingColor, metallicFactor: 0, roughnessFactor: 0.85f,
-            occlusionStrength: 1, objectId: 0, materialId: 0, emissiveFactor: new vec3(0), normalScale: 1,
-            textureFlags: 0, alphaCutoff: 0.5f, alphaMode: 0, pattern: 0, patternScale: 0, wetness: 0, retroreflection: 0);
+        var material = new PbrMaterial
+        {
+            BaseColorFactor = loose ? LooseColor : StandingColor, RoughnessFactor = 0.85f, OcclusionStrength = 1, NormalScale = 1, AlphaCutoff = 0.5f,
+        };
         var instance = new SceneInstance();
         instance.SetTransform(Matrix4x4.Identity);
         return new PbrInstancedMeshBuffer(mesh, material, instance);

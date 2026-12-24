@@ -570,7 +570,19 @@ public static class PbrMaterials
             PatternScale = material.PatternScale,
             Wetness = material.Wetness,
             Retroreflection = material.Retroreflection,
+            Layers = material.HasLayers ? 1u : 0u,
+            Clearcoat = material.Clearcoat,
+            ClearcoatRoughness = material.ClearcoatRoughness,
+            Iridescence = material.Iridescence,
+            SheenRoughness = material.SheenRoughness,
+            Strands = material.Strands,
+            Knit = material.Knit,
+            FilmThickness = material.FilmThickness,
+            FilmVariation = material.FilmVariation,
         };
+        uniform.SheenRef = material.Sheen;
+        uniform.SubsurfaceRef = material.Subsurface;
+        uniform.UnderColorRef = material.UnderColor;
         uniform.BaseColorFactorRef = material.BaseColorFactor;
         uniform.EmissiveFactorRef = material.EmissiveFactor * material.EmissiveStrength;
         return uniform;
@@ -580,11 +592,11 @@ public static class PbrMaterials
     /// The material of entities without assets: brown and rough, sampling the built-in default textures (the
     /// missing-texture pattern, a flat normal), so it is plain to see that it stands in for something.
     /// </summary>
-    public static PbrMaterial Placeholder() => new(
-        baseColorFactor: new vec4(0.4f, 0.2f, 0.1f, 1.0f), metallicFactor: 0, roughnessFactor: 0.75f,
-        occlusionStrength: 1, objectId: 11, materialId: 2, emissiveFactor: new vec3(0), normalScale: 1,
-        textureFlags: BaseColorBit | NormalBit | MetallicRoughnessBit, alphaCutoff: 0.5f, alphaMode: 0,
-        pattern: 0, patternScale: 0, wetness: 0, retroreflection: 0);
+    public static PbrMaterial Placeholder() => new()
+    {
+        BaseColorFactor = new vec4(0.4f, 0.2f, 0.1f, 1.0f), RoughnessFactor = 0.75f, OcclusionStrength = 1, ObjectId = 11, MaterialId = 2,
+        NormalScale = 1, TextureFlags = BaseColorBit | NormalBit | MetallicRoughnessBit, AlphaCutoff = 0.5f,
+    };
 
     private static u32 Flag(TextureRef texture, u32 bit) =>
         texture.IsEmpty ? 0 : texture.TexCoord == 0 ? bit : bit | bit << SecondUvShift;
