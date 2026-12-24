@@ -330,11 +330,10 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
             _stats.WokeUp++;
         }
 
-        foreach (var body in physics.Impacts)
+        foreach (ref readonly var impact in physics.Impacts)
         {
-            if (!_ecs.TryGetEntity(body, out var entity)) continue;
-            _ecs.MarkChanged(entity);
-            _stats.Impacts++;
+            MarkHit(physics, impact.A);
+            MarkHit(physics, impact.B);
         }
 
         _triggers.Update(Level?.Triggers ?? []);
@@ -347,6 +346,14 @@ public sealed class PhysicsSystem : IServerSystem, IAssetRevisionListener
         }
 
         _ecs.EndStep();
+    }
+
+    /// <summary>Clients may have worked out something else for a body that hit something.</summary>
+    private void MarkHit(PhysicsWorld physics, BodyId body)
+    {
+        if (physics.Get(body).Type != BodyType.Dynamic || !_ecs.TryGetEntity(body, out var entity)) return;
+        _ecs.MarkChanged(entity);
+        _stats.Impacts++;
     }
 
     /// <remarks>

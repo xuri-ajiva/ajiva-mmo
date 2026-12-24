@@ -25,7 +25,8 @@ public enum BodyType : u8
 /// <param name="Friction">Coulomb friction coefficient; 0 is ice.</param>
 /// <param name="Restitution">Bounciness: 0 stops dead, 1 bounces back as fast as it came.</param>
 /// <param name="Density">kg/m³; only used when a body is created.</param>
-public readonly record struct PhysicsMaterial(f32 Friction, f32 Restitution, f32 Density)
+/// <param name="Surface">What it is made of. Contacts go by the numbers; this is for what is seen and heard of them.</param>
+public readonly record struct PhysicsMaterial(f32 Friction, f32 Restitution, f32 Density, SurfaceMaterial Surface = SurfaceMaterial.Default)
 {
     public static PhysicsMaterial Default => new(0.6f, 0, 1000);
 }

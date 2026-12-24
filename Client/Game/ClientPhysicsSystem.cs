@@ -50,6 +50,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
     private readonly EcsPhysics _physics;
     private readonly ClientDestruction? _destruction;
     private readonly WalkingPlayer? _player;
+    private readonly IImpactListener[] _impactListeners;
     private readonly PoseSmoothing _smoothing = new();
     private readonly StateLead _lead = new(MaxLeadTicks);
     private PeriodicUpdater.UpdateHandle? _updateHandle;
@@ -57,7 +58,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
 
     public ClientPhysicsSystem(NClientEcsWorld world, ClientNetworkManager network, Scene scene, ICamera camera,
         ILogger<ClientPhysicsSystem> logger, PeriodicUpdater? updater = null, IAssetSource? assets = null,
-        ClientDestruction? destruction = null, WalkingPlayer? player = null)
+        ClientDestruction? destruction = null, WalkingPlayer? player = null, IEnumerable<IImpactListener>? impactListeners = null)
     {
         _world = world;
         _network = network;
@@ -75,6 +76,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         network.GameLogic.OnOwnEntityChanged += _physics.RebuildBody;
         _destruction = destruction;
         _player = player;
+        _impactListeners = [.. impactListeners ?? []];
         destruction?.Attach(_physics);
         _physics.SetStaticWorld(
         [
@@ -144,6 +146,13 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         if (_player?.Exists == true) _player.Step(Physics, MathF.Min(info.DeltaTime, 0.1f));
     }
 
+    private void TellImpacts()
+    {
+        if (_impactListeners.Length == 0) return;
+        foreach (ref readonly var impact in Physics.Impacts)
+            foreach (var listener in _impactListeners) listener.OnImpact(Physics, impact);
+    }
+
     private void TakeLevel(LevelColliderSet level)
     {
         var triangles = _physics.SetStaticWorld(level.Colliders, level.Volumes, level.Matrix);
@@ -176,6 +185,7 @@ public sealed class ClientPhysicsSystem : IHostedService, IDisposable
         {
             if (_tick % RefreshModesEvery == 0) _physics.RefreshModes();
             _physics.StepAll(deltaTime);
+            TellImpacts();
             _physics.Lead = 0; // taken in by the first step
             _smoothing.Update(_physics.Corrections!, deltaTime);
         }

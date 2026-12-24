@@ -37,7 +37,7 @@ public sealed class LevelColliderTests
             Assert.Equal(0, all.Skipped);
             Assert.Same(all.Colliders[0].Shape, all.Colliders[1].Shape); // same mesh and scale: one shape
             Assert.NotSame(all.Colliders[0].Shape, all.Colliders[2].Shape);
-            Assert.Equal(0, all.Colliders[2].Material.Friction);
+            Assert.Equal((0f, SurfaceMaterial.Ice), (all.Colliders[2].Material.Friction, all.Colliders[2].Material.Surface));
 
             var near = LevelColliders.Build(data, id => MeshBlob(session, id), (min, max) => min.Z < 50);
             Assert.Equal(2, near.Colliders.Count);

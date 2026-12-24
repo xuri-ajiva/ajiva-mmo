@@ -9,6 +9,7 @@ public enum SurfaceMaterial : u16
     Metal,
     Ice,
     Rubber,
+    Glass,
 }
 
 public static class SurfaceMaterials
@@ -17,11 +18,12 @@ public static class SurfaceMaterials
     private static readonly PhysicsMaterial[] Table =
     [
         PhysicsMaterial.Default,
-        new(Friction: 0.5f, Restitution: 0.1f, Density: 600),
-        new(Friction: 0.7f, Restitution: 0, Density: 2400),
-        new(Friction: 0.4f, Restitution: 0.05f, Density: 7800),
-        new(Friction: 0.02f, Restitution: 0, Density: 900),
-        new(Friction: 0.9f, Restitution: 0.8f, Density: 1100),
+        new(Friction: 0.5f, Restitution: 0.1f, Density: 600, SurfaceMaterial.Wood),
+        new(Friction: 0.7f, Restitution: 0, Density: 2400, SurfaceMaterial.Stone),
+        new(Friction: 0.4f, Restitution: 0.05f, Density: 7800, SurfaceMaterial.Metal),
+        new(Friction: 0.02f, Restitution: 0, Density: 900, SurfaceMaterial.Ice),
+        new(Friction: 0.9f, Restitution: 0.8f, Density: 1100, SurfaceMaterial.Rubber),
+        new(Friction: 0.4f, Restitution: 0.6f, Density: 2500, SurfaceMaterial.Glass),
     ];
 
     /// <summary>The material for <paramref name="surface"/>; unknown values (from newer data) get the default.</summary>

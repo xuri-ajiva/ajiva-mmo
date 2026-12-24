@@ -126,6 +126,33 @@ public sealed class PhysicsWorldTests
     }
 
     [Fact]
+    public void ImpactsSayWhoMetWhereAndHowFast()
+    {
+        var world = new PhysicsWorld();
+        var ground = world.CreateBody(new BodyDesc(ConvexHull.Box(new Vector3(50, 1, 50)))
+        {
+            Type = BodyType.Static, Position = new Vector3(0, -1, 0), Material = SurfaceMaterials.Get(SurfaceMaterial.Stone),
+        });
+        var ball = world.CreateBody(new BodyDesc(new SphereShape(0.5f))
+        {
+            Position = new Vector3(3, 2.5f, 0), Material = SurfaceMaterials.Get(SurfaceMaterial.Metal),
+        });
+        List<Impact> impacts = [];
+        for (var i = 0; i < 300; i++)
+        {
+            world.Step(Dt);
+            foreach (var impact in world.Impacts) impacts.Add(impact);
+        }
+
+        // Once, after a fall of 2 m; lying there afterwards is none.
+        var landing = Assert.Single(impacts);
+        Assert.Equal(new HashSet<BodyId> { ground, ball }, [landing.A, landing.B]);
+        AssertNear(new Vector3(3, 0, 0), landing.At, 0.15f, "where it landed");
+        Assert.Equal(MathF.Sqrt(2 * 9.81f * 2), landing.Speed, 0.3f);
+        Assert.Equal(SurfaceMaterial.Metal, world.Get(ball).Material.Surface);
+    }
+
+    [Fact]
     public void FrictionHoldsOnASlopeAndIceSlides()
     {
         var world = new PhysicsWorld();

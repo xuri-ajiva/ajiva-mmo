@@ -214,7 +214,8 @@ public static class LevelColliders
     {
         if ((u32)index >= (u32)data.Materials.Count) return SurfaceMaterials.Get(SurfaceMaterial.Stone);
         var m = data.Materials[index];
-        return new PhysicsMaterial(m.Friction, m.Restitution, m.Density);
+        var surface = Enum.TryParse<SurfaceMaterial>(m.Name, ignoreCase: true, out var named) ? named : SurfaceMaterial.Default;
+        return new PhysicsMaterial(m.Friction, m.Restitution, m.Density, surface);
     }
 
     private static u8[] Read(IAssetSource assets, AssetEntry entry)
