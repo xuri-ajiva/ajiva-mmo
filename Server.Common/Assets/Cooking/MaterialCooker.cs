@@ -64,7 +64,8 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
         f32? AlphaCutoff = null,
         bool? DoubleSided = null,
         SurfacePattern? Pattern = null,
-        f32? PatternScale = null);
+        f32? PatternScale = null,
+        f32? Wetness = null);
 
     public static bool IsMaterial(string path) => path.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
 
@@ -174,6 +175,12 @@ public sealed class MaterialCooker(CookSession session, SourceFiles files, Model
                 null => @base.PatternScale,
                 > 0 and var scale when f32.IsFinite(scale) => scale,
                 var scale => throw new InvalidDataException($"{context}: patternScale is {scale}, but has to be above 0."),
+            },
+            Wetness = source.Wetness switch
+            {
+                null => @base.Wetness,
+                >= 0 and <= 1 and var wetness => wetness,
+                var wetness => throw new InvalidDataException($"{context}: wetness is {wetness}, but has to be from 0 to 1."),
             },
         };
 

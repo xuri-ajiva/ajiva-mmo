@@ -32,10 +32,13 @@ using static BuiltIn;
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(PatternedSurface))]
+[WgslImport(typeof(SurfacePatterns))]
 public partial class PbrDepthPrepassShader
 {
     public partial struct Varyings(
         [Builtin("position")] vec4 position,
+        vec3 worldPosition,
         vec2 texCoord0,
         vec2 texCoord1,
         vec3 worldNormal,
@@ -87,7 +90,8 @@ public partial class PbrDepthPrepassShader
         var i = instances.Items[meshlet.Instance];
         var a = vertices.Items[meshletData.Items[meshlet.FirstVertex + (index & 255u)]];
         var instanceTransform = new mat4(i.Transform0, i.Transform1, i.Transform2, i.Transform3);
-        var clipPos = ubScene.Projection * ubScene.View * instanceTransform * vec4(a.PositionX, a.PositionY, a.PositionZ, 1.0f);
+        var worldPos = instanceTransform * vec4(a.PositionX, a.PositionY, a.PositionZ, 1.0f);
+        var clipPos = ubScene.Projection * ubScene.View * worldPos;
 
         // Upper 3x3 of the model matrix; right for rotation and uniform scale only.
         var normalMatrix = mat3x3f(vec4(instanceTransform[0]).xyz, vec4(instanceTransform[1]).xyz,
@@ -95,7 +99,7 @@ public partial class PbrDepthPrepassShader
         var worldN = normalize(normalMatrix * vec3(a.NormalX, a.NormalY, a.NormalZ));
         var worldT = normalize(normalMatrix * vec3(a.TangentX, a.TangentY, a.TangentZ));
         var worldB = normalize(cross(worldN, worldT) * a.TangentW);
-        return new Varyings(clipPos, vec2(a.Tex0CoordX, a.Tex0CoordY), vec2(a.Tex1CoordX, a.Tex1CoordY), worldN, worldT, worldB, i.MaterialIndex,
+        return new Varyings(clipPos, worldPos.xyz, vec2(a.Tex0CoordX, a.Tex0CoordY), vec2(a.Tex1CoordX, a.Tex1CoordY), worldN, worldT, worldB, i.MaterialIndex,
             materials.Items[i.MaterialIndex].ObjectId, i.IndexInDraw);
     }
 
@@ -111,6 +115,8 @@ public partial class PbrDepthPrepassShader
         // Derivatives first, while control flow is still uniform.
         var normalDx = dpdx(normalize(v.WorldNormal));
         var normalDy = dpdy(normalize(v.WorldNormal));
+        var positionDx = dpdx(v.WorldPosition);
+        var positionDy = dpdy(v.WorldPosition);
 
         // Sampled before any branch: WGSL allows derivatives only where control flow is uniform, which a material read
         // through a varying is not. Slots without a texture hold a small default.
@@ -135,7 +141,9 @@ public partial class PbrDepthPrepassShader
             }
         }
 
-        var N = normalize(v.WorldNormal);
+        var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition,
+            normalize(v.WorldNormal), positionDx, positionDy);
+        var N = pattern.Normal;
         if ((flags & TEX_NORMAL) != 0u)
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
@@ -151,7 +159,7 @@ public partial class PbrDepthPrepassShader
             N = -N;
         }
 
-        var roughness = material.RoughnessFactor;
+        var roughness = material.RoughnessFactor * pattern.Roughness;
         if ((flags & TEX_METALLIC_ROUGHNESS) != 0u)
         {
             roughness = roughness * metallicRoughnessTexel.g;

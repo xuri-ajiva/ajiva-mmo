@@ -9,25 +9,297 @@ using static BuiltIn;
 // ReSharper disable InconsistentNaming
 // ReSharper disable ConvertToCompoundAssignment
 
+/// <summary>What a pattern makes of a surface.</summary>
+[GenerateWgsl]
+public partial struct PatternedSurface(
+    // Multiplied with the base color; white without a pattern.
+    vec3 color,
+    // Multiplied with the roughness.
+    f32 roughness,
+    // In the world, bent by the pattern.
+    vec3 normal
+);
+
 /// <summary>
-/// Base colors that are calculated from where a surface is in the world instead of read from a texture
-/// (<see cref="Common.Assets.SurfacePattern"/>). Patterns lie flat on the world, seen from above.
+/// Surfaces that are calculated from where they are in the world instead of read from textures
+/// (<see cref="Common.Assets.SurfacePattern"/>). Those of the ground lie flat on the world, seen from above. What is finer
+/// than a pixel fades into its average.
 /// </summary>
 [GenerateWgsl]
 public static partial class SurfacePatterns
 {
-    /// <summary>What to multiply the base color with; white without a pattern.</summary>
-    /// <param name="scale">Units of the pattern per metre.</param>
+    /// <param name="scale">Units of the pattern per metre; natural ones are life-size at 1.</param>
+    /// <param name="wetness">From 0 to 1; only natural patterns get wet: darker, and smooth where water stands.</param>
     /// <param name="right">How far the position moves to the next pixel on the right, and <paramref name="below"/> to that below.</param>
-    public static vec3 PatternColor(u32 pattern, f32 scale, vec3 position, vec3 right, vec3 below)
+    public static PatternedSurface PatternAt(u32 pattern, f32 scale, f32 wetness, vec3 position, vec3 normal, vec3 right, vec3 below)
     {
-        if (pattern == 1u)
+        if (pattern == 0u)
         {
-            var pixel = 0.5f * (length(vec2(right.x, right.z)) + length(vec2(below.x, below.z)));
-            return Mandelbrot(vec2(position.x, position.z) * scale, pixel * scale);
+            return new PatternedSurface(vec3(1.0f), 1.0f, normal);
         }
 
-        return vec3(1.0f);
+        var pixelRight = length(vec2(right.x, right.z));
+        var pixelBelow = length(vec2(below.x, below.z));
+        if (pattern == 1u)
+        {
+            return new PatternedSurface(Mandelbrot(vec2(position.x, position.z) * scale, 0.5f * (pixelRight + pixelBelow) * scale), 1.0f, normal);
+        }
+
+        // Seen flat, a pixel is much longer than wide. Its length alone would blur too much.
+        var pixel = mix(min(pixelRight, pixelBelow), max(pixelRight, pixelBelow), 0.6f) * scale;
+        var ground = vec2(position.x, position.z) * scale;
+        if (pattern == 2u)
+        {
+            return Asphalt(ground, pixel, wetness, normal);
+        }
+
+        if (pattern == 3u)
+        {
+            return Gravel(ground, pixel, wetness, normal);
+        }
+
+        if (pattern == 4u)
+        {
+            return Litter(ground, pixel, wetness, normal);
+        }
+
+        if (pattern == 5u)
+        {
+            return Meadow(ground, pixel, wetness, normal);
+        }
+
+        return Bark(position * scale, max(length(right), length(below)) * scale, wetness, normal);
+    }
+
+    /// <summary>Three numbers from 0 to 1 for each cell of a grid.</summary>
+    public static vec3 CellRandom(vec2 cell)
+    {
+        // Hoskins, "Hash without Sine". Repeats every 1024 cells, because floats get too coarse for it far out.
+        var at = cell - floor(cell / 1024.0f) * 1024.0f + 0.5f;
+        var p = fract(vec3(at.x, at.y, at.x) * vec3(0.1031f, 0.1030f, 0.0973f));
+        p = p + dot(p, vec3(p.y, p.x, p.z) + 33.33f);
+        return fract((vec3(p.x, p.x, p.y) + vec3(p.y, p.z, p.z)) * vec3(p.z, p.y, p.x));
+    }
+
+    /// <summary>Smooth noise from 0 to 1.</summary>
+    public static f32 Noise(vec2 position)
+    {
+        var corner = floor(position);
+        var t = position - corner;
+        var s = t * t * (3.0f - 2.0f * t);
+        return mix(mix(CellRandom(corner).x, CellRandom(corner + vec2(1.0f, 0.0f)).x, s.x),
+            mix(CellRandom(corner + vec2(0.0f, 1.0f)).x, CellRandom(corner + vec2(1.0f, 1.0f)).x, s.x), s.y);
+    }
+
+    /// <summary>Smooth noise from 0 to 1 in space, as slices of <see cref="Noise"/>.</summary>
+    public static f32 NoiseInSpace(vec3 position)
+    {
+        var slice = floor(position.y);
+        var t = position.y - slice;
+        var place = vec2(position.x, position.z);
+        var apart = vec2(37.0f, 17.0f);
+        return mix(Noise(place + apart * slice), Noise(place + apart * (slice + 1.0f)), t * t * (3.0f - 2.0f * t));
+    }
+
+    /// <summary>
+    /// Stones that fill the plane, one per cell of a grid: the way to the middle of the one there in xy, how far it is
+    /// to its edge in z, and a random number of its own in w.
+    /// </summary>
+    public static vec4 Stones(vec2 position)
+    {
+        var cell = floor(position);
+        var nearest = vec4(0.0f, 0.0f, 8.0f, 0.0f);
+        var second = 8.0f;
+        for (var y = -1.0f; y <= 1.0f; y += 1.0f)
+        {
+            for (var x = -1.0f; x <= 1.0f; x += 1.0f)
+            {
+                var other = cell + vec2(x, y);
+                var random = CellRandom(other);
+                var toMiddle = other + 0.1f + 0.8f * vec2(random.x, random.y) - position;
+                var distance = length(toMiddle);
+                if (distance < nearest.z)
+                {
+                    second = nearest.z;
+                    nearest = vec4(toMiddle, distance, random.z);
+                }
+                else
+                {
+                    second = min(second, distance);
+                }
+            }
+        }
+
+        return vec4(nearest.x, nearest.y, second - nearest.z, nearest.w);
+    }
+
+    /// <summary>How much of something that is <paramref name="size"/> large still shows at a pixel size.</summary>
+    public static f32 Resolved(f32 size, f32 pixel)
+    {
+        var share = pixel / size;
+        return max(exp(-share * share) * 1.04f - 0.04f, 0.0f);
+    }
+
+    /// <summary>Tar with crushed stone in it, some of it light. Water stands in shallow dips.</summary>
+    public static PatternedSurface Asphalt(vec2 at, f32 pixel, f32 wetness, vec3 normal)
+    {
+        const f32 grain = 0.009f;
+        const f32 chip = 0.027f;
+        var dips = Noise(at * 0.31f) * 0.55f + Noise(at * 0.9f + 5.0f) * 0.3f + Noise(at * 3.7f) * 0.15f;
+        var film = wetness * smoothstep(0.42f, 0.66f, dips);
+        var tone = 0.8f + 0.4f * Noise(at * 0.6f + 11.0f);
+
+        var fine = Resolved(grain, pixel);
+        var color = vec3(tone);
+        var tilt = vec2(0.0f, 0.0f);
+        if (fine > 0.0f)
+        {
+            var stone = Stones(at / grain);
+            var lightness = (0.55f + 0.9f * stone.w) * mix(0.78f, 1.08f, smoothstep(0.0f, 0.3f, stone.z));
+            color = color * mix(1.0f, lightness, fine);
+            tilt = -vec2(stone.x, stone.y) * 0.9f * fine;
+        }
+
+        var coarse = Resolved(chip, pixel);
+        if (coarse > 0.0f)
+        {
+            var place = vec2(at.x * 0.86f - at.y * 0.51f, at.x * 0.51f + at.y * 0.86f) / chip;
+            // Every other row starts half a cell further on, and small chips have room to move, so no rows show.
+            place = place + vec2(0.5f * (floor(place.y) - 2.0f * floor(place.y * 0.5f)), 0.0f);
+            var cell = floor(place);
+            var random = CellRandom(cell + 71.0f);
+            var radius = 0.05f + 0.24f * random.z * random.z;
+            var fromMiddle = place - cell - 0.5f - (vec2(random.x, random.y) - 0.5f) * (0.9f - 2.0f * radius);
+            // Chips are cornered, not round.
+            var around = length(fromMiddle) * (1.0f + 0.7f * (Noise(fromMiddle * 5.0f + random.x * 50.0f) - 0.5f));
+            var kind = CellRandom(cell + 191.0f);
+            var shows = step(0.38f, kind.x) * coarse * (1.0f - smoothstep(radius - 0.05f, radius + 0.03f + pixel / chip, around));
+            var warm = mix(vec3(0.95f, 1.0f, 1.08f), vec3(1.5f, 0.95f, 0.75f), step(0.9f, kind.y));
+            color = mix(color, warm * (1.3f + 3.2f * kind.z * kind.z), shows);
+        }
+
+        // Wet stone is darker, because light that gets in hardly finds out again.
+        color = color * mix(1.0f, 0.62f, wetness);
+        var bumps = (1.0f - film) * mix(0.35f, 0.16f, wetness);
+        var bent = normalize(normal + vec3(tilt.x, 0.0f, tilt.y) * bumps);
+        var dull = mix(0.9f, 0.3f, wetness);
+        // Bumps too small to see spread reflections instead.
+        var rough = sqrt(dull * dull + bumps * bumps * 0.35f * (1.0f - fine));
+        return new PatternedSurface(color, mix(rough, 0.07f, film), bent);
+    }
+
+    /// <summary>Loose crushed stone.</summary>
+    public static PatternedSurface Gravel(vec2 at, f32 pixel, f32 wetness, vec3 normal)
+    {
+        const f32 size = 0.028f;
+        var tone = 0.75f + 0.5f * Noise(at * 1.7f);
+        var color = vec3(tone * 0.8f);
+        var tilt = vec2(0.0f, 0.0f);
+        var shown = Resolved(size, pixel);
+        if (shown > 0.0f)
+        {
+            // Bent a little, so edges are not straight.
+            var bend = vec2(Noise(at * 60.0f), Noise(at * 60.0f + 31.0f)) - 0.5f;
+            var stone = Stones(at / size + bend * 0.5f);
+            var small = Stones(at / (size * 0.36f) + 13.0f);
+            var top = smoothstep(0.04f, 0.3f, stone.z);
+            var kind = fract(stone.w * 17.31f);
+            var big = (0.5f + 1.1f * stone.w) * mix(vec3(0.92f, 0.98f, 1.08f), vec3(1.12f, 1.0f, 0.86f), kind);
+            var grit = vec3(0.35f + 0.5f * small.w) * smoothstep(0.0f, 0.3f, small.z);
+            color = color * mix(vec3(1.0f), mix(grit, big, top) * 1.2f, shown);
+            // Each stone lies its own way.
+            var way = vec2(stone.w, kind) * 2.0f - 1.0f;
+            tilt = (way * 0.5f - vec2(stone.x, stone.y) * 0.8f) * shown * top;
+        }
+
+        color = color * mix(1.0f, 0.6f, wetness);
+        return new PatternedSurface(color, mix(0.95f, 0.5f, wetness), normalize(normal + vec3(tilt.x, 0.0f, tilt.y)));
+    }
+
+    /// <summary>Fallen leaves over each other, on soil.</summary>
+    public static PatternedSurface Litter(vec2 at, f32 pixel, f32 wetness, vec3 normal)
+    {
+        const f32 leaf = 0.055f;
+        var cover = Noise(at * 0.8f) * 0.6f + Noise(at * 3.1f) * 0.4f;
+        var average = mix(vec3(0.55f, 0.5f, 0.42f), vec3(0.92f, 0.8f, 0.7f), smoothstep(0.25f, 0.6f, cover));
+        var color = average;
+        var tilt = vec2(0.0f, 0.0f);
+        var shown = Resolved(leaf, pixel);
+        if (shown > 0.0f)
+        {
+            var bend = vec2(Noise(at * 23.0f), Noise(at * 23.0f + 31.0f)) - 0.5f;
+            var lower = Stones(at / leaf + bend * 0.7f);
+            var turned = vec2(at.x * 0.8f - at.y * 0.6f, at.x * 0.6f + at.y * 0.8f);
+            var upper = Stones(turned / (leaf * 1.25f) + bend * 0.7f + 7.0f);
+            var onTop = step(0.45f, upper.w) * smoothstep(0.02f, 0.07f, upper.z);
+            var way = mix(lower, upper, onTop);
+            var hue = fract(way.w * 23.7f);
+            var pale = step(0.86f, fract(way.w * 71.3f));
+            var tint = mix(mix(vec3(0.7f, 0.64f, 0.58f), vec3(1.45f, 1.05f, 0.82f), hue * hue), vec3(1.7f, 1.6f, 1.45f), pale);
+            // The shadow under the edges.
+            var shade = smoothstep(-0.02f, 0.3f, way.z) * 0.5f + 0.5f;
+            var leaves = tint * (0.6f + 0.7f * way.w) * shade;
+            var soil = vec3(0.42f, 0.38f, 0.33f) * (0.6f + 0.8f * Noise(at * 90.0f));
+            var there = smoothstep(0.4f, 0.46f, cover + 0.5f * (way.w - 0.5f));
+            color = mix(average, mix(soil, leaves, there), shown);
+            tilt = ((vec2(way.w, hue) - 0.5f) * 0.9f - vec2(way.x, way.y) * 0.25f) * shown * there;
+        }
+
+        color = color * mix(1.0f, 0.65f, wetness);
+        return new PatternedSurface(color, mix(0.95f, 0.45f, wetness), normalize(normal + vec3(tilt.x, 0.0f, tilt.y)));
+    }
+
+    /// <summary>Short grass, partly withered, with the soil showing through.</summary>
+    public static PatternedSurface Meadow(vec2 at, f32 pixel, f32 wetness, vec3 normal)
+    {
+        var wide = Noise(at * 0.13f) * 0.5f + Noise(at * 0.47f + 3.0f) * 0.3f + Noise(at * 1.9f) * 0.2f;
+        var green = vec3(0.84f, 1.02f, 0.72f);
+        var straw = vec3(1.25f, 1.1f, 0.95f);
+        var color = mix(green, straw, smoothstep(0.35f, 0.65f, wide));
+        color = color * (0.8f + 0.4f * mix(0.5f, Noise(at * 7.0f), Resolved(0.14f, pixel)));
+        var shown = Resolved(0.02f, pixel);
+        if (shown > 0.0f)
+        {
+            // Blades lie in tufts, each in a direction of its own.
+            var tuft = Stones(at * 11.0f);
+            var turn = tuft.w * 6.2831853f;
+            var along = vec2(cos(turn), sin(turn));
+            var blades = Noise(vec2(dot(at, along) * 24.0f, dot(at, vec2(-along.y, along.x)) * 170.0f));
+            color = color * mix(1.0f, 0.45f + 1.1f * blades, shown);
+        }
+
+        color = color * mix(1.0f, 0.75f, wetness);
+        return new PatternedSurface(color, mix(0.95f, 0.7f, wetness), normal);
+    }
+
+    /// <summary>How far the bark of a standing trunk sticks out, from 0 to 1.</summary>
+    public static f32 BarkHeight(vec3 at)
+    {
+        var ridges = abs(NoiseInSpace(at * vec3(17.0f, 2.3f, 17.0f)) * 2.0f - 1.0f);
+        return ridges * 0.7f + 0.3f * NoiseInSpace(at * vec3(60.0f, 13.0f, 60.0f));
+    }
+
+    /// <summary>Furrowed bark with a film of algae, on trunks that stand upright.</summary>
+    public static PatternedSurface Bark(vec3 at, f32 pixel, f32 wetness, vec3 normal)
+    {
+        const f32 step = 0.004f;
+        var algae = smoothstep(0.5f, 0.75f, NoiseInSpace(at * vec3(1.9f, 0.7f, 1.9f)));
+        var tint = mix(vec3(1.0f, 0.97f, 0.95f), vec3(0.9f, 1.08f, 0.8f), algae);
+        var shown = Resolved(0.05f, pixel);
+        var height = 0.5f;
+        var bent = normal;
+        if (shown > 0.0f)
+        {
+            var there = BarkHeight(at);
+            var slope = vec3(BarkHeight(at + vec3(step, 0.0f, 0.0f)), BarkHeight(at + vec3(0.0f, step, 0.0f)),
+                BarkHeight(at + vec3(0.0f, 0.0f, step))) - there;
+            slope = slope - normal * dot(slope, normal);
+            bent = normalize(normal - slope * 2.2f * shown);
+            height = mix(0.5f, there, shown);
+        }
+
+        var color = tint * (0.45f + 1.1f * height) * mix(1.0f, 0.6f, wetness);
+        return new PatternedSurface(color, mix(0.95f, 0.55f, wetness), bent);
     }
 
     /// <summary>

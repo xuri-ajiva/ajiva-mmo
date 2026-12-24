@@ -39,6 +39,7 @@ using static BuiltIn;
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(PatternedSurface))]
 [WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
@@ -242,11 +243,12 @@ public partial class PbrMaterialShader
                 ShaderCommon.UvFor(flags, TEX_BASECOLOR, uv0Dx, uv1Dx), ShaderCommon.UvFor(flags, TEX_BASECOLOR, uv0Dy, uv1Dy));
         }
 
-        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, P,
+        var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, P, geometricNormal,
             ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Right - at.Weights),
-            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights)), baseColor.a);
+            ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Below - at.Weights));
+        baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
 
-        var N = geometricNormal;
+        var N = pattern.Normal;
         if (ShaderCommon.HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
@@ -273,7 +275,7 @@ public partial class PbrMaterialShader
         }
 
         var metallic = material.MetallicFactor;
-        var roughness = material.RoughnessFactor;
+        var roughness = material.RoughnessFactor * pattern.Roughness;
         var ao = 1.0f;
         if (ShaderCommon.HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {

@@ -406,6 +406,6 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
     [Experimental("RSEXPERIMENTAL002")]
     private static string GetRandomName(InterceptableLocation interceptableLocation)
     {
-        return interceptableLocation.Data.Replace("=", "").Replace("/", "_").Replace("+", "_").Replace("-", "_");
+        return interceptableLocation.Data.Replace("=", "").Replace("/", "_s").Replace("+", "_p");
     }
 }

@@ -235,6 +235,7 @@ internal sealed class MaterialPanel(EditorWorkspace workspace, EditorDocumentMan
         ImGui.SeparatorText("Pattern");
         Check("pattern", JsonFields.Choice(source, "pattern", "Pattern", start.Pattern));
         Check("patternScale", JsonFields.Drag(source, "patternScale", "Units per metre", start.PatternScale, 0.0001f, 0.000001f, 1000, "%.6f"));
+        Check("wetness", JsonFields.Slider(source, "wetness", "Wetness", start.Wetness, 0, 1, "%.2f"));
 
         ImGui.SeparatorText("Glow");
         Check("emissive", JsonFields.Color(source, "emissive", "Color", start.EmissiveFactor));

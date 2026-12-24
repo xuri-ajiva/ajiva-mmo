@@ -44,6 +44,7 @@ using static BuiltIn;
 [WgslImport(typeof(ProbeData))]
 [WgslImport(typeof(ProbesBuffer))]
 [WgslImport(typeof(ShaderCommon))]
+[WgslImport(typeof(PatternedSurface))]
 [WgslImport(typeof(SurfacePatterns))]
 [WgslImport(typeof(SurfaceDebug))]
 [WgslImport(typeof(ShadowCommon))]
@@ -241,8 +242,9 @@ public partial class PbrForwardShader
             ShaderCommon.UvFor(flags, TEX_OCCLUSION, v.TexCoord0, v.TexCoord1));
 
         var baseColor = material.BaseColorFactor;
-        baseColor = vec4(baseColor.rgb * SurfacePatterns.PatternColor(material.Pattern, material.PatternScale, v.WorldPosition.xyz,
-            positionDx, positionDy), baseColor.a);
+        var pattern = SurfacePatterns.PatternAt(material.Pattern, material.PatternScale, material.Wetness, v.WorldPosition.xyz,
+            geometricNormal, positionDx, positionDy);
+        baseColor = vec4(baseColor.rgb * pattern.Color, baseColor.a);
         if (ShaderCommon.HasTexture(flags, TEX_BASECOLOR))
         {
             baseColor = baseColor * baseColorTexel;
@@ -266,7 +268,7 @@ public partial class PbrForwardShader
             }
         }
 
-        var N = geometricNormal;
+        var N = pattern.Normal;
         if (ShaderCommon.HasTexture(flags, TEX_NORMAL))
         {
             // Only X and Y are read (BC5 stores nothing else); Z is rebuilt from the unit length.
@@ -284,7 +286,7 @@ public partial class PbrForwardShader
         }
 
         var metallic = material.MetallicFactor;
-        var roughness = material.RoughnessFactor;
+        var roughness = material.RoughnessFactor * pattern.Roughness;
         var ao = 1.0f;
         if (ShaderCommon.HasTexture(flags, TEX_METALLIC_ROUGHNESS))
         {

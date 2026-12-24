@@ -568,6 +568,7 @@ public static class PbrMaterials
             ObjectId = objectId,
             Pattern = (u32)material.Pattern,
             PatternScale = material.PatternScale,
+            Wetness = material.Wetness,
         };
         uniform.BaseColorFactorRef = material.BaseColorFactor;
         uniform.EmissiveFactorRef = material.EmissiveFactor * material.EmissiveStrength;
@@ -582,7 +583,7 @@ public static class PbrMaterials
         baseColorFactor: new vec4(0.4f, 0.2f, 0.1f, 1.0f), metallicFactor: 0, roughnessFactor: 0.75f,
         occlusionStrength: 1, objectId: 11, materialId: 2, emissiveFactor: new vec3(0), normalScale: 1,
         textureFlags: BaseColorBit | NormalBit | MetallicRoughnessBit, alphaCutoff: 0.5f, alphaMode: 0,
-        pattern: 0, patternScale: 0, padding0: 0, padding1: 0);
+        pattern: 0, patternScale: 0, wetness: 0, padding0: 0);
 
     private static u32 Flag(TextureRef texture, u32 bit) =>
         texture.IsEmpty ? 0 : texture.TexCoord == 0 ? bit : bit | bit << SecondUvShift;
