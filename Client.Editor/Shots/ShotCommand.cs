@@ -270,6 +270,7 @@ internal static class ShotCommand
         Instanced3dDeferredRenderer renderer)
     {
         private const int SettleFrames = 32;
+        private const int MovingFrames = 60; // Longer than any average over frames goes back.
         private const int MostFrames = 500; // To wait for the shadow maps of many lights.
 
         // What the renderer does when a shot file leaves a setting out.
@@ -443,13 +444,20 @@ internal static class ShotCommand
                         if (++settle >= SettleFrames) break;
                     }
 
+                    var moreFrames = view.Step is null ? 0 : MovingFrames;
                     if (shot.Particles is { } shotParticles)
                     {
                         SetupParticles(shotParticles);
-                        var warmupFrames = Math.Max(1, (i32)MathF.Ceiling(shotParticles.WarmupSeconds * 60f));
-                        for (var i = 0; i < warmupFrames; i++)
-                            Frame(shot, deltaOverride: 1f / 60f);
+                        moreFrames = Math.Max(Math.Max(moreFrames, 1), (i32)MathF.Ceiling(shotParticles.WarmupSeconds * 60f));
                     }
+
+                    for (var i = moreFrames; i > 0; i--)
+                    {
+                        camera.SetPosition(view.PositionVector - view.StepVector * i);
+                        Frame(shot, deltaOverride: shot.Particles is not null ? 1f / 60f : null);
+                    }
+
+                    camera.SetPosition(view.PositionVector);
 
                     var color = Frame(shot, deltaOverride: shot.Particles is not null ? 1f / 60f : null)
                                 ?? throw new InvalidOperationException("The renderer drew nothing.");
@@ -836,7 +844,10 @@ internal sealed class ShotLines(IAssetSource assets, Scene scene) : IDebugLineSo
 /// <param name="Observes">
 /// Another camera this one looks at from outside: only what that one sees is drawn, and its view as lines.
 /// </param>
-/// <param name="Step">How far it moves from one timed frame to the next, to measure what is only drawn when it does.</param>
+/// <param name="Step">
+/// How far it moves from one frame to the next, for pictures and times of what a moving camera sees. It gets to its
+/// position for the picture, and goes on from there while it is timed.
+/// </param>
 internal sealed record ShotCamera(string Name, f32[] Position, f32 Yaw = -90, f32 Pitch = 0, f32? Fov = null,
     ShotCamera? Observes = null, f32[]? Step = null)
 {

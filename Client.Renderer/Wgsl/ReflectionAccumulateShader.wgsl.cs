@@ -105,7 +105,9 @@ public partial class ReflectionAccumulateShader
         var mean = center;
         var square = center * center;
         var count = 1.0f;
-        var rayDistance = textureLoad(uRayDistance, pixel, 0).r * centerWeight;
+        // Only of rays that met something: between a near thing and nothing, the near one is what moves.
+        var hits = center.a * centerWeight;
+        var rayDistance = textureLoad(uRayDistance, pixel, 0).r * hits;
         for (var i = 1; i <= neighbours; i++)
         {
             var angle = f32(i) * goldenAngle + turn;
@@ -126,11 +128,12 @@ public partial class ReflectionAccumulateShader
             weight = select(0.0f, weight, radius > 0.5f);
             sum += sample * weight;
             total += weight;
-            rayDistance += textureLoad(uRayDistance, at, 0).r * weight;
+            hits += sample.a * weight;
+            rayDistance += textureLoad(uRayDistance, at, 0).r * sample.a * weight;
         }
 
         var current = sum / total;
-        rayDistance = rayDistance / total;
+        rayDistance = select(1000.0f, rayDistance / max(hits, 1e-6f), hits > 1e-3f * total);
         mean = mean / count;
         var deviation = sqrt(max(square / count - mean * mean, vec4(0.0f)));
         if (ub.HasHistory == 0u)
