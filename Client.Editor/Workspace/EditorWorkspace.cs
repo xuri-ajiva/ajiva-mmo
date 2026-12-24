@@ -1,4 +1,5 @@
 using System.Numerics;
+using Client.Audio;
 using Client.Desktop.Platform;
 using Client.Editor.Assets;
 using Client.Editor.Documents;
@@ -25,6 +26,8 @@ public sealed class EditorWorkspace(
     ResourceManager loader,
     GpuUploadQueue uploads,
     EditorSelection selection,
+    LiveMode live,
+    IAudio audio,
     IAssetSource? assetSource = null,
     AssetResources? sharedAssets = null) : IViewportHeader, IDisposable
 {
@@ -155,6 +158,7 @@ public sealed class EditorWorkspace(
 
     public void RenderHeader()
     {
+        live.Update(ActiveWorld.IsLive);
         if (!ImGui.BeginTabBar("##EditorWorlds", ImGuiTabBarFlags.AutoSelectNewTabs | ImGuiTabBarFlags.FittingPolicyScroll))
             return;
 
@@ -201,6 +205,14 @@ public sealed class EditorWorkspace(
     private void RenderViewportToolbar()
     {
         var isShadow = !ActiveWorld.IsLive;
+        if (!isShadow)
+        {
+            RenderLiveMode();
+            if (live.IsPlaying) return;
+        }
+
+        RenderMute();
+        ImGui.SameLine();
         ImGui.BeginDisabled(!isShadow && LiveReadOnly);
         if (ImGui.RadioButton("Move (W)", Gizmo.Mode == GizmoMode.Translate)) Gizmo.Mode = GizmoMode.Translate;
         ImGui.SameLine();
@@ -229,6 +241,27 @@ public sealed class EditorWorkspace(
         else RenderDocumentToolbar?.Invoke(ActiveWorld);
     }
 
+    private void RenderLiveMode()
+    {
+        if (ImGui.RadioButton("Observe", !live.IsPlaying)) live.Observe();
+        ImGui.SetItemTooltip("The camera flies on its own, and clicks select. The player stands still.");
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Play", live.IsPlaying)) live.Play();
+        ImGui.SetItemTooltip("Through the player's eyes, on foot: from where the game put it, or else from the camera.");
+        ImGui.SameLine();
+        if (!live.IsPlaying) return;
+        RenderMute();
+        ImGui.SameLine();
+        ImGui.TextDisabled(live.HasMouse ? $"{MouseCapture.ReleaseKey} frees the mouse" : "Click into the scene to go on");
+    }
+
+    private void RenderMute()
+    {
+        var muted = audio.Muted;
+        if (ImGui.Checkbox("Mute", ref muted)) audio.Muted = muted;
+        ImGui.SetItemTooltip("All sound of the editor");
+    }
+
     public void RenderOverlay(Vector2 imageMin, Vector2 imageSize, bool isHovered)
     {
         var io = ImGui.GetIO();
@@ -246,6 +279,12 @@ public sealed class EditorWorkspace(
         }
 
         var screen = new ViewportProjection(ActiveWorld.Camera.Views.Shown, imageMin, imageSize);
+        if (ActiveWorld.IsLive && live.IsPlaying)
+        {
+            GravityGun.Update(null, screen, false);
+            return;
+        }
+
         var preview = PreviewOf?.Invoke(ActiveWorld);
         ImGui.GetWindowDrawList().PushClipRect(imageMin, imageMin + imageSize, true);
         if (preview is not null) DrawShapeMiddles(preview, screen);

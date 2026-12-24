@@ -102,15 +102,28 @@ public sealed class PlayerCamera(WalkingPlayer player) : ICamera, IEventHandler<
         }
     }
 
-    /// <summary>Puts the player somewhere on foot, such as where a game starts, looking along <paramref name="yaw"/> (0 is +X, 90 is +Z).</summary>
+    /// <summary>
+    /// Puts the player somewhere on foot, such as where a game starts, looking along <paramref name="yaw"/> (0 is +X, 90 is +Z).
+    /// A detached camera comes along.
+    /// </summary>
     public void StandAt(Vector3 feet, f32 yaw)
     {
         using var scope = _lock.EnterScope();
         _own.SetPosition(feet + new Vector3(0, new CharacterSettings().EyeHeight, 0));
         _own.SetLookDirection(yaw, 0);
+        if (_mode != DetachedCamera.None) _detached.LookLike(_own);
         if (!CanWalk) return;
         (_walks, _own.Flies) = (true, false);
         player.Start(_own.View.Position);
+    }
+
+    /// <summary>Puts the player where the detached camera is, looking the same way.</summary>
+    public void BringPlayer()
+    {
+        using var scope = _lock.EnterScope();
+        if (_mode == DetachedCamera.None) return;
+        _own.LookLike(_detached);
+        if (_walks) player.Start(_own.View.Position);
     }
 
     /// <summary>A camera that is detached starts where the player's is.</summary>

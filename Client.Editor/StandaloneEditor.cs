@@ -1,4 +1,5 @@
-﻿using Client.Common;
+﻿using Client.Audio;
+using Client.Common;
 using Client.Config;
 using Client.Desktop;
 using Client.Desktop.Platform;
@@ -9,6 +10,7 @@ using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
 using Client.Editor.Shots;
 using Client.Editor.Workspace;
+using Client.Game;
 using Client.LayerSystem;
 using Client.WebGpu;
 using Client.Wgsl;
@@ -42,12 +44,13 @@ var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
 });
 
 builder.Configuration
-    // Defaults the files below can override: GPU times for the render settings window, not rounded by Dawn, and a
-    // debugger when the GPU device is lost.
+    // Defaults the files below can override: GPU times for the render settings window, not rounded by Dawn, a
+    // debugger when the GPU device is lost, and no sound until it is asked for.
     .AddInMemoryCollection([
         new($"{GpuOptions.SectionName}:OptionalFeatures:0", nameof(FeatureName.TimestampQuery)),
         new($"{GpuOptions.SectionName}:DisabledToggles:0", "timestamp_quantization"),
         new($"{GpuOptions.SectionName}:{nameof(GpuOptions.LaunchDebuggerOnDeviceLoss)}", "true"),
+        new($"{AudioConfiguration.Section}:{nameof(AudioConfiguration.Muted)}", "true"),
     ])
     .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
     .AddJsonFile($"appsettings.{builder.Environment.EnvironmentName}.json", optional: true, reloadOnChange: true)
@@ -83,6 +86,8 @@ var clientConfiguration = new ClientConfiguration { ShadersFromSource = true };
 builder.Configuration.GetSection(nameof(ClientConfiguration)).Bind(clientConfiguration);
 var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfiguration);
 builder.Services.AddSingleton<EditorSelection>();
+builder.Services.AddSingleton<MouseCapture>();
+builder.Services.AddSingleton<LiveMode>();
 builder.Services.AddSingleton<EditorWorkspace>();
 builder.Services.AddSingleton<IViewportHeader>(provider => provider.GetRequiredService<EditorWorkspace>());
 builder.Services.AddScoped<EditorLayer>();

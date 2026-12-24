@@ -74,6 +74,25 @@ public sealed class PlayerCameraTests
         Assert.True(_camera.Walks);
     }
 
+    [Fact]
+    public void A_player_can_be_brought_to_the_detached_camera_and_a_detached_one_comes_along_when_a_game_places_the_player()
+    {
+        _camera.Detached = DetachedCamera.Free;
+        Press(AjivaKey.D);
+        Run(1);
+        var flown = _camera.View;
+        Assert.True(flown.Position.X > 5);
+        _camera.BringPlayer();
+        _camera.Detached = DetachedCamera.None;
+        Assert.Equal(flown, _camera.View);
+
+        _camera.Detached = DetachedCamera.Free;
+        _camera.StandAt(new Vector3(-20, 0, 7), yaw: 0);
+        Assert.Equal(-20, _camera.View.Position.X, 0.01f);
+        Assert.Equal(DetachedCamera.Free, _camera.Detached);
+        Assert.True(_camera.Walks);
+    }
+
     private void Run(float seconds)
     {
         for (var i = 0; i < seconds / Dt; i++)

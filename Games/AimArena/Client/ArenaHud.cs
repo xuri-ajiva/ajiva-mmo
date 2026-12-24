@@ -1,5 +1,6 @@
 using System.Numerics;
 using Client.Desktop.Platform;
+using Client.Game;
 using Client.Renderer.Renderers;
 using Common.Systems;
 using Hexa.NET.ImGui;
@@ -7,7 +8,7 @@ using Hexa.NET.ImGui;
 namespace AimArena.Client;
 
 /// <summary>Crosshair, ammunition, scores and who broke what, over the scene. Plays the effects' particles as well.</summary>
-public sealed class ArenaHud(ArenaPlay play, ArenaEffects effects, Instanced3dDeferredRenderer renderer) : IViewportOverlay
+public sealed class ArenaHud(ArenaPlay play, ArenaEffects effects, Instanced3dDeferredRenderer renderer, PlayerCamera camera) : IViewportOverlay
 {
     private static readonly u32 White = Color(1, 1, 1, 0.95f), Dim = Color(1, 1, 1, 0.6f), Shade = Color(0, 0, 0, 0.45f),
         Gold = Color(1, 0.8f, 0.3f, 1), Red = Color(1, 0.3f, 0.25f, 1);
@@ -17,15 +18,21 @@ public sealed class ArenaHud(ArenaPlay play, ArenaEffects effects, Instanced3dDe
     public void Draw(UpdateInfo info, Vector2 imageMin, Vector2 imageSize)
     {
         effects.TakeBursts(_bursts);
+        // The editor shows other worlds than the game's as well.
+        if (!renderer.ActiveWorld.IsLive) _bursts.Clear();
         foreach (var burst in _bursts) renderer.Particles.Burst(burst.Effect, burst.At, burst.Direction, burst.Scale);
         _bursts.Clear();
 
         var status = play.Status;
-        if (status.You == 0) return;
+        if (status.You == 0 || !renderer.ActiveWorld.IsLive) return;
         var draw = ImGui.GetWindowDrawList();
         var line = ImGui.GetTextLineHeightWithSpacing();
-        DrawCrosshair(draw, imageMin + imageSize / 2);
-        DrawWeapon(draw, status, imageMin + imageSize - new Vector2(220, line * 4), line);
+        if (camera.IsFirstPerson)
+        {
+            DrawCrosshair(draw, imageMin + imageSize / 2);
+            DrawWeapon(draw, status, imageMin + imageSize - new Vector2(220, line * 4), line);
+        }
+
         DrawScores(draw, status, imageMin + new Vector2(imageSize.X - 220, 16), line);
 
         var at = imageMin + new Vector2(imageSize.X / 2 + 40, imageSize.Y / 2 - line);

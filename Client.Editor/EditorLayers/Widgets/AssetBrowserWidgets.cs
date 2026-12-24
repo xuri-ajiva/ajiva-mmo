@@ -417,6 +417,10 @@ public sealed class AssetBrowserWidgets(
         }
 
         ImGui.EndDisabled();
+        if (!audio.Muted) return;
+        ImGui.TextDisabled("The sound is muted.");
+        ImGui.SameLine();
+        if (ImGui.SmallButton("Unmute")) audio.Muted = false;
     }
 
     /// <param name="path">The ids above this node; a dependency cycle stops here instead of recursing forever.</param>
