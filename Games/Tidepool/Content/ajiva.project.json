@@ -1,0 +1,5 @@
+{
+  "name": "tidepool",
+  "game": "../Client/bin/{configuration}/net11.0/Tidepool.Client.dll",
+  "tags": {}
+}

@@ -1,0 +1,27 @@
+// The coast of the MMO server challenge's Tidepool. All of it is generated from the map that the game's rules go by.
+{
+  "assets": {
+    "props": "../Props/props.obj"
+  },
+
+  "environment": {
+    "sun": { "timeOfDay": 10, "sunriseHeading": 60 },
+    "sky": { "enabled": true, "brightness": 1 },
+    "fog": { "enabled": false },
+    "bloom": { "enabled": true, "strength": 0.05, "threshold": 1, "knee": 0.4 }
+  },
+
+  "nodes": [
+    { "name": "Coast", "sublevel": {
+      "generator": "tidepool-coast", "seed": 1, "embedded": true,
+      "parameters": {
+        "block": "@props#mesh/Cube", "house": "@props#mesh/FishHouse", "palm": "@props#mesh/Palm", "bush": "@props#mesh/Bush",
+        "buoy": "@props#mesh/Buoy", "reef": "@props#mesh/Reef", "wreck": "@props#mesh/Wreck", "rig": "@props#mesh/Rig",
+        "paint": "@props#material/Palette",
+        "grass": "../Materials/grass.material.json", "sand": "../Materials/sand.material.json", "wood": "../Materials/wood.material.json",
+        "shore": "../Materials/shore.material.json", "nearshore": "../Materials/nearshore.material.json",
+        "offshore": "../Materials/offshore.material.json"
+      }
+    } }
+  ]
+}
