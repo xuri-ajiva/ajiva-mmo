@@ -1,3 +1,4 @@
+using Client.Audio;
 using Client.Desktop.Platform;
 using Client.Game;
 using Client.Renderer;
@@ -16,6 +17,11 @@ public sealed class ArenaClientModule : IGameModule
         services.AddArenaPlayerProxy();
         services.AddSingleton<ArenaEffects>();
         services.AddSingleton<IDebugLineSource>(provider => provider.GetRequiredService<ArenaEffects>());
+        services.AddSingleton(provider =>
+        {
+            var assets = provider.GetRequiredService<SoundAssets>();
+            return new ArenaSounds(provider.GetRequiredService<IAudio>(), name => assets.Get(ArenaSounds.IdOf(name)));
+        });
         services.AddGameLayer<ArenaPlay>();
         services.AddSingleton<IViewportOverlay, ArenaHud>();
     }

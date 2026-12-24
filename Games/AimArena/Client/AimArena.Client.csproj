@@ -12,6 +12,7 @@
         <ProjectReference Include="..\..\..\Common.Physics\Common.Physics.csproj" Private="false"/>
         <ProjectReference Include="..\..\..\Client.Renderer\Client.Renderer.csproj" Private="false"/>
         <ProjectReference Include="..\..\..\Client\Client.csproj" Private="false"/>
+        <ProjectReference Include="..\..\..\Client.Audio\Client.Audio.csproj" Private="false"/>
         <ProjectReference Include="..\..\..\Client.Desktop\Client.Desktop.csproj" Private="false"/>
     </ItemGroup>
 

@@ -16,8 +16,8 @@ public sealed record ArenaStatus(i32 You, Weapon Weapon, i32 Ammo, PlayerScore[]
 /// The player's side of the arena: fires while the mouse button is down, tells the server, and shows the shot at once
 /// without waiting for it. Whether it hit is for the server to say.
 /// </summary>
-public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ClientNetworkManager network, ClientPhysicsSystem physics,
-    NClientEcsWorld world, PlayerCamera camera, MouseCapture? mouse = null) : IGameLayer, IEventHandler<AjivaMouseEvent>
+public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ArenaSounds sounds, ClientNetworkManager network,
+    ClientPhysicsSystem physics, NClientEcsWorld world, PlayerCamera camera, MouseCapture? mouse = null) : IGameLayer, IEventHandler<AjivaMouseEvent>
 {
     /// <summary>How many shots at most make up for a slow frame.</summary>
     private const i32 MaxShotsAtOnce = 5;
@@ -27,6 +27,9 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ClientNetw
     private volatile ArenaStatus _status = new(0, Weapon.Pistol, 0, []);
     private bool _enabled = true;
     private u32 _shot;
+
+    /// <summary>Of the current frame, in seconds.</summary>
+    private f32 _now;
 
     /// <summary>The first tick, as they are shown, in which the weapon can fire again.</summary>
     private f64 _next;
@@ -59,7 +62,9 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ClientNetw
 
     public void Update(UpdateInfo info)
     {
+        _now = info.TotalTime;
         inbox.TakeIn(this);
+        sounds.Update(_now);
         var pressed = _pressed;
         _pressed = false;
         if (mouse is { Captured: false }) _held = false;
@@ -71,6 +76,7 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ClientNetw
 
         if (_status.You == 0 || !(pressed || _held) || camera.Detached != DetachedCamera.None || physics.ShownTick is not { } shown ||
             network.GlobalTicks is not { } ticks) return;
+        if (pressed && _status.Ammo == 0) sounds.Empty();
         var stats = WeaponStats.Of(_status.Weapon);
         var frame = info.DeltaTime / ticks.Interval.TotalSeconds;
         for (var shots = 0; shots < MaxShotsAtOnce && _next <= shown && _status.Ammo > 0; shots++)
@@ -89,7 +95,7 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ClientNetw
         _shot++;
         _status = _status with { Ammo = _status.Ammo - 1 };
         foreach (var server in network.GameServers) server.Client.GetProxy<IArenaPlayer>().Fire(tick, stats.Weapon, _shot, from, aim);
-        ShowShot(stats.Weapon, _shot, from, aim, own: true);
+        ShowShot(_status.You, stats.Weapon, _shot, from, aim);
     }
 
     internal void Start(i32 you, Vector3 feet, f32 yaw)
@@ -97,6 +103,7 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ClientNetw
         (_shot, _next) = (0, 0);
         _status = new ArenaStatus(you, Weapon.Pistol, 0, []);
         camera.StandAt(feet, yaw);
+        sounds.Preload();
     }
 
     internal void Take(Weapon weapon, i32 ammo, u32 after)
@@ -104,17 +111,28 @@ public sealed class ArenaPlay(ArenaInbox inbox, ArenaEffects effects, ClientNetw
         // Shots of the same weapon that the server hadn't heard of yet will still count.
         if (weapon == _status.Weapon) ammo -= (i32)(_shot - after);
         _status = _status with { Weapon = weapon, Ammo = Math.Max(ammo, 0) };
+        sounds.TakeWeapon();
     }
 
     internal void ShowScores(PlayerScore[] scores) => _status = _status with { Scores = scores };
 
-    internal void ShowHit(Vector3 at) => effects.Hit(at);
-
-    internal void ShowBreak(Vector3 at, TargetKind kind, i32 by, i32 points) =>
-        effects.Break(at, kind, by == _status.You ? $"+{points}" : $"Player {by} +{points}", by == _status.You);
-
-    internal void ShowShot(Weapon weapon, u32 shot, Vector3 from, Vector3 aim, bool own)
+    internal void ShowHit(Vector3 at)
     {
+        effects.Hit(at);
+        sounds.Hit(_now);
+    }
+
+    internal void ShowBreak(Vector3 at, TargetKind kind, i32 by, i32 points)
+    {
+        var own = by == _status.You;
+        effects.Break(at, kind, own ? $"+{points}" : $"Player {by} +{points}", own);
+        sounds.Break(at, kind, points, own);
+    }
+
+    internal void ShowShot(i32 player, Weapon weapon, u32 shot, Vector3 from, Vector3 aim)
+    {
+        var own = player == _status.You;
+        sounds.Shot(player, weapon, from, own, _now);
         var stats = WeaponStats.Of(weapon);
         // Beside the eye, where a weapon would be, so that the player sees its own shots from the side.
         var right = Vector3.Normalize(Vector3.Cross(aim, Vector3.UnitY) + new Vector3(1e-6f, 0, 0));

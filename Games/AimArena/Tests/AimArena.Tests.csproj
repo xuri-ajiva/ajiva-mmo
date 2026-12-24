@@ -14,6 +14,8 @@
     <ItemGroup>
         <ProjectReference Include="..\Shared\AimArena.Shared.csproj"/>
         <ProjectReference Include="..\Server\AimArena.Server.csproj"/>
+        <ProjectReference Include="..\Client\AimArena.Client.csproj"/>
+        <ProjectReference Include="..\..\..\Client.Audio\Client.Audio.csproj"/>
         <ProjectReference Include="..\..\..\Server\Server.csproj"/>
     </ItemGroup>
 
