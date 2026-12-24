@@ -129,7 +129,7 @@ void Run(i32 thread)
             try
             {
                 bot.Client.HandlePackets();
-                if (bot.IsPlaying) bot.Act(spot, bots!);
+                if (bot.IsPlaying) bot.Act(spot, bots);
             }
             catch (RpcException)
             {

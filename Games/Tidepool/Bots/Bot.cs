@@ -49,6 +49,10 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
     // What it asked for last.
     private Vector2 _wanted;
     private u32 _steerNumber, _useNumber;
+
+    /// <summary>The number of the direction the server had last.</summary>
+    private u32 _steered;
+
     private i64 _usedAt, _nextUse;
     private u64 _pauseUntil, _boardedAt, _nextPlan, _nextLook;
 
@@ -81,15 +85,17 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
 
     public void Steered(u64 tick, u32 number, Vector2 at, Craft craft)
     {
-        if (_steers.TryGetValue(number, out var steer)) world.Tally.Steered(Stopwatch.GetElapsedTime(steer.Sent));
+        // Told again with the same number, only its craft changed.
+        if (_steers.TryGetValue(number, out var steer) && number != _steered) world.Tally.Steered(Stopwatch.GetElapsedTime(steer.Sent));
         // It went on in the old direction until then, unless that was before the last time it was told.
         if (_isSure)
         {
             MoveTo(tick);
-            if (_tick == tick && _at != at) world.Tally.WasWrong();
+            if (_tick == tick && _at != at)
+                world.Tally.WasWrong($"bot {Id} at {at} instead of {_at} in tick {tick}, {Craft} to {craft}, steer {_steered} to {number}, {_direction} to {steer.Direction}");
         }
 
-        (_tick, _at, Craft) = (tick, at, craft);
+        (_tick, _at, Craft, _steered) = (tick, at, craft, number);
         _direction = steer.Direction;
         _isSure = true;
         _boardedAt = 0;
@@ -138,7 +144,7 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
 
     /// <param name="spot">Of the hotspot.</param>
     /// <param name="everyone">For observers to look for.</param>
-    public void Act(Vector2 spot, IReadOnlyList<Bot> everyone)
+    public void Act(Vector2 spot, IReadOnlyList<Bot?> everyone)
     {
         _server ??= client.GetProxy<ITidePlayer>();
         // At any time, so that some have to wait for the server's next tick longer than others.
@@ -266,7 +272,8 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
         direction = TerrainMap.Unit(direction);
         if (direction == _wanted || direction != Vector2.Zero && Vector2.Dot(direction, _wanted) > 0.995f) return;
         _wanted = direction;
-        _steers[++_steerNumber] = (direction, Stopwatch.GetTimestamp());
+        // What the server makes of it, which may differ in the last bit.
+        _steers[++_steerNumber] = (TerrainMap.Unit(direction), Stopwatch.GetTimestamp());
         _server!.Steer(_steerNumber, direction);
     }
 
@@ -278,12 +285,13 @@ public sealed class Bot(BotWorld world, LinkClient client, Role role, i32 seed, 
     }
 
     /// <summary>It should see all in its range; those near its end may just have come or gone.</summary>
-    private void Look(Dictionary<u32, Vector2> seen, IReadOnlyList<Bot> everyone)
+    private void Look(Dictionary<u32, Vector2> seen, IReadOnlyList<Bot?> everyone)
     {
-        const f32 margin = 30;
+        // Of two that near each other, in the ticks until even far chunks were sent and arrived.
+        const f32 margin = 2 * TideWorld.Step * (TideWorld.FarInterval + 2);
         foreach (var other in everyone)
         {
-            if (other == this || !other.IsPlaying || !other._isSure || Vector2.Distance(other._at, _at) > TideWorld.ViewRange - margin) continue;
+            if (other is null || other == this || !other.IsPlaying || !other._isSure || Vector2.Distance(other._at, _at) > TideWorld.ViewRange - margin) continue;
             world.Tally.LookedFor(seen.TryGetValue(other.Id, out var there) ? Vector2.Distance(there, other._at) : null);
         }
     }

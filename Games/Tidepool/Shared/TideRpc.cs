@@ -13,6 +13,7 @@ public interface ITidePlayer : IRpcSystem
 
     /// <summary>Goes this way until told otherwise; zero stops.</summary>
     /// <param name="number">Counts up, for <see cref="ITideClient.Steered"/>.</param>
+    /// <param name="direction">Of any length. The player moves along its <see cref="TerrainMap.Unit"/>, also if it is one already.</param>
     void Steer(u32 number, Vector2 direction);
 
     /// <summary>Into another boat or ashore, where the map allows both.</summary>

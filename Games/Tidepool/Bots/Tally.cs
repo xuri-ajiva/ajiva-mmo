@@ -11,7 +11,11 @@ public sealed class Tally
     public void Steered(TimeSpan answered) { lock (_lock) _steerMs.Add(answered.TotalMilliseconds); }
 
     /// <summary>The server had a bot somewhere else than the rules say.</summary>
-    public void WasWrong() => Interlocked.Increment(ref _wrong);
+    public void WasWrong(string what)
+    {
+        Interlocked.Increment(ref _wrong);
+        Console.WriteLine($"WRONG: {what}");
+    }
 
     public void Caught() => Interlocked.Increment(ref _caught);
     public void WasRefused() => Interlocked.Increment(ref _refused);
