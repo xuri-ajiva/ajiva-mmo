@@ -23,6 +23,8 @@ public static class ShapeModels
 {
     public const string Suffix = ".shape.json";
 
+    private const string LeavesSuffix = "Leaves";
+
     /// <summary>For plants, which are thousands of loose pieces.</summary>
     private const f32 PlantDetailWorth = 6;
 
@@ -60,12 +62,33 @@ public static class ShapeModels
     public static bool IsShape(string path) => path.EndsWith(Suffix, StringComparison.OrdinalIgnoreCase);
 
     /// <exception cref="InvalidDataException">The file is malformed.</exception>
-    public static ImportedModel Read(string path, f32 scale = 1f)
+    public static ImportedModel Read(string path, f32 scale = 1f) => Parse(path, source => Build(source, scale));
+
+    /// <summary>The material files that the materials of a shape are, by their names. Those without a file are left out.</summary>
+    /// <exception cref="InvalidDataException">The file is malformed.</exception>
+    public static IReadOnlyDictionary<string, string> MaterialFiles(string path) => Parse(path, source =>
+    {
+        Dictionary<string, string> files = [];
+        foreach (var part in source.Parts ?? [])
+        {
+            foreach (var name in part.Road is null ? [part.Name] : RoadMeshes.Names) Add(name, part.Material);
+            if (part.Tree is not null) Add(part.Name + LeavesSuffix, part.LeafMaterial);
+        }
+
+        return files;
+
+        void Add(string name, string? file)
+        {
+            if (file is not null) files.TryAdd(name, file);
+        }
+    });
+
+    private static T Parse<T>(string path, Func<Source, T> read)
     {
         var file = Path.GetFileName(path);
         try
         {
-            return Build(JsonSerializer.Deserialize<Source>(File.ReadAllText(path), Options) ?? throw new InvalidDataException("It is empty."), scale);
+            return read(JsonSerializer.Deserialize<Source>(File.ReadAllText(path), Options) ?? throw new InvalidDataException("It is empty."));
         }
         catch (Exception e) when (e is JsonException or InvalidDataException)
         {
@@ -132,7 +155,7 @@ public static class ShapeModels
                     MeshOf(part.Name, part.Material, BoardDetailWorth).Plate(outline, plate.Depth, Vector(plate.At, part), Turn(plate.Rotation, part));
                     break;
                 case { Tree: { } tree }:
-                    tree.Build(MeshOf(part.Name, part.Material, tree.Needles > 0 ? NeedleDetailWorth : PlantDetailWorth), MeshOf(part.Name + "Leaves", part.LeafMaterial, PlantDetailWorth), own);
+                    tree.Build(MeshOf(part.Name, part.Material, tree.Needles > 0 ? NeedleDetailWorth : PlantDetailWorth), MeshOf(part.Name + LeavesSuffix, part.LeafMaterial, PlantDetailWorth), own);
                     break;
                 case { FallenLeaves: { } leaves }:
                     leaves.Build(MeshOf(part.Name, part.Material, PlantDetailWorth), own);

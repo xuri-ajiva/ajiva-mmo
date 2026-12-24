@@ -1,6 +1,9 @@
 using Client.Editor.Assets;
 using Client.Editor.Workspace;
+using Client.Renderer.Resources;
 using Common.Assets;
+using Microsoft.Extensions.Logging.Abstractions;
+using Server.Common.Assets.Cooking;
 using Xunit;
 
 namespace Client.Editor.Tests;
@@ -33,6 +36,25 @@ public sealed class AssetPreviewResolverTests
             AssetPreviewResolver.Resolve("@cube#mesh/Cube", levelPath, aliases));
         Assert.Equal(AssetId.FromKey("props/shapes/material/Stone"),
             AssetPreviewResolver.Resolve("@shapes#material/Stone", levelPath, aliases));
+    }
+
+    /// <summary>A shape's parts can have material files, which are cooked under their own names.</summary>
+    [Theory]
+    [InlineData("Props/Roadside/beech.shape.json")]
+    [InlineData("Props/Roadside/reflector-post.shape.json")]
+    [InlineData("Props/Roadside/country-road.shape.json")]
+    public void The_materials_of_a_shape_are_those_it_is_cooked_with(string shape)
+    {
+        var root = EditorPaths.FindResourcesRoot();
+        var path = Path.Combine(root, shape);
+        var session = new CookSession(new MemoryBlobStore());
+        var cooked = new ModelSources(session, new SourceFiles(root), null, new ModelCookOptions("", SceneVertex.Layout, Textures: new TextureCookOptions(Bc7UberLevel: 0, MaxResolution: 16)),
+            NullLogger.Instance).CookModel(path);
+
+        Assert.NotEmpty(cooked.Materials);
+        Assert.All(cooked.Materials, material =>
+            Assert.Equal(material.Value, AssetPreviewResolver.Resolve($"{Path.GetFileName(path)}#material/{material.Key}", path,
+                catalogContains: id => session.Entries.Any(entry => entry.Id == id))));
     }
 
     [Fact]

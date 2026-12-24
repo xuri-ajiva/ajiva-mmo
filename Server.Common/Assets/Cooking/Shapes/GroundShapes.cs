@@ -77,6 +77,9 @@ internal static class RoadMeshes
     /// </summary>
     private static readonly f32[] Columns = [-0.55f, -0.15f, 0, 0.2f, 0.5f, 0.9f, 1.4f, 2, 2.7f, 3.5f, 4.5f, 5.7f, 7, 8.5f];
 
+    /// <summary>What the meshes of every road are called.</summary>
+    public static readonly string[] Names = ["Asphalt", "LeftGravel", "RightGravel", "Bank", "Meadow"];
+
     public static IEnumerable<MeshSource> Build(RoadShape road)
     {
         var half = road.Width / 2;

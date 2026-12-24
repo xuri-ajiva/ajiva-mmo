@@ -1,7 +1,9 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Client.Editor.Workspace;
 using Common.Assets;
 using Server.Common.Assets.Cooking;
+using Server.Common.Assets.Cooking.Shapes;
 
 namespace Client.Editor.Assets;
 
@@ -14,6 +16,9 @@ public static class AssetPreviewResolver
 {
     /// <summary>How many meshes of a model are searched for one that is named without its place among them.</summary>
     private const i32 MeshesSearched = 1024;
+
+    /// <summary>What <see cref="ShapeModels.MaterialFiles"/> gave for a shape, by its path, and when that was written.</summary>
+    private static readonly ConcurrentDictionary<string, (DateTime Written, IReadOnlyDictionary<string, string> Files)> ShapeMaterials = [];
 
     /// <summary>Parses a 32-hex <see cref="AssetId"/> string (such as one dragged from the Catalog).</summary>
     public static bool TryParseDirectId(string? reference, out AssetId id)
@@ -92,6 +97,8 @@ public static class AssetPreviewResolver
                 if (subPart.StartsWith("material/", StringComparison.OrdinalIgnoreCase))
                 {
                     var matName = subPart["material/".Length..];
+                    if (ShapeModels.IsShape(filePart) && ShapeMaterialFile(FindSourceFile(filePart, documentFilePath), matName) is { } named)
+                        return MaterialId(named);
                     if (catalogContains is not null)
                     {
                         foreach (var prefix in prefixes)
@@ -111,6 +118,29 @@ public static class AssetPreviewResolver
 
         // 5. Direct catalog key.
         return AssetId.FromKey(expanded.Trim());
+    }
+
+    /// <summary>The material file that a shape's material is, or null if it is one of the shape's own.</summary>
+    private static string? ShapeMaterialFile(string shapePath, string material)
+    {
+        var written = File.GetLastWriteTimeUtc(shapePath);
+        if (!ShapeMaterials.TryGetValue(shapePath, out var known) || known.Written != written)
+        {
+            IReadOnlyDictionary<string, string> files;
+            try
+            {
+                files = ShapeModels.MaterialFiles(shapePath);
+            }
+            catch (Exception e) when (e is InvalidDataException or IOException)
+            {
+                // Cooking it says what is wrong with it.
+                files = new Dictionary<string, string>();
+            }
+
+            ShapeMaterials[shapePath] = known = (written, files);
+        }
+
+        return known.Files.TryGetValue(material, out var file) ? FindSourceFile(file, shapePath) : null;
     }
 
     /// <summary>The full path of the material file a reference names, or null if it names something else.</summary>
