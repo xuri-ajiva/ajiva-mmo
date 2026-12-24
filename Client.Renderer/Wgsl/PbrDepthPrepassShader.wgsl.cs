@@ -10,13 +10,14 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Forward+ prepass, one sample per pixel: depth, the ids picking reads, and the world normal (normal map applied,
-/// encoded as in the G-buffer), with the alpha test. Transparency, gizmos and picking test against this depth; the
-/// multisampled lit pass keeps its own. The normals are for screen-space effects such as ambient occlusion.
+/// Forward+ prepass, one sample per pixel: depth, the ids picking reads, the world normal (normal map applied,
+/// encoded as in the G-buffer) and the roughness, with the alpha test. Transparency, gizmos and picking test against this depth; the
+/// multisampled lit pass keeps its own. Normals and roughness are for screen-space effects such
+/// as ambient occlusion and reflections.
 /// </summary>
 /// <remarks>
 /// Groups 1 and 2 bind the scene buffers and material textures of <see cref="PbrGBufferShader"/>: the bindings used here
-/// have the same numbers there (sampler 0, base color 1, normal 2). Group 0 binds <see cref="PbrForwardShader"/>'s scene
+/// have the same numbers there (sampler 0, base color 1, normal 2, metallic and roughness 3). Group 0 binds <see cref="PbrForwardShader"/>'s scene
 /// uniform buffer, so <see cref="SceneUniform"/> must keep its layout.
 /// </remarks>
 [GenerateShader]
@@ -47,7 +48,9 @@ public partial class PbrDepthPrepassShader
 
     public partial struct PrepassTargets(
         vec4 worldNormal,
-        uvec2 objectAndInstanceId
+        uvec2 objectAndInstanceId,
+        // Packed as in the G-buffer; only the roughness, in g, is evaluated.
+        vec4 metallicRoughnessAO
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -73,6 +76,8 @@ public partial class PbrDepthPrepassShader
 
     [Group(2)] private readonly texture_2d<f32> uBaseColorTexture = null!;
     [Group(2)] private readonly texture_2d<f32> uNormalTexture = null!;
+    // glTF packing: G roughness, B metallic.
+    [Group(2)] private readonly texture_2d<f32> uMetallicRoughnessTexture = null!;
 
     [VertexShader]
     public Varyings vs_main([Builtin("vertex_index")] u32 index)
@@ -99,8 +104,13 @@ public partial class PbrDepthPrepassShader
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
+        const u32 TEX_METALLIC_ROUGHNESS = 4u;
         var material = materials.Items[v.MaterialIndex];
         var flags = material.TextureFlags;
+
+        // Derivatives first, while control flow is still uniform.
+        var normalDx = dpdx(normalize(v.WorldNormal));
+        var normalDy = dpdy(normalize(v.WorldNormal));
 
         // Sampled before any branch: WGSL allows derivatives only where control flow is uniform, which a material read
         // through a varying is not. Slots without a texture hold a small default.
@@ -108,6 +118,8 @@ public partial class PbrDepthPrepassShader
             ShaderCommon.UvFor(flags, TEX_BASECOLOR, v.TexCoord0, v.TexCoord1));
         var normalTexel = textureSample(uNormalTexture, uSampler,
             ShaderCommon.UvFor(flags, TEX_NORMAL, v.TexCoord0, v.TexCoord1));
+        var metallicRoughnessTexel = textureSample(uMetallicRoughnessTexture, uSampler,
+            ShaderCommon.UvFor(flags, TEX_METALLIC_ROUGHNESS, v.TexCoord0, v.TexCoord1));
 
         if (material.AlphaMode == 1u /* Mask */)
         {
@@ -139,6 +151,13 @@ public partial class PbrDepthPrepassShader
             N = -N;
         }
 
-        return new PrepassTargets(vec4(N * 0.5f + 0.5f, 1.0f), vec2u(v.ObjectId, v.InstanceId));
+        var roughness = material.RoughnessFactor;
+        if ((flags & TEX_METALLIC_ROUGHNESS) != 0u)
+        {
+            roughness = roughness * metallicRoughnessTexel.g;
+        }
+
+        roughness = ShaderCommon.FilterRoughness(clamp(roughness, 0.04f, 1.0f), dot(normalDx, normalDx) + dot(normalDy, normalDy));
+        return new PrepassTargets(vec4(N * 0.5f + 0.5f, 1.0f), vec2u(v.ObjectId, v.InstanceId), vec4(0.0f, roughness, 1.0f, 1.0f));
     }
 }

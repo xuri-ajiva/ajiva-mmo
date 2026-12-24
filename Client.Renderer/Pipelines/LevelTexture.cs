@@ -6,7 +6,8 @@ namespace Client.Renderer.Pipelines;
 /// <summary>
 /// A texture of ever smaller levels, filled on the GPU, for an image of a given size. Level 0 has half the image's size.
 /// </summary>
-internal sealed class LevelTexture(ResourceManager loader, string label, TextureUsage usage, i32 mostLevels) : IDisposable
+internal sealed class LevelTexture(ResourceManager loader, string label, TextureUsage usage, i32 mostLevels,
+    TextureFormat format = LevelTexture.Format) : IDisposable
 {
     public const TextureFormat Format = TextureFormat.RGBA16Float;
 
@@ -41,7 +42,7 @@ internal sealed class LevelTexture(ResourceManager loader, string label, Texture
             Usage = usage | TextureUsage.TextureBinding,
             Dimension = TextureDimension.D2,
             Size = new Extent3D(w, h, 1),
-            Format = Format,
+            Format = format,
             MipLevelCount = (u32)count,
             SampleCount = 1,
         });
@@ -51,7 +52,7 @@ internal sealed class LevelTexture(ResourceManager loader, string label, Texture
             _levels[i] = _texture.CreateView(new TextureViewDescriptor
             {
                 Label = $"{label} Level {i}",
-                Format = Format,
+                Format = format,
                 Dimension = TextureViewDimension.D2,
                 Aspect = TextureAspect.All,
                 BaseMipLevel = (u32)i,

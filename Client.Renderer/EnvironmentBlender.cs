@@ -12,11 +12,12 @@ public readonly record struct ResolvedEnvironment(
     AutoExposure AutoExposure,
     Bloom Bloom,
     IndirectLighting IndirectLighting,
-    Vector3 AmbientColor)
+    Vector3 AmbientColor,
+    Reflections Reflections)
 {
     public static ResolvedEnvironment Default { get; } = new(
         new Sun(), new SkyLight(), new Fog(), new ColorGrading(),
-        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero);
+        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero, new Reflections());
 }
 
 /// <summary>
@@ -189,7 +190,18 @@ public static class EnvironmentBlender
             ? Vector3.Lerp(current.AmbientColor, amb, w)
             : current.AmbientColor;
 
-        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient);
+        var reflections = current.Reflections;
+        if (overlay.Reflections is { } r)
+        {
+            reflections = reflections with
+            {
+                Enabled = r.Enabled is { } e && w >= 0.5f ? e : reflections.Enabled,
+                MaxRoughness = Lerp(reflections.MaxRoughness, r.MaxRoughness, w),
+                Thickness = Lerp(reflections.Thickness, r.Thickness, w),
+            };
+        }
+
+        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient, reflections);
     }
 
     private static f32 Lerp(f32 a, f32? b, f32 w) => b is { } target ? a + (target - a) * w : a;

@@ -54,8 +54,21 @@ public static partial class FogCommon
             return fog;
         }
 
-        var startHeight = ubFog.CameraPosition.y + direction.y * startDistance;
-        var density = ubFog.Density * exp(min((ubFog.Height - startHeight) * ubFog.InverseFalloff, 4.0f));
+        var tail = FogAlong(ubFog, skyAverage, ubFog.CameraPosition + direction * startDistance, direction, startDistance,
+            endDistance);
+        return vec4(fog.rgb + tail.rgb * fog.a, fog.a * tail.a);
+    }
+
+    /// <summary>
+    /// The fog on a straight way without shadows and lamps: its light in rgb, how much gets through in alpha.
+    /// </summary>
+    /// <param name="start">Where the way starts, <paramref name="startDistance"/> from the camera.</param>
+    /// <param name="startDistance">How long the light's way from there to the camera is. The fog begins at
+    /// <see cref="FogUniforms.StartDistance"/>.</param>
+    public static vec4 FogAlong(FogUniforms ubFog, vec3 skyAverage, vec3 start, vec3 direction, f32 startDistance,
+        f32 endDistance)
+    {
+        var density = ubFog.Density * exp(min((ubFog.Height - start.y) * ubFog.InverseFalloff, 4.0f));
         // The density along the ray is density * exp(-thinning * distance).
         var thinning = direction.y * ubFog.InverseFalloff;
         var distance = endDistance - startDistance;
@@ -84,6 +97,24 @@ public static partial class FogCommon
         var phase = FogPhase(ubFog.Anisotropy, dot(direction, ubFog.ToSun));
         var light = ((skyAverage + ubFog.Ambient) * ubFog.SkyStrength +
                      ubFog.SunColor * (phase * ubFog.SunStrength)) * ubFog.Color;
-        return vec4(fog.rgb + light * (fog.a * (1.0f - through)), fog.a * through);
+        return vec4(light * (1.0f - through), through);
+    }
+
+    /// <summary>
+    /// What a surface mirrors from <paramref name="distance"/> away, with the fog in between. The light that reaches the
+    /// surface goes on through the fog to the camera, which <see cref="FogUpTo"/> adds.
+    /// </summary>
+    /// <param name="toSurface">From the camera to the surface, in metres.</param>
+    public static vec3 FoggedReflection(FogUniforms ubFog, vec3 skyAverage, vec3 light, vec3 surface, vec3 direction,
+        f32 toSurface, f32 distance)
+    {
+        if (ubFog.Distance <= 0.0f)
+        {
+            return light;
+        }
+
+        var clear = clamp(ubFog.StartDistance - toSurface, 0.0f, distance);
+        var fog = FogAlong(ubFog, skyAverage, surface + direction * clear, direction, toSurface + clear, toSurface + distance);
+        return light * fog.a + fog.rgb;
     }
 }

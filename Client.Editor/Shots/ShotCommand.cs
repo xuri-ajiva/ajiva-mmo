@@ -277,6 +277,7 @@ internal static class ShotCommand
         private readonly Fog _fog = renderer.Fog;
         private readonly Bloom _bloom = renderer.Bloom;
         private readonly IndirectLighting _indirectLighting = renderer.IndirectLighting;
+        private readonly Reflections _reflections = renderer.Reflections;
         private readonly Sun _sun = renderer.Sun;
         private readonly SkyLight _skyLight = renderer.SkyLight;
         private readonly SunShadows _sunShadows = renderer.SunShadows;
@@ -332,6 +333,7 @@ internal static class ShotCommand
             renderer.Fog = _fog;
             renderer.Bloom = _bloom;
             renderer.IndirectLighting = _indirectLighting;
+            renderer.Reflections = _reflections;
             renderer.Sun = _sun;
             renderer.SkyLight = _skyLight;
             renderer.SunShadows = _sunShadows;
@@ -364,6 +366,7 @@ internal static class ShotCommand
             if (shot.Fog is { } fog) renderer.Fog = fog with { Enabled = true };
             if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
             if (shot.IndirectLighting is { } indirect) renderer.IndirectLighting = indirect;
+            if (shot.Reflections is { } reflections) renderer.Reflections = reflections;
             if (shot.Sun is { } sun) renderer.Sun = sun;
             if (shot.SkyLight is { } sky) renderer.SkyLight = sky;
             if (shot.SunShadows is { } sunShadows) renderer.SunShadows = sunShadows;
@@ -681,6 +684,9 @@ internal static class ShotCommand
 /// <param name="IndirectLighting">
 /// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
 /// </param>
+/// <param name="Reflections">
+/// For example <c>{ "enabled": true }</c>; the level's, or the renderer's default, when left out.
+/// </param>
 /// <param name="SunShadows">For example <c>{ "cascadeCount": 2 }</c>; the renderer's default when left out.</param>
 /// <param name="Sun">For example <c>{ "timeOfDay": 7.5 }</c>; mid-morning when left out.</param>
 /// <param name="SkyLight">For example <c>{ "brightness": 2 }</c>; the renderer's default when left out.</param>
@@ -703,7 +709,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
     AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
     bool Colliders = false, bool Volumes = false, string? Document = null, MeshDetail? MeshDetail = null,
-    SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null)
+    SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null, Reflections? Reflections = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {

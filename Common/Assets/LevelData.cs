@@ -78,7 +78,8 @@ public sealed partial record LevelEnvironment(
     LevelAutoExposure? AutoExposure = null,
     LevelBloom? Bloom = null,
     LevelIndirectLighting? IndirectLighting = null,
-    [property: PaddingFree<Vector3>] Vector3? AmbientColor = null);
+    [property: PaddingFree<Vector3>] Vector3? AmbientColor = null,
+    LevelReflections? Reflections = null);
 
 [MemoryPackable]
 public sealed partial record LevelSun(
@@ -149,6 +150,13 @@ public sealed partial record LevelIndirectLighting(
     [property: PaddingFree<u32>] u32? StepCount = null,
     [property: PaddingFree<f32>] f32? AoStrength = null,
     [property: PaddingFree<f32>] f32? IndirectStrength = null);
+
+/// <summary>Whether surfaces mirror what is on the screen.</summary>
+[MemoryPackable]
+public sealed partial record LevelReflections(
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? MaxRoughness = null,
+    [property: PaddingFree<f32>] f32? Thickness = null);
 
 public enum LevelLightKind : u8
 {

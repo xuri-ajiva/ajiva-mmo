@@ -54,6 +54,10 @@ internal static class EnvironmentInspector
             JsonFields.Drag(indirect, "radius", "Radius", Defaults.IndirectLighting.Radius, 0.05f, 0.1f, 50) |
             JsonFields.Drag(indirect, "aoStrength", "Occlusion strength", Defaults.IndirectLighting.AoStrength, 0.02f, 0, 5) |
             JsonFields.Drag(indirect, "indirectStrength", "Bounce strength", Defaults.IndirectLighting.IndirectStrength, 0.02f, 0, 10)),
+        ("reflections", "Reflections of the screen", reflections =>
+            JsonFields.Checkbox(reflections, "enabled", "Enabled", Defaults.Reflections.Enabled) |
+            JsonFields.Slider(reflections, "maxRoughness", "Up to roughness", Defaults.Reflections.MaxRoughness, 0, 1, "%.2f") |
+            JsonFields.Drag(reflections, "thickness", "Thickness", Defaults.Reflections.Thickness, 0.01f, 0.01f, 5)),
     ];
 
     /// <returns>Whether anything changed.</returns>

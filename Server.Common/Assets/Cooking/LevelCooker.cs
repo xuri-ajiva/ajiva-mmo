@@ -1008,7 +1008,8 @@ public sealed class LevelCooker(
                 : null,
             AmbientColor: env.AmbientColor is null
                 ? null
-                : ToVector3(env.AmbientColor, Vector3.Zero, $"{context}.environment.ambientColor"));
+                : ToVector3(env.AmbientColor, Vector3.Zero, $"{context}.environment.ambientColor"),
+            Reflections: env.Reflections is { } r ? new LevelReflections(r.Enabled, r.MaxRoughness, r.Thickness) : null);
     }
 
     private static AssetChannels? ParseChannels(JsonElement? element, string context)
@@ -1138,7 +1139,8 @@ public sealed class LevelCooker(
         LevelAutoExposureSource? AutoExposure = null,
         LevelBloomSource? Bloom = null,
         LevelIndirectLightingSource? IndirectLighting = null,
-        f32[]? AmbientColor = null);
+        f32[]? AmbientColor = null,
+        LevelReflectionsSource? Reflections = null);
 
     private sealed record LevelSunSource(f32? TimeOfDay = null, f32? SunriseHeading = null);
     private sealed record LevelSkySource(bool? Enabled = null, f32? Brightness = null, string? Cubemap = null);
@@ -1187,6 +1189,8 @@ public sealed class LevelCooker(
         u32? StepCount = null,
         f32? AoStrength = null,
         f32? IndirectStrength = null);
+
+    private sealed record LevelReflectionsSource(bool? Enabled = null, f32? MaxRoughness = null, f32? Thickness = null);
 
     private sealed record LevelNodeSource(
         string? Name = null,
@@ -1247,10 +1251,11 @@ public sealed class LevelCooker(
         LevelAutoExposureSource? AutoExposure = null,
         LevelBloomSource? Bloom = null,
         LevelIndirectLightingSource? IndirectLighting = null,
-        f32[]? AmbientColor = null)
+        f32[]? AmbientColor = null,
+        LevelReflectionsSource? Reflections = null)
     {
         public LevelEnvironmentSource? ToEnvironmentSource() => Environment ?? new LevelEnvironmentSource(
-            Sun, Sky, Fog, ColorGrading, AutoExposure, Bloom, IndirectLighting, AmbientColor);
+            Sun, Sky, Fog, ColorGrading, AutoExposure, Bloom, IndirectLighting, AmbientColor, Reflections);
     }
 
     /// <summary><c>gravity</c> and <c>wind</c> turn with the node, so a room on its side falls towards its own floor.</summary>

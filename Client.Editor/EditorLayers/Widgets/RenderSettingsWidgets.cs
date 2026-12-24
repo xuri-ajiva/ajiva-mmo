@@ -71,6 +71,7 @@ public sealed class RenderSettingsWidgets(
         RenderSky();
         RenderFog();
         RenderIndirectLight();
+        RenderReflections();
         RenderTransparency();
         RenderGizmos();
         RenderBloom();
@@ -401,6 +402,35 @@ public sealed class RenderSettingsWidgets(
         ImGui.TextColored(Muted, available
             ? "Visibility bitmask: ambient occlusion and one bounce of light from the last frame, half resolution."
             : "Not with deferred.");
+    }
+
+    private void RenderReflections()
+    {
+        var settings = renderer.Reflections;
+        var available = renderer.RenderPath == RenderPath.ForwardPlus;
+        var on = settings.Enabled && available;
+        if (!Section(on ? "Reflections" : "Reflections (off)", "reflections", on ? Time(RenderPassNames.Reflections) : null)) return;
+
+        ImGui.BeginDisabled(!available);
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled##reflections", ref enabled)) settings = settings with { Enabled = enabled };
+        var maxRoughness = settings.MaxRoughness;
+        if (ImGui.SliderFloat("Up to roughness##reflections", ref maxRoughness, 0f, 1f))
+            settings = settings with { MaxRoughness = maxRoughness };
+        Tooltip("Rougher surfaces mirror only probes and the sky.");
+        var thickness = settings.Thickness;
+        if (ImGui.DragFloat("Thickness (m)##reflections", ref thickness, 0.01f, 0.01f, 5f))
+            settings = settings with { Thickness = thickness };
+        Tooltip("How deep everything on the screen is assumed to be; rays pass behind that.");
+        var frames = (i32)settings.Frames;
+        if (ImGui.SliderInt("Frames##reflections", ref frames, 1, 64)) settings = settings with { Frames = (u32)frames };
+        Tooltip("How many frames are averaged: more is calmer, but slower to follow what changes.");
+        ImGui.EndDisabled();
+
+        if (!ReferenceEquals(settings, renderer.Reflections)) renderer.Reflections = settings;
+        ImGui.TextColored(Muted, available
+            ? "Rays through the depth buffer, one per pixel and frame; probes and the sky where they meet nothing."
+            : "Forward+ only.");
     }
 
     private void RenderTransparency()
