@@ -174,6 +174,7 @@ public sealed class LevelCookerTests
                 "fog": { "enabled": true, "density": 0.04, "color": [0.9, 0.8, 1.0], "patchiness": 0.6, "patchSize": 9, "wind": [2, 0, 1] },
                 "sky": { "overcast": 1 },
                 "reflections": { "enabled": true, "maxRoughness": 0.5 },
+                "depthOfField": { "enabled": true, "aperture": 0.2, "blur": "Discs" },
                 "rain": { "strength": 0.4 },
                 "colorGrading": { "exposure": 1.3, "toneMapper": "AgX" }
               },
@@ -300,6 +301,7 @@ public sealed class LevelCookerTests
             (render.Environment.Fog?.Patchiness, render.Environment.Fog?.PatchSize, render.Environment.Fog?.Wind));
         Assert.Equal((1f, 0.4f), (render.Environment.Sky?.Overcast, render.Environment.Rain?.Strength));
         Assert.Equal(new LevelReflections(true, 0.5f), render.Environment.Reflections);
+        Assert.Equal(new LevelDepthOfField(true, 0.2f, Blur: LevelDefocusBlur.Discs), render.Environment.DepthOfField);
         var light = Assert.Single(render.Lights);
         Assert.Equal("Lantern", light.Name);
         Assert.False(light.CastShadows);

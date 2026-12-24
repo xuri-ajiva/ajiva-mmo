@@ -74,6 +74,7 @@ public sealed class RenderSettingsWidgets(
         RenderReflections();
         RenderTransparency();
         RenderGizmos();
+        RenderDepthOfField();
         RenderBloom();
         RenderAutoExposure();
         RenderColorGrading();
@@ -453,6 +454,33 @@ public sealed class RenderSettingsWidgets(
     {
         if (!Section("Gizmos", "gizmos", Time(RenderPassNames.Gizmos))) return;
         ImGui.DragFloat("Line width (px)", ref renderer.GizmoUniform.GizmoPixelSize, 0.1f, 0, 100);
+    }
+
+    private void RenderDepthOfField()
+    {
+        var settings = renderer.DepthOfField;
+        if (!Section(settings.Enabled ? "Depth of field" : "Depth of field (off)", "depthoffield",
+                settings.Enabled ? Time(RenderPassNames.DepthOfField) : null)) return;
+
+        var enabled = settings.Enabled;
+        if (ImGui.Checkbox("Enabled##depthoffield", ref enabled)) settings = settings with { Enabled = enabled };
+        var aperture = settings.Aperture;
+        if (ImGui.SliderFloat("Aperture##depthoffield", ref aperture, 0f, 2f, "%.3f", ImGuiSliderFlags.Logarithmic))
+            settings = settings with { Aperture = aperture };
+        Tooltip("The width of a point far away as a share of the picture's height, times the focus distance.");
+        var focus = settings.FocusDistance;
+        if (ImGui.DragFloat("Focus (m)##depthoffield", ref focus, 0.02f, 0f, 1000f)) settings = settings with { FocusDistance = focus };
+        Tooltip("0 focuses on what is in the middle of the picture.");
+        var most = settings.MostBlur;
+        if (ImGui.SliderFloat("Widest blur##depthoffield", ref most, 0f, 0.15f)) settings = settings with { MostBlur = most };
+        Tooltip("As a share of the picture's height.");
+        foreach (var blur in Enum.GetValues<DefocusBlur>())
+        {
+            if (blur != DefocusBlur.Soft) ImGui.SameLine();
+            if (ImGui.RadioButton($"{blur}##depthoffield", settings.Blur == blur)) settings = settings with { Blur = blur };
+        }
+
+        if (settings != renderer.DepthOfField) renderer.DepthOfField = settings;
     }
 
     private void RenderBloom()

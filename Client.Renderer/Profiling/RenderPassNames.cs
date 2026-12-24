@@ -30,6 +30,7 @@ public static class RenderPassNames
     public const string Fog = "Fog";
     public const string SceneMerge = "Scene merge";
     public const string Exposure = "Auto exposure";
+    public const string DepthOfField = "Depth of field";
     public const string Bloom = "Bloom";
     public const string Compositor = "Compositor";
 }

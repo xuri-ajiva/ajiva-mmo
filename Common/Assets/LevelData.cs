@@ -80,7 +80,8 @@ public sealed partial record LevelEnvironment(
     LevelIndirectLighting? IndirectLighting = null,
     [property: PaddingFree<Vector3>] Vector3? AmbientColor = null,
     LevelReflections? Reflections = null,
-    LevelRain? Rain = null);
+    LevelRain? Rain = null,
+    LevelDepthOfField? DepthOfField = null);
 
 [MemoryPackable]
 public sealed partial record LevelSun(
@@ -166,6 +167,25 @@ public sealed partial record LevelReflections(
 /// <param name="Strength">From 0 for none to 1.</param>
 [MemoryPackable]
 public sealed partial record LevelRain([property: PaddingFree<f32>] f32? Strength = null);
+
+public enum LevelDefocusBlur : u8
+{
+    Soft = 0,
+    Discs = 1,
+    Bokeh = 2,
+}
+
+/// <summary>Blurs what is nearer or further away than the focus.</summary>
+/// <param name="Aperture">How wide a point far away gets as a share of the picture's height, times the focus distance.</param>
+/// <param name="FocusDistance">In metres; 0 focuses on what is in the middle of the picture.</param>
+[MemoryPackable]
+public sealed partial record LevelDepthOfField(
+    [property: PaddingFree<bool>] bool? Enabled = null,
+    [property: PaddingFree<f32>] f32? Aperture = null,
+    [property: PaddingFree<f32>] f32? FocusDistance = null,
+    [property: PaddingFree<f32>] f32? FocusSeconds = null,
+    [property: PaddingFree<f32>] f32? MostBlur = null,
+    [property: PaddingFree<LevelDefocusBlur>] LevelDefocusBlur? Blur = null);
 
 public enum LevelLightKind : u8
 {

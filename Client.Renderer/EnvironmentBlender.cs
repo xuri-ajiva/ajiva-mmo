@@ -14,11 +14,12 @@ public readonly record struct ResolvedEnvironment(
     IndirectLighting IndirectLighting,
     Vector3 AmbientColor,
     Reflections Reflections,
-    Rain Rain)
+    Rain Rain,
+    DepthOfField DepthOfField)
 {
     public static ResolvedEnvironment Default { get; } = new(
         new Sun(), new SkyLight(), new Fog(), new ColorGrading(),
-        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero, new Reflections(), new Rain());
+        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero, new Reflections(), new Rain(), new DepthOfField());
 }
 
 /// <summary>
@@ -205,8 +206,24 @@ public static class EnvironmentBlender
             };
         }
 
+        var depthOfField = current.DepthOfField;
+        if (overlay.DepthOfField is { } dof)
+        {
+            // Opening and closing the aperture fades it in and out.
+            var targetEnabled = dof.Enabled ?? true;
+            var aperture = Lerp(depthOfField.Enabled ? depthOfField.Aperture : 0f, targetEnabled ? dof.Aperture ?? depthOfField.Aperture : 0f, w);
+            depthOfField = new DepthOfField(
+                Enabled: (depthOfField.Enabled || targetEnabled) && aperture > 1e-5f,
+                Aperture: aperture,
+                // There is nothing between finding the focus and a given one.
+                FocusDistance: dof.FocusDistance is { } focus && w >= 0.5f ? focus : depthOfField.FocusDistance,
+                FocusSeconds: Lerp(depthOfField.FocusSeconds, dof.FocusSeconds, w),
+                MostBlur: Lerp(depthOfField.MostBlur, dof.MostBlur, w),
+                Blur: dof.Blur is { } blur && w >= 0.5f ? (DefocusBlur)(u8)blur : depthOfField.Blur);
+        }
+
         var rain = overlay.Rain is { } falling ? new Rain(Lerp(current.Rain.Strength, falling.Strength, w)) : current.Rain;
-        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient, reflections, rain);
+        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient, reflections, rain, depthOfField);
     }
 
     private static f32 Lerp(f32 a, f32? b, f32 w) => b is { } target ? a + (target - a) * w : a;

@@ -80,7 +80,8 @@ public sealed class EnvironmentBlenderTests
         [
             new("Bank", Vector3.Zero, Quaternion.Identity, new Vector3(10), BlendDistance: 2f, Priority: 1, new LevelEnvironment(
                 Sky: new LevelSky(Overcast: 1f), Fog: new LevelFog(Patchiness: 0.8f, Wind: new Vector3(0, 0, 4)),
-                Reflections: new LevelReflections(Enabled: true), Rain: new LevelRain(0.8f))),
+                Reflections: new LevelReflections(Enabled: true), Rain: new LevelRain(0.8f),
+                DepthOfField: new LevelDepthOfField(Enabled: true, Aperture: 0.24f, Blur: LevelDefocusBlur.Discs))),
         ];
 
         var outside = EnvironmentBlender.Evaluate(level, zones, new Vector3(20, 0, 0));
@@ -93,5 +94,8 @@ public sealed class EnvironmentBlenderTests
         Assert.Equal((0.2f, 0.5f), (outside.Rain.Strength, MathF.Round(halfway.Rain.Strength, 4)));
         Assert.Equal(0f, Vector3.Distance(new Vector3(1, 0, 2), halfway.Fog.Wind), 1e-4f);
         Assert.True(EnvironmentBlender.Evaluate(level, zones, Vector3.Zero).Reflections.Enabled);
+        Assert.Equal(new DepthOfField(), outside.DepthOfField);
+        Assert.Equal(0.12f, halfway.DepthOfField.Aperture, 1e-4f);
+        Assert.Equal(new DepthOfField(Enabled: true, Aperture: 0.24f, Blur: DefocusBlur.Discs), EnvironmentBlender.Evaluate(level, zones, Vector3.Zero).DepthOfField);
     }
 }

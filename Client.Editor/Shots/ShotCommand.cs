@@ -277,6 +277,7 @@ internal static class ShotCommand
         private readonly RenderPath _renderPath = renderer.RenderPath;
         private readonly Fog _fog = renderer.Fog;
         private readonly Bloom _bloom = renderer.Bloom;
+        private readonly DepthOfField _depthOfField = renderer.DepthOfField;
         private readonly IndirectLighting _indirectLighting = renderer.IndirectLighting;
         private readonly Reflections _reflections = renderer.Reflections;
         private readonly Sun _sun = renderer.Sun;
@@ -333,6 +334,7 @@ internal static class ShotCommand
             renderer.RenderPath = _renderPath;
             renderer.Fog = _fog;
             renderer.Bloom = _bloom;
+            renderer.DepthOfField = _depthOfField;
             renderer.IndirectLighting = _indirectLighting;
             renderer.Reflections = _reflections;
             renderer.Rain = new Rain();
@@ -367,6 +369,7 @@ internal static class ShotCommand
             if (shot.RenderPath is { } path) renderer.RenderPath = path;
             if (shot.Fog is { } fog) renderer.Fog = fog with { Enabled = true };
             if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
+            if (shot.DepthOfField is { } depthOfField) renderer.DepthOfField = depthOfField;
             if (shot.IndirectLighting is { } indirect) renderer.IndirectLighting = indirect;
             if (shot.Reflections is { } reflections) renderer.Reflections = reflections;
             if (shot.Sun is { } sun) renderer.Sun = sun;
@@ -707,6 +710,7 @@ internal static class ShotCommand
 /// <param name="Fog">For example <c>{ "density": 0.05, "color": [1, 0.8, 0.9] }</c>; none when left out.</param>
 /// <param name="AutoExposure">For example <c>{ "strength": 1 }</c>; off when left out, so that pictures can be compared.</param>
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
+/// <param name="DepthOfField">For example <c>{ "enabled": true, "focusDistance": 2.5 }</c>; the level's, or none, when left out.</param>
 /// <param name="MeshDetail">For example <c>{ "pixelError": 0 }</c> for all triangles; the renderer's default when left out.</param>
 /// <param name="GpuMemory">For meshes and textures, in megabytes; the renderer's default when left out.</param>
 /// <param name="SurfaceView"><c>Levels</c>, <c>Meshlets</c>, <c>Triangles</c> or <c>Loaded</c> colors surfaces by those.</param>
@@ -722,7 +726,8 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     LightShadows? LightShadows = null, i32 ExtraLights = 0, f32 FrameSeconds = 0, Bloom? Bloom = null,
     AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
     bool Colliders = false, bool Volumes = false, string? Document = null, MeshDetail? MeshDetail = null,
-    SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null, Reflections? Reflections = null)
+    SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null, Reflections? Reflections = null,
+    DepthOfField? DepthOfField = null)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -734,6 +739,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
             new JsonStringEnumConverter<ToneMapper>(),
             new JsonStringEnumConverter<RenderPath>(),
             new JsonStringEnumConverter<SurfaceView>(),
+            new JsonStringEnumConverter<DefocusBlur>(),
             new JsonStringEnumConverter<ParticleEffectKind>(),
             new VectorConverter(),
         },

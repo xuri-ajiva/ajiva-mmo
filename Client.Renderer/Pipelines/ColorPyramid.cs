@@ -54,6 +54,12 @@ internal sealed class ColorPyramid : IDisposable
     /// <summary>All levels of the last <see cref="Build"/>.</summary>
     public TextureView View => _levels.View;
 
+    /// <summary>Makes <see cref="View"/> valid before the first <see cref="Build"/> for an image of this size.</summary>
+    public void EnsureSize(u32 width, u32 height)
+    {
+        if (_levels.EnsureSize(width, height)) _image = null;
+    }
+
     /// <summary>Records filling every level from <paramref name="image"/>.</summary>
     public void Build(CommandEncoder commands, TextureView image, u32 width, u32 height, PassTimestampWrites? timestamps)
     {

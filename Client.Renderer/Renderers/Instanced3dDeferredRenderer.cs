@@ -79,6 +79,7 @@ public class Instanced3dDeferredRenderer(
         SkyLight = new();
         Fog = new();
         Bloom = new();
+        DepthOfField = new();
         AutoExposure = new();
         ColorGrading = new();
         Reflections = new();
@@ -97,6 +98,7 @@ public class Instanced3dDeferredRenderer(
         _fogPipeline?.ResetHistory();
         _indirectLightPipeline?.ResetHistory();
         _reflectionPipeline?.ResetHistory();
+        _defocusPipeline?.ResetHistory();
     }
 
     /// <summary>Puts the fog back to where it was before the wind carried it, and lights that move back to where they started.</summary>
@@ -128,6 +130,7 @@ public class Instanced3dDeferredRenderer(
     private FogPipeline? _fogPipeline;
     private SceneMergePipeline? _sceneMergePipeline;
     private ExposurePipeline? _exposurePipeline;
+    private DefocusPipeline? _defocusPipeline;
     private BlurChain? _bloomBlur;
     private CompositorPipeline? _compositorPipeline;
     private PbrPipeline? _pbrPipeline;
@@ -171,6 +174,9 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>The glow around bright things; read every frame.</summary>
     public Bloom Bloom { get; set; } = new();
+
+    /// <summary>The blur of what is out of focus; read every frame.</summary>
+    public DepthOfField DepthOfField { get; set; } = new();
 
     /// <summary>How opaque meshes are lit; read every frame.</summary>
     public RenderPath RenderPath { get; set; } = RenderPath.VisibilityBuffer;
@@ -323,7 +329,7 @@ public class Instanced3dDeferredRenderer(
     }
 
     [TraceInterception]
-    [MemberNotNull(nameof(_fogPipeline), nameof(_sceneMergePipeline), nameof(_exposurePipeline), nameof(_bloomBlur),
+    [MemberNotNull(nameof(_fogPipeline), nameof(_sceneMergePipeline), nameof(_exposurePipeline), nameof(_defocusPipeline), nameof(_bloomBlur),
         nameof(_compositorPipeline), nameof(_pbrPipeline), nameof(_forwardPipeline),
         nameof(_samplingPipeline), nameof(_transparentPipeline), nameof(_particlePipeline), nameof(_gizmoPipeline),
         nameof(_indirectLightPipeline), nameof(_sunShadowPipeline), nameof(_meshletPipeline), nameof(_cameraView),
@@ -449,6 +455,13 @@ public class Instanced3dDeferredRenderer(
         {
             _exposurePipeline?.Dispose();
             _exposurePipeline = new ExposurePipeline(_loader, exposureShaders);
+        }
+
+        var defocusShaders = DefocusShaders.From(_shaderManager);
+        if (_defocusPipeline?.IsUpToDate(defocusShaders) != true)
+        {
+            _defocusPipeline?.Dispose();
+            _defocusPipeline = new DefocusPipeline(_loader, defocusShaders);
         }
 
         var blurShaders = BlurShaders.From(_shaderManager);
@@ -741,6 +754,7 @@ public class Instanced3dDeferredRenderer(
         ColorGrading = resolved.ColorGrading;
         AutoExposure = resolved.AutoExposure;
         Bloom = resolved.Bloom;
+        DepthOfField = resolved.DepthOfField;
         IndirectLighting = resolved.IndirectLighting;
         AmbientColor = resolved.AmbientColor;
         Reflections = resolved.Reflections;
@@ -1079,6 +1093,9 @@ public class Instanced3dDeferredRenderer(
                 GpuTimer?.Pass(RenderPassNames.SceneMerge));
             _exposurePipeline.Adjust(commands, queue, merged, width, height, AutoExposure, ColorGrading.Exposure,
                 info.DeltaTime, AutoExposure.Enabled ? GpuTimer?.Pass(RenderPassNames.Exposure) : null);
+            if (DepthOfField.Enabled)
+                merged = _defocusPipeline.Apply(commands, queue, DepthOfField, _view.ProjectionMatrix, merged, depth.DepthOnlyView, width, height,
+                    info.DeltaTime, GpuTimer);
             var blurred = merged;
             if (Bloom.Enabled && Bloom.Strength > 0)
             {
@@ -1146,6 +1163,7 @@ public class Instanced3dDeferredRenderer(
         _fogPipeline?.Dispose();
         _sceneMergePipeline?.Dispose();
         _exposurePipeline?.Dispose();
+        _defocusPipeline?.Dispose();
         _bloomBlur?.Dispose();
         _compositorPipeline?.Dispose();
         _pbrPipeline?.Dispose();
@@ -1174,6 +1192,7 @@ public class Instanced3dDeferredRenderer(
         _fogPipeline = null;
         _sceneMergePipeline = null;
         _exposurePipeline = null;
+        _defocusPipeline = null;
         _bloomBlur = null;
         _compositorPipeline = null;
         _pbrPipeline = null;

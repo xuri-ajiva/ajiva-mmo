@@ -53,6 +53,13 @@ internal static class EnvironmentInspector
             JsonFields.Drag(bloom, "strength", "Strength", Defaults.Bloom.Strength, 0.005f, 0, 2) |
             JsonFields.Drag(bloom, "threshold", "Threshold", Defaults.Bloom.Threshold, 0.02f, 0, 20) |
             JsonFields.Drag(bloom, "knee", "Knee", Defaults.Bloom.Knee, 0.01f, 0, 5)),
+        ("depthOfField", "Depth of field", lens =>
+            JsonFields.Checkbox(lens, "enabled", "Enabled", true) |
+            JsonFields.Drag(lens, "aperture", "Aperture", Defaults.DepthOfField.Aperture, 0.002f, 0, 2) |
+            JsonFields.Drag(lens, "focusDistance", "Focus (m, 0 finds it)", Defaults.DepthOfField.FocusDistance, 0.02f, 0, 1000) |
+            JsonFields.Drag(lens, "focusSeconds", "Seconds to focus", Defaults.DepthOfField.FocusSeconds, 0.01f, 0, 10) |
+            JsonFields.Slider(lens, "mostBlur", "Widest blur", Defaults.DepthOfField.MostBlur, 0, 0.15f, "%.3f") |
+            JsonFields.Choice(lens, "blur", "Blur", Defaults.DepthOfField.Blur)),
         ("indirectLighting", "Indirect lighting", indirect =>
             JsonFields.Checkbox(indirect, "enabled", "Enabled", Defaults.IndirectLighting.Enabled) |
             JsonFields.Drag(indirect, "radius", "Radius", Defaults.IndirectLighting.Radius, 0.05f, 0.1f, 50) |
