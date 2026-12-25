@@ -78,6 +78,7 @@ public sealed class RenderSettingsWidgets(
         RenderBloom();
         RenderAutoExposure();
         RenderColorGrading();
+        RenderCameraLook();
         RenderAllPasses();
     }
 
@@ -116,7 +117,7 @@ public sealed class RenderSettingsWidgets(
         var (name, about, passes) = renderer.RenderPath switch
         {
             RenderPath.VisibilityBuffer => ("Visibility buffer",
-                "Draws only which triangle is visible, 4x MSAA, then shades each visible surface once per pixel.",
+                "Draws only which triangle is visible, multisampled, then shades each visible surface once per pixel.",
                 (string[])[RenderPassNames.LightCulling, RenderPassNames.Visibility, RenderPassNames.VisibilityResolve,
                     RenderPassNames.SurfaceSorting, RenderPassNames.MaterialShading, RenderPassNames.IndirectComposite]),
             RenderPath.ForwardPlus => ("Forward+",
@@ -136,6 +137,21 @@ public sealed class RenderSettingsWidgets(
         if (ImGui.RadioButton("Deferred", renderer.RenderPath == RenderPath.Deferred))
             renderer.RenderPath = RenderPath.Deferred;
         ImGui.TextColored(Muted, about);
+        if (renderer.RenderPath == RenderPath.VisibilityBuffer)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.Text("Samples per pixel");
+            foreach (var (label, sampling) in (ReadOnlySpan<(string, EdgeSampling)>)
+                     [("Automatic", EdgeSampling.Automatic), ("4", EdgeSampling.Normal), ("16", EdgeSampling.Fine)])
+            {
+                ImGui.SameLine();
+                if (ImGui.RadioButton(label, renderer.EdgeSampling == sampling)) renderer.EdgeSampling = sampling;
+            }
+
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip("16 shows single hairs without dots. Automatic uses it while hair is in view.");
+            ImGui.TextColored(Muted, renderer.HasFineEdges ? "Now 16" : "Now 4");
+        }
+
         PassTimes(passes);
     }
 
@@ -562,12 +578,34 @@ public sealed class RenderSettingsWidgets(
         var saturation = grading.Saturation;
         if (ImGui.SliderFloat("Saturation", ref saturation, 0f, 2f))
             renderer.ColorGrading = renderer.ColorGrading with { Saturation = saturation };
+        var (temperature, tint, blackPoint) = (grading.Temperature, grading.Tint, grading.BlackPoint);
+        if (ImGui.SliderFloat("Temperature", ref temperature, -1f, 1f))
+            renderer.ColorGrading = renderer.ColorGrading with { Temperature = temperature };
+        if (ImGui.SliderFloat("Tint", ref tint, -1f, 1f)) renderer.ColorGrading = renderer.ColorGrading with { Tint = tint };
+        if (ImGui.SliderFloat("Black point", ref blackPoint, -0.2f, 0.2f))
+            renderer.ColorGrading = renderer.ColorGrading with { BlackPoint = blackPoint };
+        Tooltip("Above 0 takes haze out of the shadows, below 0 fades them.");
         foreach (var toneMapper in Enum.GetValues<ToneMapper>())
         {
             if (toneMapper != ToneMapper.Clamp) ImGui.SameLine();
             if (ImGui.RadioButton(toneMapper.ToString(), renderer.ColorGrading.ToneMapper == toneMapper))
                 renderer.ColorGrading = renderer.ColorGrading with { ToneMapper = toneMapper };
         }
+    }
+
+    private void RenderCameraLook()
+    {
+        // Part of the compositor's pass, whose time color grading shows.
+        if (!Section("Lens and sensor", "look", null)) return;
+
+        var look = renderer.CameraLook;
+        var (vignette, fringe, sharpness, grain, softness) = (look.Vignette, look.Fringe, look.Sharpness, look.Grain, look.Softness);
+        if (ImGui.SliderFloat("Vignette", ref vignette, 0f, 0.9f)) look = look with { Vignette = vignette };
+        if (ImGui.SliderFloat("Color fringes", ref fringe, 0f, 0.005f, "%.4f")) look = look with { Fringe = fringe };
+        if (ImGui.SliderFloat("Sharpness", ref sharpness, 0f, 2f)) look = look with { Sharpness = sharpness };
+        if (ImGui.SliderFloat("Grain", ref grain, 0f, 0.2f)) look = look with { Grain = grain };
+        if (ImGui.SliderFloat("Soft edges", ref softness, 0f, 1f)) look = look with { Softness = softness };
+        if (look != renderer.CameraLook) renderer.CameraLook = look;
     }
 
     private void RenderAllPasses()

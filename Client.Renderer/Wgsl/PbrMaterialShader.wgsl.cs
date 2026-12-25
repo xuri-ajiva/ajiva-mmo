@@ -122,7 +122,7 @@ public partial class PbrMaterialShader
     [Group(0), BindingMode(BindingType.Comparison)]
     private readonly sampler_comparison uLightShadowSampler = null!;
 
-    // From SurfaceClassifyShader: per pixel the main surface's triangle and how many samples it covers.
+    // From SurfaceClassifyShader: per pixel the main surface's triangle and how many sixteenths it covers.
     [Group(0)] private readonly texture_2d<u32> uSurfaces = null!;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
@@ -191,8 +191,9 @@ public partial class PbrMaterialShader
         return vec3(vertices.Items[vertex + 3u].y, vertices.Items[vertex + 4u]);
     }
 
+    /// <param name="middle">Of what it covers in the pixel, from the pixel's own middle.</param>
     /// <param name="isMain">Whether it is the pixel's main surface, which shows its pattern in detail.</param>
-    private MaterialTargets ShadeTriangle(u32 index, vec4 fragCoord, bool isMain)
+    private MaterialTargets ShadeTriangle(u32 index, vec4 fragCoord, vec2 middle, bool isMain)
     {
         const u32 TEX_BASECOLOR = 1u;
         const u32 TEX_NORMAL = 2u;
@@ -216,7 +217,7 @@ public partial class PbrMaterialShader
         var p1 = transform * vec4(vertices.Items[v1], zu1.x, 1.0f);
         var p2 = transform * vec4(vertices.Items[v2], zu2.x, 1.0f);
         var viewProjection = ubScene.Projection * ubScene.View;
-        var at = BarycentricsAt(viewProjection * p0, viewProjection * p1, viewProjection * p2, fragCoord.xy);
+        var at = BarycentricsAt(viewProjection * p0, viewProjection * p1, viewProjection * p2, fragCoord.xy + middle);
         var P = ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, at.Weights);
 
         // Upper 3x3 of the model matrix; right for rotation and uniform scale only.
@@ -427,10 +428,15 @@ public partial class PbrMaterialShader
             var toLamp = normalize(toLight);
             // No closer than a centimetre: the lit color would exceed what half floats hold.
             var radiance = light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, toLamp) / max(distanceSqr, 1e-4f));
-            if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
+            // Light in skin and hair reaches around into the side that looks away from the lamp, which has a shadow too.
+            var around = material.Subsurface * mix(1.0f, 0.0f, step(1e-4f, material.Knit));
+            var reaches = dot(N, toLight) > 0.0f || around.x + material.Strands > 0.0f;
+            if (light.ShadowMap != 0u && reaches)
             {
-                radiance = radiance * ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
+                var shadow = ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
                     uLightShadowSampler, P, geometricNormal, turn);
+                // The border of a shadow on skin is red: that light gets the furthest below it.
+                radiance = radiance * mix(vec3(shadow), vec3(sqrt(shadow)), clamp(around, vec3(0.0f), vec3(1.0f)));
             }
 
             var spread = light.Size / sqrt(max(distanceSqr, 1e-4f));
@@ -549,7 +555,7 @@ public partial class PbrMaterialShader
     [FragmentShader]
     public MaterialTargets fs_main(Varyings v)
     {
-        const f32 sampleCount = 4.0f; // VisibilityPipeline.SampleCount
+        const f32 whole = 16.0f; // Coverage is in sixteenths of a pixel.
         var id = v.Id;
         var coverage = v.BucketOrCoverage & 2147483647u;
         var isMain = id == 0u;
@@ -565,8 +571,10 @@ public partial class PbrMaterialShader
             }
         }
 
-        var shaded = ShadeTriangle(id - 1u, v.Position, isMain);
-        var share = f32(coverage) / sampleCount;
+        // See SurfaceClassifyShader.PackCoverage.
+        var middle = (vec2(f32((coverage >> 8) & 255u), f32((coverage >> 16) & 255u)) - 127.0f) / 254.0f;
+        var shaded = ShadeTriangle(id - 1u, v.Position, middle, isMain);
+        var share = f32(coverage & 255u) / whole;
         var worldNormal = vec4(0.0f);
         if (isMain)
         {

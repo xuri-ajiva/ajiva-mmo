@@ -195,7 +195,7 @@ public static partial class SurfacePatterns
     {
         const f32 grain = 0.009f;
         const f32 chip = 0.027f;
-        var film = wetness * smoothstep(0.34f, 0.74f, Uneven(at * 0.33f));
+        var film = wetness * smoothstep(0.05f, 1.0f, Uneven(at * 0.33f));
         var tone = 0.8f + 0.4f * Noise(at * 0.6f + 11.0f);
 
         var fine = Resolved(grain, pixel);
@@ -234,7 +234,7 @@ public static partial class SurfacePatterns
         var dull = mix(0.9f, 0.23f, wetness);
         // Bumps too small to see spread reflections instead.
         var rough = sqrt(dull * dull + bumps * bumps * 0.35f * (1.0f - fine));
-        return new PatternedSurface(color, mix(rough, 0.11f, film), bent);
+        return new PatternedSurface(color, mix(rough, 0.15f, film), bent);
     }
 
     /// <summary>
@@ -292,10 +292,12 @@ public static partial class SurfacePatterns
             var bend = vec2(Noise(at * 60.0f), Noise(at * 60.0f + 31.0f)) - 0.5f;
             var stone = Stones(at / size + bend * 0.5f);
             var small = Stones(at / (size * 0.36f) + 13.0f);
-            var top = smoothstep(0.1f, 0.42f, stone.z);
+            // Some lie deeper in the grit than others, so that they don't look laid.
+            var sunk = Noise(at * 47.0f + 53.0f);
+            var top = smoothstep(0.02f + 0.3f * sunk, 0.3f + 0.35f * sunk, stone.z);
             var kind = fract(stone.w * 17.31f);
-            var big = (0.6f + 0.6f * stone.w) * (0.55f + 0.75f * smoothstep(0.1f, 0.6f, stone.z)) * mix(vec3(0.92f, 0.98f, 1.08f), vec3(1.12f, 1.0f, 0.86f), kind);
-            var grit = vec3(0.16f + 0.4f * small.w) * smoothstep(0.0f, 0.4f, small.z);
+            var big = (0.6f + 0.6f * stone.w) * (0.75f + 0.45f * smoothstep(0.1f, 0.6f, stone.z)) * mix(vec3(0.92f, 0.98f, 1.08f), vec3(1.12f, 1.0f, 0.86f), kind);
+            var grit = vec3(0.3f + 0.55f * small.w) * smoothstep(-0.05f, 0.4f, small.z);
             color = color * mix(average, mix(grit, big, top) * 1.45f, shown);
             // Each stone lies its own way.
             var way = vec2(stone.w, kind) * 2.0f - 1.0f;

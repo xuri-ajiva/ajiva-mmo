@@ -112,9 +112,13 @@ public partial class SceneMergeShader
         var lastDepth = 0.0f;
         var maxSampleDepth = 0.0f;
         var last = vec4(0.0f, 0.0f, 0.0f, 1.0f);
-        for (var i = 0u; i < ub.DepthSamples; i++)
+        // The visibility buffer can have several texels for a pixel.
+        var across = textureDimensions(uSampleDepths).x / textureDimensions(uDepth).x;
+        for (var i = 0u; i < ub.DepthSamples * across * across; i++)
         {
-            var depth = textureLoad(uSampleDepths, pixel, i32(i));
+            var texel = i / ub.DepthSamples;
+            var depth = textureLoad(uSampleDepths, pixel * i32(across) + vec2i(i32(texel % across), i32(texel / across)),
+                i32(i % ub.DepthSamples));
             if (depth > 0.0f)
             {
                 maxSampleDepth = max(maxSampleDepth, depth);

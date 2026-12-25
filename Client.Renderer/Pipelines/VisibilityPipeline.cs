@@ -41,8 +41,14 @@ internal readonly record struct VisibilityShaders(IVisibilityShader Visibility, 
 [ExcludeFromInterception]
 internal sealed class VisibilityPipeline : IDisposable
 {
-    /// <summary>Samples per pixel; <c>sampleCount</c> in the shaders.</summary>
+    /// <summary>Samples per texel of the visibility buffer; <c>sampleCount</c> in the shaders.</summary>
     public const u32 SampleCount = 4;
+
+    /// <summary>
+    /// How many texels of the visibility buffer a pixel is wide: 2 gives 16 samples per pixel, for hair and other things
+    /// thinner than one. What is lit stays each surface once per pixel. Set it before a frame's first pass.
+    /// </summary>
+    public u32 TexelsAcross { get; set; } = 1;
 
     private const u32 TileSize = 8; // Workgroup of SurfaceClassifyShader, tileSize in PbrMaterialShader
 
@@ -381,7 +387,7 @@ internal sealed class VisibilityPipeline : IDisposable
         if (!view.Drawable) return;
         pass.SetPipeline(_resolvePipeline);
         pass.SetBindGroup(0, Keep(_shaders.Resolve.CreateBindGroup0(_loader.Gpu.Device, _resolveLayout, _idsView!,
-            _depthView!)));
+            _depthView!, _tileUniforms.Buffer, ubOffset: _tileUniforms.OffsetBytes, ubSize: _tileUniforms.Size)));
         _materials.BindScene(pass, view);
         pass.Draw(3, 1, 0, 0);
     }
@@ -397,13 +403,14 @@ internal sealed class VisibilityPipeline : IDisposable
             TileCounts = tileCounts,
             BucketCount = bucketCount,
             SetLength = (bucketCount + 31) / 32,
+            TexelsAcross = TexelsAcross,
         };
         queue.WriteBuffer(_tileUniforms.Buffer, _tileUniforms.OffsetBytes,
             new ReadOnlySpan<TileUniforms>(ref uniforms));
 
         var setsSize = (u64)tileCount * uniforms.SetLength * sizeof(u32);
         var totalsSize = (u64)(bucketCount + 1) * sizeof(u32);
-        var workSize = (u64)tileCount * WorkPerTile * WorkSize;
+        var workSize = (u64)tileCount * WorkPerTile * TexelsAcross * WorkSize;
         var sets = _bucketSets.Ensure(setsSize);
         var totals = _totals.Ensure(totalsSize);
         var unsorted = _unsorted.Ensure(workSize);
@@ -417,7 +424,7 @@ internal sealed class VisibilityPipeline : IDisposable
             { Label = "Visibility_Surfaces", TimestampWrites = timestamps });
         pass.SetPipeline(_classifyPipeline);
         pass.SetBindGroup(0, Keep(_shaders.Classify.CreateBindGroup0(device, _classifyLayout,
-            _lighting.SceneUniforms.Buffer, _tileUniforms.Buffer, _idsView!, _loader.SceneBuffers.Instances.Buffer,
+            _lighting.SceneUniforms.Buffer, _tileUniforms.Buffer, _idsView!, _depthView!, _loader.SceneBuffers.Instances.Buffer,
             view.Visible, _loader.SceneBuffers.MeshletData.Buffer, _loader.SceneBuffers.Vertices.Buffer, sets, unsorted,
             totals, _surfacesView!, ubSceneOffset: _lighting.SceneUniforms.OffsetBytes,
             ubSceneSize: _lighting.SceneUniforms.Size, ubOffset: _tileUniforms.OffsetBytes, ubSize: _tileUniforms.Size)));
@@ -439,11 +446,11 @@ internal sealed class VisibilityPipeline : IDisposable
 
     private void EnsureTargets(u32 width, u32 height)
     {
-        if (_ids is not null && _size == (width, height)) return;
+        if (_ids is not null && _size == (width, height) && _ids.GetWidth() == width * TexelsAcross) return;
 
         ReleaseTargets();
-        _ids = Create("Visibility Ids", IdFormat, SampleCount);
-        _depth = Create("Visibility Depth", DepthFormat, SampleCount);
+        _ids = Create("Visibility Ids", IdFormat, SampleCount, across: TexelsAcross);
+        _depth = Create("Visibility Depth", DepthFormat, SampleCount, across: TexelsAcross);
         _directLight = Create("Visibility Direct Light", LightFormat, 1);
         _mirroredSky = Create("Visibility Mirrored Sky", LightFormat, 1);
         _surfaces = Create("Visibility Surfaces", TextureFormat.RG32Uint, 1, TextureUsage.StorageBinding);
@@ -453,12 +460,12 @@ internal sealed class VisibilityPipeline : IDisposable
         _size = (width, height);
 
         Texture Create(string label, TextureFormat format, u32 samples,
-            TextureUsage written = TextureUsage.RenderAttachment) => _loader.Gpu.Device.CreateTexture(new TextureDescriptor
+            TextureUsage written = TextureUsage.RenderAttachment, u32 across = 1) => _loader.Gpu.Device.CreateTexture(new TextureDescriptor
         {
             Label = label,
             Usage = written | TextureUsage.TextureBinding,
             Dimension = TextureDimension.D2,
-            Size = new Extent3D(width, height, 1),
+            Size = new Extent3D(width * across, height * across, 1),
             Format = format,
             MipLevelCount = 1,
             SampleCount = samples,

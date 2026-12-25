@@ -81,7 +81,8 @@ public sealed partial record LevelEnvironment(
     [property: PaddingFree<Vector3>] Vector3? AmbientColor = null,
     LevelReflections? Reflections = null,
     LevelRain? Rain = null,
-    LevelDepthOfField? DepthOfField = null);
+    LevelDepthOfField? DepthOfField = null,
+    LevelCameraLook? CameraLook = null);
 
 [MemoryPackable]
 public sealed partial record LevelSun(
@@ -127,7 +128,19 @@ public sealed partial record LevelColorGrading(
     [property: PaddingFree<f32>] f32? Exposure = null,
     [property: PaddingFree<LevelToneMapper>] LevelToneMapper? ToneMapper = null,
     [property: PaddingFree<f32>] f32? Contrast = null,
-    [property: PaddingFree<f32>] f32? Saturation = null);
+    [property: PaddingFree<f32>] f32? Saturation = null,
+    [property: PaddingFree<f32>] f32? Temperature = null,
+    [property: PaddingFree<f32>] f32? Tint = null,
+    [property: PaddingFree<f32>] f32? BlackPoint = null);
+
+/// <summary>What the lens and sensor of a camera do to the picture; 0 for none.</summary>
+[MemoryPackable]
+public sealed partial record LevelCameraLook(
+    [property: PaddingFree<f32>] f32? Vignette = null,
+    [property: PaddingFree<f32>] f32? Fringe = null,
+    [property: PaddingFree<f32>] f32? Sharpness = null,
+    [property: PaddingFree<f32>] f32? Grain = null,
+    [property: PaddingFree<f32>] f32? Softness = null);
 
 [MemoryPackable]
 public sealed partial record LevelAutoExposure(

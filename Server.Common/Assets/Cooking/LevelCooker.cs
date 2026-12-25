@@ -1008,7 +1008,8 @@ public sealed class LevelCooker(
                     f.StartDistance, f.FadeDistance, f.TemporalBlend, f.BeamSaturation, f.Patchiness, f.PatchSize,
                     f.Wind is null ? null : ToVector3(f.Wind, Vector3.Zero, $"{context}.environment.fog.wind"))
                 : null,
-            ColorGrading: env.ColorGrading is { } cg ? new LevelColorGrading(cg.Exposure, cg.ToneMapper, cg.Contrast, cg.Saturation) : null,
+            ColorGrading: env.ColorGrading is { } cg ? new LevelColorGrading(
+                cg.Exposure, cg.ToneMapper, cg.Contrast, cg.Saturation, cg.Temperature, cg.Tint, cg.BlackPoint) : null,
             AutoExposure: env.AutoExposure is { } ae
                 ? new LevelAutoExposure(ae.Enabled, ae.Strength, ae.Compensation, ae.Least, ae.Most, ae.BrightenSeconds, ae.DarkenSeconds)
                 : null,
@@ -1025,7 +1026,8 @@ public sealed class LevelCooker(
             Rain: env.Rain is { } rain ? new LevelRain(rain.Strength) : null,
             DepthOfField: env.DepthOfField is { } lens
                 ? new LevelDepthOfField(lens.Enabled, lens.Aperture, lens.FocusDistance, lens.FocusSeconds, lens.MostBlur, lens.Blur)
-                : null);
+                : null,
+            CameraLook: env.CameraLook is { } look ? new LevelCameraLook(look.Vignette, look.Fringe, look.Sharpness, look.Grain, look.Softness) : null);
     }
 
     private static AssetChannels? ParseChannels(JsonElement? element, string context)
@@ -1158,7 +1160,8 @@ public sealed class LevelCooker(
         f32[]? AmbientColor = null,
         LevelReflectionsSource? Reflections = null,
         LevelRainSource? Rain = null,
-        LevelDepthOfFieldSource? DepthOfField = null);
+        LevelDepthOfFieldSource? DepthOfField = null,
+        LevelCameraLookSource? CameraLook = null);
 
     private sealed record LevelSunSource(f32? TimeOfDay = null, f32? SunriseHeading = null);
     private sealed record LevelSkySource(bool? Enabled = null, f32? Brightness = null, string? Cubemap = null, f32? Overcast = null);
@@ -1183,7 +1186,9 @@ public sealed class LevelCooker(
         f32[]? Wind = null);
 
     private sealed record LevelColorGradingSource(f32? Exposure = null, LevelToneMapper? ToneMapper = null, f32? Contrast = null,
-        f32? Saturation = null);
+        f32? Saturation = null, f32? Temperature = null, f32? Tint = null, f32? BlackPoint = null);
+
+    private sealed record LevelCameraLookSource(f32? Vignette = null, f32? Fringe = null, f32? Sharpness = null, f32? Grain = null, f32? Softness = null);
 
     private sealed record LevelAutoExposureSource(
         bool? Enabled = null,

@@ -12,7 +12,12 @@ public partial struct TileUniforms(
     uvec2 tileCounts,
     u32 bucketCount,
     // u32s of one tile's bucket set.
-    u32 setLength
+    u32 setLength,
+    // Texels of the visibility buffer beside each other in a pixel, each with 4 samples.
+    u32 texelsAcross,
+    u32 padding0,
+    u32 padding1,
+    u32 padding2
 );
 
 /// <summary>
@@ -23,7 +28,7 @@ public partial struct TileUniforms(
 public partial struct SurfaceWork(
     // Of the tile or pixel, y in the upper 16 bits.
     u32 position,
-    // For a tile its bucket. For a pixel how many samples the surface covers, with the top bit set.
+    // For a tile its bucket. For a pixel how many sixteenths of it the surface covers, with the top bit set.
     u32 bucketOrCoverage,
     // For a pixel the surface's triangle.
     u32 id

@@ -10,7 +10,8 @@ using static BuiltIn;
 #pragma warning disable CS0649 // Field is never assigned to, and will always have its default value
 
 /// <summary>
-/// Adds the bloom to the exposed scene, tone maps it, encodes sRGB for the screen, and then blends it over a checkerboard, which
+/// Adds the bloom to the exposed scene, does what a camera would (see <see cref="Client.Renderer.CameraLook"/>), tone maps it,
+/// encodes sRGB for the screen, and then blends it over a checkerboard, which
 /// shows where there is no sky, and puts the overlay on top; the colors of both are already meant for the screen.
 /// </summary>
 /// <remarks>
@@ -18,6 +19,7 @@ using static BuiltIn;
 /// checkerboard stay smooth.
 /// </remarks>
 [GenerateShader]
+[WgslImport(typeof(ParticleCommon))]
 public partial class CompositorShader
 {
     public partial struct CompositeVaryings(
@@ -29,7 +31,18 @@ public partial class CompositorShader
         f32 bloomStrength,
         // See Client.Renderer.ColorGrading; both 1 for none.
         f32 contrast,
-        f32 saturation
+        f32 saturation,
+        // Multiplies linear light.
+        vec4 whiteBalance,
+        // See Client.Renderer.CameraLook; all 0 for none.
+        f32 vignette,
+        f32 fringe,
+        f32 sharpness,
+        f32 grain,
+        u32 grainSeed,
+        f32 blackPoint,
+        f32 softness,
+        f32 padding1
     );
 
     [Group(0), BindingMode(BindingType.Uniform)]
@@ -119,6 +132,7 @@ public partial class CompositorShader
         }
 
         var screen = vec3(SrgbEncode(mapped.r), SrgbEncode(mapped.g), SrgbEncode(mapped.b));
+        screen = clamp((screen - ub.BlackPoint) / (1.0f - ub.BlackPoint), vec3(0.0f), vec3(1.0f));
         if (ub.Contrast != 1.0f || ub.Saturation != 1.0f)
         {
             screen = pow(screen, vec3(max(ub.Contrast, 0.01f)));
@@ -129,17 +143,110 @@ public partial class CompositorShader
         return screen;
     }
 
+    /// <summary>About how bright a pixel looks from 0 to 1, however bright its light is.</summary>
+    private f32 Perceived(ivec2 pixel, ivec2 last)
+    {
+        var luminance = dot(textureLoad(uScene, clamp(pixel, vec2i(0), last), 0).rgb, vec3(0.2126f, 0.7152f, 0.0722f));
+        return sqrt(max(luminance, 0.0f) / (1.0f + max(luminance, 0.0f)));
+    }
+
+    /// <summary>How much brighter a pixel looks than those around it, within limits.</summary>
+    private f32 Detail(ivec2 pixel, ivec2 last)
+    {
+        var around = Perceived(pixel + vec2i(1, 0), last) + Perceived(pixel - vec2i(1, 0), last)
+            + Perceived(pixel + vec2i(0, 1), last) + Perceived(pixel - vec2i(0, 1), last);
+        return clamp(Perceived(pixel, last) - around * 0.25f, -0.08f, 0.08f);
+    }
+
+    /// <summary>
+    /// The pixel mixed with its neighbors, along an edge rather than across it. Of display colors: averaged light has the
+    /// brightest sample win, and dark hair in front of a lamp keeps its steps.
+    /// </summary>
+    /// <param name="bloom">That of the pixel itself, for all.</param>
+    /// <param name="gain">What the light is multiplied by after the bloom.</param>
+    private vec3 Softened(vec3 shown, ivec2 pixel, ivec2 last, vec3 bloom, vec3 gain)
+    {
+        var topLeft = Perceived(pixel + vec2i(-1, -1), last);
+        var topRight = Perceived(pixel + vec2i(1, -1), last);
+        var bottomLeft = Perceived(pixel + vec2i(-1, 1), last);
+        var bottomRight = Perceived(pixel + vec2i(1, 1), last);
+        var right = topRight + bottomRight + 2.0f * Perceived(pixel + vec2i(1, 0), last);
+        var left = topLeft + bottomLeft + 2.0f * Perceived(pixel - vec2i(1, 0), last);
+        var bottom = bottomLeft + bottomRight + 2.0f * Perceived(pixel + vec2i(0, 1), last);
+        var top = topLeft + topRight + 2.0f * Perceived(pixel - vec2i(0, 1), last);
+        var slope = vec2f(right - left, bottom - top) * 0.25f;
+        var steep = length(slope);
+        var across = slope / max(steep, 1e-4f);
+        var edge = clamp(steep * 4.0f - 0.2f, 0.0f, 1.0f);
+        var sum = shown;
+        var weights = 1.0f;
+        for (var i = 0; i < 9; i++)
+        {
+            if (i == 4)
+            {
+                continue;
+            }
+
+            var step = vec2i(i % 3 - 1, i / 3 - 1);
+            var offset = vec2f(f32(step.x), f32(step.y));
+            var off = dot(offset, across);
+            var distance = dot(offset, offset);
+            var plain = exp(-2.2f * distance);
+            var along = exp(-1.6f * off * off - 0.35f * (distance - off * off));
+            var weight = mix(plain, along, edge) * ub.Softness;
+            var texel = textureLoad(uScene, clamp(pixel + step, vec2i(0), last), 0);
+            sum += ToScreen((texel.rgb / max(texel.a, 1e-3f) + bloom) * gain) * weight;
+            weights += weight;
+        }
+
+        return sum / weights;
+    }
+
+    /// <summary>From -1 to 1, most often around 0.</summary>
+    private f32 Noise(u32 seed)
+    {
+        var first = ParticleCommon.PcgHash(seed);
+        var second = ParticleCommon.PcgHash(first);
+        return (f32(first >> 8) - f32(second >> 8)) / 16777216.0f;
+    }
+
+    /// <summary>Mostly the same for all colors, a little different for each.</summary>
+    private vec3 Grain(ivec2 pixel)
+    {
+        var seed = ParticleCommon.PcgHash(u32(pixel.x) + ParticleCommon.PcgHash(u32(pixel.y) + ParticleCommon.PcgHash(ub.GrainSeed)));
+        return vec3(Noise(seed)) * 0.75f + vec3(Noise(seed + 1u), Noise(seed + 2u), Noise(seed + 3u)) * 0.5f;
+    }
+
     [FragmentShader]
     public vec4 fs_main(CompositeVaryings v)
     {
         var pixel = vec2i(floor(v.Position.xy));
         var scene = textureLoad(uScene, pixel, 0);
+        var dimensions = textureDimensions(uScene);
+        var size = vec2f(f32(dimensions.x), f32(dimensions.y));
+        var uv = v.Position.xy / size;
+        var fromMiddle = uv - 0.5f;
+        // 1 in the corners.
+        var outwards = dot(fromMiddle, fromMiddle) * 2.0f;
+        if (ub.Fringe > 0.0f)
+        {
+            var shift = fromMiddle * (outwards * ub.Fringe * 1.4142f);
+            var red = textureSampleLevel(uScene, uLinear, uv + shift, 0.0f).r;
+            var blue = textureSampleLevel(uScene, uLinear, uv - shift, 0.0f).b;
+            scene = vec4(red, scene.g, blue, scene.a);
+        }
+
+        var glow = vec3(0.0f);
         if (ub.BloomStrength > 0.0f)
         {
-            var size = textureDimensions(uScene);
-            var bloom = textureSampleLevel(uBloom, uLinear, v.Position.xy / vec2f(f32(size.x), f32(size.y)), 0.0f);
-            scene = vec4(scene.rgb + bloom.rgb * ub.BloomStrength, scene.a);
+            var bloom = textureSampleLevel(uBloom, uLinear, uv, 0.0f);
+            glow = bloom.rgb * ub.BloomStrength;
+            scene = vec4(scene.rgb + glow, scene.a);
         }
+
+        // Falls off with the square of the square, as light on a sensor does.
+        var falloff = 1.0f + (inverseSqrt(1.0f - ub.Vignette) - 1.0f) * outwards;
+        scene = vec4(scene.rgb * ub.WhiteBalance.xyz / (falloff * falloff), scene.a);
 
         var checker = (fract(v.Position.x / 20.0f) < 0.5f) != (fract(v.Position.y / 20.0f) < 0.5f);
         var checkerValue = select(0.0f, 0.25f, checker);
@@ -148,7 +255,25 @@ public partial class CompositorShader
         var screen = background;
         if (scene.a > 0.0f)
         {
-            screen = mix(background, ToScreen(scene.rgb / scene.a), scene.a);
+            var shown = ToScreen(scene.rgb / scene.a);
+            if (ub.Softness > 0.0f)
+            {
+                shown = Softened(shown, pixel, vec2i(dimensions) - 1, glow, ub.WhiteBalance.xyz / (falloff * falloff));
+            }
+
+            if (ub.Sharpness > 0.0f)
+            {
+                shown = shown + Detail(pixel, vec2i(dimensions) - 1) * ub.Sharpness;
+            }
+
+            if (ub.Grain > 0.0f)
+            {
+                var brightness = clamp(dot(shown, vec3(0.2126f, 0.7152f, 0.0722f)), 0.0f, 1.0f);
+                // Little in black, where a camera cuts the noise off, and in white, where it is lost in the light.
+                shown = shown + Grain(pixel) * (ub.Grain * (0.35f + sqrt(brightness)) * (1.0f - 0.8f * brightness));
+            }
+
+            screen = mix(background, clamp(shown, vec3(0.0f), vec3(1.0f)), scene.a);
         }
 
         var overlay = textureLoad(uOverlay, pixel, 0);

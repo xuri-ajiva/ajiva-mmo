@@ -43,7 +43,16 @@ internal static class EnvironmentInspector
             JsonFields.Drag(grading, "exposure", "Exposure", Defaults.ColorGrading.Exposure, 0.01f, 0, 20) |
             JsonFields.Slider(grading, "contrast", "Contrast", Defaults.ColorGrading.Contrast, 0.5f, 2, "%.2f") |
             JsonFields.Slider(grading, "saturation", "Saturation", Defaults.ColorGrading.Saturation, 0, 2, "%.2f") |
+            JsonFields.Slider(grading, "temperature", "Temperature", Defaults.ColorGrading.Temperature, -1, 1, "%.2f") |
+            JsonFields.Slider(grading, "tint", "Tint", Defaults.ColorGrading.Tint, -1, 1, "%.2f") |
+            JsonFields.Slider(grading, "blackPoint", "Black point", Defaults.ColorGrading.BlackPoint, -0.2f, 0.2f, "%.3f") |
             JsonFields.Choice(grading, "toneMapper", "Tone mapper", Defaults.ColorGrading.ToneMapper)),
+        ("cameraLook", "Lens and sensor", look =>
+            JsonFields.Slider(look, "vignette", "Vignette", Defaults.CameraLook.Vignette, 0, 0.9f, "%.2f") |
+            JsonFields.Slider(look, "fringe", "Color fringes", Defaults.CameraLook.Fringe, 0, 0.005f, "%.4f") |
+            JsonFields.Slider(look, "sharpness", "Sharpness", Defaults.CameraLook.Sharpness, 0, 2, "%.2f") |
+            JsonFields.Slider(look, "grain", "Grain", Defaults.CameraLook.Grain, 0, 0.2f, "%.3f") |
+            JsonFields.Slider(look, "softness", "Soft edges", Defaults.CameraLook.Softness, 0, 1, "%.2f")),
         ("autoExposure", "Auto exposure", exposure =>
             JsonFields.Checkbox(exposure, "enabled", "Enabled", Defaults.AutoExposure.Enabled) |
             JsonFields.Slider(exposure, "strength", "Strength", Defaults.AutoExposure.Strength, 0, 1, "%.2f") |

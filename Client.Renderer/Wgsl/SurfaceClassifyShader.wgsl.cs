@@ -50,6 +50,7 @@ public partial class SurfaceClassifyShader
     private TileUniforms ub;
 
     [Group(0)] private readonly texture_multisampled_2d<u32> uVisibility = null!;
+    [Group(0)] private readonly texture_depth_multisampled_2d uDepth = null!;
 
     [Group(0), BindingMode(BindingType.ReadOnlyStorage)]
     private InstancesBuffer instances;
@@ -72,7 +73,7 @@ public partial class SurfaceClassifyShader
     [Group(0), BindingMode(BindingType.Storage)]
     private AtomicU32Buffer totals;
 
-    // Per pixel the main surface's triangle and how many samples it covers.
+    // Per pixel the main surface's triangle and how many sixteenths it covers.
     [Group(0)] private readonly texture_storage_2d<rg32uint, write> uSurfaces = null!;
 
     /// <summary>Where the vertices of a triangle's corners start in <see cref="vertices"/>.</summary>
@@ -141,39 +142,140 @@ public partial class SurfaceClassifyShader
         return visibleMeshlets.Items[(id - 1u) >> 8].Bucket;
     }
 
+    /// <summary>Where a sample is from the middle of the pixel, in pixels. The four of a texel are where WebGPU has them.</summary>
+    private vec2 SamplePlace(i32 at, i32 across)
+    {
+        var place = at / 4;
+        var inTexel = vec2(-0.125f, -0.375f);
+        if (at % 4 == 1)
+        {
+            inTexel = vec2(0.375f, -0.125f);
+        }
+        else if (at % 4 == 2)
+        {
+            inTexel = vec2(-0.375f, 0.125f);
+        }
+        else if (at % 4 == 3)
+        {
+            inTexel = vec2(0.125f, 0.375f);
+        }
+
+        var corner = vec2(f32(place % across), f32(place / across));
+        return (corner + 0.5f + inTexel) / f32(across) - 0.5f;
+    }
+
+    /// <summary>
+    /// Sixteenths of the pixel in 8 bits, then the middle of what is covered, 8 bits for x and y. A surface is lit there: at
+    /// its border the middle of the pixel is beyond it, where a round thing has turned away from what it shows.
+    /// </summary>
+    private u32 PackCoverage(u32 samples, vec2 middle, i32 across)
+    {
+        var place = vec2(0.0f);
+        if (across > 1 && samples > 0u)
+        {
+            place = middle / f32(samples);
+        }
+
+        var steps = vec2u(round(place * 254.0f) + 127.0f);
+        var sixteenths = samples * u32(4 / (across * across));
+        return sixteenths | (steps.x << 8) | (steps.y << 16);
+    }
+
+    private u32 SampleOf(uvec4 ids0, uvec4 ids1, uvec4 ids2, uvec4 ids3, i32 at)
+    {
+        var id = ids0[at & 3];
+        if (at >= 12)
+        {
+            id = ids3[at & 3];
+        }
+        else if (at >= 8)
+        {
+            id = ids2[at & 3];
+        }
+        else if (at >= 4)
+        {
+            id = ids1[at & 3];
+        }
+
+        return id;
+    }
+
     [ComputeShader]
     [WorkgroupSize(8, 8)]
     public void main([Builtin("workgroup_id")] uvec3 group, [Builtin("global_invocation_id")] uvec3 pixel)
     {
-        const i32 sampleCount = 4; // VisibilityPipeline.SampleCount
-        var size = textureDimensions(uVisibility);
+        const i32 texelSamples = 4; // VisibilityPipeline.SampleCount
+        const i32 mostSurfaces = 8;
+        var size = textureDimensions(uSurfaces);
         if (pixel.x < size.x && pixel.y < size.y)
         {
-            var ids = vec4u(0u, 0u, 0u, 0u);
+            var across = i32(ub.TexelsAcross);
+            var sampleCount = across * across * texelSamples;
+            var corner = vec2i(i32(pixel.x), i32(pixel.y)) * across;
+            var ids0 = vec4u(0u, 0u, 0u, 0u);
+            var ids1 = vec4u(0u, 0u, 0u, 0u);
+            var ids2 = vec4u(0u, 0u, 0u, 0u);
+            var ids3 = vec4u(0u, 0u, 0u, 0u);
+            var single = true;
+            // With several texels to a pixel the nearest surface is the main one, as VisibilityResolveShader has its depth.
+            var start = 0;
+            var nearest = -1.0f;
             for (var s = 0; s < sampleCount; s++)
             {
-                var texel = textureLoad(uVisibility, pixel.xy, s);
-                ids[s] = (texel.r << 16) | texel.g;
+                var place = s / texelSamples;
+                var texel = textureLoad(uVisibility, corner + vec2i(place % across, place / across), s % texelSamples);
+                var id = (texel.r << 16) | texel.g;
+                if (place == 0) { ids0[s % 4] = id; }
+                if (place == 1) { ids1[s % 4] = id; }
+                if (place == 2) { ids2[s % 4] = id; }
+                if (place == 3) { ids3[s % 4] = id; }
+                single = single && id == ids0[0];
+                if (across > 1)
+                {
+                    var depth = textureLoad(uDepth, corner + vec2i(place % across, place / across), s % texelSamples);
+                    if (depth > nearest)
+                    {
+                        nearest = depth;
+                        start = s;
+                    }
+                }
             }
 
             // The first is the main one.
-            var surfaces = vec4u(0u, 0u, 0u, 0u);
-            var coverages = vec4u(0u, 0u, 0u, 0u);
+            var surfaces0 = vec4u(0u, 0u, 0u, 0u);
+            var surfaces1 = vec4u(0u, 0u, 0u, 0u);
+            var coverages0 = vec4u(0u, 0u, 0u, 0u);
+            var coverages1 = vec4u(0u, 0u, 0u, 0u);
+            // Sums of where in the pixel their samples are.
+            var middlesX0 = vec4(0.0f);
+            var middlesY0 = vec4(0.0f);
+            var middlesX1 = vec4(0.0f);
+            var middlesY1 = vec4(0.0f);
             var count = 0;
             var mainSurface = new Surface(vec3(0.0f), 0u, vec3(0.0f), 0.0f);
             var latestSurface = new Surface(vec3(0.0f), 0u, vec3(0.0f), 0.0f);
+            if (single)
+            {
+                surfaces0[0] = ids0[0];
+                coverages0[0] = u32(sampleCount) * min(ids0[0], 1u);
+                count = i32(min(ids0[0], 1u)); // None where nothing is.
+                sampleCount = 0;
+            }
+
             for (var s = 0; s < sampleCount; s++)
             {
-                // Once per triangle, at its first sample.
-                var id = ids[s];
+                // Once per triangle, at its first sample from the start on.
+                var id = SampleOf(ids0, ids1, ids2, ids3, (s + start) % sampleCount);
                 var first = s;
                 var covered = 0u;
+                var middle = vec2(0.0f);
                 for (var other = 0; other < sampleCount; other++)
                 {
-                    if (ids[other] == id)
+                    if (SampleOf(ids0, ids1, ids2, ids3, other) == id)
                     {
-                        first = min(first, other);
+                        first = min(first, (other + sampleCount - start) % sampleCount);
                         covered = covered + 1u;
+                        middle += SamplePlace(other, across);
                     }
                 }
 
@@ -182,39 +284,69 @@ public partial class SurfaceClassifyShader
                     continue;
                 }
 
-                // A triangle covering every sample has nothing to be merged with.
-                if (covered < u32(sampleCount))
+                var surface = SurfaceAt(id - 1u, vec2(f32(pixel.x), f32(pixel.y)) + 0.5f);
+                if (count > 0 && SameSurface(surface, mainSurface))
                 {
-                    var surface = SurfaceAt(id - 1u, vec2(f32(pixel.x), f32(pixel.y)) + 0.5f);
-                    if (count > 0 && SameSurface(surface, mainSurface))
-                    {
-                        coverages[0] = coverages[0] + covered;
-                        continue;
-                    }
-
-                    if (count > 1 && SameSurface(surface, latestSurface))
-                    {
-                        coverages[count - 1] = coverages[count - 1] + covered;
-                        continue;
-                    }
-
-                    if (count == 0)
-                    {
-                        mainSurface = surface;
-                    }
-
-                    latestSurface = surface;
+                    coverages0[0] = coverages0[0] + covered;
+                    middlesX0[0] = middlesX0[0] + middle.x;
+                    middlesY0[0] = middlesY0[0] + middle.y;
+                    continue;
                 }
 
-                surfaces[count] = id;
-                coverages[count] = covered;
+                var intoLatest = count > 1 && SameSurface(surface, latestSurface);
+                if (intoLatest || count == mostSurfaces)
+                {
+                    // Past the most, what is left takes the look of the last one: only hair gets there.
+                    if (count > 4)
+                    {
+                        coverages1[count - 5] = coverages1[count - 5] + covered;
+                        middlesX1[count - 5] = middlesX1[count - 5] + middle.x;
+                        middlesY1[count - 5] = middlesY1[count - 5] + middle.y;
+                    }
+                    else
+                    {
+                        coverages0[count - 1] = coverages0[count - 1] + covered;
+                        middlesX0[count - 1] = middlesX0[count - 1] + middle.x;
+                        middlesY0[count - 1] = middlesY0[count - 1] + middle.y;
+                    }
+
+                    continue;
+                }
+
+                if (count == 0)
+                {
+                    mainSurface = surface;
+                }
+
+                latestSurface = surface;
+                if (count >= 4)
+                {
+                    surfaces1[count - 4] = id;
+                    coverages1[count - 4] = covered;
+                    middlesX1[count - 4] = middle.x;
+                    middlesY1[count - 4] = middle.y;
+                }
+                else
+                {
+                    surfaces0[count] = id;
+                    coverages0[count] = covered;
+                    middlesX0[count] = middle.x;
+                    middlesY0[count] = middle.y;
+                }
+
                 count = count + 1;
             }
 
-            textureStore(uSurfaces, pixel.xy, vec4u(surfaces[0], coverages[0], 0u, 0u));
+            for (var k = 0; k < 4; k++)
+            {
+                coverages0[k] = PackCoverage(coverages0[k], vec2(middlesX0[k], middlesY0[k]), across);
+                coverages1[k] = PackCoverage(coverages1[k], vec2(middlesX1[k], middlesY1[k]), across);
+            }
+
+            textureStore(uSurfaces, pixel.xy, vec4u(surfaces0[0], coverages0[0], 0u, 0u));
             if (count > 0)
             {
-                var bucket = BucketOf(surfaces[0]);
+                var bucket = BucketOf(surfaces0[0]);
                 var word = (group.y * ub.TileCounts.x + group.x) * ub.SetLength + bucket / 32u;
                 var bit = 1u << (i32)(bucket & 31u);
                 if ((atomicOr(ref bucketSets.Items[word], bit) & bit) == 0u)
@@ -225,7 +357,15 @@ public partial class SurfaceClassifyShader
 
             for (var k = 1; k < count; k++)
             {
-                AddWork(new SurfaceWork(pixel.x | (pixel.y << 16), coverages[k] | 2147483648u, surfaces[k]), BucketOf(surfaces[k]));
+                var id = surfaces0[k & 3];
+                var coverage = coverages0[k & 3];
+                if (k >= 4)
+                {
+                    id = surfaces1[k & 3];
+                    coverage = coverages1[k & 3];
+                }
+
+                AddWork(new SurfaceWork(pixel.x | (pixel.y << 16), coverage | 2147483648u, id), BucketOf(id));
             }
         }
     }

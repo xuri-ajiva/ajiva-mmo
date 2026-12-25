@@ -25,6 +25,7 @@ using static BuiltIn;
 [WgslImport(typeof(MeshletDataBuffer))]
 [WgslImport(typeof(MeshVertex))]
 [WgslImport(typeof(VerticesBuffer))]
+[WgslImport(typeof(TileUniforms))]
 public partial class VisibilityResolveShader
 {
     public partial struct FullscreenVaryings(
@@ -38,6 +39,9 @@ public partial class VisibilityResolveShader
 
     [Group(0)] private readonly texture_multisampled_2d<u32> uVisibility = null!;
     [Group(0)] private readonly texture_depth_multisampled_2d uDepth = null!;
+
+    [Group(0), BindingMode(BindingType.Uniform)]
+    private TileUniforms ub;
 
     [Group(1), BindingMode(BindingType.ReadOnlyStorage)]
     private MaterialsBuffer materials;
@@ -64,8 +68,27 @@ public partial class VisibilityResolveShader
     [FragmentShader]
     public ResolveTargets fs_main(FullscreenVaryings v)
     {
-        var pixel = vec2u(v.Position.xy);
-        var texel = textureLoad(uVisibility, pixel, 0u);
+        var pixel = vec2u(v.Position.xy) * ub.TexelsAcross;
+        var at = pixel;
+        var nearestSample = 0u;
+        var nearest = textureLoad(uDepth, pixel, 0u);
+        if (ub.TexelsAcross > 1u)
+        {
+            // The nearest thing in the pixel, so that a thin hair isn't blurred along with what is behind it.
+            for (var i = 0u; i < ub.TexelsAcross * ub.TexelsAcross * 4u; i++)
+            {
+                var place = pixel + vec2u((i / 4u) % ub.TexelsAcross, i / 4u / ub.TexelsAcross);
+                var depth = textureLoad(uDepth, place, i % 4u);
+                if (depth > nearest)
+                {
+                    nearest = depth;
+                    at = place;
+                    nearestSample = i % 4u;
+                }
+            }
+        }
+
+        var texel = textureLoad(uVisibility, at, nearestSample);
         var id = (texel.r << 16) | texel.g;
         if (id == 0u)
         {
@@ -74,6 +97,6 @@ public partial class VisibilityResolveShader
 
         var instance = instances.Items[visibleMeshlets.Items[(id - 1u) >> 8].Instance];
         return new ResolveTargets(vec2u(materials.Items[instance.MaterialIndex].ObjectId, instance.IndexInDraw),
-            textureLoad(uDepth, pixel, 0u));
+            nearest);
     }
 }

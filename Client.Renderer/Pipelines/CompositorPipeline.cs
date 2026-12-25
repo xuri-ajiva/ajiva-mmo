@@ -1,4 +1,5 @@
-﻿using System.Runtime.InteropServices;
+﻿using System.Numerics;
+using System.Runtime.InteropServices;
 using Client.Renderer.Resources;
 using Client.WebGpu;
 using Client.Wgsl;
@@ -72,18 +73,31 @@ namespace Client.Renderer.Pipelines
             return new CompositorPipeline(loader, pipeline, textureBindGroupLayout, uniformBuffer, shader);
         }
 
+        /// <summary>How often the grain changes; faster than film looks like flicker at high frame rates.</summary>
+        private const f32 GrainPerSecond = 24;
+
+        /// <param name="time">In seconds, for the grain to move.</param>
         /// <param name="scene">In linear light with the exposure applied, premultiplied by coverage.</param>
         /// <param name="bloom">The blurred scene, of any size.</param>
-        public void Apply(CommandEncoder commands, Queue queue, ColorGrading grading, f32 bloomStrength, TextureView scene,
-            TextureView bloom, Sampler bloomSampler, TextureView overlay, TextureView output,
+        public void Apply(CommandEncoder commands, Queue queue, ColorGrading grading, CameraLook look, f32 time, f32 bloomStrength,
+            TextureView scene, TextureView bloom, Sampler bloomSampler, TextureView overlay, TextureView output,
             PassTimestampWrites? timestamps)
         {
+            var balance = grading.WhiteBalance;
             var uniforms = new Uniforms
             {
                 ToneMapper = (u32)grading.ToneMapper,
                 BloomStrength = bloomStrength,
                 Contrast = grading.Contrast,
                 Saturation = grading.Saturation,
+                WhiteBalance = new GlmSharp.vec4(balance.X, balance.Y, balance.Z, 0),
+                Vignette = Math.Clamp(look.Vignette, 0, 0.95f),
+                Fringe = look.Fringe,
+                Sharpness = look.Sharpness,
+                Grain = look.Grain,
+                Softness = Math.Clamp(look.Softness, 0, 1),
+                GrainSeed = (u32)(i32)(time * GrainPerSecond),
+                BlackPoint = Math.Clamp(grading.BlackPoint, -0.9f, 0.9f),
             };
 
             queue.WriteBuffer(_uniformBuffer, 0, new ReadOnlySpan<Uniforms>(ref uniforms));

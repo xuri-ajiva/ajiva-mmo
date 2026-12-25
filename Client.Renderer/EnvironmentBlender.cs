@@ -15,11 +15,12 @@ public readonly record struct ResolvedEnvironment(
     Vector3 AmbientColor,
     Reflections Reflections,
     Rain Rain,
-    DepthOfField DepthOfField)
+    DepthOfField DepthOfField,
+    CameraLook CameraLook)
 {
     public static ResolvedEnvironment Default { get; } = new(
         new Sun(), new SkyLight(), new Fog(), new ColorGrading(),
-        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero, new Reflections(), new Rain(), new DepthOfField());
+        new AutoExposure(), new Bloom(), new IndirectLighting(), Vector3.Zero, new Reflections(), new Rain(), new DepthOfField(), new CameraLook());
 }
 
 /// <summary>
@@ -147,7 +148,10 @@ public static class EnvironmentBlender
                 Lerp(grading.Exposure, cg.Exposure, w),
                 cg.ToneMapper is { } tm && w >= 0.5f ? (ToneMapper)(u32)tm : grading.ToneMapper,
                 Lerp(grading.Contrast, cg.Contrast, w),
-                Lerp(grading.Saturation, cg.Saturation, w));
+                Lerp(grading.Saturation, cg.Saturation, w),
+                Lerp(grading.Temperature, cg.Temperature, w),
+                Lerp(grading.Tint, cg.Tint, w),
+                Lerp(grading.BlackPoint, cg.BlackPoint, w));
         }
 
         var autoExp = current.AutoExposure;
@@ -224,8 +228,16 @@ public static class EnvironmentBlender
                 Blur: dof.Blur is { } blur && w >= 0.5f ? (DefocusBlur)(u8)blur : depthOfField.Blur);
         }
 
+        var look = current.CameraLook;
+        if (overlay.CameraLook is { } l)
+        {
+            look = new CameraLook(Lerp(look.Vignette, l.Vignette, w), Lerp(look.Fringe, l.Fringe, w),
+                Lerp(look.Sharpness, l.Sharpness, w), Lerp(look.Grain, l.Grain, w),
+                Lerp(look.Softness, l.Softness, w));
+        }
+
         var rain = overlay.Rain is { } falling ? new Rain(Lerp(current.Rain.Strength, falling.Strength, w)) : current.Rain;
-        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient, reflections, rain, depthOfField);
+        return new ResolvedEnvironment(sun, sky, fog, grading, autoExp, bloom, indirect, ambient, reflections, rain, depthOfField, look);
     }
 
     private static f32 Lerp(f32 a, f32? b, f32 w) => b is { } target ? a + (target - a) * w : a;

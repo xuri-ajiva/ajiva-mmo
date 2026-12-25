@@ -82,6 +82,7 @@ public class Instanced3dDeferredRenderer(
         DepthOfField = new();
         AutoExposure = new();
         ColorGrading = new();
+        CameraLook = new();
         Reflections = new();
         AmbientColor = new(0.15f, 0.17f, 0.22f);
         CutCamera();
@@ -160,6 +161,9 @@ public class Instanced3dDeferredRenderer(
     /// <summary>How the lit scene is turned into screen colors; read every frame.</summary>
     public ColorGrading ColorGrading { get; set; } = new();
 
+    /// <summary>What the camera itself does to the picture; read every frame.</summary>
+    public CameraLook CameraLook { get; set; } = new();
+
     /// <summary>Haze in the air and the light that shows in it; read every frame.</summary>
     public Fog Fog { get; set; } = new();
 
@@ -180,6 +184,15 @@ public class Instanced3dDeferredRenderer(
 
     /// <summary>How opaque meshes are lit; read every frame.</summary>
     public RenderPath RenderPath { get; set; } = RenderPath.VisibilityBuffer;
+
+    /// <summary>Samples per pixel of the visibility buffer; read every frame.</summary>
+    public EdgeSampling EdgeSampling { get; set; }
+
+    /// <summary>Whether the last frame had <see cref="EdgeSampling.Fine"/> edges.</summary>
+    public bool HasFineEdges => _visibilityPipeline?.TexelsAcross > 1;
+
+    private i32 _framesWithoutHair = FramesToKeepFineEdges;
+    private const i32 FramesToKeepFineEdges = 300; // Changing it makes new textures, so not at every turn of the head.
 
     /// <summary>Leaves out opaque meshlets hidden behind nearer ones; read every frame.</summary>
     public bool OcclusionCulling { get; set; } = true;
@@ -752,6 +765,7 @@ public class Instanced3dDeferredRenderer(
         SkyLight = resolved.SkyLight;
         Fog = resolved.Fog;
         ColorGrading = resolved.ColorGrading;
+        CameraLook = resolved.CameraLook;
         AutoExposure = resolved.AutoExposure;
         Bloom = resolved.Bloom;
         DepthOfField = resolved.DepthOfField;
@@ -819,12 +833,27 @@ public class Instanced3dDeferredRenderer(
         commands.FinishAndSubmit(queue);
     }
 
+    private bool WantsFineEdges(Extent3D viewport)
+    {
+        const u32 largestTexture = 8192;
+        var hasHair = false;
+        foreach (var draw in _cameraDraws.Draws) hasHair |= draw.Material.Strands > 0;
+        _framesWithoutHair = hasHair ? 0 : Math.Min(_framesWithoutHair + 1, FramesToKeepFineEdges);
+        return Math.Max(viewport.Width, viewport.Height) * 2 <= largestTexture && EdgeSampling switch
+        {
+            EdgeSampling.Fine => true,
+            EdgeSampling.Normal => false,
+            _ => _framesWithoutHair < FramesToKeepFineEdges,
+        };
+    }
+
     private void DrawVisibilityBufferOpaque(Queue queue, Extent3D sceneViewport)
     {
         using (var commands = CreateEncoder("Visibility_Encoder"))
         {
             CullCameraMeshlets(commands, queue, sceneViewport);
-            if (!_visibilityPipeline!.TryBeginVisibilityPass(commands, load: false,
+            _visibilityPipeline!.TexelsAcross = WantsFineEdges(sceneViewport) ? 2u : 1u;
+            if (!_visibilityPipeline.TryBeginVisibilityPass(commands, load: false,
                     GpuTimer?.Pass(RenderPassNames.Visibility), out var pass)) return;
             using (pass) _visibilityPipeline.Draw(pass, _cameraView!, MeshletPhases.Early);
             if (TryCullHiddenMeshlets(commands, queue, _visibilityPipeline.Depth, multisampled: true) &&
@@ -1104,8 +1133,8 @@ public class Instanced3dDeferredRenderer(
                 blurred = _bloomBlur.Apply(commands, queue, merged, width, height, blur, GpuTimer, RenderPassNames.Bloom);
             }
 
-            _compositorPipeline.Apply(commands, queue, ColorGrading, Bloom.Enabled ? Bloom.Strength : 0, merged, blurred,
-                _bloomBlur.Sampler, overlay.View, colorOutput.View, GpuTimer?.Pass(RenderPassNames.Compositor));
+            _compositorPipeline.Apply(commands, queue, ColorGrading, CameraLook, info.TotalTime, Bloom.Enabled ? Bloom.Strength : 0, merged,
+                blurred, _bloomBlur.Sampler, overlay.View, colorOutput.View, GpuTimer?.Pass(RenderPassNames.Compositor));
             commands.FinishAndSubmit(queue);
         }
 

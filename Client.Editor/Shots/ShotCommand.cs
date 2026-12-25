@@ -330,6 +330,7 @@ internal static class ShotCommand
         private void ResetDefaults()
         {
             renderer.ColorGrading = new ColorGrading();
+            renderer.CameraLook = new CameraLook();
             renderer.AutoExposure = new AutoExposure(Enabled: false);
             renderer.RenderPath = _renderPath;
             renderer.Fog = _fog;
@@ -369,8 +370,10 @@ internal static class ShotCommand
             if (shot.FrameSeconds == 0)
                 renderer.AutoExposure = renderer.AutoExposure with { BrightenSeconds = 0, DarkenSeconds = 0 };
             if (shot.RenderPath is { } path) renderer.RenderPath = path;
+            renderer.EdgeSampling = shot.EdgeSampling;
             if (shot.Fog is { } fog) renderer.Fog = fog with { Enabled = true };
             if (shot.Bloom is { } bloom) renderer.Bloom = bloom;
+            if (shot.CameraLook is { } look) renderer.CameraLook = look;
             if (shot.DepthOfField is { } depthOfField) renderer.DepthOfField = depthOfField;
             if (shot.IndirectLighting is { } indirect) renderer.IndirectLighting = indirect;
             if (shot.Reflections is { } reflections) renderer.Reflections = reflections;
@@ -699,6 +702,7 @@ internal static class ShotCommand
 /// <param name="Exposure">Multiplies the scene light before tone mapping.</param>
 /// <param name="ToneMapper"><c>PbrNeutral</c>, <c>AgX</c> or <c>Clamp</c>.</param>
 /// <param name="RenderPath"><c>Deferred</c>, <c>ForwardPlus</c> or <c>VisibilityBuffer</c>; the renderer's default when left out.</param>
+/// <param name="EdgeSampling"><c>Automatic</c>, <c>Normal</c> (4 samples per pixel) or <c>Fine</c> (16), of the visibility buffer.</param>
 /// <param name="IndirectLighting">
 /// For example <c>{ "enabled": false }</c> or <c>{ "radius": 2 }</c>; the renderer's default when left out.
 /// </param>
@@ -713,6 +717,7 @@ internal static class ShotCommand
 /// <param name="AutoExposure">For example <c>{ "strength": 1 }</c>; off when left out, so that pictures can be compared.</param>
 /// <param name="Bloom">For example <c>{ "strength": 0.1 }</c>; the renderer's default when left out.</param>
 /// <param name="DepthOfField">For example <c>{ "enabled": true, "focusDistance": 2.5 }</c>; the level's, or none, when left out.</param>
+/// <param name="CameraLook">For example <c>{ "vignette": 0.3, "grain": 0.04 }</c>; the level's, or none, when left out.</param>
 /// <param name="MeshDetail">For example <c>{ "pixelError": 0 }</c> for all triangles; the renderer's default when left out.</param>
 /// <param name="GpuMemory">For meshes and textures, in megabytes; the renderer's default when left out.</param>
 /// <param name="SurfaceView"><c>Levels</c>, <c>Meshlets</c>, <c>Triangles</c> or <c>Loaded</c> colors surfaces by those.</param>
@@ -729,7 +734,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
     AutoExposure? AutoExposure = null, Fog? Fog = null, ShotParticles? Particles = null,
     bool Colliders = false, bool Volumes = false, string? Document = null, MeshDetail? MeshDetail = null,
     SurfaceView SurfaceView = SurfaceView.Shaded, u32? GpuMemory = null, Reflections? Reflections = null,
-    DepthOfField? DepthOfField = null)
+    DepthOfField? DepthOfField = null, CameraLook? CameraLook = null, EdgeSampling EdgeSampling = EdgeSampling.Automatic)
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -740,6 +745,7 @@ internal sealed record ShotFile(string? Level, ShotCamera[] Cameras, ShotEntity[
         {
             new JsonStringEnumConverter<ToneMapper>(),
             new JsonStringEnumConverter<RenderPath>(),
+            new JsonStringEnumConverter<EdgeSampling>(),
             new JsonStringEnumConverter<SurfaceView>(),
             new JsonStringEnumConverter<DefocusBlur>(),
             new JsonStringEnumConverter<ParticleEffectKind>(),

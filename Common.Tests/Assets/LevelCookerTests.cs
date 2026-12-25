@@ -176,7 +176,8 @@ public sealed class LevelCookerTests
                 "reflections": { "enabled": true, "maxRoughness": 0.5 },
                 "depthOfField": { "enabled": true, "aperture": 0.2, "blur": "Discs" },
                 "rain": { "strength": 0.4 },
-                "colorGrading": { "exposure": 1.3, "toneMapper": "AgX" }
+                "cameraLook": { "vignette": 0.3, "grain": 0.02 },
+                "colorGrading": { "exposure": 1.3, "toneMapper": "AgX", "temperature": 0.1, "blackPoint": 0.01 }
               },
               "nodes": [
                 {
@@ -297,6 +298,8 @@ public sealed class LevelCookerTests
         Assert.NotNull(render.Environment);
         Assert.Equal(17.2f, render.Environment.Sun?.TimeOfDay);
         Assert.Equal(LevelToneMapper.AgX, render.Environment.ColorGrading?.ToneMapper);
+        Assert.Equal((0.1f, 0.01f), (render.Environment.ColorGrading?.Temperature, render.Environment.ColorGrading?.BlackPoint));
+        Assert.Equal(new LevelCameraLook(Vignette: 0.3f, Grain: 0.02f), render.Environment.CameraLook);
         Assert.Equal((0.6f, 9f, new Vector3(2, 0, 1)),
             (render.Environment.Fog?.Patchiness, render.Environment.Fog?.PatchSize, render.Environment.Fog?.Wind));
         Assert.Equal((1f, 0.4f), (render.Environment.Sky?.Overcast, render.Environment.Rain?.Strength));

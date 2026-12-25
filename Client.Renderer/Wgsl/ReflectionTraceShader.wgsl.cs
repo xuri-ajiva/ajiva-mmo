@@ -277,6 +277,13 @@ public partial class ReflectionTraceShader
             return nothing;
         }
 
+        // What is seen there is a front, and this ray would come from behind it: mostly the round thing it just left.
+        var normalThere = textureLoad(uWorldNormal, vec2i(floor(hit.Position.xy)), 0).xyz * 2.0f - 1.0f;
+        if (dot((ub.View * vec4(normalThere, 0.0f)).xyz, direction) > 0.0f)
+        {
+            return nothing;
+        }
+
         var there = ViewPositionAt(hit.Position.xy, hit.Position.z);
         var previousClip = ub.ViewToPreviousClip * vec4(there, 1.0f);
         if (previousClip.w <= 0.0f)

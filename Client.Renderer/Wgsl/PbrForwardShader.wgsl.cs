@@ -496,10 +496,15 @@ public partial class PbrForwardShader
             var toLamp = normalize(toLight);
             // No closer than a centimetre: the lit color would exceed what half floats hold.
             var radiance = light.Color * (falloff * ShaderCommon.ConeShare(light.Cone, toLamp) / max(distanceSqr, 1e-4f));
-            if (light.ShadowMap != 0u && dot(N, toLight) > 0.0f)
+            // Light in skin and hair reaches around into the side that looks away from the lamp, which has a shadow too.
+            var around = material.Subsurface * mix(1.0f, 0.0f, step(1e-4f, material.Knit));
+            var reaches = dot(N, toLight) > 0.0f || around.x + material.Strands > 0.0f;
+            if (light.ShadowMap != 0u && reaches)
             {
-                radiance = radiance * ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
+                var shadow = ShadowCommon.PointShadow(light, uLightShadows1, uLightShadows2, uLightShadows3,
                     uLightShadowSampler, P, geometricNormal, turn);
+                // The border of a shadow on skin is red: that light gets the furthest below it.
+                radiance = radiance * mix(vec3(shadow), vec3(sqrt(shadow)), clamp(around, vec3(0.0f), vec3(1.0f)));
             }
 
             var spread = light.Size / sqrt(max(distanceSqr, 1e-4f));
