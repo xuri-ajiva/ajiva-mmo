@@ -32,7 +32,8 @@ public sealed class RoadsideGenerator : LevelGenerator
     private static readonly NumberField PostSpacing = new("postSpacing", 25, 2, 200, "Metres from post to post along the road");
     private static readonly NumberField PostsFrom = new("postsFrom", 17, -1000, 2000, "Metres along the road to the first posts");
     private static readonly NumberField FenceDistance = new("fenceDistance", 13, 1, 200, "Metres from the road's middle to the fence");
-    private static readonly NumberField GrassPerMetre = new("grassPerMetre", 9, 0, 200, "Tufts for each metre of an edge");
+    private static readonly NumberField GrassPerMetre = new("grassPerMetre", 9, 0, 200, "Tufts for each metre of the meadow's edge");
+    private static readonly NumberField BankGrassPerMetre = new("bankGrassPerMetre", 9, 0, 200, "Tufts for each metre of the bank's edge");
     private static readonly NumberField LeavesPerMetre = new("leavesPerMetre", 2.4f, 0, 50, "Patches of leaves for each metre of the left edge");
     private static readonly NumberField CoverUntil = new("coverUntil", 60, 0, 2000, "Metres along the road up to where grass and leaves lie");
 
@@ -53,7 +54,7 @@ public sealed class RoadsideGenerator : LevelGenerator
     public override IReadOnlyList<GeneratorField> Fields { get; } =
     [
         Length, Before, Width, Shoulder, FirstBend, FirstBendAt, SecondBend, SecondBendAt, BendLength, BankHeight, HillHeight, HillDistance, Reach,
-        Spacing, Depth, PostSpacing, PostsFrom, FenceDistance, GrassPerMetre, LeavesPerMetre, CoverUntil, Probes,
+        Spacing, Depth, PostSpacing, PostsFrom, FenceDistance, GrassPerMetre, BankGrassPerMetre, LeavesPerMetre, CoverUntil, Probes,
         Trees, EdgeTrees, HillTrees, Bushes, Grass, BankGrass, Leaves, Post, FencePost,
     ];
 
@@ -157,7 +158,7 @@ public sealed class RoadsideGenerator : LevelGenerator
             var start = -MathF.Min(road.Before, 6);
             var metres = MathF.Max(MathF.Min(input[CoverUntil], road.Length) - start, 0);
             Scatter(input[Grass], (i32)(metres * input[GrassPerMetre]), right - 0.05f, 9);
-            Scatter(input[BankGrass], (i32)(metres * input[GrassPerMetre]), left - 0.25f, 6);
+            Scatter(input[BankGrass], (i32)(metres * input[BankGrassPerMetre]), left - 0.25f, 6);
             Scatter(input[Leaves], (i32)(metres * input[LeavesPerMetre]), left + 0.45f, 5.5f);
 
             // More of them near the road, where one sees them, and where it is wide they get fewer.

@@ -1,2 +1,2 @@
 // Goes with the "roadside" generator, which stands things on this ground.
-{ "parts": [ { "name": "Road", "road": {} } ] }
+{ "parts": [ { "name": "Road", "road": { "hillHeight": 5, "shoulder": 0.8 } } ] }

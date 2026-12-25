@@ -92,7 +92,7 @@ public sealed record RoadShape(
 
         // Meets the gravel a little above its outer edge, unevenly.
         var bumps = Noise(place * 1.3f) - 0.5f;
-        var height = RoadHeight(edge) + 0.05f * bumps * 2 - 0.02f + MathF.Min(beyond, 0) * 0.35f;
+        var height = RoadHeight(edge) + 0.04f * bumps - 0.02f + MathF.Min(beyond, 0) * 0.35f;
         if (beyond <= 0) return height;
         var hills = (Noise(place * 0.11f + new Vector2(9.5f, 3.5f)) - 0.5f) * Smooth(beyond / 12);
         height += bumps * 0.12f * Smooth(beyond / 1.5f);

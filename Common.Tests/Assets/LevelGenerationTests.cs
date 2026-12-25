@@ -64,7 +64,7 @@ public sealed class LevelGenerationTests
     [InlineData("forest", "2b50c259d796")]
     [InlineData("rooms", "4807fd08200b")]
     [InlineData("floor", "69993cd627e0")]
-    [InlineData("roadside", "6198ca20d159")]
+    [InlineData("roadside", "bf0781fcf2fc")]
     public void A_seed_makes_the_same_level_everywhere(string generator, string fingerprint) =>
         Assert.Equal(fingerprint, GeneratedLevel.Of(Sample(generator), 7).Fingerprint());
 

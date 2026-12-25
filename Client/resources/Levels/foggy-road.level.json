@@ -21,13 +21,14 @@
     "sun": { "timeOfDay": 13 },
     "sky": { "brightness": 1, "overcast": 1 },
     "fog": {
-      "enabled": true, "density": 0.013, "height": 4, "falloff": 45, "distance": 110, "color": [0.93, 0.96, 1],
+      "enabled": true, "density": 0.012, "startDistance": 10, "height": 4, "falloff": 45, "distance": 110, "color": [0.93, 0.96, 1],
       "patchiness": 0.85, "patchSize": 15, "wind": [2.2, 0.1, -0.8]
     },
     "reflections": { "enabled": true },
     "rain": { "strength": 0.7 },
     "autoExposure": { "enabled": false },
-    "colorGrading": { "exposure": 5.6 },
+    "colorGrading": { "exposure": 6.6, "contrast": 1.04, "saturation": 1.25, "temperature": 0.06, "tint": -0.05 },
+    "cameraLook": { "vignette": 0.22, "sharpness": 0.8, "grain": 0.025, "fringe": 0.0006 },
     "bloom": { "strength": 0.06 }
   },
 
@@ -40,8 +41,8 @@
     { "name": "Roadside", "sublevel": {
       "generator": "roadside", "seed": 3, "embedded": true,
       "parameters": {
-        "trees": ["@beech", "@beech", "@oak", "@sapling"], "edgeTrees": ["@leaningOak", "@oak", "@sapling"], "hillTrees": ["@fir", "@oak", "@fir"],
-        "bushes": ["@bush", "@bush", "@sapling"], "grass": ["@grass"], "bankGrass": ["@dryGrass", "@dryGrass", "@grass"], "probes": 8, "grassPerMetre": 26, "leaves": ["@leaves"], "post": "@post", "fencePost": "@fencePost"
+        "trees": ["@beech", "@beech", "@oak", "@sapling"], "edgeTrees": ["@leaningOak", "@oak", "@sapling"], "hillTrees": ["@oak", "@fir", "@oak", "@sapling"],
+        "bushes": ["@bush", "@bush", "@sapling"], "grass": ["@grass"], "bankGrass": ["@dryGrass", "@dryGrass", "@grass"], "probes": 8, "grassPerMetre": 45, "bankGrassPerMetre": 100, "leavesPerMetre": 9, "hillHeight": 5, "shoulder": 0.8, "coverUntil": 90, "leaves": ["@leaves"], "post": "@post", "fencePost": "@fencePost"
       }
     } },
     { "name": "Lantern", "position": [3.75, -0.1, -11], "rotation": [180, 0, 0], "model": "@lantern", "tags": ["outdoor"], "children": [

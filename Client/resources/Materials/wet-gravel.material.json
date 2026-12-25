@@ -1,1 +1,1 @@
-{ "baseColor": [0.24, 0.235, 0.24, 1], "roughness": 1, "pattern": "Gravel", "wetness": 0.8 }
+{ "baseColor": [0.42, 0.42, 0.36, 1], "roughness": 1, "pattern": "Gravel", "patternScale": 1.5, "wetness": 0.8 }

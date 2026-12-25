@@ -13,7 +13,7 @@ namespace Server.Common.Assets.Cooking.Shapes;
 /// <param name="Lift">How much branches turn up on their way; below 0 they hang.</param>
 /// <param name="Crooked">How much everything strays from a straight line.</param>
 /// <param name="Lean">How many metres the trunk leans over per metre of height, towards +X.</param>
-/// <param name="Leaves">The share of twigs that has a leaf.</param>
+/// <param name="Leaves">How many leaves a twig has on average; below 1, the share of twigs that has one.</param>
 /// <param name="Needles">Twigs are sprays of needles, as wide as this in metres; 0 for trees that have none.</param>
 internal sealed record TreeShape(f32 Height = 16, f32 Radius = 0.22f, f32 CrownStart = 0.35f, f32 CrownWidth = 0.32f, i32 Branches = 24,
     f32 Spread = 48, f32 Lift = 0.12f, f32 Crooked = 0.1f, f32 Lean = 0, f32 Leaves = 0, f32 LeafSize = 0.07f, f32 Needles = 0)
@@ -42,7 +42,13 @@ internal sealed record TreeShape(f32 Height = 16, f32 Radius = 0.22f, f32 CrownS
         if (level == (Needles > 0 ? Spray : Twig))
         {
             AddTwig(from, direction, length, radius, wood, random);
-            if (random.Chance(Leaves)) AddLeaf(leaves, from + direction * length, direction, LeafSize * random.Between(0.7f, 1.3f), random);
+            // The first is at the tip, others are further down.
+            for (var more = Leaves; more > 0; more--)
+            {
+                var at = more == Leaves ? length : length * random.Between(0.1f, 0.9f);
+                if (random.Chance(more)) AddLeaf(leaves, from + direction * at, direction, LeafSize * random.Between(0.7f, 1.3f), random);
+            }
+
             return;
         }
 

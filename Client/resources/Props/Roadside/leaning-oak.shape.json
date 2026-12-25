@@ -1,2 +1,2 @@
 // From the edge of a wood, where all branches reach for the light. Leans to +X.
-{ "seed": 23, "parts": [ { "name": "Wood", "material": "../../Materials/wet-bark.material.json", "leafMaterial": "../../Materials/brown-leaves.material.json", "tree": { "height": 14, "radius": 0.24, "crownStart": 0.2, "crownWidth": 0.5, "branches": 26, "spread": 62, "lift": 0.05, "crooked": 0.16, "lean": 0.2, "leaves": 0.04 } } ] }
+{ "seed": 23, "parts": [ { "name": "Wood", "material": "../../Materials/wet-bark.material.json", "leafMaterial": "../../Materials/brown-leaves.material.json", "tree": { "height": 14, "radius": 0.2, "crownStart": 0.2, "crownWidth": 0.5, "branches": 34, "spread": 62, "lift": 0.05, "crooked": 0.12, "lean": 0.2, "leaves": 0.04 } } ] }

@@ -1,3 +1,3 @@
 { "seed": 7, "parts": [
-  { "name": "Dry", "material": "../../Materials/dry-grass.material.json", "grass": { "blades": 80, "height": 0.34, "radius": 0.13, "width": 0.004 } },
+  { "name": "Dry", "material": "../../Materials/dry-grass.material.json", "grass": { "blades": 120, "height": 0.42, "radius": 0.24, "width": 0.006 } },
   { "name": "Green", "material": "../../Materials/grass-blades.material.json", "grass": { "blades": 25, "height": 0.16, "radius": 0.13 } } ] }

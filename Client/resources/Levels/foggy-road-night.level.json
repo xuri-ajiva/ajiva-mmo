@@ -19,8 +19,9 @@
     "reflections": { "enabled": true },
     "rain": { "strength": 0.35 },
     "autoExposure": { "enabled": false },
-    "colorGrading": { "exposure": 14 },
-    "bloom": { "strength": 0.1 }
+    "colorGrading": { "exposure": 17, "saturation": 1.15, "temperature": -0.08 },
+    "cameraLook": { "vignette": 0.35, "sharpness": 0.5, "grain": 0.06, "fringe": 0.001 },
+    "bloom": { "strength": 0.2 }
   },
 
   "nodes": [
