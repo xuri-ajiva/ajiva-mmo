@@ -172,6 +172,9 @@ internal static class ShotCommand
     private static IHost BuildHost(StoreAssetSource store, Serilog.ILogger serilog, bool timed)
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
+        // Compiling every shader again takes far longer than the pictures.
+        builder.Configuration.AddInMemoryCollection([new($"{GpuOptions.SectionName}:{nameof(GpuOptions.PipelineCacheFolder)}",
+            Path.Combine(AppContext.BaseDirectory, "Cache", "pipelines"))]);
         if (timed)
             builder.Configuration.AddInMemoryCollection([new($"{GpuOptions.SectionName}:DisabledToggles:0", "timestamp_quantization")]);
         builder.Logging.ClearProviders().AddProvider(new SerilogLoggerProvider(serilog));
