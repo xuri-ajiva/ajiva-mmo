@@ -344,7 +344,7 @@ public partial class PbrMaterialShader
 
             if (material.Knit > 0.0f)
             {
-                // See SkinningStretchShader.
+                // The size of the tangent's W: how far the surface is stretched, 1 at rest.
                 var stretch = dot(at.Weights, abs(vec3(vertices.Items[v0 + 6u].y, vertices.Items[v1 + 6u].y, vertices.Items[v2 + 6u].y)));
                 cover = SurfaceLayers.KnitCover(material.Knit, stretch, clamp(dot(N, V), 0.0f, 1.0f));
                 baseColor = vec4(mix(material.UnderColor, baseColor.rgb, cover), baseColor.a);

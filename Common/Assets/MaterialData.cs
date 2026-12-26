@@ -135,7 +135,7 @@ public sealed partial record MaterialData
 
     /// <summary>
     /// For sheer fabric, how much of <see cref="UnderColor"/> its yarn covers, seen straight on and at rest; 0 for everything
-    /// else. Stretched by its skeleton it covers less, and seen at an angle more.
+    /// else. Seen at an angle it covers more.
     /// </summary>
     public f32 Knit { get; init; }
 

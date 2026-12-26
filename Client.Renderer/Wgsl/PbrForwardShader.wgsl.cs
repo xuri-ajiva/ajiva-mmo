@@ -67,7 +67,7 @@ public partial class PbrForwardShader
         u32 instanceId,
         vec4 highlightColor,
         u32 index,
-        // See SkinningStretchShader.
+        // The size of the tangent's W: how far the surface is stretched, 1 at rest.
         f32 stretch
     );
 
