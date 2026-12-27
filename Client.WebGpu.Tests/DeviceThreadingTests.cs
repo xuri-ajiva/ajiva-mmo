@@ -85,7 +85,7 @@ public sealed class DeviceThreadingTests
         Assert.True(buffer.IsDisposed);
     }
 
-    private static async Task<GpuContext> CreateMultiThreadedContextAsync(ListLogger<GpuContext> logger)
+    internal static async Task<GpuContext> CreateMultiThreadedContextAsync(ListLogger<GpuContext> logger)
     {
         try
         {

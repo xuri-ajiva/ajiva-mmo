@@ -23,7 +23,12 @@ public static class ImGuiTextureIds
     /// Takes a new reference on the view behind <paramref name="id"/>. The caller owns the returned wrapper and must
     /// dispose it. The id must come from <c>ImGuiId</c> of a view that is still alive this frame.
     /// </summary>
-    internal static TextureView RetainView(ImTextureID id) =>
-        WebGPUMarshal.ToSafeHandle<TextureView, TextureViewHandle>(new TextureViewHandle((nuint)(nint)id.Handle))
-        ?? throw new ArgumentException("ImGui texture id 0 names no texture view.", nameof(id));
+    internal static TextureView RetainView(ImTextureID id)
+    {
+        var handle = new TextureViewHandle((nuint)(nint)id.Handle);
+        if (TextureViewHandle.IsNull(handle))
+            throw new ArgumentException("ImGui texture id 0 names no texture view.", nameof(id));
+        TextureViewHandle.Reference(handle);
+        return WebGPUMarshal.ToSafeHandle<TextureView, TextureViewHandle>(handle)!;
+    }
 }
