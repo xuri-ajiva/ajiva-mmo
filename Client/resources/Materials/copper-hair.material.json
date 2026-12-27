@@ -1,2 +1,3 @@
-// Hair without a texture; highlights lie across the strands.
-{ "baseColor": [0.32, 0.12, 0.05, 1], "roughness": 0.36, "strands": 1, "doubleSided": true }
+// Hair without a texture; highlights lie across the strands. Single-sided, because strands have triangles for both sides:
+// drawn from behind as well, two would be in the same place, one of them dark, and flicker.
+{ "baseColor": [0.32, 0.12, 0.05, 1], "roughness": 0.36, "strands": 1 }
