@@ -9,7 +9,9 @@
     "lamp":   "../Props/lamp-post.prefab.json",
     "crates": "../Props/crate-stack.prefab.json",
     "pillar": "../Props/pillar.prefab.json",
-    "shapes": "../Props/shapes.obj"
+    "shapes": "../Props/shapes.obj",
+    "cube":   "../Props/cube.obj",
+    "glow-warm": "../Materials/glow-warm.material.json"
   },
 
   "preload": {
@@ -174,10 +176,13 @@
       "name": "NorthCryptAnnex",
       "position": [0, 0, -64],
       "sublevel": {
-        "generator": "crypt_annex_v1",
+        "generator": "rooms", "generate": "load",
         "seed": 4242,
-        "boundsMin": [-16, 0, -16],
-        "boundsMax": [16, 6, 16],
+        "parameters": {
+          "columns": 2, "rows": 2, "block": "@cube#mesh/Cube", "wallMaterial": "@shapes#material/Stone", "floorMaterial": "@shapes#material/Stone",
+          "corridorMaterial": "@shapes#material/Stone", "lampMaterial": "@glow-warm",
+          "pillar": "@shapes#mesh/Pillar", "clutter": ["@crates"], "clutterHeight": 0.5
+        },
         "loadDistance": 45,
         "unloadDistance": 60
       },
