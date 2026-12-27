@@ -41,7 +41,6 @@ public class NServerEcs : EcsWorld
         Velocity = Dense<Velocity>();
         Renderable = Dense<Renderable>();
         Spacial = Dense<SpacialData>();
-        EntityOwnership = Dense<EntityOwnership>();
         RigidBody = Sparse<RigidBody>();
         PhysicsBody = Sparse<PhysicsBody>();
         Grips = new BodyGrips(this, Mirrors.Contains);
@@ -53,7 +52,6 @@ public class NServerEcs : EcsWorld
     public DenseStore<Velocity> Velocity { get; }
     public DenseStore<Renderable> Renderable { get; }
     public DenseStore<SpacialData> Spacial { get; }
-    public DenseStore<EntityOwnership> EntityOwnership { get; }
     public SparseStore<RigidBody> RigidBody { get; }
     public SparseStore<PhysicsBody> PhysicsBody { get; }
 
