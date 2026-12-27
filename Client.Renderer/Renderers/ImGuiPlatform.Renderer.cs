@@ -72,8 +72,8 @@ public partial class ImGuiPlatform
             indexOffsetInElements += cmdList.IdxBuffer.Size;
         }
 
-        _vertexBuffer.QueuedWrite(vertexDataSpan, 0, queue);
-        _indexBuffer.QueuedWrite(indexDataSpan, 0, queue);
+        _vertexBuffer.QueuedWrite(vertexDataSpan[..vertexOffsetInVertices], 0, queue);
+        _indexBuffer.QueuedWrite(indexDataSpan[..indexOffsetInElements], 0, queue);
 
         for (var i = 0; i < drawData.Textures.Size; i++)
         {
