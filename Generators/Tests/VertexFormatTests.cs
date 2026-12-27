@@ -47,7 +47,7 @@ public sealed class VertexFormatTests
         }
         """;
 
-    /// <summary>The ImGui/RmlUi vertex: position, uv and an RGBA8 color the shader reads as vec4.</summary>
+    /// <summary>The ImGui vertex: position, uv and an RGBA8 color the shader reads as vec4.</summary>
     private static readonly string ImGuiLikeShader = Shader("PackedColorShader",
         """
         vec2 position,

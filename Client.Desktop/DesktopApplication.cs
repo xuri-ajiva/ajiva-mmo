@@ -2,8 +2,6 @@ using Client.Common;
 using Client.Desktop.Platform;
 using Client.Game;
 using Client.LayerSystem;
-using Client.Renderer;
-using Client.UI.Desktop;
 
 namespace Client.Desktop;
 
@@ -39,8 +37,6 @@ public class DesktopApplication(ILogger<DesktopApplication> logger, LayerStack l
     public Task StartAsync(CancellationToken cancellationToken)
     {
         layerSystem.PushLayer<WindowingLayer>();
-        layerSystem.PushLayer<UiRenderLayer>();
-        layerSystem.PushLayer<ExampleGameHudLayer>();
         layerSystem.PushLayer<PlayerInputSystem>();
         foreach (var layer in gameLayers) layerSystem.PushLayer(layer);
         layerSystem.PushLayer<LogWidget>();

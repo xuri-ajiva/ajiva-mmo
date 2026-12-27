@@ -59,13 +59,11 @@ See [the generator](Generators/WgslGenerator), [shader examples](Client.Renderer
 
 ## Editor and desktop integration
 
-An ImGui editor with detachable windows, scene inspection, resource tools, and cluster controls; RmlUi supplies document-based game UI.
+An ImGui editor with detachable windows, scene inspection, resource tools, and cluster controls.
 
 [ECS picking and transform smoothing · 53 seconds](docs/showcases/ecs-picking-smoothing.mp4): select an entity, edit its position and scale, and compare the immediate gizmo update with the renderer's smoothed transform.
 
 https://github.com/user-attachments/assets/2d019724-e298-417f-94b3-10b14bc142ec
-
-[RmlUi hit testing and events · 42 seconds](docs/showcases/rmlui-events.mp4): hit testing, event target resolution, dispatch, and bubbling in the game UI.
 
 https://github.com/user-attachments/assets/b52d1f77-6d61-4b4e-b4c9-c2ed36ab43e0
 
@@ -82,9 +80,7 @@ Editor tools include:
 - Instance counts, frame/update timing, logs, and tracing controls.
 - Server connections, management actions, and region visualization.
 
-A separate RmlUi integration supplies a WebGPU rendering backend for document-based game UI.
-
-See [the editor widgets](Client.Editor/EditorLayers/Widgets), [ImGui integration](Client.Renderer/Renderers/ImGuiPlatform.cs), [surface management](Client.Desktop/SurfaceManager.cs), and [RmlUi rendering](Client.UI.Desktop/wgpu/RmlWebGpuRenderer.cs).
+See [the editor widgets](Client.Editor/EditorLayers/Widgets), [ImGui integration](Client.Renderer/Renderers/ImGuiPlatform.cs) and [surface management](Client.Desktop/SurfaceManager.cs).
 
 </details>
 
@@ -153,15 +149,6 @@ This design is incomplete and has not been implemented. The current chunk replic
 
 </details>
 
-<details>
-<summary>A browser client</summary>
-
-I'd eventually like to run a WebAssembly version of the client in the browser. That would need substantial changes to the current native integrations, especially networking and UI. The plan needs a browser-compatible alternative to the current MsQuic-based transport and a decision about how to handle the native RmlUi integration and its bindings. Browser-native HTML is one possible UI approach.
-
-This is a long-term experiment; there is no working browser client yet.
-
-</details>
-
 ## Runtime and tooling
 
 A custom ECS, generated entity code, and separate update/render scheduling, built around .NET hosting and dependency injection.
@@ -204,24 +191,28 @@ Rendering, desktop integration, simulation, cluster management, and source gener
 | Project | Responsibility |
 | --- | --- |
 | `Client` | Client game state, replication, assets, and service registration |
-| `Client.Common` | Client ECS world, events, and layer stack |
-| `Client.Renderer` | WebGPU resources, render passes, instancing, and shaders |
+| `Client.Renderer` | Render passes, instancing, and shaders |
+| `Client.WebGpu` | GPU resources and uploads on Dawn or the browser's WebGPU |
+| `Client.Audio` | Sound |
 | `Client.Desktop` | SDL3 windows, input, surfaces, and desktop application |
-| `Client.Editor` | Editor entry point, inspectors, and cluster management UI |
-| `Client.UI.Desktop` | RmlUi desktop integration and WebGPU backend |
-| `Common` | ECS storage, packets, QUIC transport, spatial partitioning, and timing |
+| `Client.Browser` | The client as WebAssembly, connected over WebSocket |
+| `Client.Editor` | Level editor, inspectors, shader reloading, cluster management UI, and the asset cook |
+| `Common` | ECS storage, RPC, transports, assets, spatial partitioning, and timing |
+| `Common.Physics` | Rigid bodies and destruction |
 | `Server` | Simulation systems, chunk replication, and server management |
+| `Server.Common` | What the server processes share, such as asset cooking and stores |
 | `ClusterManager` | Registration, region assignment, maps, and client discovery |
-| `Generators` | Shader, ECS, packet, built-in, and tracing generators |
+| `Games` | One folder per game, each with its own client, server and app host |
+| `Generators` | Shader, ECS, RPC, built-in, and tracing generators |
 | `ajiva-mmo.AppHost` | Aspire orchestration for local development |
 
 ## Development
 
-Use .NET 11 with preview C# features, clone the sibling checkouts, build Dawn, and build the editor. Local setup still needs external assets and path adjustments.
+Use .NET 11 with preview C# features, clone the sibling checkout, build Dawn, and build the editor. Local setup still needs external assets and path adjustments.
 
 The projects target .NET 11 and use preview C# features. Desktop rendering requires a self-built Dawn, the SDL3 native dependencies and a compatible graphics device; networking requires .NET QUIC support. Windows is the current local development environment. Platform-specific surface creation code is present for other systems, but this README does not claim those platforms have been tested.
 
-The solution references two forks as sibling checkouts next to this repository: `../WebGPUSharp` (branch `ajiva/deterministic-disposal`) and `../RmlUi.Net`. Dawn is built from source into the local package feed:
+The solution references a fork as a sibling checkout next to this repository: `../WebGPUSharp` (branch `ajiva/deterministic-disposal`). Dawn is built from source into the local package feed:
 
 ```sh
 GIT_LFS_SKIP_SMUDGE=1 git clone -b ajiva/deterministic-disposal https://github.com/xuri-ajiva/WebGPUSharp.git ../WebGPUSharp
@@ -243,10 +234,10 @@ The AppHost configuration currently requests four server instances and one edito
 dotnet run --project ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj
 ```
 
-Setup is still development-oriented rather than a verified clean-clone quick start. In particular, the scene loader currently references `Client/resources/Sponza/Meshes/Sponza_Modular.FBX`, which is not among the tracked assets; the tracked `SponzaAtrium` model is a different asset.
-The solution also references a sibling `RmlUi.Net` source project (used for testing and potential future extension of this wrapper), while `Client.UI.Desktop` currently consumes the NuGet package. These paths need attention when preparing a standalone checkout.
-
+Setup is still development-oriented rather than a verified clean-clone quick start.
 ## Earlier experiments
+
+Game UI from documents with RmlUi and a WebGPU backend for it, since removed: [hit testing and events · 42 seconds](docs/showcases/rmlui-events.mp4).
 
 A March experiment with AI coding agents explored the world and portal design. The generated work did not become a prototype I wanted to build my own implementation from.
 
@@ -282,7 +273,7 @@ The engine builds on existing graphics, UI, networking, and telemetry libraries.
 <details>
 <summary>Dependencies and asset credits</summary>
 
-The custom rendering passes, shader generation, ECS generation, packet generation, and application integration build on existing libraries, including Silk.NET/wgpu, Hexa.NET SDL3/ImGui bindings and the ImGui SDL3 backend, RmlUi.Net, MemoryPack, Assimp, ImageSharp, Aspire, and OpenTelemetry.
+The custom rendering passes, shader generation, ECS generation, packet generation, and application integration build on existing libraries, including Silk.NET/wgpu, Hexa.NET SDL3/ImGui bindings and the ImGui SDL3 backend, MemoryPack, Assimp, ImageSharp, Aspire, and OpenTelemetry.
 
 Models, textures, and fonts are external assets, including the Sponza/Temple scenes and bundled fonts. Their authorship and licensing are separate from the engine implementation; an asset attribution inventory remains to be completed.
 
