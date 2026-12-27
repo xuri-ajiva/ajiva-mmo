@@ -5,7 +5,7 @@ namespace Client.Renderer;
 /// How far a surface may be from the original in the picture, in pixels. 0 draws every mesh in full.
 /// </param>
 /// <param name="ShadowTexelError">The same in shadow maps and reflection probes, in their texels.</param>
-public sealed record MeshDetail(f32 PixelError = 1f, f32 ShadowTexelError = 1f);
+public sealed record MeshDetail(f32 PixelError = 0.5f, f32 ShadowTexelError = 1f);
 
 /// <summary>
 /// How much detail a view needs: errors up to distance / scale go unseen in it, or up to 1 / scale at any distance if
