@@ -7,7 +7,7 @@
     "leaningOak": "../Props/Roadside/leaning-oak.prefab.json",
     "sapling": "../Props/Roadside/sapling.prefab.json",
     "fir": "../Props/Roadside/fir.prefab.json",
-    "bush": "../Props/Roadside/bush.prefab.json",
+    "bush": "../Props/Roadside/bare-bush.prefab.json",
     "leaves": "../Props/Roadside/fallen-leaves.prefab.json",
     "grass": "../Props/Roadside/grass-tuft.prefab.json",
     "dryGrass": "../Props/Roadside/dry-tuft.prefab.json",

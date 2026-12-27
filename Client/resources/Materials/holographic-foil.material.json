@@ -1,0 +1,2 @@
+// Pleated film that mirrors in the colors of a soap bubble.
+{"baseColor": [0.95, 0.95, 0.99, 1], "metallic": 0.52, "roughness": 0.21, "clearcoat": 0.85, "clearcoatRoughness": 0.11, "iridescence": 0.85, "filmThickness": 226, "filmVariation": 52, "doubleSided": true}

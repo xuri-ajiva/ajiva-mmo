@@ -1,0 +1,2 @@
+// Shows the color of the light on it.
+{ "baseColor": [0.75, 0.75, 0.73, 1], "roughness": 0.95 }

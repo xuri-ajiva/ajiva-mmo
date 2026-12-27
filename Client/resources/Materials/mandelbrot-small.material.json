@@ -1,0 +1,2 @@
+// The whole set on a few metres; it has its place in the world, with the point i at the origin.
+{ "base": "mandelbrot.material.json", "patternScale": 0.45 }

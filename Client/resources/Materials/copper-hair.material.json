@@ -1,0 +1,2 @@
+// Hair without a texture; highlights lie across the strands.
+{ "baseColor": [0.32, 0.12, 0.05, 1], "roughness": 0.36, "strands": 1, "doubleSided": true }

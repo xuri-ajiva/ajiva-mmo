@@ -1,0 +1,2 @@
+// Glass, which colors the sunlight that passes through it.
+{ "baseColor": [0.06, 0.7, 0.14, 0.6], "metallic": 0, "roughness": 0.05, "alphaMode": "Blend", "doubleSided": true }

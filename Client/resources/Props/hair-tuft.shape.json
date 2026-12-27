@@ -1,0 +1,2 @@
+// Fine strands, for looking at how hair is lit and how thin things are smoothed.
+{ "seed": 9, "parts": [ { "name": "Hair", "material": "../Materials/copper-hair.material.json", "grass": { "blades": 900, "height": 0.9, "radius": 0.28, "width": 0.008, "detailWorth": 60 } } ] }

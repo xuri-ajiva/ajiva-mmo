@@ -1297,10 +1297,11 @@ public sealed class LevelCooker(
         f32[]? AmbientColor = null,
         LevelReflectionsSource? Reflections = null,
         LevelRainSource? Rain = null,
-        LevelDepthOfFieldSource? DepthOfField = null)
+        LevelDepthOfFieldSource? DepthOfField = null,
+        LevelCameraLookSource? CameraLook = null)
     {
         public LevelEnvironmentSource? ToEnvironmentSource() => Environment ?? new LevelEnvironmentSource(
-            Sun, Sky, Fog, ColorGrading, AutoExposure, Bloom, IndirectLighting, AmbientColor, Reflections, Rain, DepthOfField);
+            Sun, Sky, Fog, ColorGrading, AutoExposure, Bloom, IndirectLighting, AmbientColor, Reflections, Rain, DepthOfField, CameraLook);
     }
 
     /// <summary><c>gravity</c> and <c>wind</c> turn with the node, so a room on its side falls towards its own floor.</summary>

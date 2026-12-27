@@ -161,7 +161,7 @@ public static class ShapeModels
                     leaves.Build(MeshOf(part.Name, part.Material, PlantDetailWorth), own);
                     break;
                 case { Grass: { } grass }:
-                    grass.Build(MeshOf(part.Name, part.Material, PlantDetailWorth), own);
+                    grass.Build(MeshOf(part.Name, part.Material, grass.DetailWorth), own);
                     break;
                 case { Road: { } road }:
                     meshes.AddRange(RoadMeshes.Build(road).Select(mesh => (mesh, part.Material)));

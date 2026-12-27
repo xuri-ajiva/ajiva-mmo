@@ -1,0 +1,2 @@
+// The soft plastic around small lamps.
+{"baseColor": [0.10, 0.12, 0.20, 1], "roughness": 0.25, "clearcoat": 0.9, "clearcoatRoughness": 0.08, "subsurface": [0.6, 0.7, 0.8], "emissive": [0.12, 0.30, 1.0], "emissiveStrength": 0.30}

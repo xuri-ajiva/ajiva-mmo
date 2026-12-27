@@ -1,0 +1,2 @@
+// A wall that colors the light it reflects.
+{ "baseColor": [0.65, 0.05, 0.04, 1], "roughness": 0.95 }

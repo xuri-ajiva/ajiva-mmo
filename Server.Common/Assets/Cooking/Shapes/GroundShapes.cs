@@ -24,7 +24,8 @@ internal sealed record FallenLeavesShape(i32 Count = 60, f32 Radius = 0.7f, f32 
 }
 
 /// <summary>A tuft of grass.</summary>
-internal sealed record GrassShape(i32 Blades = 70, f32 Height = 0.22f, f32 Radius = 0.12f, f32 Width = 0.005f)
+/// <param name="DetailWorth">See <see cref="MeshSource.DetailWorth"/>. More than that of grass for what is looked at from close by, such as hair.</param>
+internal sealed record GrassShape(i32 Blades = 70, f32 Height = 0.22f, f32 Radius = 0.12f, f32 Width = 0.005f, f32 DetailWorth = 6)
 {
     public void Build(ShapeMesh mesh, GeneratorRandom random)
     {

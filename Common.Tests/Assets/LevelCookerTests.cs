@@ -229,7 +229,7 @@ public sealed class LevelCookerTests
                     },
                     {
                       "name": "FogZone",
-                      "zone": { "size": [10, 5, 10], "blendDistance": 2.0, "priority": 1, "fog": { "density": 0.08 } },
+                      "zone": { "size": [10, 5, 10], "blendDistance": 2.0, "priority": 1, "fog": { "density": 0.08 }, "cameraLook": { "grain": 0.05 } },
                       "tags": ["indoor"]
                     },
                     {
@@ -310,7 +310,7 @@ public sealed class LevelCookerTests
         Assert.False(light.CastShadows);
         Assert.Equal(LevelLightMotionKind.Flicker, light.Motion?.Kind);
         Assert.True(Assert.Single(render.Probes).SkipsInside);
-        Assert.Single(render.Zones);
+        Assert.Equal(new LevelCameraLook(Grain: 0.05f), Assert.Single(render.Zones).Environment.CameraLook);
 
         // Dynamic spawn, marker, script slots, preload
         var spawn = Assert.Single(logic.Spawns);

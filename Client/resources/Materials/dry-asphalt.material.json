@@ -1,0 +1,2 @@
+// The same surface without the water.
+{ "base": "wet-asphalt.material.json", "wetness": 0 }
