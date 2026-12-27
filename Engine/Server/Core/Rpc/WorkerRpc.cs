@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using Engine.Common.Core.Networking.Rpc;
 using Engine.Common.Core.SpacialPartitioning;
 using Engine.Common.Core.Ecs;

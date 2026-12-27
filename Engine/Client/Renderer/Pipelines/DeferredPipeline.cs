@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Engine.Client.Renderer.Resources;
 using Engine.Client.WebGpu;

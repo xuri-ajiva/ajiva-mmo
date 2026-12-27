@@ -1,4 +1,4 @@
-﻿using Engine.Client.Renderer.Resources;
+using Engine.Client.Renderer.Resources;
 using Engine.Client.Renderer.Wgsl;
 using WebGpuSharp;
 

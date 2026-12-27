@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Engine.Common.Core.Assets;
 using Engine.Client.Renderer.ClientCommon;

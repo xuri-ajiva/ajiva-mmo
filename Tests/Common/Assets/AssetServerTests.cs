@@ -1,4 +1,4 @@
-﻿using System.Threading.Channels;
+using System.Threading.Channels;
 using Engine.Common.Core.Assets;
 using Engine.Common.Core.Networking.Link;
 using Engine.Common.Core.Networking.Link.Auth;

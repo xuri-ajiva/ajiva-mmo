@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using Engine.Client.Core.Game;
 using Engine.Client.Renderer;
 using Engine.Client.Renderer.Renderers;

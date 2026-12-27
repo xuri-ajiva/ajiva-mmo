@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core.Networking.Link;
+using Engine.Common.Core.Networking.Link;
 using Engine.Common.Core.SpacialPartitioning;
 using Engine.Server.Core.Management;
 

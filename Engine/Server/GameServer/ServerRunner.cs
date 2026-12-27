@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core;
+using Engine.Common.Core;
 using Engine.Common.Core.Assets;
 using Engine.Common.Core.Config;
 using Engine.Common.Core.Games;

@@ -1,4 +1,4 @@
-﻿namespace Engine.Client.Core.Config;
+namespace Engine.Client.Core.Config;
 
 public class WindowConfig
 {

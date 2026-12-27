@@ -1,4 +1,4 @@
-﻿namespace Engine.Common.Core.Ecs;
+namespace Engine.Common.Core.Ecs;
 
 public struct FreeList(i32 initialId = 0)
 {

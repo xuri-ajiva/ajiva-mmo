@@ -1,4 +1,4 @@
-﻿using Engine.Client.Desktop.Platform;
+using Engine.Client.Desktop.Platform;
 using Engine.Client.Renderer;
 using Engine.Client.WebGpu;
 using Engine.Common.Core;

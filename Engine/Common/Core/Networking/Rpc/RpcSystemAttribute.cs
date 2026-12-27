@@ -1,4 +1,4 @@
-﻿namespace Engine.Common.Core.Networking.Rpc;
+namespace Engine.Common.Core.Networking.Rpc;
 
 [AttributeUsage(AttributeTargets.Interface)]
 public sealed class RpcSystemAttribute(string name, i32 version) : Attribute

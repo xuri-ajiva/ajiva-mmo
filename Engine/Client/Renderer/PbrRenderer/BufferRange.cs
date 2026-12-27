@@ -1,4 +1,4 @@
-﻿using Buffer = WebGpuSharp.Buffer;
+using Buffer = WebGpuSharp.Buffer;
 
 namespace Engine.Client.Renderer.PbrRenderer;
 

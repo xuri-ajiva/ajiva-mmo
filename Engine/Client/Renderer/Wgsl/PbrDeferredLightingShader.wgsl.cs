@@ -1,4 +1,4 @@
-﻿using Engine.Generators;
+using Engine.Generators;
 using GlmSharp;
 
 namespace Engine.Client.Renderer.Wgsl;

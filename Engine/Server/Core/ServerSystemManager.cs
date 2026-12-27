@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using Engine.Common.Core;
 using Engine.Common.Core.Systems;
 

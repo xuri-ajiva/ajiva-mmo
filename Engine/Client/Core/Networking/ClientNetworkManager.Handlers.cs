@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Numerics;
 using Engine.Common.Core.Ecs;
 using Engine.Common.Core.Networking.Rpc;

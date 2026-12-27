@@ -1,4 +1,4 @@
-﻿using Engine.Server.Core.Rpc;
+using Engine.Server.Core.Rpc;
 
 namespace Engine.Server.Core.Management.Transactions;
 

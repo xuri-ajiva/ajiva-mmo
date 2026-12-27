@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using Engine.Client.Renderer.Pipelines;
 using Engine.Common.Core.Systems;
 using Engine.Interception;

@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using Engine.Common.Core.Assets;
 using Engine.Common.Core.Ecs;
 using Engine.Common.Core.Games;

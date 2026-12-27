@@ -1,4 +1,4 @@
-﻿using Engine.Client.Core.Config;
+using Engine.Client.Core.Config;
 using Engine.Client.Desktop;
 using Engine.Client.Core.Game;
 using Engine.Client.Core.LayerSystem;

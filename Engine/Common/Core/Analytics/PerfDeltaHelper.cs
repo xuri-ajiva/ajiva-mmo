@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Engine.Common.Core.Systems;
 
 namespace Engine.Common.Core.Analytics;

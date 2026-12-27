@@ -1,4 +1,4 @@
-﻿using Engine.Client.Renderer.Resources;
+using Engine.Client.Renderer.Resources;
 using WebGpuSharp;
 using static Engine.Client.Renderer.VirtualFramebuffers.VirtualFramebuffer;
 

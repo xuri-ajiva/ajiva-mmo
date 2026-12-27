@@ -1,4 +1,4 @@
-﻿using Engine.Client.Renderer.PbrRenderer;
+using Engine.Client.Renderer.PbrRenderer;
 using Engine.Client.Renderer.Resources;
 using Engine.Client.Renderer.VirtualFramebuffers;
 using Engine.Client.Renderer.Wgsl;

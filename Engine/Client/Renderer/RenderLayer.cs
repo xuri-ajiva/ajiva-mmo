@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core.Systems;
+using Engine.Common.Core.Systems;
 using WebGpuSharp;
 
 namespace Engine.Client.Renderer;

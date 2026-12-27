@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using Engine.Common.Core.Networking.Replay;
 using Engine.Common.Core.Rpc;
 using Microsoft.Extensions.DependencyInjection;

@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using Engine.Client.Core.Config;
 using Engine.Client.WebGpu;
 using Hexa.NET.SDL3;

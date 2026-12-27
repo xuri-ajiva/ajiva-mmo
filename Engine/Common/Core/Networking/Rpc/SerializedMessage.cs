@@ -1,4 +1,4 @@
-﻿using MemoryPack;
+using MemoryPack;
 using MemoryPack.Internal;
 using Engine.Interception;
 

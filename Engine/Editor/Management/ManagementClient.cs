@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Numerics;
 using Engine.Client.Core.Game;
 using Engine.Client.Core.Networking;

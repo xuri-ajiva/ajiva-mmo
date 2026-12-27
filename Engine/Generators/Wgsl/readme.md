@@ -1,4 +1,4 @@
-﻿# WGSL Generator
+# WGSL Generator
 
 A Roslyn source generator that translates C# shader classes marked `[GenerateShader]` to WGSL and generates the
 binding helpers that follow from the shader. Shaders live in `Engine/Client/Renderer/Wgsl/*.wgsl.cs`; the C# types and

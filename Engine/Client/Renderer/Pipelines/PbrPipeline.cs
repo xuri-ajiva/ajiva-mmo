@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using Engine.Client.Renderer.Culling;
 using Engine.Client.Renderer.PbrRenderer;
 using Engine.Client.Renderer.Resources;

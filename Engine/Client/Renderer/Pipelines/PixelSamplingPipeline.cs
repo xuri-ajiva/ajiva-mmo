@@ -1,4 +1,4 @@
-﻿using System.Runtime.CompilerServices;
+using System.Runtime.CompilerServices;
 using Engine.Client.Renderer.Resources;
 using Engine.Client.WebGpu;
 using Engine.Client.Renderer.Wgsl;

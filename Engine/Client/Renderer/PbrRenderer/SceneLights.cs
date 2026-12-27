@@ -1,4 +1,4 @@
-﻿using Engine.Client.Renderer.ClientCommon;
+using Engine.Client.Renderer.ClientCommon;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Engine.Client.Renderer.Culling;

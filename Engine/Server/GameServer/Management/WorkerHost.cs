@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core.Networking.Rpc;
+using Engine.Common.Core.Networking.Rpc;
 using Engine.Common.Core.SpacialPartitioning;
 using Engine.Server.Core.Rpc;
 using Engine.Server.Core.SpacialPartitioning;

@@ -1,4 +1,4 @@
-﻿namespace Engine.Common.Core.Systems;
+namespace Engine.Common.Core.Systems;
 
 /// <param name="catchingUp">See <see cref="CatchingUp"/>.</param>
 public readonly ref struct UpdateInfo(u64 ticks, f32 deltaTime, f32 totalTime, bool catchingUp = false)

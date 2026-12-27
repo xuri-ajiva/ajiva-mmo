@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core;
+using Engine.Common.Core;
 using Engine.Common.Core.SpacialPartitioning;
 using Engine.Server.Core.Config;
 using Engine.Server.Core.Management;

@@ -1,4 +1,4 @@
-﻿using Engine.Client.Core.Networking;
+using Engine.Client.Core.Networking;
 using Engine.Common.Core.Systems;
 using Hexa.NET.ImGui;
 using Engine.Interception;

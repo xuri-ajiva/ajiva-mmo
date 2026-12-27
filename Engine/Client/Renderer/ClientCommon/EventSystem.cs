@@ -1,4 +1,4 @@
-﻿namespace Engine.Client.Renderer.ClientCommon;
+namespace Engine.Client.Renderer.ClientCommon;
 
 public enum AjivaMouseEventType : u8
 {

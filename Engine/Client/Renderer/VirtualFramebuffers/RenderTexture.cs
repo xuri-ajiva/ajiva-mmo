@@ -1,4 +1,4 @@
-﻿using Engine.Client.Renderer.Resources;
+using Engine.Client.Renderer.Resources;
 using WebGpuSharp;
 
 namespace Engine.Client.Renderer.VirtualFramebuffers

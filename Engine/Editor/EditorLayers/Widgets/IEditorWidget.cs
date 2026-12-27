@@ -1,4 +1,4 @@
-﻿namespace Engine.Editor.EditorLayers.Widgets;
+namespace Engine.Editor.EditorLayers.Widgets;
 
 public interface IEditorWidget
 {

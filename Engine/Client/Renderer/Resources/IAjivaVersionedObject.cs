@@ -1,4 +1,4 @@
-﻿namespace Engine.Client.Renderer.Resources;
+namespace Engine.Client.Renderer.Resources;
 
 interface IAjivaVersionedObject : IDisposable
 {

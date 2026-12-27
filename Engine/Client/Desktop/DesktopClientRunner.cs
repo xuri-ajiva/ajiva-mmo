@@ -1,4 +1,4 @@
-﻿using Engine.Client.Core;
+using Engine.Client.Core;
 using System.Diagnostics.CodeAnalysis;
 using Engine.Client.Audio;
 using Engine.Client.Renderer.ClientCommon;

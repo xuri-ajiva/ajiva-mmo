@@ -1,4 +1,4 @@
-﻿using Engine.Generators.WgslBuiltIns;
+using Engine.Generators.WgslBuiltIns;
 
 var bsDocumentPath = "index.bs"; // Path to your index.bs file
 if (File.Exists(bsDocumentPath))

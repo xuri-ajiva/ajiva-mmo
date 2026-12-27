@@ -1,4 +1,4 @@
-﻿using Engine.Interception;
+using Engine.Interception;
 using MemoryPack;
 
 namespace Engine.Common.Core.SpacialPartitioning;

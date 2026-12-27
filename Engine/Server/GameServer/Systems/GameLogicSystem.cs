@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core.Systems;
+using Engine.Common.Core.Systems;
 using Engine.Server.GameServer;
 using Engine.Server.Core;
 

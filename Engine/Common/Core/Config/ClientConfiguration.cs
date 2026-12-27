@@ -1,4 +1,4 @@
-﻿namespace Engine.Common.Core.Config;
+namespace Engine.Common.Core.Config;
 
 public class ClientConfiguration
 {

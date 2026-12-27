@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Net;
 using Engine.Common.Core.Networking.Link.Auth;
 using Engine.Common.Core.Networking.Rpc;

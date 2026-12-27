@@ -1,4 +1,4 @@
-﻿using Engine.Client.Audio;
+using Engine.Client.Audio;
 using Engine.Client.Renderer.ClientCommon;
 using Engine.Client.Core.Config;
 using Engine.Client.Desktop;

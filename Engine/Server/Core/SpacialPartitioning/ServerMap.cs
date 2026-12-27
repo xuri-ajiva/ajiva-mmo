@@ -1,4 +1,4 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Net;
 using Engine.Common.Core.SpacialPartitioning;
 using MemoryPack;

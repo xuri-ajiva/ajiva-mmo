@@ -1,4 +1,4 @@
-﻿using Engine.Editor.EditorLayers.Widgets;
+using Engine.Editor.EditorLayers.Widgets;
 using Engine.Client.Renderer.ClientCommon;
 using Engine.Common.Core.Analytics;
 using Engine.Common.Core.Systems;

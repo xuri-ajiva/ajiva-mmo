@@ -1,4 +1,4 @@
-﻿using Engine.Client.WebGpu;
+using Engine.Client.WebGpu;
 using Hexa.NET.SDL3;
 using WebGpuSharp;
 

@@ -1,4 +1,4 @@
-﻿using System.CodeDom.Compiler;
+using System.CodeDom.Compiler;
 using System.Diagnostics.Contracts;
 using System.Runtime.CompilerServices;
 using System.Text;

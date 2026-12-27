@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core.Networking.Link;
+using Engine.Common.Core.Networking.Link;
 using Engine.Common.Core.Networking.Link.Auth;
 using Engine.Common.Core.Rpc;
 using Engine.Common.Core.SpacialPartitioning;

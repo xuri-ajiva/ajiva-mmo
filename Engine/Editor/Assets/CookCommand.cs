@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using Engine.Client.Renderer.Wgsl;
 using Engine.Common.Core.Assets;

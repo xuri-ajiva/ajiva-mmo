@@ -1,4 +1,4 @@
-﻿using Engine.Common.Core.SpacialPartitioning;
+using Engine.Common.Core.SpacialPartitioning;
 using Engine.Server.Core.SpacialPartitioning;
 
 namespace Engine.Server.Core.Management;
