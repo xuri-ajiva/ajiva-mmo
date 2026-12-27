@@ -60,6 +60,7 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         // Ecs Game Logic
         services.AddSingleton<ClientGameLogic>();
         services.AddSingleton<NClientEcsWorld>();
+        services.AddSingleton(new PlayerSettings());
         services.AddService<PlayerInputSystem>();
         services.AddService<ClientPhysicsSystem>();
         services.AddSingleton<ClientDestruction>();

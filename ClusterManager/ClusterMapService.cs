@@ -1,5 +1,6 @@
 ﻿using Common;
 using Common.SpacialPartitioning;
+using Server.Common.Config;
 using Server.Common.Management;
 using Server.Common.SpacialPartitioning;
 
@@ -7,16 +8,15 @@ namespace ClusterManager;
 
 /// <summary>
 /// Manages the cluster map and assigns regions to game servers
-/// Uses quadrant-based assignment for world regions
 /// </summary>
-public class ClusterMapService(ILogger<ClusterMapService> logger)
+public class ClusterMapService(ClusterConfiguration configuration, ILogger<ClusterMapService> logger)
 {
     private readonly ClusterMap _clusterMap = new();
     private readonly ServerMap _serverMap = new();
     private readonly Lock _lock = new();
 
     private readonly ServerIdAllocator _serverIds = new();
-    private readonly QuadrantAllocator _regions = new();
+    private readonly RegionAllocator _regions = configuration.CreateRegions();
 
     public ClusterMap ClusterMap => _clusterMap;
     public ServerMap ServerMap => _serverMap;

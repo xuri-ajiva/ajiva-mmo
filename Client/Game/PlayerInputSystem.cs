@@ -6,6 +6,7 @@ using Client.Networking;
 using Client.Renderer.PbrRenderer;
 using Client.Renderer.Renderers;
 using Common.Ecs;
+using Common.Games;
 using Common.Systems;
 using Interception;
 
@@ -20,7 +21,8 @@ public class PlayerInputSystem(
     ClientNetworkManager networkManager,
     ICamera camera,
     WalkingPlayer? walkingPlayer = null,
-    Instanced3dDeferredRenderer? renderer = null)
+    Instanced3dDeferredRenderer? renderer = null,
+    PlayerSettings? settings = null)
     : IAjivaLayer, IEventHandler<AjivaMouseEvent>, IEventHandler<AjivaKeyboardEvent>
 {
     /// <summary>Vertical offset from the player's eye to the capsule centre (EyeHeight 1.65 - Height/2 0.90).</summary>
@@ -41,7 +43,7 @@ public class PlayerInputSystem(
     public void Update(UpdateInfo info)
     {
         ActiveCamera.Update(info);
-        if (!IsLiveWorld) return;
+        if (!IsLiveWorld || settings is { MoveThemselves: false }) return;
 
         var connectedServers = networkManager.ConnectedGameServerCount;
         if (!networkManager.IsConnected || connectedServers == 0)

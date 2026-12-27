@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <UserSecretsId>da056ad7-1204-4776-bbe0-e6d1ed64c451</UserSecretsId>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Aspire.Hosting.AppHost"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\..\..\ajiva-mmo.Hosting\ajiva-mmo.Hosting.csproj"/>
+    </ItemGroup>
+
+    <!-- Only so that they are built before it starts them. -->
+    <ItemGroup>
+        <ProjectReference Include="..\Server\Tidepool.Server.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false"/>
+        <ProjectReference Include="..\Client\Tidepool.Client.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false"/>
+        <ProjectReference Include="..\..\..\Client.Editor\Client.Editor.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false"/>
+    </ItemGroup>
+
+</Project>

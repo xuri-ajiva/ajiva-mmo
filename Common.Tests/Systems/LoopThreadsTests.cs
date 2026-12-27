@@ -18,6 +18,27 @@ public sealed class LoopThreadsTests
         }
     }
 
+    /// <summary>Loops of all sizes, right after each other and with pauses in which the helpers go to sleep.</summary>
+    [Fact]
+    public void Every_item_runs_once_under_stress()
+    {
+        var threads = new LoopThreads(Environment.ProcessorCount);
+        var random = new Random(5);
+        var counts = new i32[5000];
+        for (var run = 0; run < 20_000; run++)
+        {
+            var count = random.Next(4) == 0 ? random.Next(counts.Length) : random.Next(40);
+            threads.For(count, item => counts[item]++); // not interlocked: an item belongs to one thread
+            for (var item = 0; item < count; item++)
+            {
+                if (counts[item] != 1) Assert.Fail($"Item {item} of {count} ran {counts[item]} times in loop {run}");
+                counts[item] = 0;
+            }
+
+            if (random.Next(3) == 0) Thread.SpinWait(random.Next(3000));
+        }
+    }
+
     [Fact]
     public void An_exception_reaches_the_caller_and_the_next_loop_runs()
     {

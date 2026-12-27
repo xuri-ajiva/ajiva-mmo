@@ -1,6 +1,7 @@
 ﻿using System.Numerics;
 using Common.Assets;
 using Common.Ecs;
+using Common.Games;
 using Common.Networking.Link;
 using Common.Networking.Rpc;
 using Common.Physics;
@@ -33,7 +34,11 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
     /// <summary>Whether it keeps up with them.</summary>
     public SendBacklog Backlog { get; } = new();
 
+    /// <summary>Goes when the player does.</summary>
     public EntityId PrimaryEntity { get; set; } = EntityId.Invalid;
+
+    /// <summary>Whether the game made and moves the player's entity (<see cref="Control"/>).</summary>
+    private bool _controls;
 
     /// <summary>
     /// The Position for the client, dictates which chunks are loaded around this position.
@@ -46,6 +51,30 @@ public sealed class ConnectionContext(LinkServerConnection connection, NServerEc
     public ILatencyClient Latency { get; } = connection.GetProxy<ILatencyClient>();
 
     public void Kick() => _ = Connection.DisconnectAsync(LinkCodes.Kicked);
+
+    /// <summary>
+    /// Makes an entity of the game the player's own, for a game whose players don't move themselves
+    /// (<see cref="PlayerSettings.MoveThemselves"/>). The player sees the world from where the entity is.
+    /// </summary>
+    /// <param name="entity">Is placed already (<see cref="NServerEcs.Place"/>). Whoever had it before is deleted.</param>
+    public void Control(EntityId entity)
+    {
+        if (world.IsAlive(PrimaryEntity) && PrimaryEntity != entity)
+        {
+            world.Players.Remove(PrimaryEntity);
+            world.DeleteEntity(PrimaryEntity);
+        }
+
+        world.Players.Add(entity);
+        (PrimaryEntity, _controls) = (entity, true);
+        TrySendOwnEntity(new NetEntId(serverId, entity));
+    }
+
+    /// <summary>What a player reports itself stays as it said.</summary>
+    internal void FollowOwnEntity()
+    {
+        if (_controls && world.IsAlive(PrimaryEntity)) Position = world.Position.Get(PrimaryEntity);
+    }
 
     public void Move(Position position, Rotation rotation, Vector3 velocity)
     {

@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+        <IsPackable>false</IsPackable>
+        <RootNamespace>Tidepool.Tests</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3.mtp-v2"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Shared\Tidepool.Shared.csproj"/>
+        <ProjectReference Include="..\Server\Tidepool.Server.csproj"/>
+        <ProjectReference Include="..\..\..\Server\Server.csproj"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
+    </ItemGroup>
+
+</Project>

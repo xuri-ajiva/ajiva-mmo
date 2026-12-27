@@ -22,10 +22,21 @@ public interface IPlayerRpc
     void AddTo(LinkServer server);
 }
 
+/// <summary>Hears of players that come and go, at the start of a tick with the world's lock held.</summary>
+public interface IPlayerListener
+{
+    /// <summary>It has no entity yet. Its first calls may have come already.</summary>
+    void Joined(ConnectionContext player);
+
+    /// <summary>It can't be told anything any more. Its entity is deleted after this.</summary>
+    void Left(ConnectionContext player);
+}
+
 public static class GameSystemExtensions
 {
     /// <summary>
-    /// Adds a system of the game; also as its <see cref="IPlayerRpc"/> and <see cref="ITriggerListener"/>, if it is that.
+    /// Adds a system of the game; also as its <see cref="IPlayerRpc"/>, <see cref="IPlayerListener"/> and
+    /// <see cref="ITriggerListener"/>, if it is that.
     /// </summary>
     public static IServiceCollection AddGameSystem<T>(this IServiceCollection services) where T : class, IGameSystem
     {
@@ -33,6 +44,8 @@ public static class GameSystemExtensions
         services.AddScoped<IGameSystem>(provider => provider.GetRequiredService<T>());
         if (typeof(T).IsAssignableTo(typeof(IPlayerRpc)))
             services.AddScoped(provider => (IPlayerRpc)provider.GetRequiredService<T>());
+        if (typeof(T).IsAssignableTo(typeof(IPlayerListener)))
+            services.AddScoped(provider => (IPlayerListener)provider.GetRequiredService<T>());
         if (typeof(T).IsAssignableTo(typeof(ITriggerListener)))
             services.AddScoped(provider => (ITriggerListener)provider.GetRequiredService<T>());
         return services;

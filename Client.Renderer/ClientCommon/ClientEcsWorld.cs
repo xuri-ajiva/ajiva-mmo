@@ -16,6 +16,7 @@ public class NClientEcsWorld : EcsWorld
         PointLight = Sparse<PointLight>();
         Animator = Sparse<Animator>();
         Emitter = Sparse<Emitter>();
+        PredictedPosition = Sparse<PredictedPosition>();
     }
 
     public DenseStore<NetState> NetState { get; }
@@ -26,6 +27,7 @@ public class NClientEcsWorld : EcsWorld
     public SparseStore<PointLight> PointLight { get; }
     public SparseStore<Animator> Animator { get; }
     public SparseStore<Emitter> Emitter { get; }
+    public SparseStore<PredictedPosition> PredictedPosition { get; }
     public SpacialGrid? Grid { get; private set; }
 
     /// <summary>This client's own player entity per server, reported via <c>IWorldStream.OwnEntity</c>.</summary>
@@ -52,7 +54,7 @@ public class NClientEcsWorld : EcsWorld
             return false;
         }
 
-        placement = new Placement(position.Value,
+        placement = new Placement(PredictedPosition.TryGet(id, out var predicted) ? predicted.Value : position.Value,
             Rotation.TryGet(id, out var rotation) ? rotation.Value : Quaternion.Identity,
             Scale.TryGet(id, out var scale) ? scale.Value : Vector3.One, position.Level);
         return true;

@@ -22,7 +22,7 @@ namespace AimArena.Server;
 /// <see cref="StartArea"/> where players do, and plates called <c>plate:rifle</c> and so on.
 /// </remarks>
 public sealed class ArenaSystem(NServerEcs world, GameServerInstanceConfig config, ILogger<ArenaSystem> logger, IAssetSource? assets = null)
-    : IGameSystem, IPlayerRpc, ITriggerListener, IAssetRevisionListener
+    : IGameSystem, IPlayerRpc, IPlayerListener, ITriggerListener, IAssetRevisionListener
 {
     public const string DropArea = "drop", StartArea = "start", PlatePrefix = "plate:";
 
@@ -33,7 +33,10 @@ public sealed class ArenaSystem(NServerEcs world, GameServerInstanceConfig confi
         [("target-crate", 4), ("target-stone", 3), ("target-glass", 3), ("target-glow-ball", 1), ("target-glow-box", 1)];
 
     private readonly Dictionary<LinkServerConnection, ArenaPlayer> _players = [];
-    private readonly List<LinkServerConnection> _gone = [];
+
+    /// <summary>Those that came before the level was loaded, so before there was a place to start.</summary>
+    private readonly List<ConnectionContext> _waiting = [];
+
     private readonly TargetSpawner _spawner = new(world, new Random());
     private readonly CancellationTokenSource _stopping = new();
     private NetworkSystem _network = null!;
@@ -116,32 +119,34 @@ public sealed class ArenaSystem(NServerEcs world, GameServerInstanceConfig confi
         var (tick, deltaTime) = (info.Ticks, info.DeltaTime);
         world.DoLocked(() =>
         {
-            if (_physics.Level is not null) UpdatePlayers();
+            LetIn();
+            foreach (var context in _network.Players)
+                if (_players.TryGetValue(context.Connection, out var player)) player.Eye = context.Position.Value + Eye;
             _game.Tick(tick);
             if (Find(DropArea) is { } area) _spawner.Tick(deltaTime, area);
         });
     }
 
-    private void UpdatePlayers()
-    {
-        foreach (var context in _network.Players)
-        {
-            if (!_players.TryGetValue(context.Connection, out var player))
-            {
-                var (feet, yaw) = PickStart();
-                player = _game.Join(context.Connection.GetProxy<IArenaClient>(), feet, yaw);
-                _players[context.Connection] = player;
-                logger.LogInformation("{Client} is player {Player}", context, player.Number);
-            }
+    public void Joined(ConnectionContext player) => _waiting.Add(player);
 
-            player.Eye = context.Position.Value + Eye;
+    public void Left(ConnectionContext player)
+    {
+        _waiting.Remove(player);
+        if (_players.Remove(player.Connection, out var left)) _game.Leave(left);
+    }
+
+    private void LetIn()
+    {
+        if (_physics.Level is null) return;
+        foreach (var context in _waiting)
+        {
+            var (feet, yaw) = PickStart();
+            var player = _game.Join(context.Connection.GetProxy<IArenaClient>(), feet, yaw);
+            _players[context.Connection] = player;
+            logger.LogInformation("{Client} is player {Player}", context, player.Number);
         }
 
-        if (_players.Count == _network.PlayerCount) return;
-        _gone.Clear();
-        _gone.AddRange(_players.Keys.Except(_network.Players.Select(context => context.Connection)));
-        foreach (var connection in _gone)
-            if (_players.Remove(connection, out var player)) _game.Leave(player);
+        _waiting.Clear();
     }
 
     /// <summary>Somewhere on the start area's floor, looking at what falls.</summary>

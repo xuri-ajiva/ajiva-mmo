@@ -19,19 +19,24 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
     private const i32 IncomingPauseThreshold = 1024 * 1024;
 
     private static readonly PipeOptions IncomingOptions = new(
+        pool: LinkSegmentPool.Shared,
         pauseWriterThreshold: IncomingPauseThreshold,
         resumeWriterThreshold: IncomingPauseThreshold / 2,
-        minimumSegmentSize: 16 * 1024,
+        minimumSegmentSize: LinkSegmentPool.DefaultSegmentSize,
         useSynchronizationContext: false);
 
     private readonly LinkMuxConnection _owner;
     private readonly bool _canWrite;
     private ManualResetValueTaskSourceCore<bool> _write;
+    private readonly TaskCompletionSource _writesDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private const i32 Idle = 0, Reading = 1, Disposed = 2;
 
     /// <summary>Whether a read is in progress, so <see cref="Dispose"/> knows who may complete the pipe's reader.</summary>
     private i32 _readState;
+
+    /// <summary>See <see cref="TakeDirectReader"/>.</summary>
+    private bool _readerTaken;
 
     internal LinkMuxStream(LinkMuxConnection owner, u32 channel, bool canRead, bool canWrite)
     {
@@ -41,17 +46,36 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
         Incoming = canRead ? new Pipe(IncomingOptions) : null;
     }
 
+    internal LinkMuxConnection Owner => _owner;
     internal u32 Channel { get; }
 
-    /// <summary>Written only by the connection's reader, read only by <see cref="ReadAsync(Memory{byte},CancellationToken)"/>.</summary>
+    /// <summary>Written only by the connection's reader, read only by <see cref="ReadAsync(Memory{byte},CancellationToken)"/> or direct reader.</summary>
     internal Pipe? Incoming { get; }
+
+    /// <summary>Called by the connection's reader right after flushing bytes to <see cref="Incoming"/>.</summary>
+    internal Action? OnDataAvailable { get; set; }
 
     internal ReadOnlyMemory<u8> Pending { get; set; }
     internal bool WritePending { get; set; }
+
+    /// <summary>
+    /// Calls that don't share chunks with other streams: big ones, and small ones that come while a big one waits. The
+    /// connection's writer takes one chunk at a time from each stream that has some.
+    /// </summary>
+    internal LinkChunkQueue Own { get; } = new();
+
+    /// <summary>The number of the last shared chunk that has something of this stream, which its own work comes after.</summary>
+    internal i64 LastShared { get; set; }
+
     internal bool EndRequested { get; set; }
     internal bool EndSent { get; set; }
     internal bool Queued { get; set; }
     internal bool Released { get; set; }
+    internal bool HasOwnWork => !Own.IsEmpty || WritePending || (EndRequested && !EndSent);
+
+    /// <summary>Completes when the end was sent, or never will be.</summary>
+    internal Task WritesDone => _writesDone.Task;
+    internal void SetWritesDone() => _writesDone.TrySetResult();
 
     /// <summary>Set by the connection's reader only.</summary>
     internal bool PeerEnded { get; set; }
@@ -59,6 +83,15 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
     public override bool CanRead => Incoming is not null;
     public override bool CanWrite => _canWrite;
     public override bool CanSeek => false;
+
+    /// <summary>See <see cref="LinkTransportStream.TakeDirectReader"/>. Whoever takes it also completes it.</summary>
+    internal PipeReader? TakeDirectReader(Action onDataAvailable)
+    {
+        if (Incoming is null) return null;
+        OnDataAvailable = onDataAvailable;
+        _readerTaken = true;
+        return Incoming.Reader;
+    }
 
     public override ValueTask<i32> ReadAsync(Memory<u8> destination, CancellationToken token = default)
     {
@@ -160,16 +193,23 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
             _owner.Release(this);
             if (Incoming is { } incoming)
             {
-                // A read in progress holds the pipe's buffer: completing the reader under it would hand those
-                // segments back while they are copied. Wake it instead; it completes the reader when it returns.
-                switch (Interlocked.Exchange(ref _readState, Disposed))
+                if (_readerTaken)
                 {
-                    case Idle:
-                        incoming.Reader.Complete();
-                        break;
-                    case Reading:
-                        incoming.Reader.CancelPendingRead();
-                        break;
+                    incoming.Reader.CancelPendingRead();
+                }
+                else
+                {
+                    // A read in progress holds the pipe's buffer: completing the reader under it would hand those
+                    // segments back while they are copied. Wake it instead; it completes the reader when it returns.
+                    switch (Interlocked.Exchange(ref _readState, Disposed))
+                    {
+                        case Idle:
+                            incoming.Reader.Complete();
+                            break;
+                        case Reading:
+                            incoming.Reader.CancelPendingRead();
+                            break;
+                    }
                 }
             }
         }
@@ -207,5 +247,9 @@ internal sealed class LinkMuxStream : Stream, IValueTaskSource
 [ExcludeFromInterception]
 internal sealed class LinkMuxTransportStream(LinkMuxStream stream) : LinkTransportStream(stream, stream.Channel)
 {
+    internal LinkMuxStream MuxStream => stream;
+
+    internal override PipeReader? TakeDirectReader(Action onDataAvailable) => stream.TakeDirectReader(onDataAvailable);
+
     public override void CompleteWrites() => stream.CompleteWrites();
 }

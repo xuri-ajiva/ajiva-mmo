@@ -20,14 +20,15 @@ public partial class ClusterServer
 
     private string _level = configuration.Level;
 
-    /// <summary>The game endpoints of every ready worker.</summary>
+    /// <summary>The addresses for players of every ready worker.</summary>
     public string[] FindGameServers()
     {
         lock (_stateLock)
         {
             return _peers.Values
                 .Where(peer => peer.IsReady && peer.Connection.RemoteEndPoint is not null)
-                .Select(peer => new IPEndPoint(peer.Connection.RemoteEndPoint!.Address, peer.GamePort).ToString())
+                .Select(peer => LinkAddress.From(configuration.PlayerTransport,
+                    new IPEndPoint(peer.Connection.RemoteEndPoint!.Address, peer.GamePort)).ToString())
                 .ToArray();
         }
     }
@@ -80,7 +81,8 @@ public partial class ClusterServer
             peer.HasRegion = true;
             try
             {
-                peer.Connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, _level, configuration.WorldSeed);
+                peer.Connection.GetProxy<IClusterWorker>().Init(serverId, _spacialInfo, assignment, _level, configuration.WorldSeed,
+                    configuration.PlayerTransport);
             }
             catch (RpcException e)
             {

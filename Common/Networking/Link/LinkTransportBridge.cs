@@ -18,7 +18,7 @@ namespace Common.Networking.Link;
 [ExcludeFromInterception]
 public static class LinkTransportBridge
 {
-    private const i32 CopyBufferSize = 32 * 1024;
+    private const i32 CopyBufferSize = 2 * LinkChunkWriter.MaxInOne;
     private static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(2);
 
     /// <summary>

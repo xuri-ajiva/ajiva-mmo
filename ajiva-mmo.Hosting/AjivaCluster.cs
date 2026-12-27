@@ -53,6 +53,7 @@ public static class AjivaCluster
             .WithEnvironment("ClusterConfiguration__ManagementPort", cluster.ManagementPort.ToString())
             .WithEnvironment("ClusterConfiguration__EntryPort", cluster.EntryPort.ToString())
             .WithEnvironment("ClusterConfiguration__Level", cluster.Level)
+            .WithWorld(cluster)
             .WithLinkTokenKey(linkTokenKey);
         var management = clusterManager.GetEndpoint("management");
         var gateway = clusterManager.GetEndpoint("gateway");
@@ -196,6 +197,30 @@ internal sealed record ClusterOptions
 
     /// <summary>Worker slots in the dashboard; those above <see cref="Workers"/> are started by hand.</summary>
     public int MaxWorkers { get; init; } = 8;
+
+    /// <summary>Ticks per second; the cluster manager's own setting without it.</summary>
+    public double? TickRate { get; init; }
+
+    /// <summary>
+    /// How players connect to the workers: <c>quic</c>, <c>tcp+tls</c> or <c>tcp</c>; the cluster manager's own setting
+    /// without it. The browser client needs <c>quic</c>.
+    /// </summary>
+    public string? PlayerTransport { get; init; }
+
+    /// <summary>
+    /// The side of a chunk in whole metres; the cluster manager's own setting without it. Players are sent whole chunks, so
+    /// a crowded world with a short view wants small ones, and a wide, sparse one large ones.
+    /// </summary>
+    public int? ChunkSize { get; init; }
+
+    /// <summary>The side of the world in metres, around the origin; 200 chunks without it.</summary>
+    public int? WorldSize { get; init; }
+
+    /// <summary>Into how many regions the world is split along x and z, each for one worker. Those without one are holes.</summary>
+    public int RegionColumns { get; init; } = 2;
+
+    /// <inheritdoc cref="RegionColumns"/>
+    public int RegionRows { get; init; } = 2;
 }
 
 /// <summary>The <c>Clients</c> section: how many of each client the dashboard offers to start.</summary>
@@ -230,6 +255,23 @@ internal static class AppHostExtensions
         where T : IResourceWithEndpoints =>
         builder.WithEndpoint(port: port, targetPort: port, scheme: "quic", name: name, isProxied: false,
             protocol: ProtocolType.Udp);
+
+    public static IResourceBuilder<T> WithWorld<T>(this IResourceBuilder<T> builder, ClusterOptions cluster)
+        where T : IResourceWithEnvironment
+    {
+        builder.WithEnvironment("ClusterConfiguration__RegionColumns", cluster.RegionColumns.ToString())
+            .WithEnvironment("ClusterConfiguration__RegionRows", cluster.RegionRows.ToString());
+        if (cluster.WorldSize is { } worldSize)
+            builder.WithEnvironment("ClusterConfiguration__WorldSize", worldSize.ToString());
+        if (cluster.TickRate is { } rate)
+            builder.WithEnvironment("ClusterConfiguration__TickInterval", TimeSpan.FromSeconds(1 / rate).ToString("c"));
+        if (cluster.PlayerTransport is { } transport)
+            builder.WithEnvironment("ClusterConfiguration__PlayerTransport", transport);
+        if (cluster.ChunkSize is not { } size) return builder;
+        foreach (var axis in (string[])["X", "Y", "Z"])
+            builder.WithEnvironment($"ClusterConfiguration__GridSize__{axis}", size.ToString());
+        return builder;
+    }
 
     /// <summary>The engine's program loads the game's <paramref name="module"/>, if there is one.</summary>
     public static IResourceBuilder<T> WithGameModule<T>(this IResourceBuilder<T> builder, string? module)

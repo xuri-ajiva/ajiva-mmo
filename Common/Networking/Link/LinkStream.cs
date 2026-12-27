@@ -1,6 +1,9 @@
 using System.Buffers;
+using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Pipelines;
+using System.Runtime.CompilerServices;
+using Common.Networking.Link.Mux;
 using Common.Networking.Rpc;
 using Interception;
 using Microsoft.Extensions.Logging;
@@ -26,8 +29,8 @@ public sealed class LinkSendBuffer(i64 limit)
 }
 
 /// <summary>
-/// One transport stream with pipes in front of it. Outbound data is written by callers and pumped to the transport
-/// on a background task; inbound data is pumped from the transport into <see cref="Reader"/>.
+/// One transport stream. Callers write their calls into chunks that wait here, or in the connection if that is a
+/// multiplexed one, until a worker hands them to the transport. What arrives is read from <see cref="Reader"/>.
 /// </summary>
 /// <remarks>
 /// Writing never blocks: outbound data is queued without back-pressure and accounted in a
@@ -35,58 +38,52 @@ public sealed class LinkSendBuffer(i64 limit)
 /// Inbound data keeps back-pressure (the pump simply stops reading, which the transport's flow control passes on to the peer).
 /// </remarks>
 [ExcludeFromInterception]
-public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
+public sealed class LinkStream : IRpcOutbound, IThreadPoolWorkItem, IAsyncDisposable
 {
     /// <summary>Inbound pipe back-pressure: the pump stops reading the transport once this much is waiting for dispatch.</summary>
     private const i32 InboundPauseThreshold = 1024 * 1024;
 
     /// <summary>
-    /// Pipe segment size. Bigger segments allow bigger transport reads under load (fewer allocating
-    /// ReadAsync calls) and fewer messages split across segments.
-    /// </summary>
-    private const i32 SegmentSize = 16 * 1024;
-
-    /// <summary>
-    /// Most queued bytes handed to the transport before they leave the pipe and <see cref="LinkSendBuffer"/>. A whole
-    /// backlog at once would stay counted until its last byte is written, while the peer already answers its start.
-    /// </summary>
-    private const i32 MaxWriteBatch = 256 * 1024;
-
-    /// <summary>
-    /// Smallest free space a transport read is given. Deliberately much smaller than <see cref="SegmentSize"/>: a
+    /// Smallest free space a transport read is given. Deliberately much smaller than a segment: a
     /// <c>GetMemory</c> hint larger than the space left starts a new segment, so a big hint would rent a fresh
     /// segment for every small read. ReadAsync returns as soon as any data is there, so this never delays a message.
     /// </summary>
     private const i32 MinReadSize = 512;
 
-    private static readonly LinkSegmentPool Segments = new(SegmentSize);
-
     private static readonly PipeOptions InboundPipeOptions = new(
-        pool: Segments,
+        pool: LinkSegmentPool.Shared,
         pauseWriterThreshold: InboundPauseThreshold,
         resumeWriterThreshold: InboundPauseThreshold / 2,
-        minimumSegmentSize: SegmentSize,
-        useSynchronizationContext: false);
-
-    /// <summary>No pause threshold: FlushAsync always completes synchronously, so senders are never blocked.</summary>
-    private static readonly PipeOptions OutboundPipeOptions = new(
-        pool: Segments,
-        pauseWriterThreshold: 0,
-        resumeWriterThreshold: 0,
-        minimumSegmentSize: SegmentSize,
+        minimumSegmentSize: LinkSegmentPool.DefaultSegmentSize,
         useSynchronizationContext: false);
 
     private readonly LinkTransportStream _transport;
+    private readonly LinkMuxStream? _muxStream;
+    private readonly LinkConnection? _connection;
     private readonly ILogger _logger;
     private readonly Action<LinkStream, Exception?> _onTerminated;
     private readonly Action<LinkStream>? _onSendBufferFull;
+    private readonly Action? _onInboundData;
     private readonly LinkSendBuffer _sendBuffer;
     private readonly i32 _maxPayloadBytes;
     private readonly CancellationToken _token;
     private readonly object _traceKey;
-    private readonly Pipe? _outbound, _inbound;
+    private readonly Pipe? _inbound;
+    private readonly PipeReader? _directReader;
     private readonly Lock _writeLock = new();
-    private readonly Task _writerTask = Task.CompletedTask, _readerTask = Task.CompletedTask;
+    private readonly Task _readerTask = Task.CompletedTask;
+
+    // Only for transports with streams of their own; a multiplexed connection does this for all of its streams.
+    // Guarded by the write lock, except that _inFlight and _pendingWrite belong to whoever set _sending.
+
+    /// <summary>What no worker has taken yet.</summary>
+    private readonly LinkChunkQueue _queue = new();
+    private bool _sending, _completing, _writesEnded;
+    private LinkSendChunk _inFlight = null!;
+    private ValueTaskAwaiter _pendingWrite;
+    private readonly Action _afterWrite;
+    private readonly TaskCompletionSource _writesDone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     private volatile bool _closed;
     private i32 _disposed;
 
@@ -102,34 +99,42 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// <param name="counters">Counts every message written, under the write lock.</param>
     /// <param name="maxPayloadBytes">Largest payload <see cref="WriteMessage"/> accepts, the system's limit.</param>
     /// <param name="connection">
-    /// The connection this stream belongs to, which <see cref="RpcTraceContext.LimitConnections"/> counts; this
-    /// stream alone if <c>null</c>.
+    /// The connection this stream belongs to, which <see cref="RpcTraceContext.LimitConnections"/> counts and which
+    /// may hold its calls back; this stream alone if <c>null</c>.
     /// </param>
+    /// <param name="onInboundData">Called on a network thread when <see cref="Reader"/> has something new or ends.</param>
     internal LinkStream(LinkTransportStream stream, ILogger logger, Action<LinkStream, Exception?> onTerminated,
         CancellationToken token, LinkSendBuffer? sendBuffer = null, Action<LinkStream>? onSendBufferFull = null,
         LinkChannelCounters? counters = null, i32 maxPayloadBytes = RpcLimits.DefaultMaxPayloadBytes,
-        object? connection = null)
+        LinkConnection? connection = null, Action? onInboundData = null)
     {
-        _traceKey = connection ?? this;
+        _traceKey = (object?)connection ?? this;
+        _connection = connection;
         Counters = counters;
         _transport = stream;
         _logger = logger;
         _onTerminated = onTerminated;
         _onSendBufferFull = onSendBufferFull;
+        _onInboundData = onInboundData;
         _sendBuffer = sendBuffer ?? new LinkSendBuffer(i64.MaxValue);
         _maxPayloadBytes = maxPayloadBytes;
         _token = token;
+        _afterWrite = AfterWrite;
 
-        if (stream.CanWrite)
-        {
-            _outbound = new Pipe(OutboundPipeOptions);
-            _writerTask = Task.Run(PumpOutAsync, CancellationToken.None);
-        }
+        if (!stream.CanWrite) _writesDone.SetResult();
+        else if (stream is LinkMuxTransportStream mux) _muxStream = mux.MuxStream;
 
         if (stream.CanRead)
         {
-            _inbound = new Pipe(InboundPipeOptions);
-            _readerTask = Task.Run(PumpInAsync, CancellationToken.None);
+            if (stream.TakeDirectReader(NotifyInboundData) is { } direct)
+            {
+                _directReader = direct;
+            }
+            else
+            {
+                _inbound = new Pipe(InboundPipeOptions);
+                _readerTask = Task.Run(PumpInAsync, CancellationToken.None);
+            }
         }
     }
 
@@ -138,10 +143,10 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     internal LinkChannelCounters? Counters { get; }
 
     /// <summary>Inbound data. Only valid for streams that can read.</summary>
-    public PipeReader Reader => _inbound?.Reader ?? throw new InvalidOperationException("Stream is write-only.");
+    public PipeReader Reader => _directReader ?? _inbound?.Reader ?? throw new InvalidOperationException("Stream is write-only.");
 
-    /// <summary>Completes when both pumps have stopped.</summary>
-    public Task Completion => Task.WhenAll(_writerTask, _readerTask);
+    /// <summary>Completes when nothing more is sent or received.</summary>
+    public Task Completion => Task.WhenAll(_muxStream?.WritesDone ?? _writesDone.Task, _readerTask);
 
     /// <summary>
     /// Queues one framed call. Never blocks. Thread safe. Throws <see cref="RpcConnectionClosedException"/> when the
@@ -152,30 +157,32 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     {
         CheckCall(methodId, message.Length);
         var trace = RpcTraceContext.For(_traceKey);
-        var frameBytes = FrameBytes(trace, (i64)message.Length);
-        bool fits;
+        var bytes = FrameBytes(trace, (i64)message.Length);
+        bool fits, full = false;
         using (_writeLock.EnterScope())
         {
-            fits = TryReserve(frameBytes);
+            fits = TryReserve(bytes);
             if (fits)
             {
                 try
                 {
-                    var writer = _outbound!.Writer;
-                    WriteHeader(writer, methodId, trace, (i64)message.Length);
+                    using var writer = StartWriting(bytes);
+                    writer.Start(bytes);
+                    WriteHeader(writer, methodId, trace, (i32)message.Length);
                     foreach (var memory in message) writer.Write(memory.Span);
-                    Flush(writer);
+                    full = writer.HasFullChunk;
                 }
                 catch (Exception e)
                 {
-                    throw CloseAfterFailedWrite(frameBytes, e);
+                    throw CloseAfterFailedWrite(bytes, e);
                 }
 
-                Counters?.Count(methodId, frameBytes);
+                Counters?.Count(methodId, bytes);
             }
         }
 
         if (!fits) ThrowSendBufferFull();
+        SendOrHold(full);
     }
 
     /// <inheritdoc/>
@@ -191,7 +198,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             bytes += FrameBytes(trace, call.Payload.Length);
         }
 
-        bool fits;
+        bool fits, full = false;
         using (_writeLock.EnterScope())
         {
             fits = TryReserve(bytes);
@@ -199,14 +206,17 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             {
                 try
                 {
-                    var writer = _outbound!.Writer;
+                    using var writer = StartWriting(bytes);
+                    var together = bytes <= LinkChunkWriter.MaxInOne;
+                    if (together) writer.Start(bytes);
                     foreach (ref readonly var call in calls)
                     {
+                        if (!together) writer.Start(FrameBytes(trace, call.Payload.Length));
                         WriteHeader(writer, call.MethodId, trace, call.Payload.Length);
                         writer.Write(call.Payload.Span);
                     }
 
-                    Flush(writer);
+                    full = writer.HasFullChunk;
                 }
                 catch (Exception e)
                 {
@@ -222,11 +232,12 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
         }
 
         if (!fits) ThrowSendBufferFull();
+        SendOrHold(full);
     }
 
     private void CheckCall(u16 methodId, u64 length)
     {
-        if (_outbound is null) throw new InvalidOperationException("Stream is read-only.");
+        if (!_transport.CanWrite) throw new InvalidOperationException("Stream is read-only.");
         if (methodId is 0 or > u8.MaxValue)
             throw new ArgumentOutOfRangeException(nameof(methodId), methodId, "Method ids are 1 to 255 on the wire.");
         if (length > (u64)_maxPayloadBytes)
@@ -246,28 +257,29 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
         return false;
     }
 
-    private static void WriteHeader(PipeWriter writer, u16 methodId, RpcTraceContext? trace, i64 length)
-    {
-        if (trace is not { } context)
-        {
-            MessageHeader.Write(writer, (u8)methodId, MessageFlags.None, (u32)length);
-            return;
-        }
+    /// <summary>Call under the write lock.</summary>
+    private LinkChunkWriter StartWriting(i64 bytes) => _muxStream is { } mux
+        ? mux.Owner.StartWriting(mux, _sendBuffer, bytes)
+        : new LinkChunkWriter(_queue, _sendBuffer);
 
-        MessageHeader.Write(writer, (u8)methodId, MessageFlags.TraceContext, (u32)(RpcTraceContext.Size + length));
-        context.Write(writer.GetSpan(RpcTraceContext.Size));
-        writer.Advance(RpcTraceContext.Size);
+    private static void WriteHeader(scoped in LinkChunkWriter writer, u16 methodId, RpcTraceContext? trace, i32 payloadLength)
+    {
+        Span<u8> header = stackalloc u8[MessageHeader.Size + RpcTraceContext.Size];
+        var fields = trace is null ? 0 : RpcTraceContext.Size;
+        header[0] = (u8)methodId;
+        header[1] = (u8)(trace is null ? MessageFlags.None : MessageFlags.TraceContext);
+        BinaryPrimitives.WriteUInt32LittleEndian(header[2..], (u32)(fields + payloadLength));
+        trace?.Write(header[MessageHeader.Size..]);
+        writer.Write(header[..(MessageHeader.Size + fields)]);
     }
 
-    /// <summary>Hands what was written to the pump, and throws if that has stopped.</summary>
-    private static void Flush(PipeWriter writer)
+    /// <summary>Call outside the write lock, after writing.</summary>
+    /// <param name="full">There is enough for a send of its own, so it goes out even in a tick.</param>
+    private void SendOrHold(bool full)
     {
-        // Without a pause threshold this completes synchronously; it only wakes the pump.
-        var flush = writer.FlushAsync();
-        if (!flush.IsCompleted)
-            _ = flush.AsTask(); // not expected; observe it rather than leave the pipe's awaitable pending
-        else if (flush.Result.IsCompleted)
-            throw new InvalidOperationException("The pump has stopped.");
+        if (!full && _connection?.Hold() == true) return;
+        if (_muxStream is { } mux) mux.Owner.ScheduleSend();
+        else if (TryStartSending()) ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
     }
 
     private RpcConnectionClosedException CloseAfterFailedWrite(i64 reserved, Exception e)
@@ -297,74 +309,162 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
     /// <summary>Stops accepting writes; already buffered data is still sent, then the stream is finished.</summary>
     public void CompleteWrites()
     {
-        if (_outbound is null) return;
+        if (!_transport.CanWrite) return;
+        using (_writeLock.EnterScope())
+        {
+            if (_closed) return;
+            _closed = true;
+            _completing = true;
+        }
 
-        using var scope = _writeLock.EnterScope();
-        if (_closed) return;
-        _closed = true;
-        _outbound.Writer.Complete();
+        if (_muxStream is not null) _muxStream.CompleteWrites();
+        else if (TryStartSending()) ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
     }
 
     /// <summary>Fails pending and future writes immediately, without flushing.</summary>
-    internal void MarkClosed() => _closed = true;
+    internal void MarkClosed()
+    {
+        _closed = true;
+        if (_muxStream is not null) return;
+        using (_writeLock.EnterScope())
+        {
+            if (_sending) return; // that ends once its write returns, as the connection is closing
+        }
+
+        EndWrites();
+    }
 
     private void ThrowIfClosed()
     {
         if (_closed) throw new RpcConnectionClosedException($"Stream {Id} is closed.");
     }
 
-    // Both pumps are one long-running async method each, so their state machine is allocated once per stream
-    // (PipeReader.CopyToAsync / Stream.CopyToAsync allocate per awaited write/read). Transport reads and writes get
-    // CancellationToken.None on purpose: a cancellable token makes QuicStream box its registration state on
-    // every operation. They are unblocked by the connection closing or the stream being disposed instead;
-    // _token is only used for the pipe side and to tell a shutdown from a failure.
-
-    private async Task PumpOutAsync()
+    /// <summary>
+    /// Hands what waits to the transport on this thread, as far as it takes it at once. The rest follows by itself.
+    /// </summary>
+    internal void SendQueued()
     {
-        Exception? error = null;
-        var reader = _outbound!.Reader;
-        var stream = _transport.Stream;
+        if (TryStartSending()) Send();
+    }
+
+    void IThreadPoolWorkItem.Execute() => Send();
+
+    private bool TryStartSending()
+    {
+        using var scope = _writeLock.EnterScope();
+        if (_sending || _writesEnded || (_queue.IsEmpty && !_completing)) return false;
+        return _sending = true;
+    }
+
+    // Not an async method: this runs for every player in every tick, and one that waits would allocate.
+    private void Send()
+    {
         try
         {
-            while (true)
+            while (TakeChunk())
             {
-                var result = await reader.ReadAsync(_token);
-                var all = result.Buffer.Length <= MaxWriteBatch;
-                var buffer = all ? result.Buffer : result.Buffer.Slice(0, MaxWriteBatch);
-                // Read before AdvanceTo: afterwards the segments go back to the pipe's pool and Length is garbage.
-                var length = buffer.Length;
+                // No cancellation: a cancellable token makes QuicStream box its registration state on every write. The
+                // connection closing or the stream being disposed ends it instead.
+                ValueTaskAwaiter write;
                 try
                 {
-                    foreach (var segment in buffer)
-                        await stream.WriteAsync(segment, CancellationToken.None);
+                    write = _transport.Stream.WriteAsync(_inFlight.Written, CancellationToken.None).GetAwaiter();
                 }
-                finally
+                catch
                 {
-                    // QUIC sends from the caller's memory; only release it once every write completed.
-                    reader.AdvanceTo(buffer.End);
-                    _sendBuffer.Add(-length);
+                    _inFlight.Release();
+                    throw;
                 }
 
-                if (result.IsCanceled || (result.IsCompleted && all)) break;
-            }
+                if (!write.IsCompleted)
+                {
+                    _pendingWrite = write;
+                    write.UnsafeOnCompleted(_afterWrite);
+                    return;
+                }
 
-            _transport.CompleteWrites();
-        }
-        catch (OperationCanceledException) when (_token.IsCancellationRequested)
-        {
+                EndWrite(write);
+            }
         }
         catch (Exception e)
         {
-            error = e;
+            FailWrites(e);
+        }
+    }
+
+    private void AfterWrite()
+    {
+        try
+        {
+            EndWrite(_pendingWrite);
+        }
+        catch (Exception e)
+        {
+            FailWrites(e);
+            return;
+        }
+
+        Send();
+    }
+
+    private void EndWrite(ValueTaskAwaiter write)
+    {
+        try
+        {
+            write.GetResult();
         }
         finally
         {
-            _closed = true;
-            await _outbound!.Reader.CompleteAsync(error);
+            _inFlight.Release(); // QUIC sends from this memory
+        }
+    }
+
+    /// <summary>Sets the next chunk in flight. Without one, sending is over until something is queued, or for good.</summary>
+    private bool TakeChunk()
+    {
+        bool complete;
+        var cancelled = _token.IsCancellationRequested;
+        using (_writeLock.EnterScope())
+        {
+            if (!cancelled && _queue.Take() is { } chunk)
+            {
+                _inFlight = chunk;
+                return true;
+            }
+
+            complete = _completing && !cancelled;
+            if (!complete && !cancelled)
+            {
+                _sending = false;
+                return false;
+            }
         }
 
-        if (error is not null && !_token.IsCancellationRequested)
-            Notify(error);
+        if (complete) _transport.CompleteWrites();
+        EndWrites();
+        return false;
+    }
+
+    private void FailWrites(Exception error)
+    {
+        EndWrites();
+        if (!_token.IsCancellationRequested) Notify(error);
+    }
+
+    /// <summary>Nothing is sent any more.</summary>
+    private void EndWrites()
+    {
+        LinkSendChunk? dropped;
+        using (_writeLock.EnterScope())
+        {
+            _closed = true;
+            _writesEnded = true;
+            _sending = false;
+            dropped = _queue.TakeAll();
+        }
+
+        dropped?.ReleaseAll();
+        _writesDone.TrySetResult();
     }
 
     private async Task PumpInAsync()
@@ -382,6 +482,7 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
 
                 writer.Advance(read);
                 var flush = await writer.FlushAsync(_token);
+                NotifyInboundData();
                 if (flush.IsCompleted || flush.IsCanceled) break;
             }
         }
@@ -397,11 +498,14 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
             // Complete cleanly even on failure so the reader can still dispatch what already arrived;
             // the failure itself is reported through the termination callback.
             await _inbound!.Writer.CompleteAsync();
+            NotifyInboundData();
         }
 
         if (!_token.IsCancellationRequested)
             Notify(error);
     }
+
+    private void NotifyInboundData() => _onInboundData?.Invoke();
 
     private void Notify(Exception? error)
     {
@@ -429,7 +533,10 @@ public sealed class LinkStream : IRpcOutbound, IAsyncDisposable
         }
 
         // Disposing the transport stream unblocks the pumps; don't wait forever if it doesn't.
-        await Task.WhenAny(Completion, Task.Delay(TimeSpan.FromSeconds(2)));
+        var completion = Completion;
+        if (!completion.IsCompleted)
+            await Task.WhenAny(completion, Task.Delay(TimeSpan.FromSeconds(2)));
+        MarkClosed();
     }
 
     public override string ToString() => $"LinkStream({Id})";

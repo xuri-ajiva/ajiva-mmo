@@ -63,10 +63,11 @@ public partial class ClusterManagerClient(
         return Task.CompletedTask;
     }
 
-    public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level, u64 worldSeed)
+    public void Init(ServerId serverId, SpacialGridInfo gridInfo, RegionAssignment assignment, string? level, u64 worldSeed,
+        string playerTransport)
     {
         logger.LogDebug("ClusterManager assigned us server id {ServerId} (level {Level}, world seed {WorldSeed})", serverId, level, worldSeed);
-        host.StartInstance(serverId, gridInfo, assignment, level, worldSeed);
+        host.StartInstance(serverId, gridInfo, assignment, playerTransport, level, worldSeed);
     }
 
     public void LoadLevel(string level, bool clearEntities)

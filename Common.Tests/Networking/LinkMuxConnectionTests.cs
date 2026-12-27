@@ -131,7 +131,7 @@ public class LinkMuxConnectionTests
     }
 
     /// <summary>Two in-memory byte streams wired back to back, standing in for a TCP connection.</summary>
-    private sealed class DuplexPipe(PipeReader input, PipeWriter output) : LinkDuplexStream
+    internal sealed class DuplexPipe(PipeReader input, PipeWriter output) : LinkDuplexStream
     {
         private readonly Stream _stream = new DuplexStream(input.AsStream(), output.AsStream());
 

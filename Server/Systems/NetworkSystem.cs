@@ -1,12 +1,14 @@
 ﻿using System.Collections.Concurrent;
 using System.Net;
 using Common;
+using Common.Games;
 using Common.Networking.Link;
 using Common.Networking.Link.Auth;
 using Common.Rpc;
 using Common.Systems;
 using Server.Core;
 using Server.Games;
+using Server.Common.Config;
 using Server.Common.Core;
 
 namespace Server.Systems;
@@ -26,14 +28,16 @@ public partial class NetworkSystem(
     LinkEndpointFactory linkEndpointFactory,
     IServiceProvider services,
     GameServerInstanceConfig config,
-    NServerEcs world)
+    NServerEcs world,
+    PlayerSettings settings,
+    ServerConfiguration server)
     : IServerSystem, IAsyncDisposable
 {
     /// <summary>Who may connect to the game port.</summary>
     public const LinkRole PlayerRoles = LinkRole.Public | LinkRole.Management;
 
-    private readonly LinkServer _server = linkEndpointFactory.CreateServer(0, services)
-        .Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, config.Id, logger))
+    private readonly LinkServer _server = linkEndpointFactory
+        .CreateServer(new IPEndPoint(IPAddress.Any, 0), config.PlayerTransport, services)
         .Serve<ILatency>(PlayerRoles, connection => Player(connection, world, config.Id, logger))
         .Serve<INetworkLatency>(PlayerRoles, connection => new NetworkLatencyResponder(connection, logger))
         .Serve<IDestruction>(PlayerRoles, connection => new DestructionHandler(connection.GetProxy<IWorldStream>(),
@@ -43,6 +47,7 @@ public partial class NetworkSystem(
         .Calls<INetworkLatencyClient>(PlayerRoles);
     internal readonly Dictionary<LinkServerConnection, ConnectionContext> _connectionContexts = new();
     private ChunkSystem _chunkSystem = null!;
+    private IPlayerListener[] _listeners = [];
 
     /// <summary>
     /// Players that came or left since the last tick. Link reports them on thread pool threads, which must not wait
@@ -54,7 +59,11 @@ public partial class NetworkSystem(
     public async Task InitializeAsync(ISystemManager manager, CancellationToken token = default)
     {
         logger.LogInformation("Initializing network system");
+        if (server.SendWorkers is { } workers) _server.SendWorkers = workers;
         _chunkSystem = manager.GetSystem<ChunkSystem>()!;
+        if (settings.MoveThemselves)
+            _server.Serve<IPlayerInput>(PlayerRoles, connection => Player(connection, world, config.Id, logger));
+        _listeners = [.. services.GetServices<IPlayerListener>()];
         foreach (var rpc in services.GetServices<IPlayerRpc>()) rpc.AddTo(_server);
         _server.UseManualPacketHandling();
         _server.Start(this);
@@ -72,6 +81,21 @@ public partial class NetworkSystem(
 
     public Task StartAsync(CancellationToken token = default) => Task.CompletedTask;
 
+    /// <summary>
+    /// The tick starts: what its systems tell the players is kept, so that each player gets it in one packet at the end.
+    /// </summary>
+    public void BeginSendBatch() => _server.BeginSendBatch();
+
+    /// <summary>
+    /// The tick is over: background threads send what was kept. Waits for the tick before if that isn't sent yet. Call
+    /// it without the world's lock.
+    /// </summary>
+    public void EndSendBatch()
+    {
+        using var send = Instrumentation.NamedTrace("EndSendBatch");
+        _server.EndSendBatch();
+    }
+
     public void Tick(UpdateInfo info)
     {
         using var poll = Instrumentation.NamedTrace("PollPackets");
@@ -86,7 +110,11 @@ public partial class NetworkSystem(
     {
         while (_connectionChanges.TryDequeue(out var change))
         {
-            if (change.Joined is { } joined) _connectionContexts[change.Connection] = joined;
+            if (change.Joined is { } joined)
+            {
+                _connectionContexts[change.Connection] = joined;
+                foreach (var listener in _listeners) listener.Joined(joined);
+            }
             else if (_connectionContexts.TryGetValue(change.Connection, out var left)) InternalRemovePlayer(left);
         }
     }
@@ -96,6 +124,7 @@ public partial class NetworkSystem(
     private void InternalRemovePlayer(ConnectionContext context)
     {
         if (!_connectionContexts.Remove(context.Connection)) return;
+        foreach (var listener in _listeners) listener.Left(context);
         _chunkSystem.RemovePlayerFromChunks(context);
     }
 

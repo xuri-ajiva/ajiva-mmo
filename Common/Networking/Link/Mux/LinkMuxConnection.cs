@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Binary;
-using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Sockets;
@@ -19,8 +18,9 @@ namespace Common.Networking.Link.Mux;
 /// <para>
 /// Frame: <c>[varint channel][varint length][payload]</c>. Channel 0 carries control messages, channel 1 is the
 /// handshake stream, streams the client opens are odd (3, 5, ...) and the server's are even (2, 4, ...). A
-/// zero-length frame ends a stream. The writer takes at most <see cref="MaxChunk"/> bytes from one stream before
-/// moving to the next, so one large call doesn't hold up the other systems.
+/// zero-length frame ends a stream. Small calls of all streams share chunks. A call that needs more than one goes to a
+/// queue of its stream; the writer takes one chunk at a time, in turn from the shared ones and from each such stream,
+/// so one large call doesn't hold up the other systems.
 /// </para>
 /// <para>
 /// Control messages: <c>Close(i64 code)</c> replaces QUIC's CONNECTION_CLOSE, <c>Ping</c> is sent when nothing else
@@ -30,14 +30,12 @@ namespace Common.Networking.Link.Mux;
 /// </para>
 /// </remarks>
 [ExcludeFromInterception]
-public sealed class LinkMuxConnection : ILinkTransportConnection
+public sealed class LinkMuxConnection : ILinkTransportConnection, IThreadPoolWorkItem
 {
     private const u32 ControlChannel = 0;
     private const u32 HandshakeChannel = 1;
-    private const i32 MaxChunk = 16 * 1024;
     private const i32 MaxFrameLength = 64 * 1024;
-    private const i32 OutputBufferSize = 64 * 1024;
-    private const i32 MaxHeaderLength = 10;
+    internal const i32 MaxHeaderLength = 10;
     private static readonly TimeSpan GracefulCloseTimeout = TimeSpan.FromSeconds(2);
 
     private enum ControlKind : u8
@@ -50,29 +48,45 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     {
         None,
         Ping,
+        Chunk,
         Data,
         End,
         Close,
     }
 
-    private readonly record struct Work(WorkKind Kind, LinkMuxStream? Stream = null, i32 Length = 0, i64 Code = 0);
+    private readonly record struct Work(WorkKind Kind, LinkMuxStream? Stream = null, LinkSendChunk? Chunk = null, i64 Code = 0);
 
     private readonly LinkDuplexStream _io;
     private readonly bool _isClient;
     private readonly TimeSpan _idleTimeout;
+    private readonly i64 _idleTimeoutMs;
     private readonly Lock _lock = new();
     private readonly Dictionary<u32, LinkMuxStream> _streams = [];
+
+    /// <summary>Those with work of their own, in the order of their turns.</summary>
     private readonly Queue<LinkMuxStream> _ready = new();
     private readonly Channel<LinkMuxStream> _accepted =
         Channel.CreateUnbounded<LinkMuxStream>(new UnboundedChannelOptions { SingleReader = true });
-    private readonly Channel<bool> _wake = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
-        { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
     private readonly TaskCompletionSource _closeSent = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenSource _stop = new();
     private readonly LinkMuxStream _handshake;
-    private readonly u8[] _output = new u8[OutputBufferSize];
-    private readonly Task _reader, _writer, _keepAlive;
-    private i32 _outputLength;
+    private readonly u8[] _controlScratch = new u8[32];
+    private readonly Task _reader, _keepAlive;
+
+    // Guarded by _lock.
+
+    /// <summary>Small calls of all streams.</summary>
+    private readonly LinkChunkQueue _shared = new();
+
+    /// <summary>How many chunks <see cref="_shared"/> has had taken from it. They are numbered from 1.</summary>
+    private i64 _sharedTaken;
+
+    /// <summary>The last chunk was a shared one, so a stream's own is next.</summary>
+    private bool _ownTurn;
+
+    private bool _writerActive;
+    private TaskCompletionSource? _writerIdle;
+
     private u32 _nextChannel;
     private u32 _lastPeerChannel;
     private bool _pingRequested;
@@ -80,7 +94,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     private bool _closeWritten;
     private i64? _peerCloseCode;
     private LinkDisconnectInfo? _terminal;
-    private i64 _lastReceived, _lastSent;
+    private i64 _lastReceivedMs, _lastSentMs;
     private i32 _ioDisposed, _disposed;
 
     /// <param name="io">Owned by this connection from now on.</param>
@@ -90,14 +104,14 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
         _io = io;
         _isClient = isClient;
         _idleTimeout = idleTimeout;
+        _idleTimeoutMs = Math.Max(1, (i64)idleTimeout.TotalMilliseconds);
         _nextChannel = isClient ? 3u : 2u;
         _lastPeerChannel = isClient ? 0u : 1u;
         _handshake = new LinkMuxStream(this, HandshakeChannel, canRead: true, canWrite: true);
         _streams[HandshakeChannel] = _handshake;
-        _lastReceived = _lastSent = Stopwatch.GetTimestamp();
+        _lastReceivedMs = _lastSentMs = Environment.TickCount64;
 
         _reader = Task.Run(ReadLoopAsync);
-        _writer = Task.Run(WriteLoopAsync);
         _keepAlive = Task.Run(KeepAliveLoopAsync);
     }
 
@@ -151,7 +165,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                 _closeCode = errorCode;
         }
 
-        Wake();
+        ScheduleSend();
         await _closeSent.Task.WaitAsync(token);
     }
 
@@ -174,8 +188,48 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
 
         Terminate(new LinkDisconnectInfo(LinkDisconnectReason.LocalClose));
         await DisposeIoAsync();
-        await Task.WhenAll(_reader, _writer, _keepAlive).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        Task? waitWriter;
+        lock (_lock)
+            waitWriter = _writerActive ? (_writerIdle ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task : null;
+
+        await Task.WhenAll(_reader, _keepAlive, waitWriter ?? Task.CompletedTask)
+            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         _stop.Dispose();
+    }
+
+    #endregion
+
+    #region Called by LinkStream
+
+    /// <summary>
+    /// Starts writing calls of <paramref name="stream"/> that take <paramref name="bytes"/> together. The writer holds
+    /// the connection's lock until it is disposed. Call <see cref="ScheduleSend"/> or <see cref="SendQueued"/> afterwards.
+    /// </summary>
+    internal LinkChunkWriter StartWriting(LinkMuxStream stream, LinkSendBuffer sendBuffer, i64 bytes)
+    {
+        var scope = _lock.EnterScope();
+        try
+        {
+            ThrowIfEnded();
+            ThrowIfFinished(stream);
+            if (bytes > LinkChunkWriter.MaxInOne || !stream.Own.IsEmpty)
+            {
+                Enqueue(stream);
+                return new LinkChunkWriter(stream.Own, sendBuffer, stream.Channel, scope);
+            }
+
+            // Here and not after writing: the chunk may be a new one.
+            var room = HeaderLength(stream.Channel, (i32)bytes) + (i32)bytes;
+            _shared.WithRoom(room, sendBuffer);
+            stream.LastShared = _sharedTaken + _shared.Count;
+            return new LinkChunkWriter(_shared, sendBuffer, stream.Channel, scope);
+        }
+        catch
+        {
+            scope.Dispose();
+            throw;
+        }
     }
 
     #endregion
@@ -188,8 +242,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
         lock (_lock)
         {
             ThrowIfEnded();
-            if (stream.Released) throw new ObjectDisposedException(stream.ToString());
-            if (stream.EndRequested) throw new InvalidOperationException($"{stream} was already completed.");
+            ThrowIfFinished(stream);
             if (stream.WritePending) throw new InvalidOperationException($"{stream} already has a write in progress.");
 
             version = stream.ResetWrite();
@@ -198,7 +251,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
             Enqueue(stream);
         }
 
-        Wake();
+        ScheduleSend();
         return new ValueTask(stream, version);
     }
 
@@ -211,12 +264,19 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
             Enqueue(stream);
         }
 
-        Wake();
+        ScheduleSend();
+    }
+
+    private static void ThrowIfFinished(LinkMuxStream stream)
+    {
+        if (stream.Released) throw new ObjectDisposedException(stream.ToString());
+        if (stream.EndRequested) throw new InvalidOperationException($"{stream} was already completed.");
     }
 
     internal void Release(LinkMuxStream stream)
     {
         bool failWrite;
+        LinkSendChunk? unsent;
         lock (_lock)
         {
             if (stream.Released) return;
@@ -224,8 +284,11 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
             _streams.Remove(stream.Channel);
             failWrite = stream.WritePending;
             stream.WritePending = false;
+            unsent = stream.Own.TakeAll();
         }
 
+        unsent?.ReleaseAll();
+        stream.SetWritesDone();
         if (failWrite)
             stream.CompleteWrite(new ObjectDisposedException(stream.ToString()));
     }
@@ -234,7 +297,34 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
 
     #region Writer
 
-    private async Task WriteLoopAsync()
+    /// <summary>Has a thread pool thread send what waits.</summary>
+    internal void ScheduleSend()
+    {
+        if (TryStartSending()) ThreadPool.UnsafeQueueUserWorkItem(this, preferLocal: false);
+    }
+
+    /// <summary>
+    /// Hands what waits to the transport on this thread, as far as it takes it at once. The rest follows by itself.
+    /// </summary>
+    internal void SendQueued()
+    {
+        if (TryStartSending()) _ = SendAsync();
+    }
+
+    void IThreadPoolWorkItem.Execute() => _ = SendAsync();
+
+    private bool TryStartSending()
+    {
+        lock (_lock)
+        {
+            if (_writerActive || _terminal is not null) return false;
+            if (_shared.IsEmpty && _ready.Count == 0 && !_pingRequested && _closeCode is null) return false;
+            return _writerActive = true;
+        }
+    }
+
+    /// <summary>Never throws: a failure ends the connection.</summary>
+    private async Task SendAsync()
     {
         try
         {
@@ -244,63 +334,148 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                 switch (work.Kind)
                 {
                     case WorkKind.None:
-                        if (_outputLength > 0)
-                            await FlushOutputAsync();
-                        if (!await _wake.Reader.WaitToReadAsync()) return;
-                        _wake.Reader.TryRead(out _);
-                        break;
+                        return;
                     case WorkKind.Ping:
-                        await WriteControlAsync(ControlKind.Ping, null);
+                        await WriteAsync(_controlScratch.AsMemory(0, FormatControlFrame(_controlScratch, ControlKind.Ping, null)));
+                        break;
+                    case WorkKind.Chunk:
+                        try
+                        {
+                            await WriteAsync(work.Chunk!.Written);
+                        }
+                        finally
+                        {
+                            work.Chunk!.Release();
+                        }
+
                         break;
                     case WorkKind.Data:
-                        await WriteFrameAsync(work.Stream!.Channel, work.Stream.Pending[..work.Length]);
-                        AfterData(work.Stream, work.Length);
+                        await WriteDataAsync(work.Stream!);
                         break;
                     case WorkKind.End:
-                        await WriteFrameAsync(work.Stream!.Channel, ReadOnlyMemory<u8>.Empty);
+                        await WriteAsync(_controlScratch.AsMemory(0, WriteHeader(_controlScratch, work.Stream!.Channel, 0)));
+                        work.Stream!.SetWritesDone();
                         break;
                     case WorkKind.Close:
-                        await WriteControlAsync(ControlKind.Close, work.Code);
-                        await FlushOutputAsync();
+                        await WriteAsync(_controlScratch.AsMemory(0,
+                            FormatControlFrame(_controlScratch, ControlKind.Close, work.Code)));
                         await _io.ShutdownSendAsync();
                         Volatile.Write(ref _closeWritten, true);
                         Terminate(new LinkDisconnectInfo(LinkDisconnectReason.LocalClose, work.Code));
-                        return;
+                        break; // the next round ends the writer
                 }
             }
         }
         catch (Exception e)
         {
             Abort(Failure(e));
+            TaskCompletionSource? idle;
+            lock (_lock) idle = StopWriterLocked();
+            idle?.TrySetResult();
         }
     }
 
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask WriteAsync(ReadOnlyMemory<u8> bytes)
+    {
+        await _io.Stream.WriteAsync(bytes);
+        Volatile.Write(ref _lastSentMs, Environment.TickCount64);
+    }
+
+    /// <summary>One frame of what the stream's caller waits to have written.</summary>
+    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
+    private async ValueTask WriteDataAsync(LinkMuxStream stream)
+    {
+        var length = i32.Min(stream.Pending.Length, LinkChunkWriter.MaxInOne);
+        var chunk = LinkSegmentPool.Shared.RentChunk();
+        try
+        {
+            chunk.Length = WriteHeader(chunk.Free, stream.Channel, length);
+            stream.Pending.Span[..length].CopyTo(chunk.Free);
+            chunk.Length += length;
+            await WriteAsync(chunk.Written);
+        }
+        finally
+        {
+            chunk.Release();
+        }
+
+        AfterData(stream, length);
+    }
+
+    private TaskCompletionSource? StopWriterLocked()
+    {
+        _writerActive = false;
+        var idle = _writerIdle;
+        _writerIdle = null;
+        return idle;
+    }
+
+    /// <summary>What the writer does next. Without any, it has stopped.</summary>
     private Work TakeWork()
     {
+        TaskCompletionSource? idle;
         lock (_lock)
         {
-            if (_terminal is not null) return new Work(WorkKind.None);
-            if (_pingRequested)
+            if (_terminal is null)
             {
-                _pingRequested = false;
-                return new Work(WorkKind.Ping);
-            }
-
-            while (_ready.TryDequeue(out var stream))
-            {
-                stream.Queued = false;
-                if (stream.Released) continue;
-                if (stream.WritePending)
-                    return new Work(WorkKind.Data, stream, Math.Min(stream.Pending.Length, MaxChunk));
-                if (stream.EndRequested && !stream.EndSent)
+                if (_pingRequested)
                 {
-                    stream.EndSent = true;
-                    return new Work(WorkKind.End, stream);
+                    _pingRequested = false;
+                    return new Work(WorkKind.Ping);
                 }
+
+                var own = NextWithOwnWork();
+                // A stream's own work never passes what it has in the shared chunks.
+                if (!_shared.IsEmpty && (own is null || !_ownTurn || own.LastShared > _sharedTaken))
+                {
+                    _ownTurn = true;
+                    _sharedTaken++;
+                    return new Work(WorkKind.Chunk, Chunk: _shared.Take());
+                }
+
+                if (own is not null)
+                {
+                    _ownTurn = false;
+                    return TakeOwnWork(own);
+                }
+
+                if (_closeCode is { } code) return new Work(WorkKind.Close, Code: code);
             }
 
-            return _closeCode is { } code ? new Work(WorkKind.Close, Code: code) : new Work(WorkKind.None);
+            idle = StopWriterLocked();
         }
+
+        idle?.TrySetResult();
+        return new Work(WorkKind.None);
+    }
+
+    private LinkMuxStream? NextWithOwnWork()
+    {
+        while (_ready.TryPeek(out var stream))
+        {
+            if (stream is { Released: false, HasOwnWork: true }) return stream;
+            stream.Queued = false;
+            _ready.Dequeue();
+        }
+
+        return null;
+    }
+
+    /// <param name="stream">The first of <see cref="_ready"/>. Goes to the back, so that the others get their turn first.</param>
+    private Work TakeOwnWork(LinkMuxStream stream)
+    {
+        _ready.Dequeue();
+        stream.Queued = false;
+        if (stream.Own.Take() is { } chunk)
+        {
+            if (stream.HasOwnWork) Enqueue(stream);
+            return new Work(WorkKind.Chunk, Chunk: chunk);
+        }
+
+        if (stream.WritePending) return new Work(WorkKind.Data, stream); // AfterData queues it again
+        stream.EndSent = true;
+        return new Work(WorkKind.End, stream);
     }
 
     private void AfterData(LinkMuxStream stream, i32 written)
@@ -316,8 +491,7 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                 completed = true;
             }
 
-            if (stream.WritePending || stream is { EndRequested: true, EndSent: false })
-                Enqueue(stream); // to the back: the other streams get their turn first
+            if (stream.HasOwnWork) Enqueue(stream);
         }
 
         if (completed)
@@ -331,36 +505,18 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
         _ready.Enqueue(stream);
     }
 
-    private void Wake() => _wake.Writer.TryWrite(true);
-
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-    private async ValueTask WriteFrameAsync(u32 channel, ReadOnlyMemory<u8> payload)
+    private static i32 FormatControlFrame(Span<u8> dst, ControlKind kind, i64? code)
     {
-        if (OutputBufferSize - _outputLength < MaxHeaderLength + payload.Length)
-            await FlushOutputAsync();
-
-        var span = _output.AsSpan(_outputLength);
-        var header = WriteVarU32(span, channel);
-        header += WriteVarU32(span[header..], (u32)payload.Length);
-        payload.Span.CopyTo(span[header..]);
-        _outputLength += header + payload.Length;
-        Volatile.Write(ref _lastSent, Stopwatch.GetTimestamp());
-    }
-
-    private ValueTask WriteControlAsync(ControlKind kind, i64? code)
-    {
-        var payload = new u8[code is null ? 1 : 9];
-        payload[0] = (u8)kind;
+        var payloadLen = code is null ? 1 : 9;
+        var pos = WriteHeader(dst, ControlChannel, payloadLen);
+        dst[pos++] = (u8)kind;
         if (code is { } value)
-            BinaryPrimitives.WriteInt64LittleEndian(payload.AsSpan(1), value);
-        return WriteFrameAsync(ControlChannel, payload);
-    }
+        {
+            BinaryPrimitives.WriteInt64LittleEndian(dst[pos..], value);
+            pos += 8;
+        }
 
-    [AsyncMethodBuilder(typeof(PoolingAsyncValueTaskMethodBuilder))]
-    private async ValueTask FlushOutputAsync()
-    {
-        await _io.Stream.WriteAsync(_output.AsMemory(0, _outputLength));
-        _outputLength = 0;
+        return pos;
     }
 
     #endregion
@@ -370,14 +526,15 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     private async Task ReadLoopAsync()
     {
         var reader = PipeReader.Create(_io.Stream,
-            new StreamPipeReaderOptions(bufferSize: 64 * 1024, minimumReadSize: 4 * 1024, leaveOpen: true));
+            new StreamPipeReaderOptions(pool: LinkSegmentPool.Shared, bufferSize: LinkSegmentPool.DefaultSegmentSize,
+                minimumReadSize: 4 * 1024, leaveOpen: true));
         var end = new LinkDisconnectInfo(LinkDisconnectReason.LocalClose);
         try
         {
             while (true)
             {
                 var result = await reader.ReadAsync();
-                Volatile.Write(ref _lastReceived, Stopwatch.GetTimestamp());
+                Volatile.Write(ref _lastReceivedMs, Environment.TickCount64);
                 var buffer = result.Buffer;
                 i64 leftover;
                 try
@@ -402,6 +559,10 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
                 return;
             }
         }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            end = _terminal ?? new LinkDisconnectInfo(LinkDisconnectReason.LocalClose);
+        }
         catch (Exception e)
         {
             end = Failure(e);
@@ -413,7 +574,10 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
             foreach (var stream in SnapshotStreams())
             {
                 if (stream.Incoming is { } incoming)
+                {
                     await incoming.Writer.CompleteAsync();
+                    stream.OnDataAvailable?.Invoke();
+                }
             }
         }
     }
@@ -454,12 +618,14 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
         {
             stream.PeerEnded = true;
             await incoming.Writer.CompleteAsync();
+            stream.OnDataAvailable?.Invoke();
             return;
         }
 
         foreach (var segment in payload)
             incoming.Writer.Write(segment.Span);
-        await incoming.Writer.FlushAsync(); // back-pressure: waits while the stream's reader is behind
+        await incoming.Writer.FlushAsync(_stop.Token); // back-pressure: waits while the stream's reader is behind
+        stream.OnDataAvailable?.Invoke();
     }
 
     private void HandleControl(ReadOnlySequence<u8> payload)
@@ -508,23 +674,24 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     private async Task KeepAliveLoopAsync()
     {
         var interval = _idleTimeout / 3;
+        var intervalMs = Math.Max(50, (i64)interval.TotalMilliseconds);
         using var timer = new PeriodicTimer(interval > TimeSpan.FromMilliseconds(50) ? interval : TimeSpan.FromMilliseconds(50));
         try
         {
             while (await timer.WaitForNextTickAsync(_stop.Token))
             {
-                var now = Stopwatch.GetTimestamp();
-                if (Stopwatch.GetElapsedTime(Volatile.Read(ref _lastReceived), now) > _idleTimeout)
+                var now = Environment.TickCount64;
+                if (now - Volatile.Read(ref _lastReceivedMs) > _idleTimeoutMs)
                 {
                     Abort(new LinkDisconnectInfo(LinkDisconnectReason.Timeout, null,
                         new TimeoutException($"Nothing received for {_idleTimeout}.")));
                     return;
                 }
 
-                if (Stopwatch.GetElapsedTime(Volatile.Read(ref _lastSent), now) < interval) continue;
+                if (now - Volatile.Read(ref _lastSentMs) < intervalMs) continue;
                 lock (_lock)
                     _pingRequested = true;
-                Wake();
+                ScheduleSend();
             }
         }
         catch (OperationCanceledException)
@@ -544,23 +711,30 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     /// <summary>Ends the connection with <paramref name="info"/> (the first reason wins) and fails pending work.</summary>
     private void Terminate(LinkDisconnectInfo info)
     {
+        LinkMuxStream[] streams;
         List<LinkMuxStream>? failed = null;
+        List<LinkSendChunk?> unsent;
         lock (_lock)
         {
             if (_terminal is not null) return;
             _terminal = info;
-            foreach (var stream in _streams.Values)
+            streams = [.. _streams.Values];
+            unsent = [_shared.TakeAll()];
+            foreach (var stream in streams)
             {
+                unsent.Add(stream.Own.TakeAll());
                 if (!stream.WritePending) continue;
                 stream.WritePending = false;
                 (failed ??= []).Add(stream);
             }
         }
 
-        _wake.Writer.TryComplete();
+        foreach (var chunks in unsent) chunks?.ReleaseAll();
         _accepted.Writer.TryComplete();
         _closeSent.TrySetResult();
         _stop.Cancel();
+        foreach (var stream in streams)
+            stream.SetWritesDone();
         foreach (var stream in failed ?? [])
             stream.CompleteWrite(new LinkTransportClosedException(info));
     }
@@ -601,6 +775,28 @@ public sealed class LinkMuxConnection : ILinkTransportConnection
     }
 
     #endregion
+
+    /// <summary>How long <see cref="WriteHeader"/> gets.</summary>
+    internal static i32 HeaderLength(u32 channel, i32 length) => VarU32Length(channel) + VarU32Length((u32)length);
+
+    /// <summary>Returns how many bytes it wrote.</summary>
+    internal static i32 WriteHeader(Span<u8> destination, u32 channel, i32 length)
+    {
+        var written = WriteVarU32(destination, channel);
+        return written + WriteVarU32(destination[written..], (u32)length);
+    }
+
+    private static i32 VarU32Length(u32 value)
+    {
+        var len = 1;
+        while (value >= 0x80)
+        {
+            value >>= 7;
+            len++;
+        }
+
+        return len;
+    }
 
     private static i32 WriteVarU32(Span<u8> destination, u32 value)
     {

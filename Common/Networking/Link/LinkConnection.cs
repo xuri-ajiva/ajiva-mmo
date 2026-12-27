@@ -3,8 +3,10 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Pipelines;
 using System.Net;
 using Common.Networking.Link.Auth;
+using Common.Networking.Link.Mux;
 using Common.Networking.Replay;
 using Common.Networking.Rpc;
 using Common.Rpc;
@@ -69,9 +71,23 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     private readonly Lock _modeLock = new();
     private readonly Lock _closeLock = new();
-    private PollMode _mode;
+    private volatile PollMode _mode;
     private IRpcContext? _continuousContext;
     private bool _warnedPollWhileContinuous;
+
+    /// <summary>Those of <see cref="_inbound"/> that <see cref="Poll"/> dispatches. Replaced when one is added.</summary>
+    private volatile InboundChannel[] _polled = [];
+
+    /// <summary>Something arrived since the last <see cref="Poll"/>. 1 at first, for what came before anyone listened.</summary>
+    private i32 _arrived = 1;
+
+    /// <summary>The server knows that <see cref="_arrived"/> is set, and that calls are held.</summary>
+    private i32 _reportedArrival, _reportedHeld;
+
+    /// <summary>Those of <see cref="_outbound"/>. Replaced when they are opened.</summary>
+    private volatile LinkStream[] _outboundStreams = [];
+    private volatile LinkServer? _server;
+    private volatile LinkServerConnection? _serverConnection;
 
     private ILinkTransportConnection? _transport;
     private LinkTransportStream? _controlStream;
@@ -135,6 +151,56 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     /// <summary>The send budgets of systems with their own <see cref="RpcSystemAttribute.SendBufferBytes"/>.</summary>
     internal IEnumerable<KeyValuePair<IRpcSystemDescriptor, LinkSendBuffer>> SystemSendBuffers => _systemSendBuffers;
+
+    /// <summary>Server side: from now on the server hears when there is something to poll, and can hold calls back.</summary>
+    internal void AttachServer(LinkServer server, LinkServerConnection serverConnection)
+    {
+        _serverConnection = serverConnection;
+        _server = server;
+        ReportArrival();
+    }
+
+    /// <summary>On a network thread, after something was added to what <see cref="Poll"/> reads.</summary>
+    private void OnInboundData()
+    {
+        if (_mode == PollMode.Continuous) return;
+        Volatile.Write(ref _arrived, 1);
+        ReportArrival();
+    }
+
+    private void ReportArrival()
+    {
+        if (!IsClosed && _server is { PollsConnections: true } server && _serverConnection is { } connection &&
+            Interlocked.Exchange(ref _reportedArrival, 1) == 0)
+            server.HasArrived(connection);
+    }
+
+    /// <summary>The server is about to poll: what arrives from now on has to be reported again.</summary>
+    internal void TakeArrival() => Interlocked.Exchange(ref _reportedArrival, 0);
+
+    /// <summary>
+    /// Whether a call this thread just queued waits for the end of the tick, in which case the connection gets a
+    /// <see cref="SendHeld"/> then.
+    /// </summary>
+    internal bool Hold()
+    {
+        if (LinkSendBatch.Current is not { } batch || batch != _server?.SendBatch) return false;
+        if (Interlocked.Exchange(ref _reportedHeld, 1) == 0) batch.Add(this);
+        return true;
+    }
+
+    /// <summary>Hands the calls that wait to the transport on this thread. Doesn't wait for the network and never throws.</summary>
+    internal void SendHeld()
+    {
+        Interlocked.Exchange(ref _reportedHeld, 0); // before looking: a call that comes later has to report again
+        if (_transport is LinkMuxConnection mux)
+        {
+            mux.SendQueued();
+            return;
+        }
+
+        foreach (var stream in _outboundStreams) stream.SendQueued();
+    }
 
     #region Setup
 
@@ -210,6 +276,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
     {
         var peerImplements = _isClient ? RpcSystemSideFlags.ServerHasImple : RpcSystemSideFlags.ClientHasImple;
         var header = new u8[4];
+        var opened = new List<LinkStream>();
         foreach (var mapping in _mappings.Values)
         {
             if (!mapping.Flags.HasFlag(peerImplements)) continue;
@@ -222,10 +289,14 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
             var sendBuffer = descriptor.SendBufferBytes > 0
                 ? _systemSendBuffers.GetOrAdd(descriptor, d => new LinkSendBuffer(d.SendBufferBytes))
                 : _sendBuffer;
-            _outbound[descriptor.SystemType] = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
+            var stream = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
                 sendBuffer, OnSendBufferFull, new LinkChannelCounters(descriptor, LinkDirection.Transmit),
                 descriptor.MaxPayloadBytes, connection: this);
+            _outbound[descriptor.SystemType] = stream;
+            opened.Add(stream);
         }
+
+        _outboundStreams = [.. opened];
     }
 
     private async Task AcceptLoopAsync()
@@ -295,27 +366,33 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                 throw new RpcProtocolException(
                     $"Peer opened a stream for {_registry.Describe(mapping.SystemId)}, which this side does not implement.");
 
-            var stream = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token);
+            var onArrival = implementation.Descriptor.DispatchMode == RpcDispatch.OnArrival;
+            var stream = new LinkStream(transportStream, _logger, OnStreamTerminated, _lifetime.Token,
+                onInboundData: onArrival ? null : OnInboundData);
             var channel = new InboundChannel(stream, implementation, id);
+            bool closed;
             lock (_modeLock)
             {
-                if (IsClosed)
-                {
-                    channel.Ended = true;
-                }
-                else
+                closed = IsClosed;
+                if (!closed)
                 {
                     if (_inbound.Values.Any(c => c.MappingId == id) || !_inbound.TryAdd(stream.Id, channel))
                         throw new RpcProtocolException($"Peer opened a second stream for {_registry.Describe(mapping.SystemId)}.");
-                    if (channel.OnArrival)
+                    if (onArrival)
                         StartChannelLoop(channel, _owner);
                     else if (_mode == PollMode.Continuous)
                         StartChannelLoop(channel, _continuousContext!);
+                    else
+                        _polled = [.. _polled, channel];
                 }
             }
 
-            if (channel.Ended)
+            if (closed)
+            {
+                channel.StopReading();
                 await stream.DisposeAsync();
+            }
+            else OnInboundData(); // it may have had something before it could be polled
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
         {
@@ -367,6 +444,13 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     public void Poll(IRpcContext context)
     {
+        if (_mode != PollMode.Manual && !StartPolling()) return;
+        if (Interlocked.Exchange(ref _arrived, 0) == 0) return;
+        foreach (var channel in _polled) PollChannel(channel, context);
+    }
+
+    private bool StartPolling()
+    {
         lock (_modeLock)
         {
             if (_mode == PollMode.Continuous)
@@ -377,15 +461,11 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
                     _logger.LogWarning("Poll() ignored: connection {Remote} already dispatches continuously", RemoteEndPoint);
                 }
 
-                return;
+                return false;
             }
 
             _mode = PollMode.Manual;
-            foreach (var channel in _inbound.Values)
-            {
-                if (!channel.OnArrival)
-                    PollChannel(channel, context);
-            }
+            return true;
         }
     }
 
@@ -410,38 +490,68 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     private void PollChannel(InboundChannel channel, IRpcContext context)
     {
-        if (channel.Ended) return;
-        var reader = channel.Stream.Reader;
+        if (!channel.StartReading()) return;
+        var ended = true;
         try
         {
-            while (reader.TryRead(out var result))
-            {
-                var buffer = result.Buffer;
-                var before = buffer.Length;
-                try
-                {
-                    if (_discardInbound) buffer = buffer.Slice(buffer.End);
-                    else ProcessBuffer(channel, ref buffer, context);
-                }
-                finally
-                {
-                    reader.AdvanceTo(buffer.Start, buffer.End);
-                }
-
-                if (result.IsCompleted)
-                {
-                    EndChannel(channel, buffer.Length);
-                    return;
-                }
-
-                if (buffer.Length == before) return; // waiting for more data
-            }
+            ended = DispatchArrived(channel, context);
         }
         catch (Exception e)
         {
-            EndChannel(channel, 0);
             Fail(Classify(e));
         }
+        finally
+        {
+            channel.EndReading(ended);
+        }
+    }
+
+    /// <summary>Returns true at the end of the stream.</summary>
+    private bool DispatchArrived(InboundChannel channel, IRpcContext context)
+    {
+        while (channel.Stream.Reader.TryRead(out var result))
+        {
+            var left = Dispatch(channel, result, context);
+            if (HasEnded(channel, result, left)) return true;
+            if (left == result.Buffer.Length) return false; // waiting for more data
+        }
+
+        return false;
+    }
+
+    /// <summary>Dispatches what was read and returns how much of it has to wait for the rest of its message.</summary>
+    private i64 Dispatch(InboundChannel channel, in ReadResult result, IRpcContext context)
+    {
+        var buffer = result.Buffer;
+        var length = 0L;
+        try
+        {
+            if (_discardInbound) buffer = buffer.Slice(buffer.End);
+            else ProcessBuffer(channel, ref buffer, context);
+            length = buffer.Length;
+        }
+        finally
+        {
+            channel.Stream.Reader.AdvanceTo(buffer.Start, buffer.End);
+        }
+
+        return length;
+    }
+
+    /// <param name="left">What <see cref="Dispatch(InboundChannel, in ReadResult, IRpcContext)"/> returned.</param>
+    private bool HasEnded(InboundChannel channel, in ReadResult result, i64 left)
+    {
+        if (result.IsCanceled) return true; // this side disposed the stream
+        if (!result.IsCompleted) return false;
+        if ((left > 0 || channel.HasPartial) && !IsClosed)
+            _logger.LogWarning("Stream {StreamId} for {System} ended in the middle of a message", channel.Stream.Id,
+                channel.Descriptor.SystemType.Name);
+
+        // The peer finished its stream: it is shutting down. The connection close normally follows right away;
+        // if it doesn't, close our side after a grace period.
+        if (!IsClosed)
+            Track(CloseAfterGraceAsync());
+        return true;
     }
 
     private void StartChannelLoop(InboundChannel channel, IRpcContext context)
@@ -449,54 +559,27 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
     private async Task RunChannelAsync(InboundChannel channel, IRpcContext context)
     {
-        var reader = channel.Stream.Reader;
+        if (!channel.StartReading()) return;
         try
         {
             while (true)
             {
                 // No cancellation token: the pipe completes when the stream ends or the connection closes,
                 // and whatever arrived before that is still dispatched.
-                var result = await reader.ReadAsync();
-                var buffer = result.Buffer;
-                try
-                {
-                    if (_discardInbound) buffer = buffer.Slice(buffer.End);
-                    else ProcessBuffer(channel, ref buffer, context);
-                }
-                finally
-                {
-                    reader.AdvanceTo(buffer.Start, buffer.End);
-                }
-
-                if (result.IsCompleted)
-                {
-                    EndChannel(channel, buffer.Length);
-                    return;
-                }
+                var result = await channel.Stream.Reader.ReadAsync();
+                var left = Dispatch(channel, result, context);
+                if (HasEnded(channel, result, left)) return;
             }
         }
         catch (Exception e)
         {
-            EndChannel(channel, 0);
             if (!IsClosed)
                 Fail(Classify(e));
         }
-    }
-
-    private void EndChannel(InboundChannel channel, i64 leftoverBytes)
-    {
-        if (channel.Ended) return;
-        channel.Ended = true;
-        if ((leftoverBytes > 0 || channel.HasPartial) && !IsClosed)
-            _logger.LogWarning("Stream {StreamId} for {System} ended in the middle of a message", channel.Stream.Id,
-                channel.Descriptor.SystemType.Name);
-        channel.ReleasePartial();
-        channel.Stream.Reader.Complete();
-
-        // The peer finished its stream: it is shutting down. The connection close normally follows right away;
-        // if it doesn't, close our side after a grace period.
-        if (!IsClosed)
-            Track(CloseAfterGraceAsync());
+        finally
+        {
+            channel.EndReading(ended: true);
+        }
     }
 
     private async Task CloseAfterGraceAsync()
@@ -759,7 +842,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
         foreach (var channel in _inbound.Values)
         {
-            channel.ReleasePartial();
+            channel.StopReading();
             await channel.Stream.DisposeAsync();
         }
 
@@ -782,6 +865,7 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
         }
 
         _metrics?.ConnectionClosed(this);
+        (_server, _serverConnection) = (null, null);
     }
 
     private void Track(Task task) => _tasks.Add(task);
@@ -813,7 +897,37 @@ public sealed class LinkConnection : IStreamHandler, IAsyncDisposable
 
         /// <summary>Runs its own loop from the start, whatever the connection's mode; see <see cref="RpcDispatch.OnArrival"/>.</summary>
         public bool OnArrival => Descriptor.DispatchMode == RpcDispatch.OnArrival;
-        public bool Ended { get; set; }
+
+        private const i32 Idle = 0, Reading = 1, Ended = 2;
+
+        /// <summary>
+        /// Who may complete the reader. A handler reads right from the pipe's memory, which completing the reader gives
+        /// away, so nobody else may do it while one runs.
+        /// </summary>
+        private i32 _reading;
+
+        /// <summary>Before using the stream's reader. False if another thread does, or the channel has ended.</summary>
+        public bool StartReading() => Interlocked.CompareExchange(ref _reading, Reading, Idle) == Idle;
+
+        /// <param name="ended">Nothing more is to be read.</param>
+        public void EndReading(bool ended)
+        {
+            if (!ended && Interlocked.CompareExchange(ref _reading, Idle, Reading) == Reading) return;
+            _reading = Ended;
+            Complete();
+        }
+
+        /// <summary>The connection is closed. If something is being dispatched, the channel ends right after it.</summary>
+        public void StopReading()
+        {
+            if (Interlocked.Exchange(ref _reading, Ended) == Idle) Complete();
+        }
+
+        private void Complete()
+        {
+            ReleasePartial();
+            Stream.Reader.Complete();
+        }
 
         public u8[]? Partial { get; private set; }
         public i32 PartialLength { get; private set; }

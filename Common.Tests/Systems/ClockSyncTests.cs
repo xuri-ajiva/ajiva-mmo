@@ -106,6 +106,40 @@ public sealed class ClockSyncTests
         Assert.InRange(tick, 10u, 11u);
     }
 
+    [Fact]
+    public async Task AStalledTickerCatchesUpALittleAndGivesUpTheRest()
+    {
+        const i32 catchUp = 4, blocked = 3;
+        var interval = TimeSpan.FromMilliseconds(20);
+        var ticks = new List<(u64 Tick, f32 Delta, bool CatchingUp, i64 At)>();
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var ticker = new HighResolutionTicker(interval) { MaxCatchUpTicks = catchUp };
+        var slip = TimeSpan.Zero;
+        ticker.OnTick = info =>
+        {
+            ticks.Add((info.Ticks, info.DeltaTime, info.CatchingUp, Stopwatch.GetTimestamp()));
+            if (ticks.Count == blocked) Thread.Sleep(600);
+            if (ticks.Count == blocked + catchUp + 1)
+            {
+                slip = ticker.Slip;
+                ticker.Retime(ticker.TickZeroTimestamp); // a clock resync, which must not bring the lost ticks back
+            }
+
+            if (ticks.Count == 20) done.TrySetResult();
+        };
+        ticker.Start();
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        var seen = ticks.Take(20).ToArray();
+        Assert.Equal(Enumerable.Range(0, 20).Select(i => seen[0].Tick + (u64)i), seen.Select(tick => tick.Tick));
+        Assert.All(seen.Skip(1), tick => Assert.Equal(0.02f, tick.Delta, 0.0001f));
+        Assert.Equal(Enumerable.Repeat(true, catchUp).Append(false), seen.Skip(blocked).Take(catchUp + 1).Select(tick => tick.CatchingUp));
+        Assert.InRange(slip.TotalMilliseconds, 400, 600);
+        // From there on at the usual pace, only a little faster.
+        Assert.InRange(Stopwatch.GetElapsedTime(seen[blocked + catchUp].At, seen[^1].At).TotalMilliseconds, 12 * 18, 5000);
+        Assert.InRange(ticker.Slip, TimeSpan.Zero, slip - TimeSpan.FromMilliseconds(5));
+    }
+
     /// <param name="offset">Remote minus local, in ms; all other values in ms too.</param>
     private static ClockSample Sample(i64 sent, i64 oneWayOut, i64 oneWayBack, i64 offset)
     {

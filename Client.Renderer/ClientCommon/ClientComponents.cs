@@ -3,11 +3,14 @@ using Common.SpacialPartitioning;
 
 namespace Common.Ecs;
 
+/// <summary>
+/// Where this client shows an entity that it moves itself, such as its own player before the server has answered. It is
+/// drawn exactly there, so whoever sets it does so for every frame. <see cref="Position"/> stays the server's.
+/// </summary>
 [EcsComponent(Scope = ComponentScope.Client)]
 public partial struct PredictedPosition
 {
     public Vector3 Value;
-    public f32 Confidence;
 }
 
 /// <summary>On every entity that a server sent.</summary>

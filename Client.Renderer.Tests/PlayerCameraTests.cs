@@ -22,6 +22,35 @@ public sealed class PlayerCameraTests
     }
 
     [Fact]
+    public void A_camera_that_circles_a_point_stays_at_its_distance_while_it_turns_and_the_player_only_wants()
+    {
+        var point = new Vector3(5, 0, 5);
+        Tap(PlayerCamera.WalkKey);
+        _camera.Circled = point;
+        _camera.Distance = 20;
+        _camera.LookAlong(0, -45);
+        Assert.False(_camera.IsFirstPerson);
+        Assert.Equal(point + new Vector3(-1, 1, 0) * (20 / MathF.Sqrt(2)), _camera.View.Position, (a, b) => Vector3.Distance(a, b) < 0.001f);
+
+        // It neither walks nor flies.
+        Press(AjivaKey.W);
+        Run(0.5f);
+        Assert.Equal(20, Vector3.Distance(point, _camera.View.Position), 0.001f);
+        Assert.Equal(Vector3.UnitX, _camera.Wanted.Direction, (a, b) => Vector3.Distance(a, b) < 0.001f);
+        Tap(PlayerCamera.WalkKey);
+        Assert.False(_camera.Walks);
+
+        _camera.Circled = point + new Vector3(3, 0, 0);
+        Assert.Equal(20, Vector3.Distance(point + new Vector3(3, 0, 0), _camera.View.Position), 0.001f);
+
+        _camera.Circled = null;
+        var before = _camera.View.Position;
+        Run(0.5f);
+        Assert.True(_camera.IsFirstPerson);
+        Assert.True(Vector3.Distance(before, _camera.View.Position) > 1);
+    }
+
+    [Fact]
     public void A_player_on_foot_walks_where_its_camera_looks_and_stays_while_another_camera_is_detached()
     {
         Tap(PlayerCamera.WalkKey);
