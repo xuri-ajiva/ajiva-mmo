@@ -207,6 +207,6 @@ public partial class PbrDeferredLightingShader
               (ao * (1.0f - metallic) * (1.0f - 0.04f * reflectedShare.x - reflectedShare.y));
 
         // Linear scene light; the compositor tone maps it.
-        return new vec4(Lo, 1.0f);
+        return new vec4(ShaderCommon.StorableLight(Lo), 1.0f);
     }
 }

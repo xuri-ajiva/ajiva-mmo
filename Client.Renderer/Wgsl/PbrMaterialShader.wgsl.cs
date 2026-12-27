@@ -167,9 +167,9 @@ public partial class PbrMaterialShader
         var here = ShaderCommon.EdgeWeights(c0, c1, c2, ndc);
         var right = ShaderCommon.EdgeWeights(c0, c1, c2, ndc + vec2(toNdc.x, 0.0f));
         var below = ShaderCommon.EdgeWeights(c0, c1, c2, ndc + vec2(0.0f, toNdc.y));
-        var sum = here.x + here.y + here.z;
-        return new Barycentrics(here / sum, right / (right.x + right.y + right.z), below / (below.x + below.y + below.z),
-            sum);
+        var weights = ShaderCommon.CornerShares(here);
+        return new Barycentrics(weights, weights + ShaderCommon.CornerSharesChange(here, right),
+            weights + ShaderCommon.CornerSharesChange(here, below), here.x + here.y + here.z);
     }
 
     /// <summary>Where the vertices of a triangle's corners start in <see cref="vertices"/>.</summary>

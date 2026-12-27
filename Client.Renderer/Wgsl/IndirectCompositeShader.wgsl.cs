@@ -123,6 +123,6 @@ public partial class IndirectCompositeShader
         var mirrored = mix(vec3(0.04f), albedo.rgb / direct.a, metallic) * reflectedShare.x + reflectedShare.y;
         var color = direct.rgb + (skyDiffuse + indirectLight.rgb) * albedo.rgb + reflections.rgb * mirrored * direct.a +
                     mirroredSky.rgb * ((1.0f - reflections.a) * ShaderCommon.ReflectionVisibility(NdotV, indirectLight.a, roughness));
-        return vec4(color, direct.a);
+        return vec4(ShaderCommon.StorableLight(color), direct.a);
     }
 }

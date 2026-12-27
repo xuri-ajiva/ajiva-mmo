@@ -476,6 +476,9 @@ internal static class ShotCommand
                     var path = Path.Combine(output, $"{view.Name}.png");
                     image.SavePng(path);
                     logger.LogInformation("Wrote {Path}", path);
+                    var broken = await FrameCapture.CountBrokenAsync(gpu, renderer.LitScene!, shot.Width, shot.Height);
+                    if (broken > 0)
+                        logger.LogWarning("{Camera} has {Pixels} pixels whose light is infinite or no number", view.Name, broken);
                     var details = scene.Assets!.Details.State;
                     logger.LogInformation("{Camera} settled after {Milliseconds} ms, with {Megabytes:F1} MB of meshes and textures, {Refused:F1} MB more don't fit",
                         view.Name, time.ElapsedMilliseconds, details.Bytes / 1048576.0, details.RefusedBytes / 1048576.0);

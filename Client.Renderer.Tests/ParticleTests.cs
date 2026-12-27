@@ -8,10 +8,6 @@ using GlmSharp;
 using WebGpuSharp;
 using Xunit;
 using Buffer = WebGpuSharp.Buffer;
-using u32 = uint;
-using u64 = ulong;
-using i32 = int;
-using f32 = float;
 
 namespace Client.Renderer.Tests;
 

@@ -300,6 +300,12 @@ public class Instanced3dDeferredRenderer(
     /// <summary>Applies a loaded level's environment settings automatically when the level swaps in.</summary>
     public bool ApplyLevelEnvironment { get; set; } = true;
 
+    /// <summary>The last frame's lit scene in linear light, before fog and exposure; to check it.</summary>
+    public Texture? LitScene =>
+        _sceneGBuffer is not null && _sceneGBuffer.TryGetCompositorOutputView(out var lit, out _, out _, out _, out _, out _)
+            ? lit.Tex
+            : null;
+
     /// <summary>GPU compute particle simulation, presets, and P8c debris fields of the active world.</summary>
     public ParticleSystem Particles => ActiveWorld.Particles;
 

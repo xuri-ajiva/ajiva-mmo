@@ -538,9 +538,9 @@ public partial class PbrForwardShader
                 color = color * fog.a + fog.rgb;
             }
 
-            return new LitTarget(vec4(min(color, vec3(brightest)), 1.0f) * (opacity * BlendWeight(viewDepth)), opacity, coverage);
+            return new LitTarget(vec4(min(ShaderCommon.StorableLight(color), vec3(brightest)), 1.0f) * (opacity * BlendWeight(viewDepth)), opacity, coverage);
         }
 
-        return new LitTarget(vec4(color + skyReflection, 1.0f), 1.0f, coverage);
+        return new LitTarget(vec4(ShaderCommon.StorableLight(color + skyReflection), 1.0f), 1.0f, coverage);
     }
 }

@@ -51,7 +51,8 @@ public static partial class SurfaceLayers
     /// <summary>The share of light from all around that fuzz on cloth sends to the viewer; most at grazing angles.</summary>
     public static f32 SheenShare(f32 NdotV, f32 roughness)
     {
-        var edge = 1.0f - NdotV;
+        // Rounding can push NdotV above 1, and a negative number has no power.
+        var edge = max(1.0f - NdotV, 0.0f);
         return 0.04f + 0.6f * pow(edge, mix(5.0f, 2.0f, roughness));
     }
 
@@ -98,7 +99,7 @@ public static partial class SurfaceLayers
             F0 = Iridescent(F0, material.Iridescence, VdotH, film);
         }
 
-        var F = F0 + (vec3(1.0f) - F0) * pow(1.0f - VdotH, 5.0f);
+        var F = F0 + (vec3(1.0f) - F0) * pow(clamp(1.0f - VdotH, 0.0f, 1.0f), 5.0f);
         // Light that entered skin beside a pixel leaves it there: it reaches around into the shadow, red the furthest.
         var under = material.Subsurface * mix(1.0f, 1.0f - cover, step(1e-4f, material.Knit));
         var lit = clamp((vec3(side) + under) / ((vec3(1.0f) + under) * (vec3(1.0f) + under)), vec3(0.0f), vec3(1.0f));

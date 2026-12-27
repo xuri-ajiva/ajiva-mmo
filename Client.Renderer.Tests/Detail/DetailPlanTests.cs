@@ -1,7 +1,4 @@
 using Xunit;
-using f32 = System.Single;
-using i32 = System.Int32;
-using u64 = System.UInt64;
 using Client.Renderer.Detail;
 
 namespace Client.Renderer.Tests.Detail;

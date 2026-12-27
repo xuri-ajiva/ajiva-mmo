@@ -107,10 +107,11 @@ public partial class SurfaceClassifyShader
         var viewProjection = ubScene.Projection * ubScene.View;
         var ndc = pixel / ubScene.ViewportSize * vec2(2.0f, -2.0f) + vec2(-1.0f, 1.0f);
         var weights = ShaderCommon.EdgeWeights(viewProjection * p0, viewProjection * p1, viewProjection * p2, ndc);
-        var sum = weights.x + weights.y + weights.z;
-        var normal = ShaderCommon.Blend3(NormalOf(corners.x), NormalOf(corners.y), NormalOf(corners.z), weights / sum);
-        return new Surface(ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, weights / sum), meshlet.Instance,
-            normalize((transform * vec4(normal * sign(sum), 0.0f)).xyz), 0.0f);
+        var shares = ShaderCommon.CornerShares(weights);
+        var side = select(-1.0f, 1.0f, weights.x + weights.y + weights.z >= 0.0f);
+        var normal = ShaderCommon.Blend3(NormalOf(corners.x), NormalOf(corners.y), NormalOf(corners.z), shares);
+        return new Surface(ShaderCommon.Blend3(p0.xyz, p1.xyz, p2.xyz, shares), meshlet.Instance,
+            normalize((transform * vec4(normal * side, 0.0f)).xyz), 0.0f);
     }
 
     /// <summary>

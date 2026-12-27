@@ -219,6 +219,48 @@ public static partial class ShaderCommon
         return vec3(b.x * c.y - b.y * c.x, c.x * a.y - c.y * a.x, a.x * b.y - a.y * b.x);
     }
 
+    /// <summary>
+    /// The shares of a triangle's corners in the point that <see cref="EdgeWeights"/> are for, or in one nearby on the
+    /// triangle if that isn't on it. Seen from its side a triangle has no area, so all weights can be 0 where it still
+    /// covers a sample.
+    /// </summary>
+    public static vec3 CornerShares(vec3 edgeWeights)
+    {
+        var inside = max(edgeWeights * sign(edgeWeights.x + edgeWeights.y + edgeWeights.z), vec3(0.0f)) + 1e-30f;
+        return inside / (inside.x + inside.y + inside.z);
+    }
+
+    /// <summary>
+    /// How much the shares of the corners change from one point to another, also outside of the triangle; limited, as
+    /// they change without end where one looks along it.
+    /// </summary>
+    public static vec3 CornerSharesChange(vec3 edgeWeights, vec3 otherEdgeWeights)
+    {
+        const f32 most = 1000.0f;
+        const f32 least = 1e-30f;
+        var sum = edgeWeights.x + edgeWeights.y + edgeWeights.z;
+        var otherSum = otherEdgeWeights.x + otherEdgeWeights.y + otherEdgeWeights.z;
+        return clamp(otherEdgeWeights / select(otherSum, least, abs(otherSum) < least) -
+                     edgeWeights / select(sum, least, abs(sum) < least), vec3(-most), vec3(most));
+    }
+
+    /// <summary>
+    /// Lit color as it may go into the scene's half floats, which light the next frames too: what is no number or
+    /// infinite would spread over the whole screen there. It turns magenta instead, so that a mistake in a material
+    /// shows where it is.
+    /// </summary>
+    public static vec3 StorableLight(vec3 light)
+    {
+        const u32 exponent = 2139095040u;
+        // Compilers take it for granted that a value equals itself, so only its bits tell.
+        if ((bitcast<u32>(abs(light.x) + abs(light.y) + abs(light.z)) & exponent) == exponent)
+        {
+            return vec3(1.0f, 0.0f, 1.0f);
+        }
+
+        return min(light, vec3(60000.0f));
+    }
+
     public static vec2 Blend2(vec2 a, vec2 b, vec2 c, vec3 weights)
     {
         return a * weights.x + b * weights.y + c * weights.z;

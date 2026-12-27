@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using Client.WebGpu;
 using Interception;
 using WebGpuSharp;
@@ -99,7 +100,41 @@ public static class FrameCapture
         if (format is not (TextureFormat.BGRA8Unorm or TextureFormat.RGBA8Unorm))
             throw new NotSupportedException($"Capturing {format} textures isn't supported.");
 
-        var stride = (width * 4 + RowAlignment - 1) / RowAlignment * RowAlignment;
+        var rgba = await ReadRowsAsync(gpu, texture, width, height, 4, token);
+        if (format == TextureFormat.BGRA8Unorm)
+        {
+            for (var i = 0; i < rgba.Length; i += 4) (rgba[i], rgba[i + 2]) = (rgba[i + 2], rgba[i]);
+        }
+
+        return new CapturedImage(width, height, rgba);
+    }
+
+    /// <summary>
+    /// How many texels of an <see cref="TextureFormat.RGBA16Float"/> texture hold a value that is no number or infinite.
+    /// The lit scene must have none: indirect light and reflections of the next frames would spread them.
+    /// </summary>
+    public static async Task<i32> CountBrokenAsync(GpuContext gpu, Texture texture, u32 width, u32 height,
+        CancellationToken token = default)
+    {
+        if (texture.GetFormat() != TextureFormat.RGBA16Float)
+            throw new NotSupportedException($"{texture.GetFormat()} textures can't be checked.");
+
+        var rows = await ReadRowsAsync(gpu, texture, width, height, 8, token);
+        var broken = 0;
+        foreach (var texel in MemoryMarshal.Cast<u8, u64>(rows))
+        {
+            const u64 exponents = 0x7C00_7C00_7C00_7C00;
+            // Adding 1 to the exponents that are all ones carries into the sign bits, which are cleared before.
+            if (((texel & exponents) + 0x0400_0400_0400_0400 & 0x8000_8000_8000_8000) != 0) broken++;
+        }
+
+        return broken;
+    }
+
+    private static async Task<u8[]> ReadRowsAsync(GpuContext gpu, Texture texture, u32 width, u32 height, u32 texelBytes,
+        CancellationToken token)
+    {
+        var stride = (width * texelBytes + RowAlignment - 1) / RowAlignment * RowAlignment;
         var size = (u64)stride * height;
         using Buffer staging = gpu.Device.CreateBuffer(new BufferDescriptor
         {
@@ -121,14 +156,14 @@ public static class FrameCapture
         if (status != MapAsyncStatus.Success)
             throw new InvalidOperationException($"Mapping the capture buffer failed with {status}.");
 
-        var rgba = new u8[width * height * 4];
+        var rows = new u8[width * height * texelBytes];
         try
         {
             staging.GetConstMappedRange<u8>(0, (nuint)size, mapped =>
             {
-                var row = (i32)width * 4;
+                var row = (i32)(width * texelBytes);
                 for (var y = 0; y < height; y++)
-                    mapped.Slice((i32)(y * stride), row).CopyTo(rgba.AsSpan(y * row, row));
+                    mapped.Slice((i32)(y * stride), row).CopyTo(rows.AsSpan(y * row, row));
             });
         }
         finally
@@ -136,11 +171,6 @@ public static class FrameCapture
             staging.Unmap();
         }
 
-        if (format == TextureFormat.BGRA8Unorm)
-        {
-            for (var i = 0; i < rgba.Length; i += 4) (rgba[i], rgba[i + 2]) = (rgba[i + 2], rgba[i]);
-        }
-
-        return new CapturedImage(width, height, rgba);
+        return rows;
     }
 }
