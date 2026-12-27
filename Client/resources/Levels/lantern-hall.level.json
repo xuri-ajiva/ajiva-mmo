@@ -54,10 +54,10 @@
           "name": "InnerFogZone",
           "position": [0, 2.5, 0],
           "zone": {
-            "size": [32, 5, 32],
+            "size": [32, 15.7, 32],
             "blendDistance": 3.0,
             "priority": 1,
-            "fog": { "density": 0.045, "skyStrength": 0.05 }
+            "fog": { "density": 0.068, "skyStrength": 0.05, "color": [0.66795, 0.196, 0.5896], "lampStrength": 3.9, "sunStrength": 2.8 }
           },
           "tags": ["indoor"]
         },

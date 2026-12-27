@@ -56,7 +56,7 @@
     { "name": "RoadHacienda", "position": [-101.82338, -0.033, 101.82338], "scale": [6, 0.02, 260], "mesh": "@cube#mesh/Cube", "material": "@dirt-road", "physics": {"body": "static", "material": "stone"}, "rotation": [-45, 0, 0], "channels": "visual" },
     // The crossing.
     { "name": "Plaza", "position": [0, -0.04, 0], "scale": [32, 0.08, 32], "mesh": "@cube#mesh/Cube", "material": "@cobbles", "physics": {"body": "static", "material": "stone"} },
-    { "name": "Fountain", "prefab": "@fountain", "channels": "actor" },
+    { "name": "Fountain", "prefab": "@fountain", "channels": "actor", "zone": { "size": [40, 40, 40], "blendDistance": 20, "fog": { "enabled": true, "density": 0.215, "color": [0.83639, 0.46493, 0.87259], "sunStrength": 3.2, "lampStrength": 2.8, "skyStrength": 0.18, "beamSaturation": 4.7 }, "sun": { "timeOfDay": 4.9 } } },
     { "name": "PlazaLamp1", "position": [-9, 0, -9], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
     { "name": "PlazaLamp2", "position": [9, 0, -9], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
     { "name": "PlazaLamp3", "position": [9, 0, 9], "sublevel": {"level": "Parts/street-lamp.level.json", "embedded": true} },
