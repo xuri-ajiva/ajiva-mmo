@@ -86,7 +86,6 @@ public class Instanced3dDeferredRenderer(
         Reflections = new();
         AmbientColor = new(0.15f, 0.17f, 0.22f);
         CutCamera();
-        _exposurePipeline?.ResetHistory();
         _sunShadowPipeline?.Invalidate();
         _lightShadowPipeline?.Invalidate();
         _probePipeline?.Invalidate();
@@ -100,6 +99,7 @@ public class Instanced3dDeferredRenderer(
         _indirectLightPipeline?.ResetHistory();
         _reflectionPipeline?.ResetHistory();
         _defocusPipeline?.ResetHistory();
+        _exposurePipeline?.ResetHistory();
     }
 
     /// <summary>Puts the fog back to where it was before the wind carried it, and lights that move back to where they started.</summary>

@@ -69,6 +69,7 @@ internal sealed class FogPipeline : IDisposable
     public void ResetHistory()
     {
         _hasHistory = false;
+        _frameIndex = 0;
         _lastSettings = null;
     }
     private Matrix4x4 _prevViewProjection;

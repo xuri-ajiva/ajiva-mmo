@@ -13,6 +13,10 @@ using static BuiltIn;
 /// Counts how many pixels are how bright, for <see cref="ExposureShader"/>: 8 bins per doubling from 2^-16 on. One pixel
 /// of four is enough. Bin 0 takes what is black or empty.
 /// </summary>
+/// <remarks>
+/// A pixel counts 256 times, split between the two bins whose middles are nearest. In one bin only, a large even wall at
+/// the border of two would change the exposure back and forth.
+/// </remarks>
 [GenerateShader]
 [WgslImport(typeof(ExposureState))]
 public partial class LuminanceHistogramShader
@@ -40,13 +44,18 @@ public partial class LuminanceHistogramShader
         {
             var color = textureLoad(uScene, pixel, 0);
             var luminance = dot(color.rgb, vec3(0.2126f, 0.7152f, 0.0722f)) / ub.Exposure;
-            var bin = 0u;
             if (color.a > 0.5f && luminance > 1.6e-5f)
             {
-                bin = u32(clamp((log2(luminance) + 16.0f) * 8.0f, 1.0f, 255.0f));
+                var position = clamp((log2(luminance) + 16.0f) * 8.0f - 0.5f, 1.0f, 254.0f);
+                var bin = u32(position);
+                var next = u32((position - f32(bin)) * 256.0f);
+                atomicAdd(ref histogram.Bins[bin], 256u - next);
+                atomicAdd(ref histogram.Bins[bin + 1u], next);
             }
-
-            atomicAdd(ref histogram.Bins[bin], 1u);
+            else
+            {
+                atomicAdd(ref histogram.Bins[0], 256u);
+            }
         }
     }
 }
