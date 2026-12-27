@@ -7,6 +7,8 @@ using System.Text.Json.Serialization;
 using Client.Common;
 using Client.Editor.Assets;
 using Client.Editor.Documents;
+using Client.Editor.Shaders;
+using Client.Editor.Workspace;
 using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Capture;
@@ -44,7 +46,9 @@ internal static class ShotCommand
     private const string Usage =
         "usage: shot <file>.shot.json... --store <folder> [--out <folder>] [--time <frames>]\n" +
         "       shot --list --store <folder>   (the levels in the store and their extent in metres)\n" +
-        "file:  one or more; starting takes far longer than a picture, so render everything in one run\n" +
+        "       shot --serve --store <folder>  (stays, and does the work of later calls without starting up again)\n" +
+        "       shot --stop --store <folder>   (stops that one, for example to build)\n" +
+        "file:  one or more; shaders are compiled from their sources if those changed since the build\n" +
         "out:   where the PNGs go, next to the first shot file by default\n" +
         "time:  also render each camera that many more frames and write the median GPU time of each pass to\n" +
         "       timings.md next to the PNGs";
@@ -78,7 +82,8 @@ internal static class ShotCommand
 
     public static async Task<i32> RunAsync(string[] args)
     {
-        using var serilog = new LoggerConfiguration().MinimumLevel.Information().WriteTo.Console().CreateLogger();
+        var relay = new ShotLog();
+        using var serilog = new LoggerConfiguration().MinimumLevel.Information().WriteTo.Console().WriteTo.Sink(relay).CreateLogger();
         using var loggers = new SerilogLoggerFactory(serilog);
         var logger = loggers.CreateLogger("Shot");
 
@@ -88,37 +93,102 @@ internal static class ShotCommand
             return 2;
         }
 
-        StoreAssetSource store;
-        try
+        if (!Directory.Exists(options.Store))
         {
-            store = new StoreAssetSource(options.Store);
-        }
-        catch (DirectoryNotFoundException e)
-        {
-            logger.LogError("{Error}", e.Message);
+            logger.LogError("No asset store at {Folder}.", options.Store);
             return 1;
         }
 
-        if (options.List)
+        switch (options.Mode)
         {
-            foreach (var entry in store.Latest?.Entries.Where(e => e.Type == AssetType.Level) ?? [])
-            {
-                try
-                {
-                    var (min, max) = WorldBounds(store.Blobs, entry);
-                    Console.WriteLine(FormattableString.Invariant(
-                        $"{entry.Name}  x {min.X:F1}..{max.X:F1}  y {min.Y:F1}..{max.Y:F1}  z {min.Z:F1}..{max.Z:F1}"));
-                }
-                catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or MemoryPackSerializationException)
-                {
-                    logger.LogWarning(e, "Level {Level} cannot be read (needs recook)", entry.Name);
-                    Console.WriteLine($"{entry.Name}  (unreadable / needs recook)");
-                }
-            }
-
-            return 0;
+            case Mode.List:
+                List(options.Store, logger);
+                return 0;
+            case Mode.Serve:
+                return await ServeAsync(options.Store, serilog, relay, logger);
+            case Mode.Stop:
+                if (await ShotServer.TrySendAsync(options.Store, args) is null) logger.LogInformation("No server runs here.");
+                return 0;
         }
 
+        if (LoadShots(options, logger) is not { } shots) return 1;
+
+        // Where moving lights end up would show in the server's next pictures.
+        if (shots.All(s => s.Shot.FrameSeconds == 0) && await ShotServer.TrySendAsync(options.Store, args) is { } exitCode)
+            return exitCode;
+
+        await using var session = await Session.StartAsync(options.Store, serilog, logger);
+        return session is not null && await session.ShootAsync(shots, options, logger) ? 0 : 1;
+    }
+
+    private static async Task<i32> ServeAsync(string store, Serilog.ILogger serilog, ShotLog relay,
+        Microsoft.Extensions.Logging.ILogger logger)
+    {
+        var session = await Session.StartAsync(store, serilog, logger);
+        if (session is null) return 1;
+        try
+        {
+            logger.LogInformation("Ready for shot calls from {Folder}", Environment.CurrentDirectory);
+            await ShotServer.RunAsync(store, RunCallAsync, relay);
+            return 0;
+        }
+        catch (Exception e) when (session is not null && e is IOException or UnauthorizedAccessException)
+        {
+            logger.LogError("There is a server for this store and folder already: {Error}", e.Message);
+            return 1;
+        }
+        finally
+        {
+            if (session is not null) await session.DisposeAsync();
+        }
+
+        async Task<i32?> RunCallAsync(string[] args)
+        {
+            if (!TryParse(args, out var options, out _) || options.Mode == Mode.Stop) return null;
+            if (LoadShots(options, logger) is not { } shots) return 1;
+            try
+            {
+                if (session is { IsUpToDate: false }) await RestartAsync();
+                session ??= await Session.StartAsync(store, serilog, logger);
+                return session is not null && await session.ShootAsync(shots, options, logger) ? 0 : 1;
+            }
+            catch (Exception e)
+            {
+                logger.LogError(e, "The call failed; the next one starts from scratch");
+                await RestartAsync();
+                return 1;
+            }
+        }
+
+        async Task RestartAsync()
+        {
+            var last = session;
+            session = null;
+            if (last is not null) await last.DisposeAsync();
+        }
+    }
+
+    private static void List(string folder, Microsoft.Extensions.Logging.ILogger logger)
+    {
+        var store = new StoreAssetSource(folder);
+        foreach (var entry in store.Latest?.Entries.Where(e => e.Type == AssetType.Level) ?? [])
+        {
+            try
+            {
+                var (min, max) = WorldBounds(store.Blobs, entry);
+                Console.WriteLine(FormattableString.Invariant(
+                    $"{entry.Name}  x {min.X:F1}..{max.X:F1}  y {min.Y:F1}..{max.Y:F1}  z {min.Z:F1}..{max.Z:F1}"));
+            }
+            catch (Exception e) when (e is InvalidDataException or ArgumentOutOfRangeException or MemoryPackSerializationException)
+            {
+                logger.LogWarning(e, "Level {Level} cannot be read (needs recook)", entry.Name);
+                Console.WriteLine($"{entry.Name}  (unreadable / needs recook)");
+            }
+        }
+    }
+
+    private static List<(string Name, ShotFile Shot)>? LoadShots(Options options, Microsoft.Extensions.Logging.ILogger logger)
+    {
         var shots = new List<(string Name, ShotFile Shot)>();
         foreach (var file in options.Files)
         {
@@ -129,66 +199,102 @@ internal static class ShotCommand
             catch (Exception e) when (e is IOException or JsonException or InvalidDataException)
             {
                 logger.LogError("Can't read {File}: {Error}", file, e.Message);
-                return 1;
+                return null;
             }
         }
 
         if (shots.SelectMany(s => s.Shot.Cameras).GroupBy(camera => camera.Name).FirstOrDefault(g => g.Count() > 1) is { } twice)
         {
             logger.LogError("Several cameras are called {Name}; their pictures would overwrite each other.", twice.Key);
-            return 1;
+            return null;
         }
 
         if (shots.Count > 1 && shots.Any(s => s.Shot.FrameSeconds != 0))
         {
             logger.LogError("A file with frameSeconds needs a run of its own: where its lights end up would show in the next file.");
-            return 1;
+            return null;
         }
 
-        var output = options.Out ?? Path.GetDirectoryName(Path.GetFullPath(options.Files[0]))!;
-        using var host = BuildHost(store, serilog, timed: options.TimedFrames > 0);
-        try
+        return shots;
+    }
+
+    /// <summary>A GPU with everything that renders, on one revision of a store.</summary>
+    private sealed class Session : IAsyncDisposable
+    {
+        private readonly IHost _host;
+        private readonly StoreAssetSource _store;
+        private readonly Shooter _shooter;
+
+        private Session(IHost host, StoreAssetSource store)
         {
-            await host.StartAsync();
-        }
-        catch (GpuUnavailableException e)
-        {
-            logger.LogError("No GPU to render with: {Error}", e.Message);
-            return 1;
+            (_host, _store) = (host, store);
+            _shooter = host.Services.GetRequiredService<Shooter>();
+            _shooter.Start();
         }
 
-        try
+        public static async Task<Session?> StartAsync(string folder, Serilog.ILogger serilog, Microsoft.Extensions.Logging.ILogger logger)
         {
-            var shooter = host.Services.GetRequiredService<Shooter>();
-            return await shooter.RunAsync(shots, output, options.TimedFrames, logger) ? 0 : 1;
+            var store = new StoreAssetSource(folder);
+            var host = BuildHost(store, serilog);
+            try
+            {
+                await host.StartAsync();
+                return new Session(host, store);
+            }
+            catch (GpuUnavailableException e)
+            {
+                logger.LogError("No GPU to render with: {Error}", e.Message);
+                host.Dispose();
+                return null;
+            }
         }
-        finally
+
+        public bool IsUpToDate => _store.IsUpToDate;
+
+        public async Task<bool> ShootAsync(IReadOnlyList<(string Name, ShotFile Shot)> shots, Options options,
+            Microsoft.Extensions.Logging.ILogger logger)
         {
-            await host.StopAsync();
+            var broken = await _host.Services.GetRequiredService<ShaderReloadManager>().ReloadChangedAsync(Stopwatch.GetTimestamp());
+            if (broken.Count > 0)
+            {
+                logger.LogError("No pictures, since these shaders don't compile:\n{Shaders:l}",
+                    string.Join('\n', broken.SelectMany(shader => shader.Describe())));
+                return false;
+            }
+
+            var output = options.Out ?? Path.GetDirectoryName(Path.GetFullPath(options.Files[0]))!;
+            return await _shooter.RunAsync(shots, output, options.TimedFrames, logger);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _shooter.Stop();
+            await _host.StopAsync();
+            _host.Dispose();
         }
     }
 
-    /// <param name="timed">Asks the device for timestamp queries, unrounded.</param>
-    private static IHost BuildHost(StoreAssetSource store, Serilog.ILogger serilog, bool timed)
+    private static IHost BuildHost(StoreAssetSource store, Serilog.ILogger serilog)
     {
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-        // Compiling every shader again takes far longer than the pictures.
-        builder.Configuration.AddInMemoryCollection([new($"{GpuOptions.SectionName}:{nameof(GpuOptions.PipelineCacheFolder)}",
-            Path.Combine(AppContext.BaseDirectory, "Cache", "pipelines"))]);
-        if (timed)
-            builder.Configuration.AddInMemoryCollection([new($"{GpuOptions.SectionName}:DisabledToggles:0", "timestamp_quantization")]);
-        builder.Logging.ClearProviders().AddProvider(new SerilogLoggerProvider(serilog));
+        var client = Path.GetFullPath(Path.Combine(EditorPaths.FindResourcesRoot(), ".."));
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
+            { DisableDefaults = true, ContentRootPath = client });
+        builder.Configuration.AddInMemoryCollection([
+            // The editor's: compiling every shader again takes far longer than the pictures.
+            new($"{GpuOptions.SectionName}:{nameof(GpuOptions.PipelineCacheFolder)}", Path.Combine(client, "Cache", "pipelines")),
+            new($"{GpuOptions.SectionName}:OptionalFeatures:0", nameof(FeatureName.TimestampQuery)),
+            new($"{GpuOptions.SectionName}:DisabledToggles:0", "timestamp_quantization"),
+        ]);
+        builder.Logging.ClearProviders().AddProvider(new SerilogLoggerProvider(serilog))
+            .AddFilter("Microsoft.Hosting", LogLevel.Warning);
         builder.Services.AddMetrics();
         builder.Services.AddSingleton(new Instrumentation("Client.Editor.Shot", "1.0.0"));
         builder.Services.AddSingleton<IAssetSource>(store);
         builder.Services.AddSingleton(store);
-        builder.Services.AddWebGpu(builder.Configuration,
-        [
-            .. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC,
-            .. timed ? [FeatureName.TimestampQuery] : (FeatureName[])[],
-        ]);
+        builder.Services.AddWebGpu(builder.Configuration, [.. DawnFeatures.ForMultiThreadedDevice, FeatureName.TextureCompressionBC]);
         builder.Services.AddService<ResourceManager>();
-        builder.Services.AddSingleton<IShaderManager, CompiledShaderManager>();
+        builder.Services.AddSingleton<ShaderReloadManager>();
+        builder.Services.AddSingleton<IShaderManager>(provider => provider.GetRequiredService<ShaderReloadManager>());
         builder.Services.AddSingleton<Scene>();
         builder.Services.AddSingleton<NClientEcsWorld>();
         builder.Services.AddSingleton<IRenderableInstanceCollectionBuilder, UnifiedRenderableInstanceCollectionBuilder>();
@@ -202,14 +308,22 @@ internal static class ShotCommand
         return builder.Build();
     }
 
-    private sealed record Options(IReadOnlyList<string> Files, string Store, string? Out, bool List, u32 TimedFrames);
+    private enum Mode
+    {
+        Shoot,
+        List,
+        Serve,
+        Stop,
+    }
+
+    private sealed record Options(IReadOnlyList<string> Files, string Store, string? Out, Mode Mode, u32 TimedFrames);
 
     private static bool TryParse(string[] args, out Options options, out string error)
     {
         options = null!;
         string? store = null, output = null;
         var files = new List<string>();
-        var list = false;
+        var mode = Mode.Shoot;
         u32 timedFrames = 0;
         for (var i = 0; i < args.Length; i++)
         {
@@ -222,7 +336,13 @@ internal static class ShotCommand
                     output = args[++i];
                     break;
                 case "--list":
-                    list = true;
+                    mode = Mode.List;
+                    break;
+                case "--serve":
+                    mode = Mode.Serve;
+                    break;
+                case "--stop":
+                    mode = Mode.Stop;
                     break;
                 case "--time" when i + 1 < args.Length:
                     if (!u32.TryParse(args[++i], out timedFrames) || timedFrames == 0)
@@ -247,13 +367,13 @@ internal static class ShotCommand
             return false;
         }
 
-        if (!list && files.Count == 0)
+        if (mode == Mode.Shoot && files.Count == 0)
         {
             error = "The shot file is missing.";
             return false;
         }
 
-        options = new Options(files, store, output, list, timedFrames);
+        options = new Options(files, store, output, mode, timedFrames);
         error = "";
         return true;
     }
@@ -268,7 +388,7 @@ internal static class ShotCommand
         FreeCamera camera,
         ShotView shotView,
         ShotLines lines,
-        IRenderableInstanceCollectionBuilder builder,
+        ResourceManager loader,
         StoreAssetSource store,
         Instanced3dDeferredRenderer renderer)
     {
@@ -294,40 +414,48 @@ internal static class ShotCommand
         private u64 _frame;
         private LevelShadowSync? _document;
 
-        /// <param name="timedFrames">Frames to time per camera after its picture; 0 for none.</param>
-        public async Task<bool> RunAsync(IReadOnlyList<(string Name, ShotFile Shot)> shots, string output, u32 timedFrames,
-            Microsoft.Extensions.Logging.ILogger logger)
+        public void Start()
         {
             world.InitGrid(new SpacialGridInfo(new ChunkCoord(32, 32, 32, 1)));
             renderer.Initiallize();
             renderer.DetailInterval = TimeSpan.Zero; // So that each frame tells whether something is missing.
+        }
+
+        public void Stop()
+        {
+            renderer.Teardown();
+            scene.UnloadLevel();
+            retire.Flush();
+        }
+
+        /// <param name="timedFrames">Frames to time per camera after its picture; 0 for none.</param>
+        public async Task<bool> RunAsync(IReadOnlyList<(string Name, ShotFile Shot)> shots, string output, u32 timedFrames,
+            Microsoft.Extensions.Logging.ILogger logger)
+        {
+            if (timedFrames > 0 && !gpu.Device.HasFeature(FeatureName.TimestampQuery))
+            {
+                logger.LogError("This GPU can't time passes.");
+                return false;
+            }
+
             using var timer = timedFrames > 0 ? new GpuTimer(gpu.Device) : null;
             var tables = new List<string>();
-            try
+            foreach (var (name, shot) in shots)
             {
-                foreach (var (name, shot) in shots)
-                {
-                    if (await RunAsync(shot, output, timer, timedFrames, logger) is not { } timings) return false;
-                    if (timer is null) continue;
-                    var table = TimingTable(shot, timings);
-                    tables.Add(shots.Count > 1 ? $"## {name}{Environment.NewLine}{Environment.NewLine}{table}" : table);
-                }
-
-                if (timer is not null)
-                {
-                    var path = Path.Combine(output, "timings.md");
-                    await File.WriteAllTextAsync(path, string.Join(Environment.NewLine, tables));
-                    logger.LogInformation("Wrote {Path}", path);
-                }
-
-                return true;
+                if (await RunAsync(shot, output, timer, timedFrames, logger) is not { } timings) return false;
+                if (timer is null) continue;
+                var table = TimingTable(shot, timings);
+                tables.Add(shots.Count > 1 ? $"## {name}{Environment.NewLine}{Environment.NewLine}{table}" : table);
             }
-            finally
+
+            if (timer is not null)
             {
-                renderer.Teardown();
-                scene.UnloadLevel();
-                retire.Flush();
+                var path = Path.Combine(output, "timings.md");
+                await File.WriteAllTextAsync(path, string.Join(Environment.NewLine, tables));
+                logger.LogInformation("Wrote {Path}", path);
             }
+
+            return true;
         }
 
         private void ResetDefaults()
@@ -492,7 +620,9 @@ internal static class ShotCommand
                 foreach (var entity in entities) world.DeleteEntity(entity);
                 _document?.Clear();
                 (_document, lines.Document) = (null, null);
+                var shown = renderer.ActiveWorld;
                 renderer.SetWorld(_world);
+                if (shown != _world) shown.Dispose();
                 renderer.ApplyLevelEnvironment = true;
                 scene.UnloadLevel();
                 // Otherwise the next file's level seems to be the same one still, if it has the same environment.
@@ -528,7 +658,8 @@ internal static class ShotCommand
             {
                 CatalogContains = id => store.Latest?.TryGet(id, out _) == true,
             };
-            var shadow = new RenderWorld(path, isLive: false, world, scene, builder, shotView, debugLineSources: [lines]);
+            var shadow = new RenderWorld(path, isLive: false, world, scene,
+                new UnifiedRenderableInstanceCollectionBuilder(world, loader, scene, shotView), shotView, debugLineSources: [lines]);
             _document = lines.Document = new LevelShadowSync(shadow, previews, materials);
             renderer.SetWorld(shadow);
             i32 version;

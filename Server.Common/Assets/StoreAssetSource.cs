@@ -25,6 +25,9 @@ public sealed class StoreAssetSource : IAssetSource
     /// <summary>The newest revision in the store, or null if nothing was ever published.</summary>
     public AssetCatalog? Latest => _catalogs.Latest;
 
+    /// <summary>False once something was published that this doesn't see.</summary>
+    public bool IsUpToDate => new CatalogStore(_blobs, _blobs.Root).LatestRevision == _catalogs.LatestRevision;
+
     public Task<AssetClosure> ResolveAsync(AssetId root, u64 revision, AssetChannels channels,
         CancellationToken token = default)
     {
