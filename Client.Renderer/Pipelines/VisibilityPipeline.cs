@@ -75,10 +75,9 @@ internal sealed class VisibilityPipeline : IDisposable
 
     private readonly BindGroupLayout _visibilityLayout, _resolveLayout, _classifyLayout, _argumentsLayout,
         _sortLayout, _materialLayout, _roughnessLayout, _compositeLayout;
-    private readonly RenderPipeline _visibilityPipeline, _visibilityDoubleSidedPipeline, _resolvePipeline,
-        _materialPipeline, _roughnessPipeline, _compositePipeline;
+    private readonly SidedPipelines _visibilityPipelines;
+    private readonly Task<RenderPipeline> _resolvePipeline, _materialPipeline, _roughnessPipeline, _compositePipeline;
     private readonly ComputePipeline _classifyPipeline, _argumentsPipeline, _sortPipeline;
-    private readonly Func<MeshletBucket, RenderPipeline> _visibilityPipelineFor;
     private readonly BindGroup _visibilityGroup;
     private readonly AjivaBuffer<TileUniforms> _tileUniforms;
     private readonly GpuScratchBuffer _bucketSets, _unsorted, _sorted, _totals, _arguments;
@@ -99,30 +98,21 @@ internal sealed class VisibilityPipeline : IDisposable
         var device = loader.Gpu.Device;
 
         _visibilityLayout = shaders.Visibility.CreateBindGroupLayout0(device);
-        using (var layout = shaders.Visibility.CreatePipelineLayout(device, _visibilityLayout,
-                   materials.SceneDataLayout, materials.TextureLayout))
-        using (var module = shaders.Visibility.CreateShaderModule(device))
-        {
-            _visibilityPipeline = CreateVisibilityPipeline("Visibility", CullMode.Back);
-            _visibilityDoubleSidedPipeline = CreateVisibilityPipeline("Visibility_DoubleSided", CullMode.None);
-
-            RenderPipeline CreateVisibilityPipeline(string label, CullMode cullMode) => CreateRenderPipeline(label, layout,
-                module, shaders.Visibility.VertexEntryPoint, shaders.Visibility.FragmentEntryPoint, cullMode,
+        var visibilityLayout = shaders.Visibility.CreatePipelineLayout(device, _visibilityLayout,
+            materials.SceneDataLayout, materials.TextureLayout);
+        var visibilityModule = shaders.Visibility.CreateShaderModule(device);
+        _visibilityPipelines = new SidedPipelines(visibilityLayout, visibilityModule, "Visibility", (label, cull) =>
+            CreateRenderPipeline(label, visibilityLayout, visibilityModule, shaders.Visibility.VertexEntryPoint,
+                shaders.Visibility.FragmentEntryPoint, cull,
                 [new ColorTargetState { Format = IdFormat, WriteMask = ColorWriteMask.All }],
-                Depth(DepthFormat, CompareFunction.GreaterEqual), SampleCount);
-        }
-
-        _visibilityPipelineFor = bucket => bucket.DoubleSided ? _visibilityDoubleSidedPipeline : _visibilityPipeline;
+                Depth(DepthFormat, CompareFunction.GreaterEqual), SampleCount));
 
         _resolveLayout = shaders.Resolve.CreateBindGroupLayout0(device);
-        using (var layout = shaders.Resolve.CreatePipelineLayout(device, _resolveLayout, materials.SceneDataLayout))
-        using (var module = shaders.Resolve.CreateShaderModule(device))
-        {
-            _resolvePipeline = CreateRenderPipeline("Visibility_Resolve", layout, module, shaders.Resolve.VertexEntryPoint,
-                shaders.Resolve.FragmentEntryPoint, CullMode.None,
-                [new ColorTargetState { Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All }],
-                Depth(gBuffer.DepthStencilFormat, CompareFunction.Always), 1);
-        }
+        _resolvePipeline = CreateFullscreen("Visibility_Resolve",
+            shaders.Resolve.CreatePipelineLayout(device, _resolveLayout, materials.SceneDataLayout),
+            shaders.Resolve.CreateShaderModule(device), shaders.Resolve.VertexEntryPoint, shaders.Resolve.FragmentEntryPoint,
+            [new ColorTargetState { Format = gBuffer.ObjectAndInstanceIdFormat, WriteMask = ColorWriteMask.All }],
+            Depth(gBuffer.DepthStencilFormat, CompareFunction.Always));
 
         (_classifyLayout, _classifyPipeline) = CreateComputePipeline("Surfaces: classify",
             shaders.Classify.CreateBindGroupLayout0(device), shaders.Classify.CreatePipelineLayout,
@@ -136,33 +126,22 @@ internal sealed class VisibilityPipeline : IDisposable
 
         _materialLayout = shaders.Material.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0,
             probesBufferMinSize: 0);
-        using (var layout = shaders.Material.CreatePipelineLayout(device, _materialLayout, materials.SceneDataLayout,
-                   materials.TextureLayout))
-        using (var module = shaders.Material.CreateShaderModule(device))
-        {
-            _materialPipeline = CreateRenderPipeline("Visibility_Material", layout, module,
-                shaders.Material.VertexEntryPoint, shaders.Material.FragmentEntryPoint, CullMode.None,
-                [Added(LightFormat), Added(gBuffer.BaseColorAlphaFormat), Added(gBuffer.WorldNormalFormat),
-                    Added(LightFormat)], null, 1);
-        }
+        _materialPipeline = CreateFullscreen("Visibility_Material",
+            shaders.Material.CreatePipelineLayout(device, _materialLayout, materials.SceneDataLayout, materials.TextureLayout),
+            shaders.Material.CreateShaderModule(device), shaders.Material.VertexEntryPoint, shaders.Material.FragmentEntryPoint,
+            [Added(LightFormat), Added(gBuffer.BaseColorAlphaFormat), Added(gBuffer.WorldNormalFormat), Added(LightFormat)]);
 
         _roughnessLayout = shaders.Roughness.CreateBindGroupLayout0(device);
-        using (var layout = shaders.Roughness.CreatePipelineLayout(device, _roughnessLayout))
-        using (var module = shaders.Roughness.CreateShaderModule(device))
-        {
-            _roughnessPipeline = CreateRenderPipeline("Visibility_Roughness", layout, module,
-                shaders.Roughness.VertexEntryPoint, shaders.Roughness.FragmentEntryPoint, CullMode.None,
-                [new ColorTargetState { Format = gBuffer.MetallicRoughnessAoFormat, WriteMask = ColorWriteMask.All }], null, 1);
-        }
+        _roughnessPipeline = CreateFullscreen("Visibility_Roughness",
+            shaders.Roughness.CreatePipelineLayout(device, _roughnessLayout), shaders.Roughness.CreateShaderModule(device),
+            shaders.Roughness.VertexEntryPoint, shaders.Roughness.FragmentEntryPoint,
+            [new ColorTargetState { Format = gBuffer.MetallicRoughnessAoFormat, WriteMask = ColorWriteMask.All }]);
 
         _compositeLayout = shaders.Composite.CreateBindGroupLayout0(device, probesBufferMinSize: 0);
-        using (var layout = shaders.Composite.CreatePipelineLayout(device, _compositeLayout))
-        using (var module = shaders.Composite.CreateShaderModule(device))
-        {
-            _compositePipeline = CreateRenderPipeline("Visibility_IndirectComposite", layout, module,
-                shaders.Composite.VertexEntryPoint, shaders.Composite.FragmentEntryPoint, CullMode.None,
-                [new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All }], null, 1);
-        }
+        _compositePipeline = CreateFullscreen("Visibility_IndirectComposite",
+            shaders.Composite.CreatePipelineLayout(device, _compositeLayout), shaders.Composite.CreateShaderModule(device),
+            shaders.Composite.VertexEntryPoint, shaders.Composite.FragmentEntryPoint,
+            [new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All }]);
 
         _tileUniforms = loader.CreateBuffer<TileUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Visibility Tile Uniforms");
@@ -190,6 +169,11 @@ internal sealed class VisibilityPipeline : IDisposable
             StencilFront = new StencilFaceState { Compare = CompareFunction.Always },
             StencilBack = new StencilFaceState { Compare = CompareFunction.Always },
         };
+
+        Task<RenderPipeline> CreateFullscreen(string label, PipelineLayout layout, ShaderModule module, string vertex,
+            string fragment, ColorTargetState[] targets, DepthStencilState? depth = null) =>
+            BackgroundPipelines.Create(layout, module, () =>
+                CreateRenderPipeline(label, layout, module, vertex, fragment, CullMode.None, targets, depth, 1));
 
         RenderPipeline CreateRenderPipeline(string label, PipelineLayout layout, ShaderModule module, string vertex,
             string fragment, CullMode cullMode, ColorTargetState[] targets, DepthStencilState? depth, u32 samples) =>
@@ -265,7 +249,7 @@ internal sealed class VisibilityPipeline : IDisposable
 
     /// <summary>Draws what <paramref name="view"/> sees in the current visibility pass.</summary>
     public void Draw(RenderPassEncoder pass, MeshletView view, MeshletPhases phases) =>
-        _materials.DrawView(pass, view, phases, _visibilityPipelineFor);
+        _materials.DrawView(pass, view, phases, _visibilityPipelines.For);
 
     /// <summary>
     /// Records the work that turns the visibility buffer into depth, ids, normals, and light arriving directly. Call at
@@ -297,7 +281,7 @@ internal sealed class VisibilityPipeline : IDisposable
 
         var arguments = _arguments.Ensure(0);
         var (lights, lightsSize) = _lighting.Lights;
-        pass.SetPipeline(_materialPipeline);
+        pass.SetPipeline(_materialPipeline.Get());
         pass.SetBindGroup(0, Keep(_shaders.Material.CreateBindGroup0(device, _materialLayout,
             _lighting.SceneUniforms.Buffer, lights, _lighting.ClusterLights, shadows.ReceiverUniforms.Buffer,
             fog.Uniforms.Buffer, sky.Diffuse, shadows.MapView, shadows.ShadowSampler, shadows.GlassMapView, shadows.GlassSampler,
@@ -333,7 +317,7 @@ internal sealed class VisibilityPipeline : IDisposable
                 new RenderPassColorAttachment { View = surface.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store },
             ],
         });
-        pass.SetPipeline(_roughnessPipeline);
+        pass.SetPipeline(_roughnessPipeline.Get());
         pass.SetBindGroup(0, Keep(_shaders.Roughness.CreateBindGroup0(_loader.Gpu.Device, _roughnessLayout,
             _directLightView!, _mirroredSkyView!)));
         pass.Draw(3, 1, 0, 0);
@@ -355,7 +339,7 @@ internal sealed class VisibilityPipeline : IDisposable
                 new RenderPassColorAttachment { View = color.View, LoadOp = LoadOp.Clear, StoreOp = StoreOp.Store },
             ],
         });
-        pass.SetPipeline(_compositePipeline);
+        pass.SetPipeline(_compositePipeline.Get());
         pass.SetBindGroup(0, Keep(_shaders.Composite.CreateBindGroup0(_loader.Gpu.Device, _compositeLayout,
             _lighting.SceneUniforms.Buffer, sky.Diffuse, _directLightView!, albedo.View, normal.View, _mirroredSkyView!,
             indirectLight, reflections, depth.DepthOnlyView, probes.ProbesBuffer,
@@ -385,7 +369,7 @@ internal sealed class VisibilityPipeline : IDisposable
             },
         });
         if (!view.Drawable) return;
-        pass.SetPipeline(_resolvePipeline);
+        pass.SetPipeline(_resolvePipeline.Get());
         pass.SetBindGroup(0, Keep(_shaders.Resolve.CreateBindGroup0(_loader.Gpu.Device, _resolveLayout, _idsView!,
             _depthView!, _tileUniforms.Buffer, ubOffset: _tileUniforms.OffsetBytes, ubSize: _tileUniforms.Size)));
         _materials.BindScene(pass, view);
@@ -495,8 +479,9 @@ internal sealed class VisibilityPipeline : IDisposable
         ReleaseTargets();
         foreach (var group in _frameGroups) _loader.Retire(group);
         _loader.Retire(_visibilityGroup);
-        foreach (var pipeline in (ReadOnlySpan<RenderPipeline>)[_visibilityPipeline, _visibilityDoubleSidedPipeline,
-                     _resolvePipeline, _materialPipeline, _roughnessPipeline, _compositePipeline]) _loader.Retire(pipeline);
+        _visibilityPipelines.Retire(_loader);
+        foreach (var pipeline in (ReadOnlySpan<Task<RenderPipeline>>)[_resolvePipeline, _materialPipeline, _roughnessPipeline,
+                     _compositePipeline]) _loader.Retire(pipeline.Get());
         foreach (var pipeline in (ReadOnlySpan<ComputePipeline>)[_classifyPipeline, _argumentsPipeline, _sortPipeline])
             _loader.Retire(pipeline);
         foreach (var layout in (ReadOnlySpan<BindGroupLayout>)[_visibilityLayout, _resolveLayout, _classifyLayout,

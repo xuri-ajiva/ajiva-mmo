@@ -57,7 +57,8 @@ public sealed class PipelineCacheFolder : DawnBlobCache
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(e, "Pipeline cache entry {Path} can't be written", path);
+            // Pipelines compile side by side, and two that share a shader store the same entry at the same time.
+            if (!File.Exists(path)) _logger.LogWarning(e, "Pipeline cache entry {Path} can't be written", path);
             TryDelete(temporary);
         }
     }

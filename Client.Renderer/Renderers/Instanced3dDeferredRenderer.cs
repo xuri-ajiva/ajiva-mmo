@@ -398,135 +398,211 @@ public class Instanced3dDeferredRenderer(
             lightingChanged = true;
         }
 
+        // The rest needs only those three, so it starts side by side. Usually nothing changed and nothing is allocated:
+        // the closures capture only this object.
+        List<Action>? work = null;
         var visibilityShaders = VisibilityShaders.From(_shaderManager);
         if (lightingChanged || _visibilityPipeline?.IsUpToDate(visibilityShaders) != true)
         {
-            _visibilityPipeline?.Dispose();
-            _visibilityPipeline = new VisibilityPipeline(_loader, visibilityShaders, _pbrPipeline, _forwardPipeline,
-                _sceneGBuffer!);
+            (work ??= []).Add(() =>
+            {
+                _visibilityPipeline?.Dispose();
+                _visibilityPipeline = new VisibilityPipeline(_loader, VisibilityShaders.From(_shaderManager), _pbrPipeline,
+                    _forwardPipeline, _sceneGBuffer!);
+            });
         }
 
         if (materialLayoutsChanged || meshletsChanged || _sunShadowPipeline?.IsUpToDate(shadowDepth) != true)
         {
-            _sunShadowPipeline?.Dispose();
-            _sunShadowPipeline = new SunShadowPipeline(_loader, shadowDepth, _pbrPipeline, _meshletPipeline);
+            (work ??= []).Add(() =>
+            {
+                _sunShadowPipeline?.Dispose();
+                _sunShadowPipeline = new SunShadowPipeline(_loader, _shaderManager.GetCurrentShader<IShadowDepthShader>(),
+                    _pbrPipeline, _meshletPipeline);
+            });
         }
 
         if (materialLayoutsChanged || meshletsChanged || _lightShadowPipeline?.IsUpToDate(shadowDepth) != true)
         {
-            _lightShadowPipeline?.Dispose();
-            _lightShadowPipeline = new LightShadowPipeline(_loader, shadowDepth, _pbrPipeline, _meshletPipeline);
+            (work ??= []).Add(() =>
+            {
+                _lightShadowPipeline?.Dispose();
+                _lightShadowPipeline = new LightShadowPipeline(_loader, _shaderManager.GetCurrentShader<IShadowDepthShader>(),
+                    _pbrPipeline, _meshletPipeline);
+            });
         }
 
         if (_indirectLightPipeline?.IsUpToDate(visibilityBitmask, indirectAccumulate, indirectDenoise, colorDownsample) != true)
         {
-            _indirectLightPipeline?.Dispose();
-            _indirectLightPipeline = new IndirectLightPipeline(_loader, visibilityBitmask, indirectAccumulate, indirectDenoise,
-                colorDownsample, _sceneGBuffer!);
+            (work ??= []).Add(() =>
+            {
+                _indirectLightPipeline?.Dispose();
+                _indirectLightPipeline = new IndirectLightPipeline(_loader,
+                    _shaderManager.GetCurrentShader<IVisibilityBitmaskShader>(),
+                    _shaderManager.GetCurrentShader<IIndirectAccumulateShader>(),
+                    _shaderManager.GetCurrentShader<IIndirectDenoiseShader>(),
+                    _shaderManager.GetCurrentShader<IColorDownsampleShader>(), _sceneGBuffer!);
+            });
         }
 
         var reflectionShaders = ReflectionShaders.From(_shaderManager);
         if (_reflectionPipeline?.IsUpToDate(reflectionShaders) != true)
         {
-            _reflectionPipeline?.Dispose();
-            _reflectionPipeline = new ReflectionPipeline(_loader, reflectionShaders, _sceneGBuffer!);
+            (work ??= []).Add(() =>
+            {
+                _reflectionPipeline?.Dispose();
+                _reflectionPipeline = new ReflectionPipeline(_loader, ReflectionShaders.From(_shaderManager), _sceneGBuffer!);
+            });
         }
 
         var skyShaders = SkyShaders.From(_shaderManager);
         if (_skyPipeline?.IsUpToDate(skyShaders) != true)
         {
-            _skyPipeline?.Dispose();
-            _skyPipeline = new SkyPipeline(_loader, skyShaders);
+            (work ??= []).Add(() =>
+            {
+                _skyPipeline?.Dispose();
+                _skyPipeline = new SkyPipeline(_loader, SkyShaders.From(_shaderManager));
+            });
         }
 
         var skinningShader = _shaderManager.GetCurrentShader<ISkinningShader>();
         var skinningBoundsShader = _shaderManager.GetCurrentShader<ISkinningBoundsShader>();
         if (_skinningPipeline?.IsUpToDate(skinningShader, skinningBoundsShader) != true)
         {
-            _skinningPipeline?.Dispose();
-            _skinningPipeline = new SkinningPipeline(_loader, skinningShader, skinningBoundsShader);
+            (work ??= []).Add(() =>
+            {
+                _skinningPipeline?.Dispose();
+                _skinningPipeline = new SkinningPipeline(_loader, _shaderManager.GetCurrentShader<ISkinningShader>(),
+                    _shaderManager.GetCurrentShader<ISkinningBoundsShader>());
+            });
         }
 
         var probeShaders = ProbeShaders.From(_shaderManager);
         if (materialLayoutsChanged || meshletsChanged || _probePipeline?.IsUpToDate(probeShaders) != true)
         {
-            _probePipeline?.Dispose();
-            _probePipeline = new ProbePipeline(_loader, probeShaders, _pbrPipeline, _meshletPipeline);
-            _probePipeline.SetProbes(_loader.Gpu.Queue, _appliedLevelData?.Probes, _appliedLevelData?.Lights);
+            (work ??= []).Add(() =>
+            {
+                _probePipeline?.Dispose();
+                _probePipeline = new ProbePipeline(_loader, ProbeShaders.From(_shaderManager), _pbrPipeline, _meshletPipeline);
+                _probePipeline.SetProbes(_loader.Gpu.Queue, _appliedLevelData?.Probes, _appliedLevelData?.Lights);
+            });
         }
 
         var fogShaders = FogShaders.From(_shaderManager);
         if (_fogPipeline?.IsUpToDate(fogShaders) != true)
         {
-            _fogPipeline?.Dispose();
-            _fogPipeline = new FogPipeline(_loader, fogShaders);
+            (work ??= []).Add(() =>
+            {
+                _fogPipeline?.Dispose();
+                _fogPipeline = new FogPipeline(_loader, FogShaders.From(_shaderManager));
+            });
         }
 
         var sceneMerge = _shaderManager.GetCurrentShader<ISceneMergeShader>();
         if (_sceneMergePipeline?.IsUpToDate(sceneMerge) != true)
         {
-            _sceneMergePipeline?.Dispose();
-            _sceneMergePipeline = new SceneMergePipeline(_loader, sceneMerge);
+            (work ??= []).Add(() =>
+            {
+                _sceneMergePipeline?.Dispose();
+                _sceneMergePipeline = new SceneMergePipeline(_loader, _shaderManager.GetCurrentShader<ISceneMergeShader>());
+            });
         }
 
         var exposureShaders = ExposureShaders.From(_shaderManager);
         if (_exposurePipeline?.IsUpToDate(exposureShaders) != true)
         {
-            _exposurePipeline?.Dispose();
-            _exposurePipeline = new ExposurePipeline(_loader, exposureShaders);
+            (work ??= []).Add(() =>
+            {
+                _exposurePipeline?.Dispose();
+                _exposurePipeline = new ExposurePipeline(_loader, ExposureShaders.From(_shaderManager));
+            });
         }
 
         var defocusShaders = DefocusShaders.From(_shaderManager);
         if (_defocusPipeline?.IsUpToDate(defocusShaders) != true)
         {
-            _defocusPipeline?.Dispose();
-            _defocusPipeline = new DefocusPipeline(_loader, defocusShaders);
+            (work ??= []).Add(() =>
+            {
+                _defocusPipeline?.Dispose();
+                _defocusPipeline = new DefocusPipeline(_loader, DefocusShaders.From(_shaderManager));
+            });
         }
 
         var blurShaders = BlurShaders.From(_shaderManager);
         if (_bloomBlur?.IsUpToDate(blurShaders) != true)
         {
-            _bloomBlur?.Dispose();
-            _bloomBlur = new BlurChain(_loader, blurShaders, "Bloom");
+            (work ??= []).Add(() =>
+            {
+                _bloomBlur?.Dispose();
+                _bloomBlur = new BlurChain(_loader, BlurShaders.From(_shaderManager), "Bloom");
+            });
         }
 
         if (_compositorPipeline?.IsUpToDate(compositor) != true)
         {
-            _compositorPipeline?.Dispose();
-            _compositorPipeline = CompositorPipeline.Create(_loader, compositor, _finalSceneTexture!.ColorFormat);
+            (work ??= []).Add(() =>
+            {
+                _compositorPipeline?.Dispose();
+                _compositorPipeline = CompositorPipeline.Create(_loader,
+                    _shaderManager.GetCurrentShader<ICompositorShader>(), _finalSceneTexture!.ColorFormat);
+            });
         }
 
         if (_samplingPipeline?.IsUpToDate(objectSamplingShader) != true)
         {
-            _samplingPipeline?.Dispose();
-            _samplingPipeline = PixelSamplingPipeline.Create(_loader, objectSamplingShader);
+            (work ??= []).Add(() =>
+            {
+                _samplingPipeline?.Dispose();
+                _samplingPipeline = PixelSamplingPipeline.Create(_loader, _shaderManager.GetCurrentShader<IObjectSamplingShader>());
+            });
         }
 
         if (lightingChanged || _transparentPipeline is null)
         {
-            _transparentPipeline?.Dispose();
-            _transparentPipeline = new WboitPipeline(_loader, pbrForward, _pbrPipeline, _forwardPipeline, _sceneGBuffer!);
+            (work ??= []).Add(() =>
+            {
+                _transparentPipeline?.Dispose();
+                _transparentPipeline = new WboitPipeline(_loader, _shaderManager.GetCurrentShader<IPbrForwardShader>(),
+                    _pbrPipeline, _forwardPipeline, _sceneGBuffer!);
+            });
         }
 
         var particleShaders = ParticleShaders.From(_shaderManager);
         if (_particlePipeline?.IsUpToDate(particleShaders) != true)
         {
-            _particlePipeline?.Dispose();
-            _particlePipeline = new ParticlePipeline(_loader, particleShaders, _sceneGBuffer!);
+            (work ??= []).Add(() =>
+            {
+                _particlePipeline?.Dispose();
+                _particlePipeline = new ParticlePipeline(_loader, ParticleShaders.From(_shaderManager), _sceneGBuffer!);
+            });
         }
 
         var debugLineShader = _shaderManager.GetCurrentShader<IDebugLineShader>();
         if (_debugLinePipeline?.IsUpToDate(debugLineShader) != true)
         {
-            _debugLinePipeline?.Dispose();
-            _debugLinePipeline = new DebugLinePipeline(_loader, debugLineShader, _sceneGBuffer!);
+            (work ??= []).Add(() =>
+            {
+                _debugLinePipeline?.Dispose();
+                _debugLinePipeline = new DebugLinePipeline(_loader, _shaderManager.GetCurrentShader<IDebugLineShader>(),
+                    _sceneGBuffer!);
+            });
         }
 
         if (_gizmoPipeline?.IsUpToDate(gizmoShader) != true)
         {
-            _gizmoPipeline?.Dispose();
-            _gizmoPipeline = GizmoPipeline.Create(_loader, gizmoShader, _sceneGBuffer!);
+            (work ??= []).Add(() =>
+            {
+                _gizmoPipeline?.Dispose();
+                _gizmoPipeline = GizmoPipeline.Create(_loader, _shaderManager.GetCurrentShader<IGizmoShader>(), _sceneGBuffer!);
+            });
         }
+
+        if (work is not null) BackgroundPipelines.RunTogether(work);
+        if (_fogPipeline is null || _sceneMergePipeline is null || _exposurePipeline is null || _defocusPipeline is null ||
+            _bloomBlur is null || _compositorPipeline is null || _samplingPipeline is null || _transparentPipeline is null ||
+            _particlePipeline is null || _gizmoPipeline is null || _indirectLightPipeline is null || _sunShadowPipeline is null ||
+            _visibilityPipeline is null || _skinningPipeline is null || _reflectionPipeline is null)
+            throw new UnreachableException();
     }
 
     [TraceInterception]

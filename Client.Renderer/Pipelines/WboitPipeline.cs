@@ -17,7 +17,7 @@ internal sealed class WboitPipeline : IDisposable
     private readonly PbrPipeline _materials;
     private readonly ForwardPlusPipeline _lighting;
     private readonly GBuffer _gBuffer;
-    private readonly RenderPipeline _pipeline, _doubleSidedPipeline;
+    private readonly SidedPipelines _pipelines;
     private BindGroup? _sceneGroup;
     private ForwardPlusPipeline.LitSceneGroupKey? _sceneGroupKey;
 
@@ -30,11 +30,10 @@ internal sealed class WboitPipeline : IDisposable
         _lighting = lighting;
         _gBuffer = gBuffer;
         var device = loader.Gpu.Device;
-        using var layout = shader.CreatePipelineLayout(device, lighting.LitSceneLayout, materials.SceneDataLayout,
+        var layout = shader.CreatePipelineLayout(device, lighting.LitSceneLayout, materials.SceneDataLayout,
             materials.TextureLayout);
-        using var module = shader.CreateShaderModule(device);
-        _pipeline = Create("WBOIT", CullMode.Back);
-        _doubleSidedPipeline = Create("WBOIT_DoubleSided", CullMode.None);
+        var module = shader.CreateShaderModule(device);
+        _pipelines = new SidedPipelines(layout, module, "WBOIT", Create);
 
         RenderPipeline Create(string label, CullMode cullMode)
         {
@@ -126,15 +125,13 @@ internal sealed class WboitPipeline : IDisposable
         }
 
         pass.SetBindGroup(0, _sceneGroup);
-        _materials.DrawView(pass, view, MeshletPhases.Early,
-            bucket => bucket.DoubleSided ? _doubleSidedPipeline : _pipeline);
+        _materials.DrawView(pass, view, MeshletPhases.Early, _pipelines.For);
     }
 
     public void Dispose()
     {
         if (_sceneGroup is not null) _loader.Retire(_sceneGroup);
         _sceneGroupKey = null;
-        _loader.Retire(_pipeline);
-        _loader.Retire(_doubleSidedPipeline);
+        _pipelines.Retire(_loader);
     }
 }

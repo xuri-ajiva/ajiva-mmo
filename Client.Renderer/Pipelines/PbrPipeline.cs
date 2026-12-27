@@ -17,10 +17,8 @@ public class PbrPipeline : IDisposable
     private readonly IPbrGBufferShader _gBufferShader;
     private readonly IPbrDeferredLightingShader _deferredShader;
 
-    private readonly RenderPipeline _gBufferPipeline;
-    private readonly RenderPipeline _gBufferDoubleSidedPipeline; // Same, without back-face culling
-    private readonly Func<MeshletBucket, RenderPipeline> _gBufferPipelineFor;
-    private readonly RenderPipeline _deferredLightingPipeline;
+    private readonly SidedPipelines _gBufferPipelines;
+    private readonly Task<RenderPipeline> _deferredLightingPipeline;
     private readonly BindGroupLayout _gBufferSceneLayout; // Group 0 (GBuffer Pass)
     private readonly BindGroupLayout _gBufferMaterialLayout; // Group 1 (GBuffer Pass - Scene buffers)
     private readonly BindGroupLayout _gBufferTextureLayout; // Group 2 (GBuffer Pass - Textures)
@@ -45,8 +43,8 @@ public class PbrPipeline : IDisposable
 
     private PbrPipeline(
         ResourceManager loader, GBuffer gBuffer, IPbrGBufferShader gBufferShader,
-        IPbrDeferredLightingShader deferredShader, RenderPipeline gBufferPipeline,
-        RenderPipeline gBufferDoubleSidedPipeline, RenderPipeline deferredLightingPipeline, BindGroupLayout gBufferSceneLayout,
+        IPbrDeferredLightingShader deferredShader, SidedPipelines gBufferPipelines,
+        Task<RenderPipeline> deferredLightingPipeline, BindGroupLayout gBufferSceneLayout,
         BindGroupLayout gBufferMaterialLayout, BindGroupLayout gBufferTextureLayout,
         BindGroupLayout deferredSceneLayout, BindGroupLayout deferredTextureLayout, Sampler materialSampler,
         AjivaBuffer<PbrGBufferShader.SceneUniform> gBufferSceneUniformBuffer,
@@ -57,9 +55,7 @@ public class PbrPipeline : IDisposable
         _gBuffer = gBuffer;
         _gBufferShader = gBufferShader;
         _deferredShader = deferredShader;
-        _gBufferPipeline = gBufferPipeline;
-        _gBufferDoubleSidedPipeline = gBufferDoubleSidedPipeline;
-        _gBufferPipelineFor = bucket => bucket.DoubleSided ? gBufferDoubleSidedPipeline : gBufferPipeline;
+        _gBufferPipelines = gBufferPipelines;
         _deferredLightingPipeline = deferredLightingPipeline;
         _gBufferSceneLayout = gBufferSceneLayout;
         _gBufferMaterialLayout = gBufferMaterialLayout;
@@ -87,13 +83,13 @@ public class PbrPipeline : IDisposable
         // Group 2 (material textures) is shared with PbrMaterialShader (compute).
         var gBufferTextureLayout = gBufferShader.CreateBindGroupLayout2(device,
             extraVisibility: ShaderStage.Compute);
-        using var gBufferPipelineLayout =
+        var gBufferPipelineLayout =
             gBufferShader.CreatePipelineLayout(device, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout);
 
         var deferredSceneLayout = deferredShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0,
             probesBufferMinSize: 0);
         var deferredTextureLayout = deferredShader.CreateBindGroupLayout1(device);
-        using var deferredPipelineLayout =
+        var deferredPipelineLayout =
             deferredShader.CreatePipelineLayout(device, deferredSceneLayout, deferredTextureLayout);
 
         var materialSampler = device.CreateSampler(new SamplerDescriptor
@@ -117,11 +113,11 @@ public class PbrPipeline : IDisposable
         var gBufferSceneBindGroup =
             gBufferShader.CreateBindGroup0(device, gBufferSceneLayout, gBufferSceneUniformBuffer.Buffer);
 
-        using var gBufferModule = gBufferShader.CreateShaderModule(device);
-        using var deferredModule = deferredShader.CreateShaderModule(device);
+        var gBufferModule = gBufferShader.CreateShaderModule(device);
+        var deferredModule = deferredShader.CreateShaderModule(device);
 
-        var gBufferPipeline = CreateGBufferPipeline("PBR_GBufferPipeline", CullMode.Back);
-        var gBufferDoubleSidedPipeline = CreateGBufferPipeline("PBR_GBufferPipeline_DoubleSided", CullMode.None);
+        var gBufferPipelines =
+            new SidedPipelines(gBufferPipelineLayout, gBufferModule, "PBR_GBufferPipeline", CreateGBufferPipeline);
 
         RenderPipeline CreateGBufferPipeline(string label, CullMode cullMode) => device.CreateRenderPipelineSync(new RenderPipelineDescriptor
         {
@@ -161,7 +157,7 @@ public class PbrPipeline : IDisposable
             }
         });
 
-        var deferredLightingPipeline = device.CreateRenderPipelineSync(new RenderPipelineDescriptor
+        var deferredLightingPipeline = BackgroundPipelines.Create(deferredPipelineLayout, deferredModule, () => device.CreateRenderPipelineSync(new RenderPipelineDescriptor
         {
             Label = "PBR_DeferredLightingPipeline",
             Layout = deferredPipelineLayout,
@@ -202,10 +198,9 @@ public class PbrPipeline : IDisposable
                     }
                 ],
             }
-        });
+        }));
 
-        return new PbrPipeline(loader, gBuffer, gBufferShader, deferredShader, gBufferPipeline,
-            gBufferDoubleSidedPipeline, deferredLightingPipeline, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout,
+        return new PbrPipeline(loader, gBuffer, gBufferShader, deferredShader, gBufferPipelines, deferredLightingPipeline, gBufferSceneLayout, gBufferMaterialLayout, gBufferTextureLayout,
             deferredSceneLayout, deferredTextureLayout, materialSampler, gBufferSceneUniformBuffer,
             deferredSceneUniformBuffer, gBufferSceneBindGroup);
 
@@ -340,7 +335,7 @@ public class PbrPipeline : IDisposable
     internal void DrawGBuffer(RenderPassEncoder pass, MeshletView view, MeshletPhases phases)
     {
         pass.SetBindGroup(0, _gBufferSceneBindGroup);
-        DrawView(pass, view, phases, _gBufferPipelineFor);
+        DrawView(pass, view, phases, _gBufferPipelines.For);
     }
 
     internal void ApplyDeferredLighting(Queue queue, Buffer lightsBuffer, u32 lightCount, SkyPipeline sky,
@@ -384,7 +379,7 @@ public class PbrPipeline : IDisposable
                    ],
                }))
         {
-            pass.SetPipeline(_deferredLightingPipeline);
+            pass.SetPipeline(_deferredLightingPipeline.Get());
             pass.SetBindGroup(0, _deferredSceneBindGroup);
             pass.SetBindGroup(1, _deferredTextureBindGroup);
             pass.Draw(3, 1, 0, 0); // Draw fullscreen triangle
@@ -398,9 +393,8 @@ public class PbrPipeline : IDisposable
         if (_deferredSceneBindGroup is not null) _loader.Retire(_deferredSceneBindGroup);
         if (_deferredTextureBindGroup is not null) _loader.Retire(_deferredTextureBindGroup);
         _loader.Retire(_gBufferSceneBindGroup);
-        _loader.Retire(_gBufferPipeline);
-        _loader.Retire(_gBufferDoubleSidedPipeline);
-        _loader.Retire(_deferredLightingPipeline);
+        _gBufferPipelines.Retire(_loader);
+        _loader.Retire(_deferredLightingPipeline.Get());
         _loader.Retire(_gBufferSceneLayout);
         _loader.Retire(_gBufferMaterialLayout);
         _loader.Retire(_gBufferTextureLayout);

@@ -65,8 +65,7 @@ internal sealed class ProbePipeline : IDisposable
 
     private readonly BindGroupLayout _skyLayout, _captureLayout, _downsampleLayout, _prefilterLayout, _irradianceLayout;
     private readonly ComputePipeline _skyPipeline, _downsamplePipeline, _prefilterPipeline, _irradiancePipeline;
-    private readonly RenderPipeline _capturePipeline, _captureDoubleSidedPipeline;
-    private readonly Func<MeshletBucket, RenderPipeline> _capturePipelineFor;
+    private readonly SidedPipelines _capturePipelines;
 
     private readonly Texture _reflectionArray, _scratchCube, _scratchDepth;
     private readonly TextureView _scratchCubeView, _scratchDepthView;
@@ -132,12 +131,11 @@ internal sealed class ProbePipeline : IDisposable
             shaders.Irradiance.CreateShaderModule(device), shaders.Irradiance.ComputeEntryPoint);
 
         _captureLayout = shaders.Capture.CreateBindGroupLayout0(device, lightsBufferMinSize: 0);
-        using (var pipelineLayout = shaders.Capture.CreatePipelineLayout(device, _captureLayout,
-                   materials.SceneDataLayout, materials.TextureLayout))
-        using (var module = shaders.Capture.CreateShaderModule(device))
         {
-            _capturePipeline = CreateCapture("ProbeCapture", CullMode.Back);
-            _captureDoubleSidedPipeline = CreateCapture("ProbeCapture_DoubleSided", CullMode.None);
+            var pipelineLayout = shaders.Capture.CreatePipelineLayout(device, _captureLayout, materials.SceneDataLayout,
+                materials.TextureLayout);
+            var module = shaders.Capture.CreateShaderModule(device);
+            _capturePipelines = new SidedPipelines(pipelineLayout, module, "ProbeCapture", CreateCapture);
 
             RenderPipeline CreateCapture(string label, CullMode cull) => device.CreateRenderPipelineSync(new RenderPipelineDescriptor
             {
@@ -167,8 +165,6 @@ internal sealed class ProbePipeline : IDisposable
                 },
             });
         }
-
-        _capturePipelineFor = bucket => bucket.DoubleSided ? _captureDoubleSidedPipeline : _capturePipeline;
 
         _reflectionArray = device.CreateTexture(new TextureDescriptor
         {
@@ -622,7 +618,7 @@ internal sealed class ProbePipeline : IDisposable
                     },
                 });
                 pass.SetBindGroup(0, faceGroups[f]);
-                _materials.DrawView(pass, _probeView, MeshletPhases.Early, _capturePipelineFor);
+                _materials.DrawView(pass, _probeView, MeshletPhases.Early, _capturePipelines.For);
             }
 
             // 3. Downsample capture cube, GGX-prefilter into cube array, and project 9-band SH into ProbesBuffer.
@@ -716,8 +712,7 @@ internal sealed class ProbePipeline : IDisposable
         _loader.Retire(_downsamplePipeline);
         _loader.Retire(_prefilterPipeline);
         _loader.Retire(_irradiancePipeline);
-        _loader.Retire(_capturePipeline);
-        _loader.Retire(_captureDoubleSidedPipeline);
+        _capturePipelines.Retire(_loader);
         _loader.Retire(_skyLayout);
         _loader.Retire(_captureLayout);
         _loader.Retire(_downsampleLayout);

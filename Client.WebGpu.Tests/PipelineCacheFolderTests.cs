@@ -32,6 +32,18 @@ public sealed class PipelineCacheFolderTests : IDisposable
     }
 
     [Fact]
+    public void Store_OfTheSameEntryAtTheSameTime_KeepsItWithoutAWarning()
+    {
+        var cache = new PipelineCacheFolder(_folder, _logger);
+
+        Parallel.For(0, 500, _ => cache.Store("a"u8, new byte[1000]));
+
+        Assert.Equal(1000, cache.Load("a"u8, new byte[1000]));
+        Assert.Empty(_logger.Entries.Where(entry => entry.Level >= LogLevel.Warning));
+        Assert.Single(Directory.GetFiles(_folder));
+    }
+
+    [Fact]
     public void Trim_RemovesTheLeastRecentlyUsed()
     {
         var cache = new PipelineCacheFolder(_folder, _logger);

@@ -62,11 +62,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     private readonly IPbrDepthPrepassShader _prepassShader;
     private readonly IClusterLightCullingShader _cullShader;
 
-    private readonly RenderPipeline _litPipeline;
-    private readonly RenderPipeline _litDoubleSidedPipeline; // Same, without back-face culling
-    private readonly RenderPipeline _prepassPipeline;
-    private readonly RenderPipeline _prepassDoubleSidedPipeline;
-    private readonly Func<MeshletBucket, RenderPipeline> _litPipelineFor, _prepassPipelineFor;
+    private readonly SidedPipelines _litPipelines, _prepassPipelines;
     private readonly ComputePipeline _cullPipeline;
     private readonly BindGroupLayout _litSceneLayout;
     private readonly BindGroupLayout _prepassSceneLayout;
@@ -116,14 +112,14 @@ public sealed class ForwardPlusPipeline : IDisposable
             probesBufferMinSize: 0);
         _prepassSceneLayout = prepassShader.CreateBindGroupLayout0(device);
         _cullLayout = cullShader.CreateBindGroupLayout0(device, lightsBufferMinSize: 0, clusterLightsMinSize: 0);
-        using var litLayout =
+        var litLayout =
             forwardShader.CreatePipelineLayout(device, _litSceneLayout, materials.SceneDataLayout, materials.TextureLayout);
-        using var prepassLayout = prepassShader.CreatePipelineLayout(device, _prepassSceneLayout,
+        var prepassLayout = prepassShader.CreatePipelineLayout(device, _prepassSceneLayout,
             materials.SceneDataLayout, materials.TextureLayout);
         using var cullPipelineLayout = cullShader.CreatePipelineLayout(device, _cullLayout);
 
-        using var litModule = forwardShader.CreateShaderModule(device);
-        using var prepassModule = prepassShader.CreateShaderModule(device);
+        var litModule = forwardShader.CreateShaderModule(device);
+        var prepassModule = prepassShader.CreateShaderModule(device);
         using var cullModule = cullShader.CreateShaderModule(device);
 
         var litTarget = new ColorTargetState { Format = gBuffer.EmissiveFormat, WriteMask = ColorWriteMask.All };
@@ -135,16 +131,10 @@ public sealed class ForwardPlusPipeline : IDisposable
         ];
         var lit = (litModule, forwardShader.VertexEntryPoint, forwardShader.FragmentEntryPoint);
         var prepass = (prepassModule, prepassShader.VertexEntryPoint, prepassShader.FragmentEntryPoint);
-        _litPipeline = CreateRenderPipeline("PBR_ForwardPlus", CullMode.Back, litLayout, lit, [litTarget],
-            MultisampledDepthFormat, SampleCount);
-        _litDoubleSidedPipeline = CreateRenderPipeline("PBR_ForwardPlus_DoubleSided", CullMode.None, litLayout, lit,
-            [litTarget], MultisampledDepthFormat, SampleCount);
-        _prepassPipeline = CreateRenderPipeline("PBR_ForwardPlus_Prepass", CullMode.Back, prepassLayout, prepass,
-            prepassTargets, gBuffer.DepthStencilFormat, 1);
-        _prepassDoubleSidedPipeline = CreateRenderPipeline("PBR_ForwardPlus_Prepass_DoubleSided", CullMode.None,
-            prepassLayout, prepass, prepassTargets, gBuffer.DepthStencilFormat, 1);
-        _litPipelineFor = bucket => bucket.DoubleSided ? _litDoubleSidedPipeline : _litPipeline;
-        _prepassPipelineFor = bucket => bucket.DoubleSided ? _prepassDoubleSidedPipeline : _prepassPipeline;
+        _litPipelines = new SidedPipelines(litLayout, litModule, "PBR_ForwardPlus", (label, cull) =>
+            CreateRenderPipeline(label, cull, litLayout, lit, [litTarget], MultisampledDepthFormat, SampleCount));
+        _prepassPipelines = new SidedPipelines(prepassLayout, prepassModule, "PBR_ForwardPlus_Prepass", (label, cull) =>
+            CreateRenderPipeline(label, cull, prepassLayout, prepass, prepassTargets, gBuffer.DepthStencilFormat, 1));
         _cullPipeline = device.CreateComputePipelineSync(new ComputePipelineDescriptor
         {
             Label = "ClusterLightCulling",
@@ -400,7 +390,7 @@ public sealed class ForwardPlusPipeline : IDisposable
     /// <summary>Draws what <paramref name="view"/> sees in the current pass.</summary>
     /// <param name="prepass">Whether the pass is the prepass rather than the lit pass.</param>
     internal void Draw(RenderPassEncoder pass, MeshletView view, MeshletPhases phases, bool prepass) =>
-        _materials.DrawView(pass, view, phases, prepass ? _prepassPipelineFor : _litPipelineFor);
+        _materials.DrawView(pass, view, phases, (prepass ? _prepassPipelines : _litPipelines).For);
 
     private (TextureView Color, TextureView Depth) EnsureMultisampledTargets(u32 width, u32 height)
     {
@@ -448,10 +438,8 @@ public sealed class ForwardPlusPipeline : IDisposable
         if (_cullBindGroup is not null) _loader.Retire(_cullBindGroup);
         (_litSceneKey, _cullKey) = (null, null);
         _loader.Retire(_prepassSceneBindGroup);
-        _loader.Retire(_litPipeline);
-        _loader.Retire(_litDoubleSidedPipeline);
-        _loader.Retire(_prepassPipeline);
-        _loader.Retire(_prepassDoubleSidedPipeline);
+        _litPipelines.Retire(_loader);
+        _prepassPipelines.Retire(_loader);
         _loader.Retire(_cullPipeline);
         _loader.Retire(_litSceneLayout);
         _loader.Retire(_prepassSceneLayout);
