@@ -158,6 +158,7 @@ internal sealed class ShapeMesh(string name, f32 detailWorth = 1)
 
     public void Box(Vector3 middle, Vector3 size, Quaternion rotation)
     {
+        Span<u32> corners = stackalloc u32[4];
         foreach (var axis in (ReadOnlySpan<Vector3>)[Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ])
         {
             foreach (var sign in (ReadOnlySpan<f32>)[1, -1])
@@ -165,7 +166,6 @@ internal sealed class ShapeMesh(string name, f32 detailWorth = 1)
                 var normal = axis * sign;
                 var u = axis == Vector3.UnitY ? Vector3.UnitX : Vector3.UnitY;
                 var v = Vector3.Cross(normal, u);
-                Span<u32> corners = stackalloc u32[4];
                 foreach (var (i, (a, b)) in Corners.Index())
                     corners[i] = Vertex(middle + Vector3.Transform((normal + u * a + v * b) * size / 2, rotation),
                         Vector3.Transform(normal, rotation), new Vector2(a, b) * 0.5f + new Vector2(0.5f));

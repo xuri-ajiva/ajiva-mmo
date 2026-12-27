@@ -90,9 +90,9 @@ await Parallel.ForAsync(0, count, new ParallelOptions { MaxDegreeOfParallelism =
             Interlocked.Increment(ref joined);
             return;
         }
-        catch (Exception)
+        catch (Exception exception)
         {
-            Interlocked.Increment(ref retries);
+            if (Interlocked.Increment(ref retries) == 1) Console.WriteLine($"First failed connection: {exception}");
             inbox.Remove(bot);
             await client.DisposeAsync();
         }

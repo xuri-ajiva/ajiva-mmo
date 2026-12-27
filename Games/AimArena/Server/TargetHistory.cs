@@ -19,6 +19,8 @@ public sealed class TargetHistory
     {
         private readonly (Vector3 Position, Quaternion Rotation)[] _poses = new (Vector3, Quaternion)[Length];
 
+        private readonly u64 _first = first;
+
         public readonly EntityId Entity = entity;
         public readonly Shape Shape = shape;
 
@@ -38,7 +40,7 @@ public sealed class TargetHistory
         public bool TryGet(f64 tick, out RigidTransform pose)
         {
             pose = default;
-            var oldest = Last - Math.Min(Last - first, Length - 1);
+            var oldest = Last - Math.Min(Last - _first, Length - 1);
             if (tick < oldest) return false;
             var from = Math.Min((u64)tick, Last);
             var (position, rotation) = _poses[from % Length];

@@ -5,6 +5,8 @@
         <Using Include="Aspire.Hosting"/>
         <PackageReference Include="Aspire.Hosting.Docker" />
         <PackageReference Include="Aspire.Hosting.Dotnet" />
+        <!-- Only to lift the version that Aspire.Hosting.Docker brings: 18.1.0 has GHSA-r5w3-c3gf-w53h. -->
+        <PackageReference Include="YamlDotNet" />
     </ItemGroup>
 
     <ItemGroup>

@@ -75,7 +75,7 @@ internal sealed class StaticDraws(bool shaded)
         {
             hash.Add(material.TextureFlags & PbrMaterials.BaseColorBit);
             hash.Add(draw.BaseColorTexture?.Data);
-            hash.Add(material.BaseColorFactorRef);
+            hash.Add(material.BaseColorFactor);
             hash.Add(material.AlphaCutoff);
         }
 

@@ -211,7 +211,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     /// <summary>A texture whose larger mips come and go.</summary>
     [ExcludeFromInterception]
     private sealed class StreamedTexture(AssetResources assets, AssetEntry entry, TextureBlobHeader header, TextureData data)
-        : StreamedAsset(entry, header.BytesFrom(header.LargeMips), Steps(header))
+        : StreamedAsset(entry, header.BytesFrom(header.LargeMips), StepsOf(header))
     {
         protected internal override bool IsGone => data.IsDisposed;
         protected internal override IDisposable Keep() => AjivaTexture.FromData(data);
@@ -220,7 +220,7 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
         /// A step for each large mip, smallest first. Without it, a pixel shows more than a texel once the next smaller
         /// mip's texels, of this part of the texture, look larger than one.
         /// </summary>
-        private static DetailStep[] Steps(TextureBlobHeader header)
+        private static DetailStep[] StepsOf(TextureBlobHeader header)
         {
             var steps = new DetailStep[header.LargeMips];
             for (var level = 0u; level < header.LargeMips; level++)
@@ -364,12 +364,12 @@ public sealed class AssetResources(ResourceManager loader, IAssetSource source, 
     /// <summary>A mesh whose finer levels, if they are a blob of their own, come and go.</summary>
     [ExcludeFromInterception]
     private sealed class StreamedMesh(AssetResources assets, AssetEntry entry, AssetBlob first, u64 firstBytes,
-        MeshBlobHeader header, PbrMeshData data) : StreamedAsset(entry, firstBytes, Steps(entry, header))
+        MeshBlobHeader header, PbrMeshData data) : StreamedAsset(entry, firstBytes, StepsOf(entry, header))
     {
         protected internal override bool IsGone => data.IsDisposed;
         protected internal override IDisposable Keep() => new PbrMesh(data);
 
-        private static DetailStep[] Steps(AssetEntry entry, MeshBlobHeader header) =>
+        private static DetailStep[] StepsOf(AssetEntry entry, MeshBlobHeader header) =>
             header.DetailHash == 0 ? [] : [new DetailStep(header.FinestError, DetailBlob(entry).ContentSize)];
 
         private static AssetBlob DetailBlob(AssetEntry entry) =>

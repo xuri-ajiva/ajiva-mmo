@@ -98,7 +98,7 @@ internal sealed class SceneBorders
     public i64 MirrorBytes;
 
     /// <summary>As if there were no connections for mirrors, only for handovers.</summary>
-    public bool WithoutMirrors;
+    public bool WithoutMirrors { get; set; }
 
     /// <summary>Raise it for new connections between all.</summary>
     public i32 Connection = 1;

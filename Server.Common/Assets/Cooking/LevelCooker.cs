@@ -161,7 +161,7 @@ public sealed class LevelCooker(
 
         void AddPrefabs(JsonNode? references)
         {
-            foreach (var reference in (IEnumerable<JsonNode?>)(references as JsonArray) ?? [references])
+            foreach (var reference in references as JsonArray ?? (IEnumerable<JsonNode?>)[references])
                 if (reference is JsonValue value && value.TryGetValue<string>(out var text) &&
                     ExpandAlias(text, aliases, path).EndsWith(PrefabSuffix, StringComparison.OrdinalIgnoreCase)) Add(text);
         }

@@ -42,7 +42,10 @@ public sealed class CoastGenerator : LevelGenerator
     public override string Name => "tidepool-coast";
     public override IReadOnlyList<GeneratorField> Fields { get; } = [Block, House, Palm, Bush, Buoy, Reef, Wreck, Rig, Paint, .. Grounds];
 
+    // A game's assembly is loaded at run time, and no code of the engine names what is in it.
+#pragma warning disable CA2255
     [ModuleInitializer]
+#pragma warning restore CA2255
     internal static void Register() => LevelGenerators.Register(new CoastGenerator());
 
     public override (Vector3 Min, Vector3 Max) Bounds(GeneratorInput input)

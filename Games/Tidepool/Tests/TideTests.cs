@@ -29,8 +29,8 @@ public sealed class TideTests : ITideAudience
         _player = _water.Join(_client, "Ann");
     }
 
-    public void TellAll(Action<ITideClient> call) => call(_client);
-    public void TellAround(TidePlayer player, Action<ITideClient> call) => call(_client);
+    void ITideAudience.TellAll(Action<ITideClient> call) => call(_client);
+    void ITideAudience.TellAround(TidePlayer player, Action<ITideClient> call) => call(_client);
 
     private void Run(i32 ticks)
     {

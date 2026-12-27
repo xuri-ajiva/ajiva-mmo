@@ -8,6 +8,7 @@ public sealed class GeneratorRandom(u64 seed)
 {
     private const u64 Step = 0x9E3779B97F4A7C15;
 
+    private readonly u64 _seed = seed;
     private u64 _state = seed;
 
     /// <summary>Another seed made of two, such as a world's and a place's in it.</summary>
@@ -17,7 +18,7 @@ public sealed class GeneratorRandom(u64 seed)
     /// Numbers of their own for a part of the work. They don't depend on how many were drawn here before, so a change
     /// to one part leaves the others as they are.
     /// </summary>
-    public GeneratorRandom Fork(u64 part) => new(Mix(seed, part));
+    public GeneratorRandom Fork(u64 part) => new(Mix(_seed, part));
 
     public u64 Next() => Scramble(_state += Step);
 
