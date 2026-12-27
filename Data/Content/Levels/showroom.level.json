@@ -824,11 +824,11 @@
       ] },
       { "name": "Backdrop", "position": [0, 1.6, -1.4], "scale": [5, 3.2, 0.1], "mesh": "@cube#mesh/Cube", "material": "@matte-white", "physics": {"body": "static", "material": "stone"} },
       { "name": "Stand1", "position": [-1.5, 0.4, 0.6], "scale": [0.8, 0.8, 0.8], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
-      { "name": "Tuft1", "position": [-1.5, 0.8, 0.6], "model": "@hair" },
+      { "name": "Tuft1", "position": [-1.5, 0.8, 0.6], "model": "@hair", "channels": "visual" },
       { "name": "Stand2", "position": [0, 0.4, 0.6], "scale": [0.8, 0.8, 0.8], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
-      { "name": "Tuft2", "position": [0, 0.8, 0.6], "rotation": [50, 0, 0], "model": "@hair" },
+      { "name": "Tuft2", "position": [0, 0.8, 0.6], "rotation": [50, 0, 0], "model": "@hair", "channels": "visual" },
       { "name": "Stand3", "position": [1.5, 0.4, 0.6], "scale": [0.8, 0.8, 0.8], "mesh": "@cube#mesh/Cube", "material": "@timber", "physics": {"body": "static", "material": "stone"} },
-      { "name": "Tuft3", "position": [1.5, 0.8, 0.6], "rotation": [100, 0, 0], "model": "@hair" },
+      { "name": "Tuft3", "position": [1.5, 0.8, 0.6], "rotation": [100, 0, 0], "model": "@hair", "channels": "visual" },
       { "name": "SideLight", "position": [3.6, 2.6, 1], "light": {"color": [0.5, 0.7, 1], "intensity": 8, "radius": 8, "castShadows": true} }
     ] },
     // Label: "See-through things"
