@@ -1,4 +1,6 @@
-namespace Client.Wgsl;
+using Client.Wgsl;
+
+namespace Client.Editor.Shaders;
 
 /// <summary>
 /// Told by the <see cref="ShaderReloadManager"/> when a changed shader file was swapped in. Optional; register one to

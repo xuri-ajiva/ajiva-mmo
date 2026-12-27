@@ -12,7 +12,7 @@ namespace Client.Wgsl;
 /// (<see cref="ShaderAssets"/>) when the published text was generated from the same C# interface
 /// (<see cref="IWgslShader.InterfaceHash"/>) and Dawn accepts it. Follows new revisions, so shader changes published
 /// by the editor reach running clients without a rebuild. For game clients, which have neither shader sources nor
-/// source maps; the editor compiles from source instead (<see cref="ShaderReloadManager"/>).
+/// source maps; the editor compiles from source instead.
 /// </summary>
 public sealed class AssetShaderManager(
     CompiledShaderManager compiled,

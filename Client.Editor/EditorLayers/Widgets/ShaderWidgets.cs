@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using Client.Editor.Assets;
+using Client.Editor.Shaders;
 using Client.Wgsl;
 using Hexa.NET.ImGui;
 using Server.Common.Assets.Cooking;
@@ -16,26 +17,13 @@ public class ShaderWidgets(
     ShaderReloadManager shaderManager,
     ShaderPublisher publisher,
     ShaderReloadPublisher reloadPublisher,
-    ILogger<ShaderWidgets> logger) : IEditorWidget
+    ILogger<ShaderWidgets> logger)
 {
     private static readonly Vector4 Valid = new(.5f, .9f, .5f, 1f);
     private static readonly Vector4 Invalid = new(.9f, .4f, .4f, 1f);
 
-    private bool _windowOpen;
     private Task _validation = Task.CompletedTask;
     private volatile string? _failure;
-
-    public void Render()
-    {
-        if (!_windowOpen)
-            return;
-
-        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
-        if (ImGui.Begin("Shader Validation", ref _windowOpen))
-            RenderContent();
-
-        ImGui.End();
-    }
 
     internal void RenderContent()
     {
@@ -97,27 +85,6 @@ public class ShaderWidgets(
                 ImGui.Unindent();
             }
         }
-    }
-
-    public void RenderMenu()
-    {
-        if (!ImGui.BeginMenu("Shaders"))
-            return;
-
-        if (ImGui.MenuItem("Validate shaders", string.Empty, false, _validation.IsCompleted))
-        {
-            _windowOpen = true;
-            StartValidation(force: false);
-        }
-
-        if (ImGui.MenuItem("Publish shaders", string.Empty, false, publisher.CanPublish && !publisher.IsPublishing))
-        {
-            _windowOpen = true;
-            PublishCurrent();
-        }
-
-        ImGui.MenuItem("Validation Results", string.Empty, ref _windowOpen);
-        ImGui.EndMenu();
     }
 
     private void StartValidation(bool force)

@@ -77,14 +77,14 @@ public class ClientRunner<[DynamicallyAccessedMembers(DynamicallyAccessedMemberT
         services.AddService<ResourceManager>();
 
         services.AddService<PeriodicUpdater>();
-        if (clientConfiguration.ShadersFromSource || assetConfiguration.Address is null)
-        {
-            services.AddService<ShaderReloadManager, IShaderManager>();
-        }
-        else
+        // The editor brings its own, which reloads shaders from their sources.
+        if (services.All(service => service.ServiceType != typeof(IShaderManager)))
         {
             services.AddSingleton<CompiledShaderManager>();
-            services.AddService<AssetShaderManager, IShaderManager>();
+            if (assetConfiguration.Address is null)
+                services.AddSingleton<IShaderManager>(provider => provider.GetRequiredService<CompiledShaderManager>());
+            else
+                services.AddService<AssetShaderManager, IShaderManager>();
         }
 
         // Background services

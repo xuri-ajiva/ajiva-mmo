@@ -1,8 +1,9 @@
+using Client.Editor.Assets;
 using Client.Wgsl;
 using Microsoft.Extensions.Configuration;
 using Server.Common.Assets.Cooking;
 
-namespace Client.Editor.Assets;
+namespace Client.Editor.Shaders;
 
 /// <summary>Publishes the editor's shaders after every successful hot reload, while <see cref="Enabled"/>.</summary>
 public sealed class ShaderReloadPublisher(ShaderPublisher publisher, IConfiguration configuration) : IShaderReloadListener

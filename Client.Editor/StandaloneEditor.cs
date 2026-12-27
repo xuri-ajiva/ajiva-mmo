@@ -8,6 +8,7 @@ using Client.Editor.Documents;
 using Client.Editor.EditorLayers;
 using Client.Editor.EditorLayers.Widgets;
 using Client.Editor.Management;
+using Client.Editor.Shaders;
 using Client.Editor.Shots;
 using Client.Editor.Workspace;
 using Client.Game;
@@ -81,9 +82,16 @@ var window = builder.Configuration.GetSection("Window").Get<WindowConfig>() ?? n
 window.Title = EditorPaths.WindowTitle();
 builder.Services.AddSingleton(window);
 
-// The editor works on shader sources and publishes them; configuration can still turn that off.
-var clientConfiguration = new ClientConfiguration { ShadersFromSource = true };
-builder.Configuration.GetSection(nameof(ClientConfiguration)).Bind(clientConfiguration);
+// The editor works on shader sources and publishes them, unless it runs where there are none.
+var shadersFromSource = builder.Configuration.GetValue($"{nameof(ShaderReloadManager)}:Enabled", true);
+if (shadersFromSource)
+{
+    builder.Services.AddService<ShaderReloadManager, IShaderManager>();
+    builder.Services.AddService<ShaderReloadPublisher, IShaderReloadListener>();
+    builder.Services.AddScoped<ShaderWidgets>();
+}
+
+var clientConfiguration = builder.Configuration.GetSection(nameof(ClientConfiguration)).Get<ClientConfiguration>();
 var client = new DesktopClientRunner<DesktopApplication>(builder, clientConfiguration);
 builder.Services.AddSingleton<EditorSelection>();
 builder.Services.AddSingleton<MouseCapture>();
@@ -95,8 +103,6 @@ builder.Services.AddScoped<EditorLayer>();
 // Inner widget implementations reused by the unified panels.
 builder.Services.AddScoped<RenderSettingsWidgets>();
 builder.Services.AddScoped<ParticleWidgets>();
-if (clientConfiguration.ShadersFromSource)
-    builder.Services.AddScoped<ShaderWidgets>();
 builder.Services.AddScoped<AssetWidgets>();
 builder.Services.AddScoped<AssetBrowserWidgets>();
 builder.Services.AddScoped<SourceBrowserView>();
@@ -113,6 +119,7 @@ builder.Services.AddScoped<IEditorWidget>(p => p.GetRequiredService<InspectorPan
 builder.Services.AddScoped<IEditorWidget, AssetHubPanel>();
 builder.Services.AddScoped<IEditorWidget, RenderingPanel>();
 builder.Services.AddScoped<IEditorWidget, LiveToolsPanel>();
+builder.Services.AddScoped<IEditorWidget, DiagnosticsPanel>();
 builder.Services.AddScoped<IEditorWidget, MaterialPanel>();
 builder.Services.AddScoped<LiveGravityGunTarget>();
 builder.Services.AddScoped<LiveEntityTools>();
@@ -123,7 +130,6 @@ builder.Services.AddAssetPublishing();
 builder.Services.AddSingleton<SessionPublisher>();
 builder.Services.AddSingleton<ShaderPublisher>();
 builder.Services.AddService<SourcePublisher>();
-builder.Services.AddService<ShaderReloadPublisher, IShaderReloadListener>();
 builder.Services.AddService<ManagementClient>();
 builder.Services.AddAsRpcSystem<IClusterMapListener, ManagementClient>();
 builder.Services.AddAsRpcSystem<ISpawnCoordinator, ManagementClient>();

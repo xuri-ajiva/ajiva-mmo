@@ -16,7 +16,6 @@ public sealed class CompiledShaderManagerTests
         Assert.IsType<ObjectSamplingShader>(_shaders.GetCurrentShader<IObjectSamplingShader>());
         Assert.IsType<PbrDeferredLightingShader>(_shaders.GetCurrentShader<IPbrDeferredLightingShader>());
         Assert.IsType<PbrGBufferShader>(_shaders.GetCurrentShader<IPbrGBufferShader>());
-        Assert.IsType<RmlShader>(_shaders.GetCurrentShader<IRmlShader>());
         Assert.IsType<PbrForwardShader>(_shaders.GetCurrentShader<IPbrForwardShader>());
     }
 

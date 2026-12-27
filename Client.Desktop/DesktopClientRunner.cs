@@ -6,8 +6,6 @@ using Client.Desktop.Platform;
 using Client.Game;
 using Client.Renderer;
 using Client.Renderer.Renderers;
-using Client.UI;
-using Client.UI.Desktop;
 using Common;
 using Common.Systems;
 
@@ -30,11 +28,8 @@ public class
         services.AddService<AjivaImGuiLayer>();
         services.AddService<WindowingLayer>();
         services.AddService<ImGuiPlatform>();
-        services.AddService<UiRenderLayer>();
         services.AddService<SurfaceManager, ISurfaceManager>();
-        services.AddService<ExampleGameHudLayer>();
         services.AddService<ViewPortRenderer>();
-        services.AddService<RmlUiRenderer, IUiTextureRenderer>();
     }
 
     protected override async Task RunAsync(IHost app, IServiceScope root)

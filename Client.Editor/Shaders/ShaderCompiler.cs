@@ -1,11 +1,12 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using Client.Wgsl;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using WgslGenerator;
 
-namespace Client.Wgsl;
+namespace Client.Editor.Shaders;
 
 /// <param name="GeneratorDiagnostics">What <see cref="WgslShaderGenerator"/> reported about the shader.</param>
 /// <param name="Diagnostics">The compiler's diagnostics for the shader and its generated code.</param>

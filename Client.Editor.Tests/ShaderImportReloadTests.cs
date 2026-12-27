@@ -1,10 +1,12 @@
 using System.Runtime.Loader;
+using Client.Editor.Shaders;
+using Client.Renderer.Tests;
 using Client.Wgsl;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
-namespace Client.Renderer.Tests;
+namespace Client.Editor.Tests;
 
 public sealed class ShaderImportReloadTests
 {

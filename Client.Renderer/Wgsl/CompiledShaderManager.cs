@@ -67,8 +67,6 @@ public sealed class CompiledShaderManager : IShaderManager
         new ReflectionTraceShader(),
         new ReflectionAccumulateShader(),
         new PbrGBufferShader(),
-        new RmlShader(),
-        new TempleShader(),
         new SkinningShader(),
         new SkinningBoundsShader(),
         new ParticleEmitShader(),

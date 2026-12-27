@@ -11,6 +11,7 @@
     </ItemGroup>
 
     <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp"/>
         <PackageReference Include="Microsoft.Extensions.Hosting"/>
     </ItemGroup>
 
@@ -21,5 +22,7 @@
         <ProjectReference Include="..\Server.Common\Server.Common.csproj"/>
         <ProjectReference Include="..\Client\Client.csproj"/>
         <ProjectReference Include="..\Client.Renderer\Client.Renderer.csproj"/>
+        <!-- Compiles shaders again when their source changes. -->
+        <ProjectReference Include="..\Generators\WgslGenerator\WgslGenerator.csproj"/>
     </ItemGroup>
 </Project>

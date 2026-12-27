@@ -22,7 +22,6 @@
 
     <ItemGroup>
         <PackageReference Include="GlmSharp-netstandard" />
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
         <PackageReference Include="Polly" />
     </ItemGroup>

@@ -4,17 +4,16 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Loader;
 using System.Threading.Channels;
 using Client.WebGpu;
+using Client.Wgsl;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using WebGpuSharp;
 
-namespace Client.Wgsl;
+namespace Client.Editor.Shaders;
 
-public interface IShaderManager
-{
-    T GetCurrentShader<T>() where T : IWgslShader;
-}
-
+/// <summary>
+/// Compiles shaders from their C# sources, and again on each change of them. Until then it serves those of the build.
+/// </summary>
 [RequiresUnreferencedCode("Calls System.Runtime.Loader.AssemblyLoadContext.LoadFromStream(Stream)")]
 public class ShaderReloadManager : IHostedService, IShaderManager
 {
@@ -64,28 +63,7 @@ public class ShaderReloadManager : IHostedService, IShaderManager
             name = name[1..];
         }
 
-        if (_shaders.TryGetValue(name, out var shader))
-        {
-            return (T)shader;
-        }
-
-        // find deriving type
-        var type = typeof(T).Assembly.DefinedTypes
-            .FirstOrDefault(t => typeof(T).IsAssignableFrom(t));
-        if (type is null)
-        {
-            _logger.LogError("Failed to find shader type: {Name}", name);
-            return default!;
-        }
-
-        var ctor = type.DeclaredConstructors?.FirstOrDefault();
-        if (ctor is not null)
-        {
-            return (T)_shaders.GetOrAdd(name, (IWgslShader)ctor.Invoke(null));
-        }
-
-        _logger.LogError("Failed to find constructor in shader type: {Name}", name);
-        return default!;
+        return _shaders.TryGetValue(name, out var shader) ? (T)shader : _compiled.GetCurrentShader<T>();
     }
 
     public ShaderReloadManager(IHostEnvironment environment, IConfiguration config, GpuContextHost gpuHost,

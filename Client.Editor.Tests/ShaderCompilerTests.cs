@@ -1,10 +1,11 @@
 using System.Runtime.Loader;
+using Client.Editor.Shaders;
 using Client.Wgsl;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Xunit;
 
-namespace Client.Renderer.Tests;
+namespace Client.Editor.Tests;
 
 /// <summary>Compiles every renderer shader file the way hot reload does, with its reduced reference set.</summary>
 public sealed class ShaderCompilerTests
