@@ -117,9 +117,10 @@ public sealed class ShaderReloadManager : IHostedService, IShaderManager, IDispo
         _watcher.EnableRaisingEvents = true;
         _logger.LogInformation("Watching the shaders in {Folder}", _folder);
 
+        var code = HotReload.Version; // Before listening, or a change in between would be missed.
         HotReload.Listen(_changes.Writer);
         _changes.Writer.TryWrite(Stopwatch.GetTimestamp()); // They may have changed since the build.
-        _run = Task.Run(() => RunAsync(_stopping.Token), cancellationToken);
+        _run = Task.Run(() => RunAsync(code, _stopping.Token), cancellationToken);
         return Task.CompletedTask;
     }
 
@@ -143,9 +144,8 @@ public sealed class ShaderReloadManager : IHostedService, IShaderManager, IDispo
         _stopping.Dispose();
     }
 
-    private async Task RunAsync(CancellationToken token)
+    private async Task RunAsync(i32 code, CancellationToken token)
     {
-        var code = HotReload.Version;
         await foreach (var changedAt in _changes.Reader.ReadAllAsync(token))
         {
             try
