@@ -1,4 +1,5 @@
 using Aspire.Hosting;
+using Engine.Hosting.Core;
 
 #if DEBUG
 const string configuration = "Debug";

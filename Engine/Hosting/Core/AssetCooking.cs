@@ -4,6 +4,8 @@ using Aspire.Hosting.ApplicationModel;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
+namespace Engine.Hosting.Core;
+
 /// <summary>
 /// <c>cook</c> and <c>cook-shaders</c> commands on the asset server resource: run the editor's cook command against
 /// it, publishing over Link. From the dashboard <c>cook</c> asks for its arguments; from a terminal it is

@@ -1,6 +1,7 @@
 using System.Diagnostics;
-using Aspire.Hosting.Pipelines;
 using Microsoft.Extensions.Logging;
+
+namespace Engine.Hosting.Core;
 
 /// <summary>
 /// Aspire entry points for <c>Engine/Native/build.cs</c>, which builds the client's native libraries into the local feed.

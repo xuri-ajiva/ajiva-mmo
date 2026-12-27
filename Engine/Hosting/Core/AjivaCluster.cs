@@ -5,9 +5,11 @@ using Engine.Common.Core.Networking.Link;
 using Engine.Common.Core.Networking.Link.Auth;
 using Engine.Common.Core.Networking.Rpc;
 using Engine.Common.Core.Networking.Transport.Quic;
+using Engine.Server.Core.Rpc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Engine.Server.Core.Rpc;
+
+namespace Engine.Hosting.Core;
 
 /// <summary>A game to run in the cluster: its code, and the assets of its own.</summary>
 /// <param name="ServerModule">The assembly every worker loads (<see cref="GameModules"/>).</param>

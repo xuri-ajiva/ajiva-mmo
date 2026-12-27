@@ -3,10 +3,12 @@ using Aspire.Hosting.ApplicationModel;
 using Engine.Common.Core;
 using Engine.Common.Core.Networking.Link;
 using Engine.Common.Core.Networking.Link.Auth;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
-using Microsoft.Extensions.Logging;
 using Engine.Server.Core.Rpc;
 using Engine.Server.Core.SpacialPartitioning;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Logging;
+
+namespace Engine.Hosting.Core;
 
 /// <summary>
 /// The observer as a dashboard resource: hidden by default (View options, Show hidden resources), like a system
