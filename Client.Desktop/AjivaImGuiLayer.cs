@@ -73,6 +73,7 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<SDLEvent>
     }
 
     private bool _enabled = true;
+    private bool _showedFrame;
     public ref bool Enabled => ref _enabled;
 
     public void Render(UpdateInfo info)
@@ -99,6 +100,10 @@ public class AjivaImGuiLayer : IAjivaLayer, IDisposable, IEventHandler<SDLEvent>
             }
 
             _imGuiPlatform.EndFrame(_windowingLayer.MainWindow);
+            if (_showedFrame) return;
+            _showedFrame = true;
+            _logger.LogInformation("First frame {Seconds:F1} s after the start",
+                (DateTime.Now - Process.GetCurrentProcess().StartTime).TotalSeconds);
         }
         finally
         {

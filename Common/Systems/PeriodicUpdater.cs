@@ -72,7 +72,8 @@ public class PeriodicUpdater : IHostedLifecycleService
         public ActivityContext TraceParent { get; set; }
         private readonly TaskCompletionSource _stopping = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task Stopping => _stopping.Task;
+        /// <summary>Done at once for a cycle that was never started.</summary>
+        public Task Stopping => _thread is null ? Task.CompletedTask : _stopping.Task;
         public Task Started => _started.Task;
 
         private readonly Channel<Action> _dispatchChannel = Channel.CreateUnbounded<Action>(new UnboundedChannelOptions
@@ -173,7 +174,6 @@ public class PeriodicUpdater : IHostedLifecycleService
             }
             else
             {
-                //GCHelper.RunGCFree(() => InvokeOnce(info));
                 InvokeOnce(info);
             }
         }
@@ -228,7 +228,7 @@ public class PeriodicUpdater : IHostedLifecycleService
         if (Running) return;
         Running = true;
 
-        var updaterSection = _configuration.GetRequiredSection("PeriodicUpdater");
+        var updaterSection = _configuration.GetSection("PeriodicUpdater");
 
         // populate the dictionary with empty lists
         foreach (var cycle in Enum.GetValues<UpdateCycle>())

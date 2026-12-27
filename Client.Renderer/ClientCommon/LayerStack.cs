@@ -17,8 +17,17 @@ public class LayerStack : IDisposable, IHostedLifecycleService
     public ReadOnlySpan<IAjivaLayer> LayersSpan => CollectionsMarshal.AsSpan(_layers);
     public IReadOnlyList<IAjivaLayer> Layers => _layers;
 
-    public LayerStack(IServiceProvider serviceProvider, PeriodicUpdater? periodicUpdater = null)
+    private readonly ILogger<LayerStack> _logger;
+    private readonly IHostApplicationLifetime? _lifetime;
+
+    /// <summary>How many layers from the first on are attached: fewer than there are when one of them failed.</summary>
+    private i32 _attachedLayers;
+
+    public LayerStack(IServiceProvider serviceProvider, ILogger<LayerStack> logger, PeriodicUpdater? periodicUpdater = null,
+        IHostApplicationLifetime? lifetime = null)
     {
+        _logger = logger;
+        _lifetime = lifetime;
         _periodicUpdater = periodicUpdater;
         _scope = serviceProvider.CreateScope();
         _updateHandle = periodicUpdater?.RegisterUpdate(UpdateCycle.Update, Update);
@@ -30,6 +39,7 @@ public class LayerStack : IDisposable, IHostedLifecycleService
         foreach (var layer in _layers)
         {
             layer.Attach();
+            _attachedLayers++;
         }
 
         Attached = true;
@@ -38,11 +48,12 @@ public class LayerStack : IDisposable, IHostedLifecycleService
     public void Detach()
     {
         Attached = false;
-        foreach (var ajivaLayer in _layers)
+        foreach (var layer in _layers.Take(_attachedLayers))
         {
-            ajivaLayer.Detach();
+            layer.Detach();
         }
 
+        _attachedLayers = 0;
         _layers.Clear();
     }
 
@@ -97,8 +108,9 @@ public class LayerStack : IDisposable, IHostedLifecycleService
         }
 
         _layers.Add(service);
-        if (Attached)
-            service.Attach();
+        if (!Attached) return;
+        service.Attach();
+        _attachedLayers++;
     }
 
     public void Dispose()
@@ -113,10 +125,25 @@ public class LayerStack : IDisposable, IHostedLifecycleService
     public Task StartedAsync(CancellationToken cancellationToken)
     {
         if (_periodicUpdater is not null)
-            _periodicUpdater.DispatchNowOn(UpdateCycle.Render, Attach);
+            _periodicUpdater.DispatchNowOn(UpdateCycle.Render, AttachOrStop);
         else
             Attach();
         return Task.CompletedTask;
+    }
+
+    /// <summary>For the render thread, where nobody hears an exception: a client that can't start ends.</summary>
+    private void AttachOrStop()
+    {
+        try
+        {
+            Attach();
+        }
+        catch (Exception e) when (_lifetime is not null)
+        {
+            _logger.LogCritical(e, "Layer {Layer} failed to start", _layers[_attachedLayers].GetType().Name);
+            Environment.ExitCode = 1;
+            _lifetime.StopApplication();
+        }
     }
 
     public Task StartingAsync(CancellationToken cancellationToken) => Task.CompletedTask;

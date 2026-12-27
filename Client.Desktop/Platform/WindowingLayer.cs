@@ -138,7 +138,9 @@ public class WindowingLayer(
                 break;
 
             case SDLEventType.WindowMouseEnter or SDLEventType.WindowMouseLeave or SDLEventType.WindowFocusGained
-                or SDLEventType.WindowMoved or SDLEventType.WindowPixelSizeChanged or SDLEventType.WindowSafeAreaChanged or SDLEventType.WindowResized or SDLEventType.WindowExposed:
+                or SDLEventType.WindowMoved or SDLEventType.WindowPixelSizeChanged or SDLEventType.WindowSafeAreaChanged or SDLEventType.WindowResized or SDLEventType.WindowExposed
+                or SDLEventType.KeyboardAdded or SDLEventType.KeyboardRemoved or SDLEventType.MouseAdded or SDLEventType.MouseRemoved
+                or SDLEventType.ClipboardUpdate:
                 break;
 
             default:
