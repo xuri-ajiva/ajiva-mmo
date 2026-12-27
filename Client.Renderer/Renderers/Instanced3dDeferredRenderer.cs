@@ -795,6 +795,7 @@ public class Instanced3dDeferredRenderer(
     {
         _sceneLights.Animate(LightsMove ? info.DeltaTime : 0, _world, (_view.Position, _view.Rays.Forward));
         _sceneLights.AddParticleFlashLights(Particles.StepFlashLights(info.DeltaTime));
+        _sceneLights.AddParticleShadows(Particles);
         _sceneLights.Scatter(ExtraLights, _sceneRenderCollection!.Meshes);
         var shadows = _lightShadowPipeline!;
         var settings = RenderPath == RenderPath.Deferred ? LightShadows with { Enabled = false } : LightShadows;
@@ -812,9 +813,8 @@ public class Instanced3dDeferredRenderer(
         queue.WriteBuffer(buffer, 0, lights);
         if (hasGpuParticleLights)
         {
-            using var copy = CreateEncoder("ParticleLights_Copy_Encoder");
-            copy.CopyBufferToBuffer(_particlePipeline!.ResolvedLightsBuffer, 0, buffer,
-                (u64)lights.Length * lightStride, gpuLightCount * lightStride);
+            using var copy = CreateEncoder("ParticleLights_Encoder");
+            _particlePipeline!.PlaceLights(copy, queue, buffer, (u32)lights.Length, _sceneLights.BuildParticleShadows(shadows));
             copy.FinishAndSubmit(queue);
         }
     }

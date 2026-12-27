@@ -76,6 +76,7 @@ public sealed class CompiledShaderManager : IShaderManager
         new ParticleLightAccumShader(),
         new ParticleLightBuildShader(),
         new ParticleLightResolveShader(),
+        new ParticleLightShadowShader(),
         new ParticleSolidShader(),
         new ParticleRenderShader(),
     ];

@@ -31,15 +31,6 @@ public sealed class ParticleEmitter
     /// <summary>How long the emitter runs before removing itself; 0 or less runs indefinitely.</summary>
     public f32 Lifetime { get; set; }
 
-    /// <summary>Optional unshadowed point light emitted at <see cref="Position"/> while active.</summary>
-    public Vector3 LightColor { get; set; }
-
-    /// <summary>Reach of the emitter's optional point light in metres; 0 disables it.</summary>
-    public f32 LightRadius { get; set; }
-
-    /// <summary>Relative flicker amplitude (0..0.5) for the emitter's optional point light.</summary>
-    public f32 LightFlicker { get; set; }
-
     internal f32 Age { get; set; }
     internal f32 Accumulator { get; set; }
 }

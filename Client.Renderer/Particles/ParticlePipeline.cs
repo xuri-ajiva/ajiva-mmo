@@ -20,6 +20,7 @@ internal readonly record struct ParticleShaders(
     IParticleLightAccumShader LightAccum,
     IParticleLightBuildShader LightBuild,
     IParticleLightResolveShader LightResolve,
+    IParticleLightShadowShader LightShadow,
     IParticleSolidShader Solid,
     IParticleRenderShader Render)
 {
@@ -29,6 +30,7 @@ internal readonly record struct ParticleShaders(
         shaders.GetCurrentShader<IParticleLightAccumShader>(),
         shaders.GetCurrentShader<IParticleLightBuildShader>(),
         shaders.GetCurrentShader<IParticleLightResolveShader>(),
+        shaders.GetCurrentShader<IParticleLightShadowShader>(),
         shaders.GetCurrentShader<IParticleSolidShader>(),
         shaders.GetCurrentShader<IParticleRenderShader>());
 }
@@ -61,16 +63,21 @@ internal sealed class ParticlePipeline : IDisposable
     private readonly GBuffer _gBuffer;
 
     private readonly BindGroupLayout _emitLayout, _simPoolLayout, _simSceneLayout;
-    private readonly BindGroupLayout _lightAccumLayout, _lightBuildLayout, _lightResolveLayout;
+    private readonly BindGroupLayout _lightAccumLayout, _lightBuildLayout, _lightResolveLayout, _lightShadowLayout;
     private readonly BindGroupLayout _solidLayout, _renderLayout;
     private readonly ComputePipeline _emitPipeline, _simPipeline;
-    private readonly ComputePipeline _lightAccumPipeline, _lightBuildPipeline, _lightResolvePipeline;
+    private readonly ComputePipeline _lightAccumPipeline, _lightBuildPipeline, _lightResolvePipeline, _lightShadowPipeline;
     private readonly RenderPipeline _solidPipeline, _renderPipeline;
 
     private readonly AjivaBuffer<ParticleEmitUniforms> _emitBatchUniforms, _emitSubUniforms;
     private ParticleSystem? _simulated;
     private readonly AjivaBuffer<ParticleSimUniforms> _simUniforms;
     private readonly AjivaBuffer<ParticleLightUniforms> _lightUniforms;
+    private readonly AjivaBuffer<ParticleLightShadowUniforms> _lightShadowUniforms;
+    private readonly GpuScratchBuffer _lightSources;
+    // One for each of the resolved buffers, which take turns.
+    private readonly BindGroup?[] _lightShadowGroups = new BindGroup?[2];
+    private readonly (Buffer, Buffer, Buffer)[] _lightShadowKeys = new (Buffer, Buffer, Buffer)[2];
     private readonly AjivaBuffer<ParticleTypeGpu> _typesBuffer;
     private readonly GpuScratchBuffer _batchesBuffer, _stirsBuffer;
     private readonly Buffer _counters, _readback, _requests;
@@ -130,6 +137,7 @@ internal sealed class ParticlePipeline : IDisposable
             lightCellsMinSize: 0, candidatesMinSize: 0, lightCountersMinSize: 0, outLightsMinSize: 0);
         _lightResolveLayout = shaders.LightResolve.CreateBindGroupLayout0(device,
             candidatesMinSize: 0, lightCountersMinSize: 0, prevLightsMinSize: 0, outLightsMinSize: 0);
+        _lightShadowLayout = shaders.LightShadow.CreateBindGroupLayout0(device);
         _solidLayout = shaders.Solid.CreateBindGroupLayout0(device,
             particlesMinSize: 0, aliveListMinSize: 0, typesMinSize: 0);
         _renderLayout = shaders.Render.CreateBindGroupLayout0(device,
@@ -149,6 +157,9 @@ internal sealed class ParticlePipeline : IDisposable
         _lightResolvePipeline = CreateCompute(device, "Particles: Light Resolve",
             shaders.LightResolve.CreatePipelineLayout(device, _lightResolveLayout),
             shaders.LightResolve.CreateShaderModule(device), shaders.LightResolve.ComputeEntryPoint);
+        _lightShadowPipeline = CreateCompute(device, "Particles: Light Shadows",
+            shaders.LightShadow.CreatePipelineLayout(device, _lightShadowLayout),
+            shaders.LightShadow.CreateShaderModule(device), shaders.LightShadow.ComputeEntryPoint);
 
         using (var layout = shaders.Solid.CreatePipelineLayout(device, _solidLayout))
         using (var module = shaders.Solid.CreateShaderModule(device))
@@ -239,6 +250,9 @@ internal sealed class ParticlePipeline : IDisposable
             "Particle Sim Uniforms");
         _lightUniforms = loader.CreateBuffer<ParticleLightUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
             "Particle Light Uniforms");
+        _lightShadowUniforms = loader.CreateBuffer<ParticleLightShadowUniforms>(BufferUsage.Uniform | BufferUsage.CopyDst, 1,
+            "Particle Light Shadow Uniforms");
+        _lightSources = new GpuScratchBuffer(loader, "Particle Light Sources", BufferUsage.Storage | BufferUsage.CopyDst);
         _typesBuffer = loader.CreateBuffer<ParticleTypeGpu>(BufferUsage.Storage | BufferUsage.CopyDst,
             ParticleSystem.MaxTypes, "Particle Types");
         _batchesBuffer = new GpuScratchBuffer(loader, "Particle Emit Batches", BufferUsage.Storage | BufferUsage.CopyDst);
@@ -355,11 +369,35 @@ internal sealed class ParticlePipeline : IDisposable
     /// <summary>True when <see cref="DrawTransparent"/> wrote to the particle light target this frame.</summary>
     public bool HasActiveLight { get; private set; }
 
-    /// <summary>True when <see cref="ResolvedLightsBuffer"/> holds a valid resolved frame of GPU particle lights.</summary>
+    /// <summary>True when there is a frame of particle lights for <see cref="PlaceLights"/>.</summary>
     public bool HasResolvedLights { get; private set; }
 
-    /// <summary>Most recently resolved <see cref="MaxParticleLights"/> entries in <see cref="LightData"/> format.</summary>
-    public Buffer ResolvedLightsBuffer => _resolvedLights[_lightParity];
+    /// <summary>Writes the last frame's <see cref="MaxParticleLights"/> lights, some of them off, into the lights of this one.</summary>
+    /// <param name="sources">See <see cref="ParticleLightShadowShader"/>.</param>
+    public void PlaceLights(CommandEncoder commands, Queue queue, Buffer lights, u32 firstLight, ReadOnlySpan<LightData> sources)
+    {
+        var uniforms = new ParticleLightShadowUniforms(firstLight, (u32)sources.Length, 0, 0);
+        queue.WriteBuffer(_lightShadowUniforms.Buffer, _lightShadowUniforms.OffsetBytes,
+            new ReadOnlySpan<ParticleLightShadowUniforms>(ref uniforms));
+        var sourcesBuffer = _lightSources.Ensure((u64)Math.Max(sources.Length, 1) * (u64)Unsafe.SizeOf<LightData>());
+        if (!sources.IsEmpty) queue.WriteBuffer(sourcesBuffer, 0, sources);
+
+        var key = (_resolvedLights[_lightParity], sourcesBuffer, lights);
+        ref var group = ref _lightShadowGroups[_lightParity];
+        if (group is null || _lightShadowKeys[_lightParity] != key)
+        {
+            if (group is not null) _loader.Retire(group);
+            group = _shaders.LightShadow.CreateBindGroup0(_loader.Gpu.Device, _lightShadowLayout,
+                _lightShadowUniforms.Buffer, key.Item1, sourcesBuffer, lights,
+                ubOffset: _lightShadowUniforms.OffsetBytes, ubSize: _lightShadowUniforms.Size);
+            _lightShadowKeys[_lightParity] = key;
+        }
+
+        using var pass = commands.BeginComputePass(new ComputePassDescriptor { Label = "Particles: Light Shadows" });
+        pass.SetPipeline(_lightShadowPipeline);
+        pass.SetBindGroup(0, group);
+        pass.DispatchWorkgroups(MaxParticleLights / WorkgroupSize, 1, 1);
+    }
 
     private void ClearResolvedLights(Queue queue)
     {
@@ -866,11 +904,14 @@ internal sealed class ParticlePipeline : IDisposable
         _simSceneKey = null;
         foreach (var group in _lightBuildGroups) _loader.Retire(group);
         foreach (var group in _lightResolveGroups) _loader.Retire(group);
+        foreach (var group in _lightShadowGroups)
+            if (group is not null) _loader.Retire(group);
         _loader.Retire(_emitPipeline);
         _loader.Retire(_simPipeline);
         _loader.Retire(_lightAccumPipeline);
         _loader.Retire(_lightBuildPipeline);
         _loader.Retire(_lightResolvePipeline);
+        _loader.Retire(_lightShadowPipeline);
         _loader.Retire(_solidPipeline);
         _loader.Retire(_renderPipeline);
         _loader.Retire(_emitLayout);
@@ -879,6 +920,7 @@ internal sealed class ParticlePipeline : IDisposable
         _loader.Retire(_lightAccumLayout);
         _loader.Retire(_lightBuildLayout);
         _loader.Retire(_lightResolveLayout);
+        _loader.Retire(_lightShadowLayout);
         _loader.Retire(_solidLayout);
         _loader.Retire(_renderLayout);
         _loader.Retire(_counters);
@@ -896,6 +938,8 @@ internal sealed class ParticlePipeline : IDisposable
         _emitSubUniforms.Dispose();
         _simUniforms.Dispose();
         _lightUniforms.Dispose();
+        _lightShadowUniforms.Dispose();
+        _lightSources.Dispose();
         _typesBuffer.Dispose();
         _batchesBuffer.Dispose();
         _stirsBuffer.Dispose();

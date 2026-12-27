@@ -65,6 +65,8 @@ internal class SceneLights
     private readonly List<ShadowLight> _shadowPoints = [];
     private readonly List<LightData> _lightData = [];
     private readonly List<LightData> _probeLightData = [];
+    private readonly List<LightData> _particleShadowData = [];
+    private readonly List<(u64 Id, Vector3 Position, f32 Reach)> _litEmitters = [];
     private readonly List<(Vector3 Center, f32 Speed)> _extra = [];
     private (i32 Count, Vector3 Min, Vector3 Max) _strewn;
     private f32 _extraRadius;
@@ -221,6 +223,30 @@ internal class SceneLights
             Add(f.Position, f.Color * (fade * fade), f.Radius, moves: true, castShadows: false);
         }
     }
+
+    /// <summary>Asks for a shadow map for every emitter whose particles give light; those lights share it.</summary>
+    public void AddParticleShadows(ParticleSystem particles)
+    {
+        particles.ListLit(_litEmitters);
+        foreach (var (id, position, reach) in _litEmitters) _shadowPoints.Add(new ShadowLight(EmitterId(id), position, reach));
+    }
+
+    /// <summary>What <see cref="ParticleLightShadowShader"/> takes the shadows of particle lights from.</summary>
+    public ReadOnlySpan<LightData> BuildParticleShadows(LightShadowPipeline shadows)
+    {
+        _particleShadowData.Clear();
+        foreach (var (id, position, reach) in _litEmitters)
+        {
+            var source = new LightData { PositionRef = position, Color = new vec3(1), Radius = reach };
+            shadows.Apply(EmitterId(id), ref source);
+            _particleShadowData.Add(source);
+        }
+
+        return CollectionsMarshal.AsSpan(_particleShadowData);
+    }
+
+    /// <summary>Apart from the level's lights, which count from 0, and those of entities, which have the highest bit.</summary>
+    private static u64 EmitterId(u64 id) => 1UL << 62 | id;
 
     private void Add(Vector3 position, Vector3 color, f32 radius, bool moves, bool castShadows, u64? explicitId = null, bool inProbes = true, Vector4 cone = default,
         f32 size = 0, f32 dullness = 0, Vector3 direction = default, f32 outerAngle = 180, f32 shadowBlur = 0)

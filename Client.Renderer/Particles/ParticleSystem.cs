@@ -32,7 +32,6 @@ public sealed class ParticleSystem
     private readonly List<ParticleStirImpulse> _pendingStirs = [];
     private readonly List<ParticleFlashLight> _flashLights = [];
     private readonly List<ParticleFlashLight> _frameLights = [];
-    private f32 _lightTime;
     private i32 _typeCount;
     private u64 _nextEmitterId = 1;
     private u32 _batchSeed = 1;
@@ -197,7 +196,6 @@ public sealed class ParticleSystem
     internal ReadOnlySpan<ParticleFlashLight> StepFlashLights(f32 deltaTime)
     {
         var dt = Scaled(deltaTime);
-        _lightTime += dt;
         _frameLights.Clear();
         if (!Enabled || !FlashLights) return [];
 
@@ -213,19 +211,23 @@ public sealed class ParticleSystem
             }
         }
 
-        for (var i = 0; i < _emitters.Count; i++)
-        {
-            var (id, em) = _emitters[i];
-            if (!em.Enabled || em.LightRadius <= 0f || em.LightColor == Vector3.Zero) continue;
-            var flicker = em.LightFlicker > 0f
-                ? 1f + em.LightFlicker * (0.65f * MathF.Sin(_lightTime * 11f + id * 1.7f) +
-                                          0.35f * MathF.Sin(_lightTime * 23f + id * 3.1f))
-                : 1f;
-            _frameLights.Add(new ParticleFlashLight(em.Position + Vector3.UnitY * 0.35f,
-                em.LightColor * MathF.Max(flicker, 0.1f), em.LightRadius, 1f));
-        }
-
         return CollectionsMarshal.AsSpan(_frameLights);
+    }
+
+    /// <summary>Lists the emitters whose particles light their surroundings, and how far that light reaches.</summary>
+    internal void ListLit(List<(u64 Id, Vector3 Position, f32 Reach)> emitters)
+    {
+        emitters.Clear();
+        if (!Enabled || !ParticleLights) return;
+        foreach (var (id, emitter) in _emitters)
+        {
+            var type = _types[emitter.TypeIndex];
+            if (!emitter.Enabled || type.LightRadius <= 0 || type.LightIntensity <= 0) continue;
+            // From where the particles are, not from the logs or the bowl they come out of.
+            const f32 lift = 0.35f;
+            // Particles as far away as their light reaches still use the emitter's shadows.
+            emitters.Add((id, emitter.Position + Vector3.Normalize(emitter.Direction) * lift, type.LightRadius * 2));
+        }
     }
 
     internal bool ConsumeTypesDirty(out ReadOnlySpan<ParticleTypeGpu> gpuTypes)
