@@ -1,7 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
-using Common.Ecs;
-using Common.Physics;
+using Engine.Common.Core.Ecs;
+using Engine.Common.Physics;
 
 namespace AimArena.Server;
 

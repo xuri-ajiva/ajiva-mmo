@@ -1,9 +1,9 @@
-using Common.Games;
+using Engine.Common.Core.Games;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Server.Core;
-using Server.Games;
-using Server.Visibility;
+using Engine.Server.GameServer;
+using Engine.Server.GameServer.Games;
+using Engine.Server.GameServer.Visibility;
 
 namespace Tidepool.Server;
 

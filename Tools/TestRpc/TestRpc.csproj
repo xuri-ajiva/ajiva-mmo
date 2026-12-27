@@ -1,0 +1,16 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <!-- RPC016: the self-test and benchmark send Span<T> parameters on purpose, to cover every parameter shape. -->
+        <NoWarn>$(NoWarn);RPC016</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+      <!-- Kestrel hosts the ws:// self-test's listener, as ASP.NET Core does for WebProxy. -->
+      <FrameworkReference Include="Microsoft.AspNetCore.App" />
+      <ProjectReference Include="../../Engine/Common/Core/Core.csproj" />
+        <ProjectReference Include="../../Engine/Generators/Core/Core.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+    </ItemGroup>
+
+</Project>

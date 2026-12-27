@@ -1,7 +1,7 @@
-using Client.Desktop.Platform;
-using Client.Game;
-using Common.Games;
-using Common.Networking.Rpc;
+using Engine.Client.Desktop.Platform;
+using Engine.Client.Core.Game;
+using Engine.Common.Core.Games;
+using Engine.Common.Core.Networking.Rpc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 

@@ -1,0 +1,9 @@
+{
+  // Fixed views for comparing rendering changes; run with: Engine.Editor shot Tests/Shots/sponza.shot.json --store <store>
+  "level": "sponza",
+  "cameras": [
+    { "name": "sponza-hall-east", "position": [0, 2, 0], "yaw": 0, "pitch": 0 },
+    { "name": "sponza-hall-west", "position": [0, 2, 0], "yaw": 180, "pitch": 0 },
+    { "name": "sponza-up", "position": [0, 1.5, 0], "yaw": 90, "pitch": 35 }
+  ]
+}

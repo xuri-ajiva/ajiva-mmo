@@ -2,7 +2,6 @@
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <RootNamespace>Tidepool.Bots</RootNamespace>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <ServerGarbageCollection>false</ServerGarbageCollection>
     </PropertyGroup>
@@ -12,12 +11,11 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\Shared\Tidepool.Shared.csproj"/>
-        <ProjectReference Include="..\..\..\Common\Common.csproj"/>
+        <ProjectReference Include="../Shared/Tidepool.Shared.csproj"/>
+        <ProjectReference Include="../../../Engine/Common/Core/Core.csproj"/>
     </ItemGroup>
 
     <ItemGroup>
-        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
     </ItemGroup>
 
 </Project>

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+    <IsPackable>false</IsPackable>
+    <!-- The shader generator adds its attributes here too, and the renderer lets tests see its own. -->
+    <NoWarn>$(NoWarn);CS0436</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.mtp-v2" />
+    <ProjectReference Include="../../../Engine/Client/Core/Core.csproj" />
+    <ProjectReference Include="../../../Engine/Client/Renderer/Renderer.csproj" />
+    <ProjectReference Include="../../../Engine/Server/Core/Core.csproj" />
+    <ProjectReference Include="../../../Engine/Generators/Wgsl/Wgsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

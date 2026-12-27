@@ -1,9 +1,9 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using AimArena.Client;
-using Client.Audio;
-using Common.Physics;
-using Server.Common.Assets.Cooking;
+using Engine.Client.Audio;
+using Engine.Common.Physics;
+using Engine.Server.Core.Assets.Cooking;
 using Xunit;
 
 namespace AimArena.Tests;

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+    <PropertyGroup>
+        <InvariantGlobalization>true</InvariantGlobalization>
+        <!--
+                <PublishAot>true</PublishAot>
+        -->
+        <UserSecretsId>dotnet-client-9511fe38-fe70-4349-a053-26a89194eaf0</UserSecretsId>
+        <NoDefaultLaunchSettingsFile>True</NoDefaultLaunchSettingsFile>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <Features>InterceptorsPreview</Features>
+        <InterceptorsPreviewNamespaces>$(InterceptorsPreviewNamespaces);Engine.Interception</InterceptorsPreviewNamespaces>
+        <OutputType>Library</OutputType>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Engine.Editor" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="GlmSharp-netstandard" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <PackageReference Include="Polly" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Audio/Audio.csproj" />
+        <ProjectReference Include="../Renderer/Renderer.csproj" />
+        <ProjectReference Include="../../Generators/Tracing/Tracing.csproj" OutputItemType="Analyzer" />
+        <ProjectReference Include="../../Common/Core/Core.csproj" />
+    </ItemGroup>
+</Project>

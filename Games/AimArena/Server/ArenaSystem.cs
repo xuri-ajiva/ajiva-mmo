@@ -1,15 +1,14 @@
 using System.Numerics;
-using Common.Assets;
-using Common.Ecs;
-using Common.Networking.Link;
-using Common.Physics;
-using Common.Systems;
+using Engine.Common.Core.Assets;
+using Engine.Common.Core.Ecs;
+using Engine.Common.Core.Networking.Link;
+using Engine.Common.Physics;
+using Engine.Common.Core.Systems;
 using Microsoft.Extensions.Logging;
-using Server;
-using Server.Common.Core;
-using Server.Core;
-using Server.Games;
-using Server.Systems;
+using Engine.Server.GameServer;
+using Engine.Server.Core;
+using Engine.Server.GameServer.Games;
+using Engine.Server.GameServer.Systems;
 
 namespace AimArena.Server;
 

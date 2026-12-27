@@ -1,6 +1,6 @@
 using System.Numerics;
-using Common.Assets;
-using Common.Ecs;
+using Engine.Common.Core.Assets;
+using Engine.Common.Core.Ecs;
 
 namespace Tidepool.Client;
 

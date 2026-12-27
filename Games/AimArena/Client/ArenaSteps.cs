@@ -1,8 +1,8 @@
 using System.Numerics;
-using Client.Common;
-using Client.Game;
-using Common.Ecs;
-using Common.Physics;
+using Engine.Client.Renderer.ClientCommon;
+using Engine.Client.Core.Game;
+using Engine.Common.Core.Ecs;
+using Engine.Common.Physics;
 
 namespace AimArena.Client;
 

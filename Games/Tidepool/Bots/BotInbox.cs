@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Numerics;
-using Common.Ecs;
-using Common.Networking.Rpc;
-using Common.Rpc;
-using Common.SpacialPartitioning;
-using Common.Systems;
+using Engine.Common.Core.Ecs;
+using Engine.Common.Core.Networking.Rpc;
+using Engine.Common.Core.Rpc;
+using Engine.Common.Core.SpacialPartitioning;
+using Engine.Common.Core.Systems;
 
 namespace Tidepool.Bots;
 

@@ -30,7 +30,7 @@ https://github.com/user-attachments/assets/aa574a1a-e81b-4d0e-9636-7112f8872e6e
 - A compute shader samples object ID, instance ID, and depth for editor selection and inspection.
 - Scene tools include a free camera, selection highlights, and a gizmo overlay. Assimp and ImageSharp handle model and texture loading.
 
-Start with [the renderer](Client.Renderer/Renderers/Instanced3dDeferredRenderer.cs), [instance grouping](Client.Renderer/Instancing/UnifiedRenderableInstanceCollectionBuilder.cs), and [the render pipelines](Client.Renderer/Pipelines).
+Start with [the renderer](Engine/Client/Renderer/Renderers/Instanced3dDeferredRenderer.cs), [instance grouping](Engine/Client/Renderer/Instancing/UnifiedRenderableInstanceCollectionBuilder.cs), and [the render pipelines](Engine/Client/Renderer/Pipelines).
 
 </details>
 
@@ -53,7 +53,7 @@ During development, a shader reload service watches `*.wgsl.cs` files, reruns ge
 
 The generator implements the shader-oriented C# constructs used by this project; it is not a general-purpose C# compiler for the GPU.
 
-See [the generator](Generators/WgslGenerator), [shader examples](Client.Renderer/Wgsl), and [shader reloading](Client.Renderer/Wgsl/ShaderReloadManager.cs).
+See [the generator](Engine/Generators/Wgsl), [shader examples](Engine/Client/Renderer/Wgsl), and [shader reloading](Engine/Editor/Shaders/ShaderReloadManager.cs).
 
 </details>
 
@@ -80,7 +80,7 @@ Editor tools include:
 - Instance counts, frame/update timing, logs, and tracing controls.
 - Server connections, management actions, and region visualization.
 
-See [the editor widgets](Client.Editor/EditorLayers/Widgets), [ImGui integration](Client.Renderer/Renderers/ImGuiPlatform.cs) and [surface management](Client.Desktop/SurfaceManager.cs).
+See [the editor widgets](Engine/Editor/EditorLayers/Widgets), [ImGui integration](Engine/Client/Renderer/Renderers/ImGuiPlatform.cs) and [surface management](Engine/Client/Desktop/SurfaceManager.cs).
 
 </details>
 
@@ -115,7 +115,7 @@ Chunk membership deltas and component baselines need further correctness work, p
 
 The RPC-generation redesign on the `networking 2.0` development branch is separate work; the architecture described here is the existing packet-based implementation.
 
-See [packet definitions](Common/Networking/GamePackets.cs), [packet generation](Generators/AjivaGenerator/Network/NetworkPacketsSourceGenerator.cs), [server chunk replication](Server/Systems/ChunkSystem.cs), [client replication](Client/Game/ClientGameLogic.Handlers.cs), and [cluster assignment](ClusterManager/ClusterMapService.cs).
+See [packet definitions](Common/Networking/GamePackets.cs), [packet generation](Generators/AjivaGenerator/Network/NetworkPacketsSourceGenerator.cs), [server chunk replication](Engine/Server/GameServer/Systems/ChunkSystem.cs), [client replication](Engine/Client/Core/Game/ClientGameLogic.Handlers.cs), and [cluster assignment](Engine/Server/ClusterManager/ClusterMapService.cs).
 
 </details>
 
@@ -180,7 +180,7 @@ The interception source generator inserts `Instrumentation.RecordFunction` calls
 
 The editor's `Trace Renderer` and `Trace Update` buttons capture the next corresponding cycle. This makes it possible to follow a captured cycle through its instrumented layers, render passes, and update work. The generator currently skips some call types, including generic, extension, and virtual methods, so coverage depends on the supported call sites and explicit instrumentation.
 
-See [the AppHost](ajiva-mmo.AppHost/AppHost.cs), [telemetry setup](Common/Extensions.cs), [the interception generator](Generators/InterceptionTraceGenerator/InterceptionSourceGenerator.cs), [instrumentation](Common/Instrumentation.cs), and [editor tracing controls](Client.Editor/EditorLayers/Widgets/EntityWidgets.cs).
+See [the AppHost](Engine/Hosting/DevAppHost/AppHost.cs), [telemetry setup](Engine/Common/Core/Extensions.cs), [the interception generator](Engine/Generators/Tracing/InterceptionSourceGenerator.cs), [instrumentation](Engine/Common/Core/Instrumentation.cs), and [editor tracing controls](Engine.Editor/EditorLayers/Widgets/EntityWidgets.cs).
 
 </details>
 
@@ -190,21 +190,21 @@ Rendering, desktop integration, simulation, cluster management, and source gener
 
 | Project | Responsibility |
 | --- | --- |
-| `Client` | Client game state, replication, assets, and service registration |
-| `Client.Renderer` | Render passes, instancing, and shaders |
-| `Client.WebGpu` | GPU resources and uploads on Dawn or the browser's WebGPU |
-| `Client.Audio` | Sound |
-| `Client.Desktop` | SDL3 windows, input, surfaces, and desktop application |
-| `Client.Browser` | The client as WebAssembly, connected over WebSocket |
-| `Client.Editor` | Level editor, inspectors, shader reloading, cluster management UI, and the asset cook |
-| `Common` | ECS storage, RPC, transports, assets, spatial partitioning, and timing |
-| `Common.Physics` | Rigid bodies and destruction |
-| `Server` | Simulation systems, chunk replication, and server management |
-| `Server.Common` | What the server processes share, such as asset cooking and stores |
-| `ClusterManager` | Registration, region assignment, maps, and client discovery |
+| `Engine/Client/Core` | Client game state, replication, assets, and service registration |
+| `Engine/Client/Renderer` | Render passes, instancing, and shaders |
+| `Engine/Client/WebGpu` | GPU resources and uploads on Dawn or the browser's WebGPU |
+| `Engine/Client/Audio` | Sound |
+| `Engine/Client/Desktop` | SDL3 windows, input, surfaces, and desktop application |
+| `Engine/Client/Browser` | The client as WebAssembly, connected over WebSocket |
+| `Engine/Editor` | Level editor, inspectors, shader reloading, cluster management UI, and the asset cook |
+| `Engine/Common/Core` | ECS storage, RPC, transports, assets, spatial partitioning, and timing |
+| `Engine/Common/Physics` | Rigid bodies and destruction |
+| `Engine/Server/GameServer` | Simulation systems, chunk replication, and server management |
+| `Engine/Server/Core` | What the server processes share, such as asset cooking and stores |
+| `Engine/Server/ClusterManager` | Registration, region assignment, maps, and client discovery |
 | `Games` | One folder per game, each with its own client, server and app host |
-| `Generators` | Shader, ECS, RPC, built-in, and tracing generators |
-| `ajiva-mmo.AppHost` | Aspire orchestration for local development |
+| `Engine/Generators` | Shader, ECS, RPC, built-in, and tracing generators |
+| `Engine/Hosting/DevAppHost` | Aspire orchestration for local development |
 
 ## Development
 
@@ -216,22 +216,22 @@ The solution references a fork as a sibling checkout next to this repository: `.
 
 ```sh
 GIT_LFS_SKIP_SMUDGE=1 git clone -b ajiva/deterministic-disposal https://github.com/xuri-ajiva/WebGPUSharp.git ../WebGPUSharp
-dotnet run native/build.cs -- dawn
-dotnet build Client.Editor/Client.Editor.csproj
+dotnet run Engine/Native/build.cs -- dawn
+dotnet build Engine/Editor/Editor.csproj
 ```
 
-Client startup expects `Client` as its working directory so that configuration, resources, and shader watcher paths resolve correctly. The editor launch profile and the project's `RunWorkingDirectory` setting both select that directory, including when Aspire launches it through `dotnet run --no-launch-profile`. Configuration lives in `Client/appsettings.json`; the local process topology is configured in `ajiva-mmo.AppHost/appsettings.json`.
+Client startup expects `Data` as its working directory so that configuration, resources, and shader watcher paths resolve correctly. The editor launch profile and the project's `RunWorkingDirectory` setting both select that directory, including when Aspire launches it through `dotnet run --no-launch-profile`. Configuration lives in `Data/appsettings.json`; the local process topology is configured in `Engine/Hosting/DevAppHost/appsettings.json`.
 
 On Windows, the following command starts the editor on D3D12 with a 1280×720 window and automatic cluster connection disabled.
 
 ```powershell
-dotnet run --project Client.Editor --no-launch-profile -- --ClientConfiguration:AutoConnect=false --Gpu:Backend=D3D12 --Window:Width=1280 --Window:Height=720
+dotnet run --project Engine/Editor --no-launch-profile -- --ClientConfiguration:AutoConnect=false --Gpu:Backend=D3D12 --Window:Width=1280 --Window:Height=720
 ```
 
 The AppHost configuration currently requests four server instances and one editor. Its entry point is:
 
 ```sh
-dotnet run --project ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj
+dotnet run --project Engine/Hosting/DevAppHost/DevAppHost.csproj
 ```
 
 Setup is still development-oriented rather than a verified clean-clone quick start.

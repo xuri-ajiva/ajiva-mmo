@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+    <PropertyGroup>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../Common/Core/Core.csproj" />
+        <ProjectReference Include="../Core/Core.csproj" />
+    </ItemGroup>
+</Project>

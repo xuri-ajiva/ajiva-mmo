@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>Exe</OutputType>
-  </PropertyGroup>
-  <ItemGroup>
-    <Compile Include="../Common/GlobalUsings.cs" Link="GlobalUsings.cs" />
-    <ProjectReference Include="../Client.Audio/Client.Audio.csproj" />
-  </ItemGroup>
-</Project>

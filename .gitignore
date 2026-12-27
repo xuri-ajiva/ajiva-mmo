@@ -4,14 +4,14 @@
 bin/
 obj/
 Logs/
-Client/Cache/
+/Data/Cache/
 *.dll
 *.pdb
 bench/
 /AGENTS.local.md
-/.native-feed/*.nupkg
-/native/Natives.local.props
-/Client.Browser/wwwroot/ajiva_mixer.wasm
+/Engine/Native/.feed/*.nupkg
+/Engine/Native/Natives.local.props
+/Engine/Client/Browser/wwwroot/ajiva_mixer.wasm
 
 # runtime output: RenderDoc settings, network captures, Ultra traces, editor backups
 *.cap
@@ -22,15 +22,15 @@ ultra_*.json.gz
 
 
 docs/
-Client/favicon.ico
-Client/exports/
+/Data/favicon.ico
+/Data/exports/
 .vscode
 .claude
 .mcp.json
 AGENTS.md
 CLAUDE.md
-ajiva-mmo.AppHost/aspire.config.json
-shots/*.png
+/Engine/Hosting/DevAppHost/aspire.config.json
+/Tests/Shots/*.png
 
 # the games' own asset stores, cooked when their app host starts
 Games/*/AppHost/.store/

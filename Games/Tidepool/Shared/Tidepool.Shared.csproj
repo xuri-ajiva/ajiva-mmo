@@ -6,12 +6,11 @@
 
     <!-- Private="false": the engine's assemblies are the ones of the program that loads the game. -->
     <ItemGroup>
-        <ProjectReference Include="..\..\..\Common\Common.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Generators\AjivaGenerator\AjivaGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+        <ProjectReference Include="../../../Engine/Common/Core/Core.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Generators/Core/Core.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
     </ItemGroup>
 
     <ItemGroup>
-        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
     </ItemGroup>
 
     <!-- Fish, prices, boats and boxes of the MMO server challenge; see LICENSE.mmo-server-challenge. -->

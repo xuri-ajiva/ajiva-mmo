@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+    <PropertyGroup>
+        <UserSecretsId>dotnet-Engine.Client.Desktop-de94b7bb-5a61-4304-ba82-394f106a3b50</UserSecretsId>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <RunWorkingDirectory>../../../Data</RunWorkingDirectory>
+    </PropertyGroup>
+
+    <ItemGroup>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../Common/Core/Core.csproj"/>
+        <ProjectReference Include="../Core/Core.csproj"/>
+        <ProjectReference Include="../Renderer/Renderer.csproj"/>
+    </ItemGroup>
+</Project>

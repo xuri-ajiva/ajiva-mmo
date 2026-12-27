@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Numerics;
-using Client.Renderer;
-using Client.Renderer.Particles;
-using Client.Renderer.PbrRenderer;
-using Common.Ecs;
+using Engine.Client.Renderer;
+using Engine.Client.Renderer.Particles;
+using Engine.Client.Renderer.PbrRenderer;
+using Engine.Common.Core.Ecs;
 
 namespace AimArena.Client;
 

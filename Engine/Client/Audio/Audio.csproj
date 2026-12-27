@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+    <ItemGroup>
+        <InternalsVisibleTo Include="Tests.Client.Audio" />
+        <InternalsVisibleTo Include="Engine.Client.Browser" />
+        <Compile Include="../../Native/audio/AudioNative.cs" Link="Device/AudioNative.cs" />
+        <Using Include="Microsoft.Extensions.Logging" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <PackageReference Include="Ajiva.Native.Audio" />
+    </ItemGroup>
+</Project>

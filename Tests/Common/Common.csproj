@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
+        <IsPackable>false</IsPackable>
+        <!-- RPC016: the contract tests cover the writable Span<T> view on purpose. -->
+        <NoWarn>$(NoWarn);RPC016</NoWarn>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="xunit.v3.mtp-v2"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../Engine/Common/Core/Core.csproj"/>
+        <ProjectReference Include="../../Engine/Server/Core/Core.csproj"/>
+        <ProjectReference Include="../../Engine/Generators/Core/Core.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+        <!-- Only copied, so the tests load it at runtime like a dungeon's assembly. -->
+        <ProjectReference Include="../HotLoad/HotLoad.csproj" ReferenceOutputAssembly="false"
+                          OutputItemType="Content" CopyToOutputDirectory="PreserveNewest" TargetPath="hot\Tests.HotLoad.dll"/>
+    </ItemGroup>
+
+    <ItemGroup>
+    </ItemGroup>
+
+</Project>

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- Stands for a dungeon's own assembly: Tests.Common loads it at runtime and never references it. -->
+    <ItemGroup>
+        <ProjectReference Include="../../Engine/Common/Core/Core.csproj" Private="false"/>
+        <ProjectReference Include="../../Engine/Generators/Core/Core.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+    </ItemGroup>
+
+</Project>

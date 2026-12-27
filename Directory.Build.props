@@ -1,5 +1,15 @@
 <Project>
   <PropertyGroup>
+    <!-- The folder is the namespace and the assembly: Engine/Client/Renderer is Engine.Client.Renderer. A game leaves out
+         Games/: Games/AimArena/Client is AimArena.Client. -->
+    <_AjivaFolder>$([MSBuild]::MakeRelative('$(MSBuildThisFileDirectory)', '$(MSBuildProjectDirectory)').Replace('\', '/'))</_AjivaFolder>
+    <_AjivaName Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_AjivaFolder)', '^(Engine|Games|Tests|Tools)/'))">$([System.Text.RegularExpressions.Regex]::Replace('$(_AjivaFolder)', '^Games/', '').TrimEnd('/').Replace('/', '.'))</_AjivaName>
+    <RootNamespace Condition="'$(_AjivaName)' != ''">$(_AjivaName)</RootNamespace>
+    <AssemblyName Condition="'$(_AjivaName)' != ''">$(_AjivaName)</AssemblyName>
+    <!-- In a common artifacts folder every project called Core would share one folder. -->
+    <ArtifactsProjectName Condition="'$(_AjivaName)' != ''">$(_AjivaName)</ArtifactsProjectName>
+  </PropertyGroup>
+  <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>preview</LangVersion>
     <Nullable>enable</Nullable>
@@ -14,9 +24,9 @@
   <ItemGroup>
     <!-- Which GPU library WgslGenerator's binding helpers target; WebGpuSharp (the default) is the only one so far. -->
     <CompilerVisibleProperty Include="WgslGeneratorApi" />
-    <!-- false leaves out the tracing of InterceptionTraceGenerator. -->
+    <!-- false leaves out the tracing of Engine.Generators.Tracing. -->
     <CompilerVisibleProperty Include="TraceCalls" />
   </ItemGroup>
-  <!-- Per-developer switches such as AjivaNativeDawn=debug; see native/Natives.local.props.example. -->
-  <Import Project="native/Natives.local.props" Condition="Exists('native/Natives.local.props')" />
+  <!-- Per-developer switches such as AjivaNativeDawn=debug; see Engine/Native/Natives.local.props.example. -->
+  <Import Project="Engine/Native/Natives.local.props" Condition="Exists('Engine/Native/Natives.local.props')" />
 </Project>

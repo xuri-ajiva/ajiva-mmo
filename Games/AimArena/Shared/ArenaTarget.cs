@@ -1,4 +1,4 @@
-using Common.Ecs;
+using Engine.Common.Core.Ecs;
 
 namespace AimArena;
 

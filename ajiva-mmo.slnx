@@ -4,12 +4,44 @@
         <Platform Name="x64" />
         <Platform Name="x86" />
     </Configurations>
-    <Folder Name="/Generators/">
-        <Project Path="Generators/AjivaGenerator/AjivaGenerator.csproj" />
-        <Project Path="Generators/InterceptionTraceGenerator/InterceptionTraceGenerator.csproj" />
-        <Project Path="Generators/Tests/Generator.Tests.csproj" />
-        <Project Path="Generators/WgslBuiltInGenerator/WgslBuiltInGenerator.csproj" />
-        <Project Path="Generators/WgslGenerator/WgslGenerator.csproj" />
+    <Folder Name="/Engine/">
+        <Project Path="Engine/Editor/Editor.csproj" />
+    </Folder>
+    <Folder Name="/Engine/Client/">
+        <Project Path="Engine/Client/Audio/Audio.csproj" />
+        <Project Path="Engine/Client/Browser/Browser.csproj" />
+        <Project Path="Engine/Client/Core/Core.csproj" />
+        <Project Path="Engine/Client/Desktop/Desktop.csproj" />
+        <Project Path="Engine/Client/Renderer/Renderer.csproj" />
+        <Project Path="Engine/Client/WebGpu/WebGpu.csproj" />
+    </Folder>
+    <Folder Name="/Engine/Common/">
+        <Project Path="Engine/Common/Core/Core.csproj" />
+        <Project Path="Engine/Common/Physics/Physics.csproj" />
+    </Folder>
+    <Folder Name="/Engine/Generators/">
+        <Project Path="Engine/Generators/Core/Core.csproj" />
+        <Project Path="Engine/Generators/Tracing/Tracing.csproj" />
+        <Project Path="Engine/Generators/Wgsl/Wgsl.csproj" />
+        <Project Path="Engine/Generators/WgslBuiltIns/WgslBuiltIns.csproj" />
+    </Folder>
+    <Folder Name="/Engine/Hosting/">
+        <Project Path="Engine/Hosting/Core/Core.csproj" />
+        <Project Path="Engine/Hosting/DevAppHost/DevAppHost.csproj" />
+    </Folder>
+    <Folder Name="/Engine/Native/">
+        <File Path="Engine/Native/build.cs" />
+        <File Path="Engine/Native/natives.json" />
+        <File Path="Engine/Native/Natives.props" />
+        <File Path="Engine/Native/Natives.targets" />
+    </Folder>
+    <Folder Name="/Engine/Server/">
+        <Project Path="Engine/Server/ClusterManager/ClusterManager.csproj" />
+        <Project Path="Engine/Server/Core/Core.csproj" />
+        <Project Path="Engine/Server/GameServer/GameServer.csproj" />
+        <Project Path="Engine/Server/WebProxy/WebProxy.csproj" />
+    </Folder>
+    <Folder Name="/Games/">
     </Folder>
     <Folder Name="/Games/AimArena/">
         <Project Path="Games/AimArena/AppHost/AimArena.AppHost.csproj" />
@@ -29,36 +61,20 @@
     <Folder Name="/Libs/">
         <Project Path="../WebGPUSharp/WebGpuSharp.csproj" />
     </Folder>
-    <Folder Name="/native/">
-        <File Path="native/build.cs" />
-        <File Path="native/natives.json" />
-        <File Path="native/Natives.props" />
-        <File Path="native/Natives.targets" />
-    </Folder>
     <Folder Name="/Tests/">
-        <Project Path="Client.Audio.Tests/Client.Audio.Tests.csproj" />
-        <Project Path="Client.Editor.Tests/Client.Editor.Tests.csproj" />
-        <Project Path="Client.Renderer.Tests/Client.Renderer.Tests.csproj" />
-        <Project Path="Client.WebGpu.Tests/Client.WebGpu.Tests.csproj" />
-        <Project Path="Common.Tests/Common.Tests.csproj" />
-        <Project Path="Common.Tests.HotLoad/Common.Tests.HotLoad.csproj" />
-        <Project Path="Server.Tests/Server.Tests.csproj" />
-        <Project Path="TestRpc/TestRpc.csproj" />
+        <Project Path="Tests/Common/Common.csproj" />
+        <Project Path="Tests/Editor/Editor.csproj" />
+        <Project Path="Tests/Generators/Generators.csproj" />
+        <Project Path="Tests/HotLoad/HotLoad.csproj" />
+        <Project Path="Tests/Server/Server.csproj" />
     </Folder>
-    <Project Path="ajiva-mmo.AppHost/ajiva-mmo.AppHost.csproj" />
-    <Project Path="ajiva-mmo.Hosting/ajiva-mmo.Hosting.csproj" />
-    <Project Path="Client.Audio.Demo/Client.Audio.Demo.csproj" />
-    <Project Path="Client.Audio/Client.Audio.csproj" />
-    <Project Path="Client.Browser/Client.Browser.csproj" />
-    <Project Path="Client.Desktop/Client.Desktop.csproj" />
-    <Project Path="Client.Editor/Client.Editor.csproj" />
-    <Project Path="Client.Renderer/Client.Renderer.csproj" />
-    <Project Path="Client.WebGpu/Client.WebGpu.csproj" />
-    <Project Path="Client/Client.csproj" />
-    <Project Path="ClusterManager\ClusterManager.csproj" />
-    <Project Path="Common.Physics/Common.Physics.csproj" />
-    <Project Path="Common/Common.csproj" />
-    <Project Path="Server.Common/Server.Common.csproj" />
-    <Project Path="Server/Server.csproj" />
-    <Project Path="WebProxy/WebProxy.csproj" />
+    <Folder Name="/Tests/Client/">
+        <Project Path="Tests/Client/Audio/Audio.csproj" />
+        <Project Path="Tests/Client/Renderer/Renderer.csproj" />
+        <Project Path="Tests/Client/WebGpu/WebGpu.csproj" />
+    </Folder>
+    <Folder Name="/Tools/">
+        <Project Path="Tools/AudioDemo/AudioDemo.csproj" />
+        <Project Path="Tools/TestRpc/TestRpc.csproj" />
+    </Folder>
 </Solution>

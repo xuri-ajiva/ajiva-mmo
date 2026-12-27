@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The cluster as Aspire resources, for the app hosts: Engine.Hosting.DevAppHost and one for each game in Games/. -->
+    <ItemGroup>
+        <Using Include="Aspire.Hosting"/>
+        <PackageReference Include="Aspire.Hosting.Docker" />
+        <PackageReference Include="Aspire.Hosting.Dotnet" />
+        <!-- Only to lift the version that Aspire.Hosting.Docker brings: 18.1.0 has GHSA-r5w3-c3gf-w53h. -->
+        <PackageReference Include="YamlDotNet" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Code, not resources: the app host observes the cluster over Link for its health checks (ClusterHealth.cs). -->
+        <ProjectReference Include="../../Server/Core/Core.csproj" />
+    </ItemGroup>
+
+</Project>

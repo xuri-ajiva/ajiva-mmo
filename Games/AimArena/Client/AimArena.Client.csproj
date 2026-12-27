@@ -1,23 +1,21 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <RootNamespace>AimArena.Client</RootNamespace>
         <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
     </PropertyGroup>
 
     <!-- Private="false": the engine's assemblies are the ones of the program that loads the game. -->
     <ItemGroup>
-        <ProjectReference Include="..\Shared\AimArena.Shared.csproj"/>
-        <ProjectReference Include="..\..\..\Common\Common.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Common.Physics\Common.Physics.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Client.Renderer\Client.Renderer.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Client\Client.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Client.Audio\Client.Audio.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Client.Desktop\Client.Desktop.csproj" Private="false"/>
+        <ProjectReference Include="../Shared/AimArena.Shared.csproj"/>
+        <ProjectReference Include="../../../Engine/Common/Core/Core.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Common/Physics/Physics.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Client/Renderer/Renderer.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Client/Core/Core.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Client/Audio/Audio.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Client/Desktop/Desktop.csproj" Private="false"/>
     </ItemGroup>
 
     <ItemGroup>
-        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
     </ItemGroup>
 
 </Project>

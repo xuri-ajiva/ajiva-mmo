@@ -1,5 +1,5 @@
 using System.Numerics;
-using Common.Networking.Rpc;
+using Engine.Common.Core.Networking.Rpc;
 
 namespace AimArena;
 

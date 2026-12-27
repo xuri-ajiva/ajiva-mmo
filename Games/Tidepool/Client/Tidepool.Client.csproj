@@ -1,21 +1,19 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <RootNamespace>Tidepool.Client</RootNamespace>
         <DisableTransitiveProjectReferences>true</DisableTransitiveProjectReferences>
     </PropertyGroup>
 
     <!-- Private="false": the engine's assemblies are the ones of the program that loads the game. -->
     <ItemGroup>
-        <ProjectReference Include="..\Shared\Tidepool.Shared.csproj"/>
-        <ProjectReference Include="..\..\..\Common\Common.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Client.Renderer\Client.Renderer.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Client\Client.csproj" Private="false"/>
-        <ProjectReference Include="..\..\..\Client.Desktop\Client.Desktop.csproj" Private="false"/>
+        <ProjectReference Include="../Shared/Tidepool.Shared.csproj"/>
+        <ProjectReference Include="../../../Engine/Common/Core/Core.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Client/Renderer/Renderer.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Client/Core/Core.csproj" Private="false"/>
+        <ProjectReference Include="../../../Engine/Client/Desktop/Desktop.csproj" Private="false"/>
     </ItemGroup>
 
     <ItemGroup>
-        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
     </ItemGroup>
 
 </Project>

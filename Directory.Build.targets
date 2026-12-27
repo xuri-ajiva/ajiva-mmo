@@ -1,4 +1,8 @@
 <Project>
-  <!-- Conditional so native/build.cs, which writes this file, still runs when it is missing. -->
-  <Import Project="native/Natives.targets" Condition="Exists('native/Natives.targets')" />
+  <!-- The short number types (u8, i32, f32). The generators' netstandard2.0 has no Int128. -->
+  <ItemGroup Condition="'$(_AjivaName)' != '' And '$(TargetFramework)' == 'net11.0'">
+    <Compile Include="$(MSBuildThisFileDirectory)Engine/GlobalUsings.cs" Link="GlobalUsings.cs" />
+  </ItemGroup>
+  <!-- Conditional so Engine/Native/build.cs, which writes this file, still runs when it is missing. -->
+  <Import Project="Engine/Native/Natives.targets" Condition="Exists('Engine/Native/Natives.targets')" />
 </Project>

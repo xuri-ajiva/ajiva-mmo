@@ -1,7 +1,7 @@
-using Common.Games;
+using Engine.Common.Core.Games;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Server.Games;
+using Engine.Server.GameServer.Games;
 
 namespace AimArena.Server;
 

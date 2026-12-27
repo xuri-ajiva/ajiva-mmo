@@ -1,8 +1,8 @@
 using System.Numerics;
-using Client.Desktop.Platform;
-using Client.Game;
-using Client.Renderer.Renderers;
-using Common.Systems;
+using Engine.Client.Desktop.Platform;
+using Engine.Client.Core.Game;
+using Engine.Client.Renderer.Renderers;
+using Engine.Common.Core.Systems;
 using Hexa.NET.ImGui;
 
 namespace AimArena.Client;

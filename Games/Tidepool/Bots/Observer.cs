@@ -1,6 +1,6 @@
 using System.Numerics;
-using Common.Ecs;
-using Common.SpacialPartitioning;
+using Engine.Common.Core.Ecs;
+using Engine.Common.Core.SpacialPartitioning;
 
 namespace Tidepool.Bots;
 

@@ -1,7 +1,7 @@
 using System.Numerics;
-using Common.Assets;
-using Common.Ecs;
-using Server;
+using Engine.Common.Core.Assets;
+using Engine.Common.Core.Ecs;
+using Engine.Server.GameServer;
 
 namespace AimArena.Server;
 

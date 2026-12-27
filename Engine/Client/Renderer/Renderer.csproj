@@ -1,0 +1,35 @@
+﻿<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+    <PropertyGroup>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+        <Features>InterceptorsPreview</Features>
+        <InterceptorsPreviewNamespaces>$(InterceptorsPreviewNamespaces);Engine.Interception</InterceptorsPreviewNamespaces>
+        <OutputType>Library</OutputType>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Client"/>
+        <InternalsVisibleTo Include="Engine.Editor"/>
+        <InternalsVisibleTo Include="Tests.Client.Renderer"/>
+    </ItemGroup>
+
+
+    <ItemGroup>
+        <PackageReference Include="GlmSharp-netstandard" />
+        <PackageReference Include="Hexa.NET.ImGui" />
+        <PackageReference Include="Hexa.NET.ImGui.Backends.SDL3" />
+        <PackageReference Include="Hexa.NET.SDL3" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <PackageReference Include="Silk.NET.Maths" />
+    </ItemGroup>
+
+
+    <ItemGroup>
+        <ProjectReference Include="../../Generators/Core/Core.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+        <ProjectReference Include="../../Generators/Tracing/Tracing.csproj" OutputItemType="Analyzer"/>
+        <ProjectReference Include="../../Generators/Wgsl/Wgsl.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false"/>
+        <ProjectReference Include="../../Common/Core/Core.csproj"/>
+        <ProjectReference Include="../WebGpu/WebGpu.csproj" />
+	</ItemGroup>
+</Project>

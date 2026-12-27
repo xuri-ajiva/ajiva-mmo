@@ -1,9 +1,9 @@
-using Client.Audio;
-using Client.Desktop.Platform;
-using Client.Game;
-using Client.Renderer;
-using Common.Games;
-using Common.Networking.Rpc;
+using Engine.Client.Audio;
+using Engine.Client.Desktop.Platform;
+using Engine.Client.Core.Game;
+using Engine.Client.Renderer;
+using Engine.Common.Core.Games;
+using Engine.Common.Core.Networking.Rpc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 

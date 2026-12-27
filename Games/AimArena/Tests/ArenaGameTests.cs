@@ -1,13 +1,13 @@
 using System.Numerics;
 using AimArena.Server;
-using Common.Assets;
-using Common.Ecs;
-using Common.Physics;
-using Common.SpacialPartitioning;
-using Common.Systems;
+using Engine.Common.Core.Assets;
+using Engine.Common.Core.Ecs;
+using Engine.Common.Physics;
+using Engine.Common.Core.SpacialPartitioning;
+using Engine.Common.Core.Systems;
 using Microsoft.Extensions.Logging.Abstractions;
-using Server;
-using Server.Tests.Scenes;
+using Engine.Server.GameServer;
+using Tests.Server.Scenes;
 using Xunit;
 
 namespace AimArena.Tests;

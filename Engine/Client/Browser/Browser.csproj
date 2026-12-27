@@ -1,0 +1,66 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- The audio thread shares memory with the page, which browsers only allow with the headers
+             Cross-Origin-Opener-Policy: same-origin and Cross-Origin-Embedder-Policy: require-corp. Any other server
+             that hosts the page has to send them too. -->
+        <WasmHostArguments>--apply-cop-headers</WasmHostArguments>
+    </PropertyGroup>
+    <ItemGroup>
+        <Using Include="Microsoft.Extensions.Logging" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="../Core/Core.csproj" />
+        <ProjectReference Include="../Renderer/Renderer.csproj" />
+    </ItemGroup>
+
+    <!-- emdawnwebgpu, built by Engine/Native/emdawnwebgpu.ps1. The JS libraries are order-sensitive: library_webgpu.js
+         uses the three generated ones. -->
+    <PropertyGroup>
+        <AjivaEmdawnwebgpuDir>$(AjivaNativeRoot)emdawnwebgpu/browser-wasm/</AjivaEmdawnwebgpuDir>
+        <EmccExtraLDFlags>$(EmccExtraLDFlags) --js-library "$(AjivaEmdawnwebgpuDir)library_webgpu_enum_tables.js"</EmccExtraLDFlags>
+        <EmccExtraLDFlags>$(EmccExtraLDFlags) --js-library "$(AjivaEmdawnwebgpuDir)library_webgpu_generated_struct_info.js"</EmccExtraLDFlags>
+        <EmccExtraLDFlags>$(EmccExtraLDFlags) --js-library "$(AjivaEmdawnwebgpuDir)library_webgpu_generated_sig_info.js"</EmccExtraLDFlags>
+        <EmccExtraLDFlags>$(EmccExtraLDFlags) --js-library "$(AjivaEmdawnwebgpuDir)library_webgpu.js"</EmccExtraLDFlags>
+    </PropertyGroup>
+    <ItemGroup>
+        <NativeFileReference Include="$(AjivaEmdawnwebgpuDir)webgpu_dawn.a" />
+    </ItemGroup>
+
+    <!-- Unpacks assets (Common's BlobContent). .NET's browser runtime comes with it, but not with the classes around it. -->
+    <Target Name="_AddZstd" AfterTargets="ResolveRuntimePackAssets">
+        <ItemGroup>
+            <NativeFileReference Include="@(ResolvedRuntimePack->'%(PackageDirectory)/runtimes/browser-wasm/native/libzstd.a')" />
+        </ItemGroup>
+    </Target>
+
+    <!-- The audio mixer of the desktop as a WebAssembly module of its own, for the AudioWorklet (wwwroot/audio.js). -->
+    <PropertyGroup>
+        <_AudioMixerDir>$(MSBuildThisFileDirectory)../../Native/audio/</_AudioMixerDir>
+        <_AudioMixerObject>$(MSBuildThisFileDirectory)obj/audio/ajiva_mixer.o</_AudioMixerObject>
+        <_AudioMixerModule>$(MSBuildThisFileDirectory)wwwroot/ajiva_mixer.wasm</_AudioMixerModule>
+        <!-- Whether the SDK has found it among the files of wwwroot, as it was built before. -->
+        <_AudioMixerIsContent Condition="Exists('$(_AudioMixerModule)')">true</_AudioMixerIsContent>
+    </PropertyGroup>
+    <Target Name="_CompileAudioMixer" Inputs="$(_AudioMixerDir)ajiva_mixer.cpp;$(_AudioMixerDir)ajiva_mixer.h;$(MSBuildThisFileFullPath)"
+            Outputs="$(_AudioMixerModule)">
+        <PropertyGroup>
+            <_AudioMixerCompile>--target=wasm32-unknown-emscripten "--sysroot=$(EmscriptenCacheSdkCacheDir)sysroot" -std=c++20 -O2 -DNDEBUG -Wall -Werror -fno-exceptions -fno-rtti -matomics -mbulk-memory</_AudioMixerCompile>
+            <_AudioMixerLink>--no-entry --import-memory --shared-memory --max-memory=268435456 -z stack-size=65536 --strip-all --export=__stack_pointer --export=__heap_base --export=ajiva_mixer_bytes --export=ajiva_mixer_init --export=ajiva_mixer_set_sound --export=ajiva_mixer_submit --export=ajiva_mixer_mix --export=ajiva_mixer_get_stats</_AudioMixerLink>
+        </PropertyGroup>
+        <MakeDir Directories="$(MSBuildThisFileDirectory)obj/audio" />
+        <Exec Command="&quot;$(EmscriptenSdkToolsPath)bin/clang++&quot; $(_AudioMixerCompile) -c &quot;$(_AudioMixerDir)ajiva_mixer.cpp&quot; -o &quot;$(_AudioMixerObject)&quot;" />
+        <Exec Command="&quot;$(EmscriptenSdkToolsPath)bin/wasm-ld&quot; $(_AudioMixerLink) &quot;$(_AudioMixerObject)&quot; -o &quot;$(_AudioMixerModule)&quot;" />
+    </Target>
+    <Target Name="_AddAudioMixer" DependsOnTargets="_CompileAudioMixer" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets">
+        <ItemGroup>
+            <Content Include="wwwroot/ajiva_mixer.wasm" Condition="'$(_AudioMixerIsContent)' != 'true'" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="_CheckEmdawnwebgpu" BeforeTargets="Build">
+        <Error Condition="!Exists('$(AjivaEmdawnwebgpuDir)webgpu_dawn.a')"
+               Text="emdawnwebgpu is missing from $(AjivaEmdawnwebgpuDir). Build it with: pwsh Engine/Native/emdawnwebgpu.ps1" />
+    </Target>
+</Project>

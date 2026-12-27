@@ -1,8 +1,8 @@
 using System.Numerics;
-using Client.Audio;
-using Client.Game;
-using Common.Assets;
-using Common.Physics;
+using Engine.Client.Audio;
+using Engine.Client.Core.Game;
+using Engine.Common.Core.Assets;
+using Engine.Common.Physics;
 
 namespace AimArena.Client;
 

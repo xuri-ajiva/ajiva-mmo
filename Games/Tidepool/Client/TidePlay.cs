@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.Numerics;
-using Client.Common;
-using Client.Game;
-using Client.Networking;
-using Common.Systems;
+using Engine.Client.Renderer.ClientCommon;
+using Engine.Client.Core.Game;
+using Engine.Client.Core.Networking;
+using Engine.Common.Core.Systems;
 
 namespace Tidepool.Client;
 

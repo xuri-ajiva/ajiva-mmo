@@ -1,8 +1,8 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Common.Ecs;
-using Common.Networking.Rpc;
-using Common.Physics;
+using Engine.Common.Core.Ecs;
+using Engine.Common.Core.Networking.Rpc;
+using Engine.Common.Physics;
 using Microsoft.Extensions.Logging;
 
 namespace AimArena.Server;

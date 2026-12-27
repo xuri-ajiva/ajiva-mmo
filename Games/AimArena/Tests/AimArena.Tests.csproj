@@ -4,7 +4,6 @@
         <OutputType>Exe</OutputType>
         <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
         <IsPackable>false</IsPackable>
-        <RootNamespace>AimArena.Tests</RootNamespace>
     </PropertyGroup>
 
     <ItemGroup>
@@ -12,16 +11,15 @@
     </ItemGroup>
 
     <ItemGroup>
-        <ProjectReference Include="..\Shared\AimArena.Shared.csproj"/>
-        <ProjectReference Include="..\Server\AimArena.Server.csproj"/>
-        <ProjectReference Include="..\Client\AimArena.Client.csproj"/>
-        <ProjectReference Include="..\..\..\Client.Audio\Client.Audio.csproj"/>
-        <ProjectReference Include="..\..\..\Server\Server.csproj"/>
+        <ProjectReference Include="../Shared/AimArena.Shared.csproj"/>
+        <ProjectReference Include="../Server/AimArena.Server.csproj"/>
+        <ProjectReference Include="../Client/AimArena.Client.csproj"/>
+        <ProjectReference Include="../../../Engine/Client/Audio/Audio.csproj"/>
+        <ProjectReference Include="../../../Engine/Server/GameServer/GameServer.csproj"/>
     </ItemGroup>
 
     <ItemGroup>
-        <Compile Include="..\..\..\Common\GlobalUsings.cs" Link="GlobalUsings.cs"/>
-        <Compile Include="..\..\..\Server.Tests\Scenes\SceneCluster.cs" Link="SceneCluster.cs"/>
+        <Compile Include="../../../Tests/Server/Scenes/SceneCluster.cs" Link="SceneCluster.cs"/>
     </ItemGroup>
 
 </Project>

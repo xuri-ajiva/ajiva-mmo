@@ -60,6 +60,6 @@
     <PackageVersion Include="xunit.v3.mtp-v2" Version="4.0.3" />
     <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
-  <!-- Conditional so native/build.cs, which writes this file, still runs when it is missing. -->
-  <Import Project="native/Natives.props" Condition="Exists('native/Natives.props')" />
+  <!-- Conditional so Engine/Native/build.cs, which writes this file, still runs when it is missing. -->
+  <Import Project="Engine/Native/Natives.props" Condition="Exists('Engine/Native/Natives.props')" />
 </Project>
