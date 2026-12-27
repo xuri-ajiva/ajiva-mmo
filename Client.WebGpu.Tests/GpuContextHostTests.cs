@@ -7,6 +7,9 @@ using WebGpuSharp;
 
 namespace Client.WebGpu.Tests;
 
+/// <summary>Not beside other tests: one counts the GPU objects of the whole process.</summary>
+[CollectionDefinition(nameof(GpuContextHostTests), DisableParallelization = true)]
+[Collection(nameof(GpuContextHostTests))]
 public sealed class GpuContextHostTests
 {
     private static HostApplicationBuilder CreateBuilder(params KeyValuePair<string, string?>[] settings)
