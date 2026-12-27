@@ -2,6 +2,7 @@ using System.Net.Sockets;
 using Aspire.Hosting.ApplicationModel;
 using Common.Games;
 using Common.Networking.Link;
+using Common.Networking.Link.Auth;
 using Common.Networking.Rpc;
 using Common.Networking.Transport.Quic;
 using Microsoft.Extensions.Configuration;
@@ -40,8 +41,10 @@ public static class AjivaCluster
         var clients = builder.Configuration.GetSection("Clients").Get<ClientOptions>() ?? new ClientOptions();
         var assets = builder.Configuration.GetSection("Assets").Get<AssetOptions>() ?? new AssetOptions();
 
-        // One Link token key per run. Every process that gets it can mint its own access token, so only cluster processes
-        // and tools get it; game clients connect without a token (role Public).
+        // Every process that gets the Link token key can mint its own access token, so only cluster processes and tools
+        // get it; game clients connect without a token (role Public). A deployment gets a key of its own.
+        if (builder.ExecutionContext.IsRunMode)
+            builder.Configuration["Parameters:link-token-key"] ??= LocalClusterKey.GetOrCreate();
         var linkTokenKey = builder.AddParameter("link-token-key",
             new GenerateParameterDefault { MinLength = 48, Special = false }, secret: true);
 

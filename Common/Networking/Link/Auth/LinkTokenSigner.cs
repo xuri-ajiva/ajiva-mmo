@@ -13,7 +13,7 @@ public interface ILinkTokenIssuer
 
 /// <summary>
 /// HMAC-SHA256 signed tokens with an expiry. Every holder of the key can mint any token, so the key is a cluster
-/// secret: the Aspire app host generates one per run and hands it to every process it launches.
+/// secret: the Aspire app host hands it to every process it launches, see <see cref="LocalClusterKey"/>.
 /// </summary>
 /// <remarks>
 /// Format (little endian): roles u8, expiry i64 (Unix seconds), grant count u16, then one system id u64 per grant,

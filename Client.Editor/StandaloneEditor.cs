@@ -16,6 +16,7 @@ using Client.LayerSystem;
 using Client.WebGpu;
 using Client.Wgsl;
 using Common;
+using Common.Networking.Link.Auth;
 using Common.Assets;
 using Common.Config;
 using Common.Networking.Rpc;
@@ -76,6 +77,7 @@ if (builder.Configuration[EditorPaths.ConfigurationKey] is { Length: > 0 } folde
     EditorPaths.Open(EditorPaths.ProjectIn(folder), logging.CreateLogger(nameof(EditorPaths)));
 }
 
+builder.Configuration.UseLocalClusterKey(builder.Configuration["Assets:Address"], builder.Configuration["ClientConfiguration:ClusterManagerAddress"]);
 builder.AddServiceDefaults();
 builder.Services.AddSingleton(logWidget);
 var window = builder.Configuration.GetSection("Window").Get<WindowConfig>() ?? new WindowConfig();

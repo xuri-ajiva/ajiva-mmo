@@ -32,7 +32,7 @@ internal static class CookCommand
         "       cook <folder> <target> [--source <folder>] [--scale <factor>] [--bc7 <0-4>] [--max-resolution <px>] [--strict] [--allow-new-tags]\n" +
         "       cook --shaders <target>   (the shaders this editor was built with)\n" +
         "target: --store <folder>     write the store folder directly (fails while an asset server serves it)\n" +
-        "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (needs Link__TokenKey)\n" +
+        "        --server <address>   publish to an asset server, e.g. quic://localhost:7779 (on another computer: needs Link__TokenKey)\n" +
         "        --max-resolution     cap texture longer edge in pixels (default 4096, 0 for uncapped)\n" +
         "        --strict             treat cook warnings (missing .mtl or textures) as errors\n" +
         "        --allow-new-tags     accept level tags not listed in ajiva.project.json\n" +

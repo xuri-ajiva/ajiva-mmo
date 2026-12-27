@@ -111,6 +111,7 @@ internal sealed class ServerCookTarget : CookTarget
     public static async Task<ServerCookTarget> ConnectAsync(string address, ILoggerFactory loggers, CancellationToken token)
     {
         var configuration = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+        configuration.UseLocalClusterKey(address);
         var services = new ServiceCollection()
             .AddSingleton(loggers)
             .AddLogging()
@@ -130,7 +131,8 @@ internal sealed class ServerCookTarget : CookTarget
         {
             var issuer = services.GetService<ILinkTokenIssuer>() ?? throw new CookTargetException(
                 $"Publishing needs the Management role: set {LinkTokenSigner.ConfigurationKey.Replace(":", "__")} " +
-                "to the cluster's token key (the Aspire app host shows it as the parameter link-token-key).");
+                "to the cluster's token key (the Aspire app host shows it as the parameter link-token-key). " +
+                "Only clusters on this computer are found without it.");
             link = services.GetRequiredService<LinkEndpointFactory>().CreateClient();
             link.AccessToken = issuer.Issue(new LinkTokenClaims(LinkRole.Management, []), TokenLifetime);
             link.HandlePacketsAsync();
