@@ -278,5 +278,13 @@ namespace WgslGenerator
             category: Category,
             defaultSeverity: DiagnosticSeverity.Warning,
             isEnabledByDefault: true);
+
+        public static readonly DiagnosticDescriptor ReferenceParameterRule = new(
+            id: "WGSL035",
+            title: "Reference Parameter",
+            messageFormat: "Parameter '{0}' is passed by reference, which WGSL parameters can't be; return the new value instead",
+            category: Category,
+            defaultSeverity: DiagnosticSeverity.Error,
+            isEnabledByDefault: true);
     }
 }

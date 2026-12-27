@@ -1216,6 +1216,9 @@ internal class WgslVisitor : CSharpSyntaxVisitor
             Visit(attribute);
         }
 
+        if (node.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.RefKeyword) || modifier.IsKind(SyntaxKind.OutKeyword)))
+            Report(WgslGeneratorRules.ReferenceParameterRule, node.GetLocation(), node.Identifier.Text);
+
         Write($"{node.Identifier.Text}: {_typemapper.Map(node.Type!)}");
     }
 
@@ -1232,6 +1235,14 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         WriteLine("}");
     }
 
+    /// <summary>What an assignment to one of its parts changes: <c>a</c> for <c>a.B[1].C</c>.</summary>
+    private static ExpressionSyntax AssignedVariable(ExpressionSyntax target) => target switch
+    {
+        ElementAccessExpressionSyntax element => AssignedVariable(element.Expression),
+        MemberAccessExpressionSyntax member => AssignedVariable(member.Expression),
+        _ => target,
+    };
+
     public override void VisitLocalDeclarationStatement(LocalDeclarationStatementSyntax node)
     {
         // find if the variable is updated later
@@ -1239,7 +1250,7 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         var variableName = variable.Identifier.Text;
 
         var updated = node.Parent!.DescendantNodes().OfType<AssignmentExpressionSyntax>()
-            .Any(a => (a.Left is ElementAccessExpressionSyntax element ? element.Expression : a.Left).ToString() == variableName);
+            .Any(a => AssignedVariable(a.Left).ToString() == variableName);
 
         // ((IdentifierNameSyntax)((InvocationExpressionSyntax)variable.Initializer.Value).Expression).Identifier.Text
         updated |= variable.Initializer is
@@ -1463,6 +1474,9 @@ internal class WgslVisitor : CSharpSyntaxVisitor
         }
 
         Write(methodName);
+        // The only function whose result type doesn't follow from its arguments.
+        if (methodName == "bitcast" && node.Expression is GenericNameSyntax { TypeArgumentList.Arguments: [var target, ..] })
+            Write($"<{_typemapper.Map(target)}>");
 
         Write("(");
         for (var index = 0;
