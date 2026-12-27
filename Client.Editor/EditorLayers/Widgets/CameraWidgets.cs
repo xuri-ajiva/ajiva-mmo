@@ -6,27 +6,8 @@ using Hexa.NET.ImGui;
 namespace Client.Editor.EditorLayers.Widgets;
 
 /// <summary>Walking or flying, detaching the camera, and what of the physics to draw.</summary>
-internal sealed class CameraWidgets(PlayerCamera camera, WalkingPlayer player, PhysicsDebugView debug) : IEditorWidget
+internal sealed class CameraWidgets(PlayerCamera camera, WalkingPlayer player, PhysicsDebugView debug)
 {
-    private bool _windowOpen = true;
-
-    public void RenderMenu()
-    {
-        if (!ImGui.BeginMenu("Camera")) return;
-        ImGui.MenuItem("Camera and debug view", string.Empty, ref _windowOpen);
-        ImGui.EndMenu();
-    }
-
-    public void Render()
-    {
-        if (!_windowOpen) return;
-
-        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
-        if (ImGui.Begin("Camera", ref _windowOpen))
-            RenderContent();
-
-        ImGui.End();
-    }
 
     internal void RenderContent()
     {

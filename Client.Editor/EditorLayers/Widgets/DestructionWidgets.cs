@@ -18,35 +18,14 @@ internal sealed class DestructionWidgets(
     ClientPhysicsSystem physics,
     ClientDestruction destruction,
     NClientEcsWorld world,
-    ICamera camera) : IEditorWidget
+    ICamera camera)
 {
     /// <summary>How far aiming and beams reach.</summary>
     private const f32 Reach = 200;
 
-    private bool _windowOpen = true;
     private i32 _width = 6, _depth = 6, _rows = 3;
     private f32 _beamRadius = 0.6f, _tiltDegrees = 20;
     private string _status = "";
-
-    public void RenderMenu()
-    {
-        if (!ImGui.BeginMenu("Physics"))
-            return;
-        ImGui.MenuItem("Destruction", string.Empty, ref _windowOpen);
-        ImGui.EndMenu();
-    }
-
-    public void Render()
-    {
-        if (!_windowOpen)
-            return;
-
-        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
-        if (ImGui.Begin("Destruction", ref _windowOpen))
-            RenderContent();
-
-        ImGui.End();
-    }
 
     internal void RenderContent()
     {

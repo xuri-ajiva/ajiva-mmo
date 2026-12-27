@@ -20,7 +20,7 @@ public class AssetWidgets(
     Scene scene,
     GpuUploadQueue uploads,
     ResourceManager resources,
-    ILogger<AssetWidgets> logger) : IEditorWidget, IEditorWidgetStatusRight
+    ILogger<AssetWidgets> logger)
 {
     private const i32 MaxDownloadsShown = 64;
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(250);
@@ -28,20 +28,11 @@ public class AssetWidgets(
     private static readonly Vector4 Bad = new(.9f, .4f, .4f, 1f);
     private static readonly Vector4 Busy = new(.9f, .8f, .4f, 1f);
 
-    private bool _windowOpen;
     private i64 _lastRefresh;
     private AssetClientStats _stats;
     private AssetDownloadInfo[] _downloads = [];
     private List<AssetResourceInfo> _resources = [];
     private Task<i32>? _cacheCount;
-
-    public void RenderMenu()
-    {
-        if (!ImGui.BeginMenu("Assets"))
-            return;
-        ImGui.MenuItem("Asset Client", string.Empty, ref _windowOpen);
-        ImGui.EndMenu();
-    }
 
     public void RenderStatusRight()
     {
@@ -50,18 +41,6 @@ public class AssetWidgets(
         ImGui.TextColored(stats.Connected ? Good : Bad, stats.QueuedBlobs > 0
             ? $"Assets: {stats.QueuedBlobs} downloading"
             : stats.Connected ? "Assets: online" : "Assets: offline");
-    }
-
-    public void Render()
-    {
-        if (!_windowOpen)
-            return;
-
-        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
-        if (ImGui.Begin("Asset Client", ref _windowOpen))
-            RenderContent();
-
-        ImGui.End();
     }
 
     internal void RenderContent()

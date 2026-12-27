@@ -10,33 +10,16 @@ namespace Client.Editor.EditorLayers.Widgets;
 /// <summary>ImGui control window for the GPU particle system, presets, and P8c debris fields.</summary>
 public sealed class ParticleWidgets(
     Instanced3dDeferredRenderer renderer,
-    ICamera camera) : IEditorWidget
+    ICamera camera)
 {
     private static readonly ParticleEffectKind[] AllEffects = Enum.GetValues<ParticleEffectKind>();
     private static readonly string[] DebrisKindLabels = ["Rock", "Brick", "Glass"];
     private static readonly string[] DebrisMotionLabels = ["Still", "Settling", "Whirl"];
 
-    private bool _windowOpen;
     private f32 _spawnDistance = 5f;
     private f32 _scale = 1f;
     private i32 _debrisKind;
     private i32 _debrisMotion = 1; // Settling
-
-    public void Render()
-    {
-        var particles = renderer.Particles;
-        particles.ReadStats = _windowOpen;
-        if (!_windowOpen) return;
-
-        if (ImGui.Begin("Particles", ref _windowOpen))
-        {
-            RenderSettingsContent(active: true);
-            ImGui.Separator();
-            RenderSpawnersContent();
-        }
-
-        ImGui.End();
-    }
 
     internal void SetStatsActive(bool active) => renderer.Particles.ReadStats = active;
 
@@ -151,14 +134,5 @@ public sealed class ParticleWidgets(
 
                 if (toRemove is { } handle) particles.Remove(handle);
             }
-    }
-
-    public void RenderMenu()
-    {
-        if (ImGui.BeginMenu("Rendering"))
-        {
-            ImGui.MenuItem("Particles", string.Empty, ref _windowOpen);
-            ImGui.EndMenu();
-        }
     }
 }

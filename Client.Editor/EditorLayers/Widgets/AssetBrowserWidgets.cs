@@ -31,7 +31,7 @@ public sealed class AssetBrowserWidgets(
     ResourceManager loader,
     SoundAssets sounds,
     IAudio audio,
-    ILogger<AssetBrowserWidgets> logger) : IEditorWidget, IDisposable
+    ILogger<AssetBrowserWidgets> logger) : IDisposable
 {
     /// <summary>Below the editor's working directory.</summary>
     private const string ExportFolder = "exports";
@@ -48,7 +48,6 @@ public sealed class AssetBrowserWidgets(
     /// <summary>Only assets in this state are listed; null for all.</summary>
     private AssetAvailability? _availability;
 
-    private bool _windowOpen;
     private AssetType _type = AssetType.None;
     private string _filter = "";
     private Task<AssetListing>? _listing;
@@ -74,29 +73,6 @@ public sealed class AssetBrowserWidgets(
 
     /// <summary>What the detail pane shows, built off the frame loop: labelled lines, and source text or a texture if it has any.</summary>
     private sealed record Detail(IReadOnlyList<(string Label, string Value)> Lines, string? Source, TextureBlobHeader? Texture);
-
-    public void RenderMenu()
-    {
-        if (!ImGui.BeginMenu("Assets"))
-            return;
-        if (ImGui.MenuItem("Asset Browser", string.Empty, ref _windowOpen) && _windowOpen && _listing is null)
-            Refresh();
-        ImGui.EndMenu();
-    }
-
-    public void Render()
-    {
-        if (!_windowOpen)
-        {
-            ClearPreview();
-            return;
-        }
-
-        if (ImGui.Begin("Asset Browser", ref _windowOpen))
-            RenderContent();
-
-        ImGui.End();
-    }
 
     internal void SetTypeFilter(AssetType type) => _type = type;
 

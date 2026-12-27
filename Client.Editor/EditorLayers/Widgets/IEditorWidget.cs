@@ -13,11 +13,6 @@ public interface IQuitGuard
     bool HoldsQuit();
 }
 
-public interface IEditorWidgetStatusLeft
-{
-    void RenderStatusLeft();
-}
-
 public interface IEditorWidgetStatusCenter
 {
     void RenderStatusCenter();

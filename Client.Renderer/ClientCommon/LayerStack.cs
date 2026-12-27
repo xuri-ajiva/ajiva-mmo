@@ -1,4 +1,4 @@
-﻿using System.Reflection;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Common;
 using Common.Systems;
@@ -99,27 +99,6 @@ public class LayerStack : IDisposable, IHostedLifecycleService
         _layers.Add(service);
         if (Attached)
             service.Attach();
-    }
-
-    public void CreateLayer(Type layerType)
-    {
-        if (_scope.ServiceProvider.GetService(layerType) is IAjivaLayer layer)
-            PushLayer(layer);
-    }
-
-    public void PopLayer<T>() where T : IAjivaLayer
-    {
-        var layer = _layers.OfType<T>().FirstOrDefault();
-        if (layer is null) return;
-
-        layer.Detach();
-        _layers.Remove(layer);
-    }
-
-    public void Remove(IAjivaLayer layerToRemove)
-    {
-        layerToRemove.Detach();
-        _layers.Remove(layerToRemove);
     }
 
     public void Dispose()

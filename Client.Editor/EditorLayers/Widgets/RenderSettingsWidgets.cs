@@ -18,7 +18,7 @@ namespace Client.Editor.EditorLayers.Widgets;
 public sealed class RenderSettingsWidgets(
     Instanced3dDeferredRenderer renderer,
     ResourceManager loader,
-    ILogger<RenderSettingsWidgets> logger) : IEditorWidget, IDisposable
+    ILogger<RenderSettingsWidgets> logger) : IDisposable
 {
     private static readonly Vector4 Muted = new(.6f, .6f, .6f, 1f);
     private static readonly u32[] MapSizes = [1024, 2048, 4096];
@@ -33,23 +33,8 @@ public sealed class RenderSettingsWidgets(
 
     private readonly Dictionary<string, double> _milliseconds = [];
     private (double InPasses, double Frame)? _frame;
-    private bool _windowOpen = true;
     private bool _measure = true;
     private GpuTimer? _timer;
-
-    public void Render()
-    {
-        UpdateTimer(_windowOpen && _measure);
-        renderer.CountMeshlets = _windowOpen;
-        renderer.ReadExposure = _windowOpen;
-        if (!_windowOpen) return;
-
-        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
-        if (ImGui.Begin("Render Settings", ref _windowOpen))
-            RenderContent(active: true);
-
-        ImGui.End();
-    }
 
     internal void SetActive(bool active)
     {
@@ -80,15 +65,6 @@ public sealed class RenderSettingsWidgets(
         RenderColorGrading();
         RenderCameraLook();
         RenderAllPasses();
-    }
-
-    public void RenderMenu()
-    {
-        if (ImGui.BeginMenu("Rendering"))
-        {
-            ImGui.MenuItem("Render Settings", string.Empty, ref _windowOpen);
-            ImGui.EndMenu();
-        }
     }
 
     private void RenderMeasurement()

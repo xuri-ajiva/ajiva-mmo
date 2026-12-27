@@ -3,7 +3,7 @@ using Client.Common;
 namespace Client.Desktop;
 
 /// <summary>
-/// Whether the client's own panels (log, layers, connection, frame times) are around the scene, or the scene has the
+/// Whether the client's own panels (log and connection) are around the scene, or the scene has the
 /// whole window. A client registers it if they can be hidden; the editor doesn't.
 /// </summary>
 public sealed class DebugPanels

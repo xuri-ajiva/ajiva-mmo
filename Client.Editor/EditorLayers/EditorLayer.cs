@@ -88,14 +88,6 @@ public class EditorLayer(IEnumerable<IEditorWidget> widgets, ILogger<EditorLayer
     private f32 _widthRight;
 
 
-    private void LeftStatus()
-    {
-        foreach (var widget in _widgets.OfType<IEditorWidgetStatusLeft>())
-        {
-            widget.RenderStatusLeft();
-        }
-    }
-
     private void CenterStatus()
     {
         foreach (var widget in _widgets.OfType<IEditorWidgetStatusCenter>())
@@ -136,20 +128,7 @@ public class EditorLayer(IEnumerable<IEditorWidget> widgets, ILogger<EditorLayer
         var totalWidth = ImGui.GetContentRegionAvail().X;
         var spacing = ImGui.GetStyle().ItemSpacing.X;
 
-        ImGui.BeginGroup();
-        LeftStatus();
-        ImGui.EndGroup();
-
-        var leftSectionEnd = ImGui.GetItemRectMax().X;
-
-        // Formula: (Total / 2) - (Half of Center Width)
-        var centerTargetX = (totalWidth / 2.0f) - (_widthCenter / 2.0f);
-
-        // Safety: Don't let Center overlap Left
-        if (centerTargetX < (leftSectionEnd + spacing))
-            centerTargetX = leftSectionEnd + spacing;
-
-        ImGui.SetCursorPosX(centerTargetX);
+        ImGui.SetCursorPosX(Math.Max(spacing, (totalWidth - _widthCenter) / 2));
 
         ImGui.BeginGroup();
         CenterStatus();

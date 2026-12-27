@@ -9,38 +9,17 @@ namespace Client.Editor.EditorLayers.Widgets;
 /// Cooks prefabs and models from source files and publishes them to the asset server (<see cref="SourcePublisher"/>),
 /// on request or whenever the files change. Clients following the catalog show the result at once.
 /// </summary>
-internal sealed class PublishWidgets(SourcePublisher publisher) : IEditorWidget
+internal sealed class PublishWidgets(SourcePublisher publisher)
 {
     private static readonly Vector4 Good = new(.5f, .9f, .5f, 1f);
     private static readonly Vector4 Bad = new(.9f, .4f, .4f, 1f);
 
-    private bool _windowOpen;
     private string _path = publisher.ConfiguredInput.Path;
     private string _source = publisher.ConfiguredInput.Source ?? "";
     private string _key = publisher.ConfiguredInput.Key ?? "";
     private f32 _scale = publisher.ConfiguredInput.Scale;
     private i32 _quality = publisher.ConfiguredInput.Bc7UberLevel;
     private string? _watchError;
-
-    public void RenderMenu()
-    {
-        if (!ImGui.BeginMenu("Assets"))
-            return;
-        ImGui.MenuItem("Publish Sources", string.Empty, ref _windowOpen);
-        ImGui.EndMenu();
-    }
-
-    public void Render()
-    {
-        if (!_windowOpen)
-            return;
-
-        // End must follow every Begin, also when Begin returns false (collapsed, or a hidden dock tab).
-        if (ImGui.Begin("Publish Sources", ref _windowOpen))
-            RenderContent();
-
-        ImGui.End();
-    }
 
     internal void RenderContent()
     {

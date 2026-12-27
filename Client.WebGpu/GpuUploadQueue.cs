@@ -99,6 +99,9 @@ public sealed class GpuUploadQueue : IDisposable
         }
     }
 
+    /// <summary>What the last <see cref="RunFrame"/> returned. Render thread only.</summary>
+    public UploadFrame LastFrame { get; private set; }
+
     /// <summary>The frame's Upload stage. Render thread only.</summary>
     public UploadFrame RunFrame()
     {
@@ -118,7 +121,8 @@ public sealed class GpuUploadQueue : IDisposable
         uploads += Interlocked.Exchange(ref _immediateUploads, 0);
         bytes += Interlocked.Exchange(ref _immediateBytes, 0);
         frameTicks += Interlocked.Exchange(ref _immediateTicks, 0);
-        return new UploadFrame(uploads, bytes, uploads == 0 ? 0 : Stopwatch.GetElapsedTime(0, frameTicks).TotalMilliseconds);
+        return LastFrame = new UploadFrame(uploads, bytes,
+            uploads == 0 ? 0 : Stopwatch.GetElapsedTime(0, frameTicks).TotalMilliseconds);
     }
 
     private PendingUpload? TakeNext(i32 uploadsSoFar, u64 bytesSoFar)
