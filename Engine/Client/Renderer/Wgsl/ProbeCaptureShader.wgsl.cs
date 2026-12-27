@@ -214,7 +214,7 @@ public partial class ProbeCaptureShader
                 if (i == ubShadow.LightIndex && dot(N, L) > 0.0f)
                 {
                     shadow = ShadowCommon.SunShadow(ubShadow, uShadowMap, uShadowSampler, uGlassMap, uGlassSampler,
-                        P, geometricNormal, L, viewDepth, turn);
+                        P, geometricNormal, L, viewDepth, turn, false);
                 }
 
                 color += ShaderCommon.ShadePbr(N, V, L, light.Color * shadow, baseColor.rgb, metallic, roughness);

@@ -62,7 +62,7 @@ public static partial class ShadowCommon
     /// </summary>
     public static vec3 SampleCascade(ShadowUniforms ubShadow, texture_depth_2d_array uShadowMap,
         sampler_comparison uShadowSampler, texture_2d_array<f32> uGlassMap, sampler uGlassSampler,
-        u32 cascade, vec3 P, vec3 geometricNormal, vec3 L, f32 turn)
+        u32 cascade, vec3 P, vec3 geometricNormal, vec3 L, f32 turn, bool receiverIsGlass)
     {
         // Each sample lies this much further around the centre than the last (Vogel's spiral).
         const f32 goldenAngle = 2.39996323f;
@@ -140,12 +140,18 @@ public static partial class ShadowCommon
         var light = vec3(reached);
         if (reached > 0.0f && (ubShadow.GlassCascades & (1u << (i32)cascade)) != 0u)
         {
-            // Alpha is how far the glass nearest to the sun is above the map's far end. The bias keeps glass from
-            // tinting itself: its own texels are twice as wide, and the height is a 16-bit float.
+            // Alpha is how far the glass nearest to the sun is above the map's far end. The receiver's plane runs
+            // through every sample, so only glass itself needs a bias, against its own tint: a sample sees texels up
+            // to two of the shadow map's away. The factor covers the 16-bit float.
             const f32 glassSearchCount = 8.0f;
             const f32 glassCount = 12.0f;
             var height = 1.0f - depth;
-            var lowest = height * 1.001f + texel * 2.0f * (1.0f + length(slope)) / range;
+            var lowest = height * 1.001f;
+            if (receiverIsGlass)
+            {
+                lowest += texel * 2.0f * (1.0f + length(slope)) / range;
+            }
+
             var highest = 0.0f;
             // Everything the search finds; where that is all the same there is no edge to soften.
             var least = vec4(1.0f);
@@ -156,6 +162,7 @@ public static partial class ShadowCommon
                 var angle = i * goldenAngle + turn;
                 var offset = vec2(cos(angle), sin(angle)) * (i / glassSearchCount * search * ubShadow.InverseMapSize);
                 var glass = textureSampleLevel(uGlassMap, uGlassSampler, uv + offset, cascade, 0.0f);
+                glass.a += dot(depthPerUv, offset); // Against the plane: as if the receiver were at one height.
                 highest = max(highest, glass.a);
                 least = min(least, glass);
                 most = max(most, glass);
@@ -167,23 +174,44 @@ public static partial class ShadowCommon
             }
             else if (highest > lowest)
             {
+                // Light and tint belong together: what comes past the edge of a pane is often held back by its frame,
+                // and must not count as white light then.
                 var glassRadius = clamp(ubShadow.SunTangent * (highest - height) * range / texel, 2.0f, widest);
                 var tint = vec3(0.0f);
+                var passed = 0.0f;
                 for (var i = 0.5f; i < glassCount; i += 1.0f)
                 {
                     var angle = i * goldenAngle + turn;
                     var offset = vec2(cos(angle), sin(angle)) * (sqrt(i / glassCount) * glassRadius * ubShadow.InverseMapSize);
-                    var glass = textureSampleLevel(uGlassMap, uGlassSampler, uv + offset, cascade, 0.0f);
-                    if (glass.a > lowest)
+                    var onPlane = dot(depthPerUv, offset);
+                    // Where nothing passes at all, the small share keeps the plain average.
+                    var share = 0.001f + textureSampleCompareLevel(uShadowMap, uShadowSampler, uv + offset, cascade, depth + onPlane);
+                    var heights = textureGather(3, uGlassMap, uGlassSampler, uv + offset, cascade);
+                    var top = max(max(heights.x, heights.y), max(heights.z, heights.w));
+                    if (top + onPlane > lowest)
                     {
-                        tint = tint + glass.rgb;
-                        continue;
+                        // The filter mixes in white and height 0 where there is no glass, so the height tells how much.
+                        // Taken out again, a pane reaches a little under its frame instead of ending in a white line.
+                        var glass = textureSampleLevel(uGlassMap, uGlassSampler, uv + offset, cascade, 0.0f);
+                        var covered = glass.a / top;
+                        if (covered > 0.1f)
+                        {
+                            tint += clamp((glass.rgb - 1.0f) / covered + 1.0f, vec3(0.0f), vec3(1.0f)) * share;
+                        }
+                        else
+                        {
+                            tint += vec3(share);
+                        }
+                    }
+                    else
+                    {
+                        tint += vec3(share);
                     }
 
-                    tint = tint + vec3(1.0f);
+                    passed += share;
                 }
 
-                light = light * tint / glassCount;
+                light = light * tint / passed;
             }
         }
 
@@ -196,7 +224,7 @@ public static partial class ShadowCommon
     /// </summary>
     public static vec3 SunShadow(ShadowUniforms ubShadow, texture_depth_2d_array uShadowMap,
         sampler_comparison uShadowSampler, texture_2d_array<f32> uGlassMap, sampler uGlassSampler,
-        vec3 P, vec3 geometricNormal, vec3 L, f32 viewDepth, f32 turn)
+        vec3 P, vec3 geometricNormal, vec3 L, f32 viewDepth, f32 turn, bool receiverIsGlass)
     {
         var count = ubShadow.CascadeCount;
         if (ubShadow.Enabled == 0u)
@@ -226,7 +254,7 @@ public static partial class ShadowCommon
 
         var sliceEnd = ForCascade(ubShadow.SplitFar, cascade);
         var shadow = SampleCascade(ubShadow, uShadowMap, uShadowSampler, uGlassMap, uGlassSampler,
-            cascade, P, geometricNormal, L, turn);
+            cascade, P, geometricNormal, L, turn, receiverIsGlass);
         var fade = (sliceEnd - viewDepth) / max((sliceEnd - sliceStart) * ubShadow.BlendFraction, 1e-4f);
         if (fade < 1.0f)
         {
@@ -234,7 +262,7 @@ public static partial class ShadowCommon
             if (cascade + 1u < count)
             {
                 next = SampleCascade(ubShadow, uShadowMap, uShadowSampler, uGlassMap, uGlassSampler,
-                    cascade + 1u, P, geometricNormal, L, turn);
+                    cascade + 1u, P, geometricNormal, L, turn, receiverIsGlass);
             }
 
             shadow = mix(next, shadow, clamp(fade, 0.0f, 1.0f));

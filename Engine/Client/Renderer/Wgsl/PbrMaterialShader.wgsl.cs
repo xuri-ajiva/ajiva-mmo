@@ -400,7 +400,7 @@ public partial class PbrMaterialShader
                 if (lightIndex == ubShadow.LightIndex && dot(N, L) > 0.0f)
                 {
                     shadow = ShadowCommon.SunShadow(ubShadow, uShadowMap, uShadowSampler, uGlassMap, uGlassSampler,
-                        P, geometricNormal, L, viewDepth, turn);
+                        P, geometricNormal, L, viewDepth, turn, false);
                 }
 
                 if (layered)

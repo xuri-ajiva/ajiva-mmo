@@ -468,7 +468,7 @@ public partial class PbrForwardShader
                 if (lightIndex == ubShadow.LightIndex && dot(N, L) > 0.0f)
                 {
                     shadow = ShadowCommon.SunShadow(ubShadow, uShadowMap, uShadowSampler, uGlassMap, uGlassSampler,
-                        P, geometricNormal, L, viewDepth, turn);
+                        P, geometricNormal, L, viewDepth, turn, material.AlphaMode == 2u /* Blend */);
                 }
 
                 if (layered)
