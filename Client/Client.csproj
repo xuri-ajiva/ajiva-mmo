@@ -12,6 +12,8 @@
         <Features>InterceptorsPreview</Features>
         <InterceptorsPreviewNamespaces>$(InterceptorsPreviewNamespaces);Microsoft.AspNetCore.Http.Generated;Client.Generated;System.Runtime.CompilerServices;Interception</InterceptorsPreviewNamespaces>
         <OutputType>Library</OutputType>
+        <!-- Written while running; dotnet watch would follow them. -->
+        <DefaultItemExcludes>$(DefaultItemExcludes);Cache/**;Logs/**</DefaultItemExcludes>
     </PropertyGroup>
 
     <ItemGroup>

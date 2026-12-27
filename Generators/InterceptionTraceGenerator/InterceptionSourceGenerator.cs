@@ -57,9 +57,16 @@ public class InterceptionSourceGenerator : IIncrementalGenerator
             .CreateSyntaxProvider((node, token) => FilterNode(node),
                 (syntaxContext, token) => syntaxContext);
 
+        // For dotnet watch: an interceptor is tied to the line of its call, so a line added above would delete it under
+        // the running code.
+        var isOff = context.AnalyzerConfigOptionsProvider.Select((options, _) =>
+            options.GlobalOptions.TryGetValue("build_property.TraceCalls", out var value) && value == "false");
+
         // Generate the source code.
-        context.RegisterSourceOutput(context.CompilationProvider.Combine(provider.Collect()),
-            ((ctx, t) => GenerateCode(ctx, t.Left, t.Right)));
+        context.RegisterSourceOutput(context.CompilationProvider.Combine(provider.Collect()).Combine(isOff), (ctx, t) =>
+        {
+            if (!t.Right) GenerateCode(ctx, t.Left.Left, t.Left.Right);
+        });
     }
 
     private static bool FilterNode(SyntaxNode node)

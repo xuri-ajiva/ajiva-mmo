@@ -14,6 +14,8 @@
   <ItemGroup>
     <!-- Which GPU library WgslGenerator's binding helpers target; WebGpuSharp (the default) is the only one so far. -->
     <CompilerVisibleProperty Include="WgslGeneratorApi" />
+    <!-- false leaves out the tracing of InterceptionTraceGenerator. -->
+    <CompilerVisibleProperty Include="TraceCalls" />
   </ItemGroup>
   <!-- Per-developer switches such as AjivaNativeDawn=debug; see native/Natives.local.props.example. -->
   <Import Project="native/Natives.local.props" Condition="Exists('native/Natives.local.props')" />

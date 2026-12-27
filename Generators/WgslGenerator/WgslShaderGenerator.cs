@@ -312,7 +312,8 @@ public class WgslShaderGenerator : IIncrementalGenerator
             var shaderMembers = new List<MemberDeclarationSyntax>
             {
                 ParseMemberDeclaration($"private string? {ReplacementSource};")!,
-                ParseMemberDeclaration($"private const string CompiledShaderSource = {compiledSourceExpr};")!,
+                // Not a const: dotnet watch can't change one without a restart.
+                ParseMemberDeclaration($"private static string CompiledShaderSource => {compiledSourceExpr};")!,
                 ParseMemberDeclaration($"public string {ShaderSource} => {ReplacementSource} ?? CompiledShaderSource;")!,
                 ParseMemberDeclaration(
                     $"public ReadOnlySpan<int> ShaderSourceMap => {ReplacementSource} is null ? CompiledSourceMap : default;")!,
