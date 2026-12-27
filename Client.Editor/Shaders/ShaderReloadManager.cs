@@ -1,7 +1,10 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
+using System.Security.Cryptography;
 using System.Threading.Channels;
 using Client.WebGpu;
 using Client.Wgsl;
@@ -12,48 +15,87 @@ using WebGpuSharp;
 namespace Client.Editor.Shaders;
 
 /// <summary>
-/// Compiles shaders from their C# sources, and again on each change of them. Until then it serves those of the build.
+/// Compiles shaders from their C# sources: as a hosted service on each change of them, or when
+/// <see cref="ReloadChangedAsync"/> is called. Serves those of the build while their sources are the same.
 /// </summary>
 [RequiresUnreferencedCode("Calls System.Runtime.Loader.AssemblyLoadContext.LoadFromStream(Stream)")]
-public class ShaderReloadManager : IHostedService, IShaderManager
+public sealed class ShaderReloadManager : IHostedService, IShaderManager, IDisposable
 {
+    private const string Files = "*.wgsl.cs";
+
     private readonly ILogger<ShaderReloadManager> _logger;
     private readonly IShaderReloadListener? _listener;
+    private readonly GpuContextHost _gpuHost;
+    private readonly string _folder;
+    private readonly string _globalUsings;
 
-    // Read by render threads, replaced by the reload thread.
+    // Read by render threads, replaced by reloads.
     private readonly ConcurrentDictionary<string, IWgslShader> _shaders = [];
     private readonly CompiledShaderManager _compiled = new();
-    private readonly GpuContextHost _gpuHost;
-    private readonly FileSystemWatcher _watcher;
-    private readonly IConfigurationSection _config;
-    private readonly Channel<(string FullPath, i64 ChangedAt)> _shaderChannel;
-    private readonly CancellationTokenSource _cancellationTokenSource;
-    private readonly MemoryStream _assemblyStream;
 
-    private readonly AssemblyLoadContext _assemblyLoadContext;
+    private readonly MemoryStream _assemblyStream = new();
+    private readonly AssemblyLoadContext _assemblyLoadContext = new(nameof(ShaderReloadManager), true);
+    private ShaderCompiler? _compiler;
+    private u32 _counter;
 
-    // One shader file is checked at a time: the reload thread and ValidateShaderFilesAsync share the compiler and the
-    // assembly stream, and publish results in order.
+    // One shader file is checked at a time: reloads and ValidateShaderFilesAsync share the compiler and the assembly
+    // stream, and publish results in order.
     private readonly SemaphoreSlim _checkLock = new(1, 1);
 
-    // Latest result per shader file and the source it came from. Written under _checkLock, read by the editor through
-    // the snapshot.
-    private readonly ConcurrentDictionary<string, (string Source, ShaderValidationResult Result)> _fileResults =
+    // Latest result per shader file and the key of the sources it came from. Written under _checkLock, read by the
+    // editor through the snapshot.
+    private readonly ConcurrentDictionary<string, (string Key, ShaderValidationResult Result)> _fileResults =
         new(StringComparer.OrdinalIgnoreCase);
 
     private volatile ShaderValidationResult[] _fileResultsSnapshot = [];
 
-    private Task _shaderTask = Task.CompletedTask;
-    private ShaderCompiler? _compiler;
-    private u32 _counter = 0;
-    private readonly string _watcherPath;
-    // 1-hop dependency maps between shader files and the [GenerateWgsl] files they directly import.
-    private readonly Dictionary<string, string[]> _shaderImports = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, HashSet<string>> _importDependents = new(StringComparer.OrdinalIgnoreCase);
+    // The files each shader imports. Imports can't import others.
+    private readonly ConcurrentDictionary<string, string[]> _imports = new(StringComparer.OrdinalIgnoreCase);
+
+    // Under _reloadLock: the key of the sources each shader was last compiled from, by the build or here, and what is
+    // wrong with those that failed.
+    private readonly SemaphoreSlim _reloadLock = new(1, 1);
+    private readonly Dictionary<string, string> _handled = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, ShaderValidationResult> _failed = new(StringComparer.OrdinalIgnoreCase);
+
+    // When the oldest change was seen that no reload has looked at yet.
+    private readonly Channel<i64> _changes = Channel.CreateBounded<i64>(
+        new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
+
+    private readonly CancellationTokenSource _stopping = new();
+    private FileSystemWatcher? _watcher;
+    private Task _run = Task.CompletedTask;
+
+    /// <param name="environment">Its content root is the <c>Client</c> folder of the sources.</param>
+    public ShaderReloadManager(IHostEnvironment environment, GpuContextHost gpuHost, ILogger<ShaderReloadManager> logger,
+        IShaderReloadListener? listener = null)
+    {
+        _listener = listener;
+        _gpuHost = gpuHost;
+        _logger = logger;
+        var repository = Path.GetFullPath(Path.Combine(environment.ContentRootPath, ".."));
+        _folder = Path.Combine(repository, "Client.Renderer", "Wgsl");
+        _globalUsings = Path.Combine(repository, "Common", "GlobalUsings.cs");
+
+        var built = BuiltSources();
+        foreach (var shader in _compiled.Shaders)
+        {
+            if (string.IsNullOrEmpty(shader.ShaderSourceFile)) continue;
+            var path = PathOf(shader.ShaderSourceFile);
+            SetImports(path, shader);
+            _handled[path] = KeyOf(path, built);
+        }
+    }
 
     /// <summary>Every shader of this build, each in the version this process uses now.</summary>
     public IReadOnlyList<IWgslShader> CurrentShaders =>
         [.. _compiled.Shaders.Select(shader => _shaders.GetValueOrDefault(shader.GetType().Name, shader))];
+
+    /// <summary>
+    /// The latest result per shader file, ordered by name: from reloads, including failed compilations, and from
+    /// <see cref="ValidateShaderFilesAsync"/>.
+    /// </summary>
+    public IReadOnlyList<ShaderValidationResult> ShaderFileResults => _fileResultsSnapshot;
 
     public T GetCurrentShader<T>() where T : IWgslShader
     {
@@ -66,188 +108,121 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         return _shaders.TryGetValue(name, out var shader) ? (T)shader : _compiled.GetCurrentShader<T>();
     }
 
-    public ShaderReloadManager(IHostEnvironment environment, IConfiguration config, GpuContextHost gpuHost,
-        ILogger<ShaderReloadManager> logger, IShaderReloadListener? listener = null)
-    {
-        _listener = listener;
-        _gpuHost = gpuHost;
-        _config = config.GetSection(nameof(ShaderReloadManager));
-        _logger = logger;
-        _watcherPath = Path.GetFullPath(Path.Combine(environment.ContentRootPath, _config["Path"] ?? "Shaders"));
-        _watcher = new FileSystemWatcher(_watcherPath)
-        {
-            NotifyFilter = NotifyFilters.LastWrite,
-            Filter = "*.wgsl.cs",
-        };
-        _shaderChannel = Channel.CreateUnbounded<(string, i64)>();
-        _cancellationTokenSource = new CancellationTokenSource();
-        _assemblyStream = new MemoryStream();
-        _assemblyLoadContext = new AssemblyLoadContext(nameof(ShaderReloadManager), true);
-        IndexCompiledImports();
-    }
-
-    private void IndexCompiledImports()
-    {
-        foreach (var shader in _compiled.Shaders)
-        {
-            if (string.IsNullOrEmpty(shader.ShaderSourceFile)) continue;
-            var shaderPath = WatchPathOf(shader.ShaderSourceFile);
-            UpdateShaderImports(shaderPath, shader.ShaderImportFiles);
-        }
-    }
-
-    private string WatchPathOf(string path) => Path.Combine(_watcherPath, Path.GetFileName(path));
-
-    private void UpdateShaderImports(string shaderPath, IReadOnlyList<string> importFiles)
-    {
-        if (_shaderImports.TryGetValue(shaderPath, out var oldImports))
-        {
-            foreach (var oldImport in oldImports)
-            {
-                if (_importDependents.TryGetValue(oldImport, out var dependents))
-                {
-                    dependents.Remove(shaderPath);
-                    if (dependents.Count == 0) _importDependents.Remove(oldImport);
-                }
-            }
-        }
-
-        string[] nextImports = [.. importFiles.Select(WatchPathOf).Distinct(StringComparer.OrdinalIgnoreCase)];
-        _shaderImports[shaderPath] = nextImports;
-        foreach (var importPath in nextImports)
-        {
-            if (!_importDependents.TryGetValue(importPath, out var dependents))
-            {
-                dependents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                _importDependents[importPath] = dependents;
-            }
-
-            dependents.Add(shaderPath);
-        }
-    }
-
-
-    private void OnFileChanged(object sender, FileSystemEventArgs e)
-    {
-        _logger.LogInformation("Shader file changed: {FullPath}", e.FullPath);
-        _shaderChannel.Writer.TryWrite((e.FullPath, Stopwatch.GetTimestamp()));
-    }
-
-
-    private void OnError(object sender, ErrorEventArgs e)
-    {
-        _logger.LogError(e.GetException(), "Error in file watcher");
-    }
-
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _watcher.Changed += OnFileChanged;
-        _watcher.Error += OnError;
+        _watcher = new FileSystemWatcher(_folder) { NotifyFilter = NotifyFilters.LastWrite, Filter = Files };
+        _watcher.Changed += (_, _) => _changes.Writer.TryWrite(Stopwatch.GetTimestamp());
+        _watcher.Error += (_, e) => _logger.LogError(e.GetException(), "Watching {Folder} failed", _folder);
         _watcher.EnableRaisingEvents = true;
-        _logger.LogInformation("Watching Path {Path}", _watcherPath);
+        _logger.LogInformation("Watching the shaders in {Folder}", _folder);
 
-        _shaderTask = ShaderThread();
-        return _shaderTask.IsCompleted ? _shaderTask : Task.CompletedTask;
-    }
-
-    [RequiresAssemblyFiles]
-    private ShaderCompiler GetOrCreateCompiler()
-    {
-        if (_compiler is { } existing) return existing;
-
-        var configurationSection = _config.GetRequiredSection("RequiredFiles");
-        var supportTrees = configurationSection.GetChildren()
-            .Select(file => CSharpSyntaxTree.ParseText(File.ReadAllText(file.Value!)))
-            .ToArray();
-        _compiler = new ShaderCompiler(supportTrees);
-        _logger.LogInformation("Loaded {Count} syntax trees", supportTrees.Length);
-        return _compiler;
-    }
-
-    public Task StopAsync(CancellationToken cancellationToken)
-    {
-        _watcher.EnableRaisingEvents = false;
-        _cancellationTokenSource.Cancel();
+        _changes.Writer.TryWrite(Stopwatch.GetTimestamp()); // They may have changed since the build.
+        _run = Task.Run(() => RunAsync(_stopping.Token), cancellationToken);
         return Task.CompletedTask;
     }
 
-    /// <summary>
-    /// The latest result per shader file, ordered by name: from hot reloads, including failed compilations, and from
-    /// <see cref="ValidateShaderFilesAsync"/>.
-    /// </summary>
-    public IReadOnlyList<ShaderValidationResult> ShaderFileResults => _fileResultsSnapshot;
-
-    private async Task ShaderThread()
+    public async Task StopAsync(CancellationToken cancellationToken)
     {
-        var cancellationToken = _cancellationTokenSource.Token;
-
-        // One save raises several change events; the source last handled tells the repeats apart.
-        Dictionary<string, string> handled = new(StringComparer.OrdinalIgnoreCase);
-        while (!_cancellationTokenSource.IsCancellationRequested)
+        _watcher?.Dispose();
+        await _stopping.CancelAsync();
+        try
         {
-            if (!await _shaderChannel.Reader.WaitToReadAsync(cancellationToken)) continue;
+            await _run;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
 
-            while (_shaderChannel.Reader.TryRead(out var change))
+    public void Dispose()
+    {
+        _watcher?.Dispose();
+        _stopping.Dispose();
+    }
+
+    private async Task RunAsync(CancellationToken token)
+    {
+        await foreach (var changedAt in _changes.Reader.ReadAllAsync(token))
+        {
+            try
             {
-                var (fullPath, changedAt) = change;
-                try
-                {
-                    var source = await File.ReadAllTextAsync(fullPath, cancellationToken);
-                    if (handled.GetValueOrDefault(fullPath) == source) continue;
-                    handled[fullPath] = source;
-
-                    if (IsImportOnlyFile(fullPath, source))
-                    {
-                        await ReloadImportDependentsAsync(fullPath, changedAt, cancellationToken);
-                        continue;
-                    }
-
-                    var (shader, result) =
-                        await CheckFileAsync(fullPath, source, _assemblyLoadContext, cancellationToken);
-                    if (shader is not null && result.IsValid)
-                    {
-                        _shaders[shader.GetType().Name] = shader;
-                        UpdateShaderImports(fullPath, shader.ShaderImportFiles);
-                        _logger.LogInformation("Swapped in shader {Name}", result.ShaderName);
-                        _listener?.OnShaderReloaded(CurrentShaders, changedAt);
-                        continue;
-                    }
-
-                    _logger.LogError("Shader {Name} failed, keeping the current shader", result.ShaderName);
-                    foreach (var line in result.Describe())
-                    {
-                        _logger.LogError("{ShaderMessage:l}", line);
-                    }
-                }
-                catch (Exception e)
-                {
-                    _logger.LogError(e, "Failed to reload shader {FullPath}", fullPath);
-                }
+                await ReloadChangedAsync(changedAt, token);
+            }
+            catch (IOException e)
+            {
+                // The program that writes it isn't done, and there is another event when it is.
+                _logger.LogDebug(e, "A shader file can't be read yet");
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                _logger.LogError(e, "Reloading shaders failed");
             }
         }
     }
 
     /// <summary>
-    /// Compiles and validates the shader files in the watched folder the way hot reload does, without swapping any of
-    /// them in, so the results reflect the files on disk rather than the shaders in use.
+    /// Compiles the shaders whose file, or one it imports, has changed since they were compiled, and swaps in those that
+    /// are valid.
+    /// </summary>
+    /// <param name="changedAt">When the change was seen, as a <see cref="Stopwatch"/> timestamp.</param>
+    /// <returns>What is wrong with the files as they are now; those shaders stay as they were before.</returns>
+    public async Task<IReadOnlyList<ShaderValidationResult>> ReloadChangedAsync(i64 changedAt,
+        CancellationToken token = default)
+    {
+        await _reloadLock.WaitAsync(token);
+        try
+        {
+            var swapped = false;
+            var sources = await ReadSourcesAsync(token);
+            foreach (var path in sources.Where(source => source.Value.IsShader).Select(source => source.Key))
+            {
+                // A shader that imports other files than before is compiled once more, with those as they are on disk.
+                while (KeyOf(path, sources) is var key && _handled.GetValueOrDefault(path) != key)
+                {
+                    var (shader, result) = await CheckFileAsync(path, key, _assemblyLoadContext, token);
+                    _handled[path] = key;
+                    if (shader is null || !result.IsValid)
+                    {
+                        _failed[path] = result;
+                        _logger.LogError("Shader {Name} failed, keeping the current shader", result.ShaderName);
+                        foreach (var line in result.Describe()) _logger.LogError("{ShaderMessage:l}", line);
+                        break;
+                    }
+
+                    _failed.Remove(path);
+                    _shaders[shader.GetType().Name] = shader;
+                    SetImports(path, shader);
+                    _logger.LogInformation("Swapped in shader {Name}", result.ShaderName);
+                    swapped = true;
+                }
+            }
+
+            if (swapped) _listener?.OnShaderReloaded(CurrentShaders, changedAt);
+            return [.. _failed.Values];
+        }
+        finally
+        {
+            _reloadLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Compiles and validates the shader files the way a reload does, without swapping any of them in, so the results
+    /// reflect the files on disk rather than the shaders in use.
     /// </summary>
     /// <param name="force">Also recheck files whose source has not changed since their last result.</param>
     public async Task<IReadOnlyList<ShaderValidationResult>> ValidateShaderFilesAsync(bool force = false,
         CancellationToken cancellationToken = default)
     {
-        var files = Directory.GetFiles(_watcherPath, "*.wgsl.cs");
-        var shaderFiles = new List<string>();
+        var sources = await ReadSourcesAsync(cancellationToken);
         var context = new AssemblyLoadContext(nameof(ValidateShaderFilesAsync), isCollectible: true);
         try
         {
-            foreach (var path in files)
+            foreach (var path in sources.Where(source => source.Value.IsShader).Select(source => source.Key))
             {
-                var source = await File.ReadAllTextAsync(path, cancellationToken);
-                if (IsImportOnlyFile(path, source)) continue;
-                shaderFiles.Add(path);
-                var cacheKey = await BuildSourceKeyAsync(path, source, cancellationToken);
-                if (force || !_fileResults.TryGetValue(path, out var cached) || cached.Source != cacheKey)
-                    await CheckFileAsync(path, source, context, cancellationToken, cacheKey);
+                var key = KeyOf(path, sources);
+                if (force || !_fileResults.TryGetValue(path, out var cached) || cached.Key != key)
+                    await CheckFileAsync(path, key, context, cancellationToken);
             }
         }
         finally
@@ -258,8 +233,8 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         await _checkLock.WaitAsync(cancellationToken);
         try
         {
-            foreach (var deleted in _fileResults.Keys.Except(shaderFiles, StringComparer.OrdinalIgnoreCase))
-                _fileResults.TryRemove(deleted, out _);
+            foreach (var path in _fileResults.Keys)
+                if (!sources.ContainsKey(path)) _fileResults.TryRemove(path, out _);
             PublishResults();
         }
         finally
@@ -270,75 +245,71 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         return ShaderFileResults;
     }
 
-    private bool IsImportOnlyFile(string fullPath, string source) =>
-        (_importDependents.ContainsKey(fullPath) || source.Contains("[GenerateWgsl", StringComparison.Ordinal)) &&
-        !source.Contains("[GenerateShader", StringComparison.Ordinal);
+    private readonly record struct Source(string Hash, bool IsShader);
 
-    private async Task ReloadImportDependentsAsync(string importPath, i64 changedAt, CancellationToken cancellationToken)
+    private async Task<Dictionary<string, Source>> ReadSourcesAsync(CancellationToken token)
     {
-        if (!_importDependents.TryGetValue(importPath, out var dependents) || dependents.Count == 0)
+        var sources = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in Directory.GetFiles(_folder, Files))
         {
-            _logger.LogInformation("WGSL import {ImportPath} changed, no compiled shaders depend on it", importPath);
-            return;
+            var text = await File.ReadAllBytesAsync(path, token);
+            sources[path] = new Source(Convert.ToHexString(SHA256.HashData(text)),
+                text.AsSpan().IndexOf("[GenerateShader"u8) >= 0);
         }
 
-        var swappedAny = false;
-        foreach (var shaderPath in dependents.ToArray())
+        return sources;
+    }
+
+    /// <summary>The sources this build was made from. Its debug symbols hold their hashes; without them all count as changed.</summary>
+    private Dictionary<string, Source> BuiltSources()
+    {
+        var sources = new Dictionary<string, Source>(StringComparer.OrdinalIgnoreCase);
+        var assembly = typeof(IWgslShader).Assembly.Location;
+        using var image = new PEReader(File.OpenRead(assembly));
+        if (!image.TryOpenAssociatedPortablePdb(assembly, path => File.Exists(path) ? File.OpenRead(path) : null,
+                out var symbols, out _)) return sources;
+        using (symbols)
         {
-            if (!File.Exists(shaderPath)) continue;
-            var shaderSource = await File.ReadAllTextAsync(shaderPath, cancellationToken);
-            var (shader, result) =
-                await CheckFileAsync(shaderPath, shaderSource, _assemblyLoadContext, cancellationToken);
-            if (shader is not null && result.IsValid)
+            var reader = symbols!.GetMetadataReader();
+            foreach (var handle in reader.Documents)
             {
-                _shaders[shader.GetType().Name] = shader;
-                UpdateShaderImports(shaderPath, shader.ShaderImportFiles);
-                _logger.LogInformation("Swapped in shader {Name} after import {Import} changed", result.ShaderName,
-                    Path.GetFileName(importPath));
-                swappedAny = true;
-            }
-            else
-            {
-                _logger.LogError("Shader {Name} failed after import {Import} changed, keeping the current shader",
-                    result.ShaderName, Path.GetFileName(importPath));
-                foreach (var line in result.Describe())
-                    _logger.LogError("{ShaderMessage:l}", line);
+                var document = reader.GetDocument(handle);
+                sources[PathOf(reader.GetString(document.Name))] =
+                    new Source(Convert.ToHexString(reader.GetBlobBytes(document.Hash)), IsShader: false);
             }
         }
 
-        if (swappedAny)
-            _listener?.OnShaderReloaded(CurrentShaders, changedAt);
+        return sources;
     }
 
-    private async Task<string> BuildSourceKeyAsync(string shaderPath, string source, CancellationToken cancellationToken)
+    /// <summary>Tells apart every state of a shader's file and those it imports.</summary>
+    private string KeyOf(string path, Dictionary<string, Source> sources) => string.Join(' ',
+        _imports.GetValueOrDefault(path, []).Prepend(path).Select(file => sources.GetValueOrDefault(file).Hash));
+
+    private void SetImports(string path, IWgslShader shader) => _imports[path] =
+        [.. shader.ShaderImportFiles.Select(PathOf).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>Where the source file is here; the build may have seen it elsewhere.</summary>
+    private string PathOf(string builtFrom) => Path.Combine(_folder, Path.GetFileName(builtFrom));
+
+    private async Task<(IWgslShader? Shader, ShaderValidationResult Result)> CheckFileAsync(string path, string key,
+        AssemblyLoadContext context, CancellationToken cancellationToken)
     {
-        if (!_shaderImports.TryGetValue(shaderPath, out var imports) || imports.Length == 0)
-            return source;
+        var source = await File.ReadAllTextAsync(path, cancellationToken);
+        var imports = new List<SyntaxTree>();
+        foreach (var import in _imports.GetValueOrDefault(path, []))
+            if (File.Exists(import))
+                imports.Add(CSharpSyntaxTree.ParseText(await File.ReadAllTextAsync(import, cancellationToken), path: import,
+                    cancellationToken: cancellationToken));
 
-        var parts = new List<string>(imports.Length + 1) { source };
-        foreach (var importPath in imports)
-        {
-            if (File.Exists(importPath))
-                parts.Add(await File.ReadAllTextAsync(importPath, cancellationToken));
-        }
-
-        return string.Join("\0", parts);
-    }
-
-    private async Task<(IWgslShader? Shader, ShaderValidationResult Result)> CheckFileAsync(string fullPath,
-        string source, AssemblyLoadContext context, CancellationToken cancellationToken, string? cacheKey = null)
-    {
-        var importedTrees = await ReadImportedTreesAsync(fullPath, cancellationToken);
-        var key = cacheKey ?? await BuildSourceKeyAsync(fullPath, source, cancellationToken);
         await _checkLock.WaitAsync(cancellationToken);
         try
         {
-            var (shader, errors) = CompileShader(fullPath, source, importedTrees, context);
+            var (shader, errors) = CompileShader(path, source, imports, context);
             var result = shader is null
-                ? ShaderValidationResult.CompileFailed(Path.GetFileName(fullPath).Replace(".wgsl.cs", ""), fullPath,
-                    errors)
+                ? ShaderValidationResult.CompileFailed(Path.GetFileName(path).Replace(".wgsl.cs", ""), path, errors)
                 : await new ShaderValidator(_gpuHost.Context.Device).ValidateAsync(shader, cancellationToken);
-            _fileResults[fullPath] = (key, result);
+            _fileResults[path] = (key, result);
             PublishResults();
             return (shader, result);
         }
@@ -348,20 +319,8 @@ public class ShaderReloadManager : IHostedService, IShaderManager
         }
     }
 
-    private async Task<SyntaxTree[]> ReadImportedTreesAsync(string shaderPath, CancellationToken cancellationToken)
-    {
-        if (!_shaderImports.TryGetValue(shaderPath, out var imports) || imports.Length == 0)
-            return [];
-
-        var trees = new List<SyntaxTree>(imports.Length);
-        foreach (var importPath in imports)
-        {
-            if (File.Exists(importPath))
-                trees.Add(CSharpSyntaxTree.ParseText(await File.ReadAllTextAsync(importPath, cancellationToken), path: importPath));
-        }
-
-        return [.. trees];
-    }
+    private ShaderCompiler GetOrCreateCompiler() =>
+        _compiler ??= new ShaderCompiler([CSharpSyntaxTree.ParseText(File.ReadAllText(_globalUsings))]);
 
     private void PublishResults() => _fileResultsSnapshot =
     [
@@ -372,7 +331,7 @@ public class ShaderReloadManager : IHostedService, IShaderManager
     /// <returns>A new instance of the compiled shader, or null and the errors when compiling failed.</returns>
     [RequiresAssemblyFiles]
     private (IWgslShader? Shader, IReadOnlyList<ShaderMessage> Errors) CompileShader(string fullPath, string source,
-        SyntaxTree[] importedTrees, AssemblyLoadContext context)
+        IReadOnlyList<SyntaxTree> importedTrees, AssemblyLoadContext context)
     {
         var start = Stopwatch.GetTimestamp();
         _assemblyStream.SetLength(0);

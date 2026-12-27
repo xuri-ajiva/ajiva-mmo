@@ -10,7 +10,7 @@ namespace Client.Editor.Tests;
 /// <summary>Compiles every renderer shader file the way hot reload does, with its reduced reference set.</summary>
 public sealed class ShaderCompilerTests
 {
-    private static readonly string RepositoryRoot = FindRepositoryRoot();
+    internal static readonly string RepositoryRoot = FindRepositoryRoot();
     private static readonly string ShaderDirectory = Path.Combine(RepositoryRoot, "Client.Renderer", "Wgsl");
 
     // Shared like in the editor, so the references are only read once; the cases of one class don't run in parallel.

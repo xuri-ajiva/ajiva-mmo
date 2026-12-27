@@ -19,6 +19,7 @@ internal sealed class TestGpu : IAsyncDisposable
         _gpuHost = host.Services.GetRequiredService<GpuContextHost>();
     }
 
+    public GpuContextHost ContextHost => _gpuHost;
     public ResourceManager Loader { get; private set; } = null!;
     public Device Device => Loader.Gpu.Device;
     public Queue Queue => Loader.Gpu.Queue;
