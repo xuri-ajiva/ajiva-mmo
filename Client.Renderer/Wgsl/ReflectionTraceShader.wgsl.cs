@@ -1,4 +1,4 @@
-using Generators;
+﻿using Generators;
 using GlmSharp;
 
 namespace Client.Wgsl;
@@ -170,6 +170,22 @@ public partial class ReflectionTraceShader
         return textureLoad(uNearestDepth, min(cell, size - 1), i32(level) - 1).r;
     }
 
+    /// <summary>
+    /// How deep the thing at a pixel is assumed to be, in metres: a round one has nothing behind its outline, or rays that
+    /// pass behind it would draw it out to a cylinder.
+    /// </summary>
+    private f32 DepthBehind(ivec2 pixel, f32 distance)
+    {
+        var focal = vec2(vec4(ub.Projection[0]).x, vec4(ub.Projection[1]).y);
+        var ndc = (vec2f(pixel) + 0.5f) / ub.ViewportSize * vec2(2.0f, -2.0f) + vec2(-1.0f, 1.0f);
+        var toViewer = -normalize(vec3(ndc / focal, -1.0f));
+        var normal = textureLoad(uWorldNormal, pixel, 0).xyz * 2.0f - 1.0f;
+        var facing = clamp(dot(normalize((ub.View * vec4(normal, 0.0f)).xyz), toViewer), 0.1f, 1.0f);
+        // And how far a slanted surface goes back within a pixel, or rays slip through floors.
+        var pixelSize = distance * 2.0f / (focal.y * ub.ViewportSize.y);
+        return ub.Thickness * facing + pixelSize * sqrt(1.0f - facing * facing) / facing;
+    }
+
     /// <summary>Follows a ray across the screen, from <paramref name="start"/> on by shares of <paramref name="way"/>.</summary>
     private RayHit Follow(vec3 start, vec3 way)
     {
@@ -217,7 +233,7 @@ public partial class ReflectionTraceShader
 
             // In or behind the pixel's surface; past its back the ray goes on.
             var surface = DistanceOf(nearest);
-            if (nearest > 0.0f && DistanceOf(max(here.z, depthThere)) <= surface + ub.Thickness + 0.01f * surface)
+            if (nearest > 0.0f && DistanceOf(max(here.z, depthThere)) <= surface + DepthBehind(vec2i(cell), surface))
             {
                 return new RayHit(vec3(floor(here.xy) + 0.5f, nearest));
             }
@@ -226,6 +242,13 @@ public partial class ReflectionTraceShader
         }
 
         return new RayHit(vec3(0.0f));
+    }
+
+    /// <summary>1 where the last frame showed something about this far away, else 0.</summary>
+    private f32 ShowedDistance(ivec2 pixel, f32 distance)
+    {
+        var at = clamp(pixel, vec2i(0), vec2i(ub.ViewportSize) - 1);
+        return step(abs(textureLoad(uPreviousDistance, at, 0).g - distance), max(0.05f * distance, 0.1f));
     }
 
     [FragmentShader]
@@ -292,14 +315,25 @@ public partial class ReflectionTraceShader
         }
 
         var uv = previousClip.xy / previousClip.w * vec2(0.5f, -0.5f) + 0.5f;
-        var previousPixel = vec2i(floor(uv * ub.ViewportSize));
-        if (uv.x < 0.0f || uv.y < 0.0f || uv.x >= 1.0f || uv.y >= 1.0f ||
-            abs(textureLoad(uPreviousDistance, previousPixel, 0).g - previousClip.w) > max(0.05f * previousClip.w, 0.1f))
+        if (uv.x < 0.0f || uv.y < 0.0f || uv.x >= 1.0f || uv.y >= 1.0f)
         {
             return nothing;
         }
 
-        var color = textureSampleLevel(uPreviousColor, uSampler, uv, 0.0f);
+        // The pixels of an outline are mixed with what is behind, and rays that pass behind a thing all end there. So the color
+        // is taken further inside: away from the pixels that show something else.
+        var previousPixel = vec2i(floor(uv * ub.ViewportSize));
+        var left = ShowedDistance(previousPixel - vec2i(1, 0), previousClip.w);
+        var right = ShowedDistance(previousPixel + vec2i(1, 0), previousClip.w);
+        var above = ShowedDistance(previousPixel - vec2i(0, 1), previousClip.w);
+        var below = ShowedDistance(previousPixel + vec2i(0, 1), previousClip.w);
+        if (left + right + above + below + ShowedDistance(previousPixel, previousClip.w) == 0.0f)
+        {
+            return nothing;
+        }
+
+        var inside = vec2(right - left, below - above);
+        var color = textureSampleLevel(uPreviousColor, uSampler, uv + 2.0f * inside / ub.ViewportSize, 0.0f);
         if (color.a < 0.1f)
         {
             return nothing;

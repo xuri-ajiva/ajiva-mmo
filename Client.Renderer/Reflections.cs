@@ -9,7 +9,7 @@ namespace Client.Renderer;
 /// Rougher surfaces mirror only probes and the sky, whose blurred copies look much the same there. Fades out over the last
 /// quarter.
 /// </param>
-/// <param name="Thickness">How deep everything on the screen is assumed to be, in metres; rays pass behind that.</param>
+/// <param name="Thickness">How deep things on the screen are assumed to be where they face the camera, in metres; rays pass behind that.</param>
 /// <param name="MaxSteps">How many cells of the depth pyramid a ray may cross before it is given up.</param>
 /// <param name="Frames">
 /// How many frames are averaged: more is calmer, but slower to follow what changes.
@@ -17,6 +17,6 @@ namespace Client.Renderer;
 public sealed record Reflections(
     bool Enabled = false,
     f32 MaxRoughness = 0.4f,
-    f32 Thickness = 0.4f,
+    f32 Thickness = 0.8f,
     u32 MaxSteps = 96,
     u32 Frames = 32);
