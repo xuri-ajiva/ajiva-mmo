@@ -224,7 +224,7 @@ internal static class ShotCommand
         private readonly IHost _host;
         private readonly StoreAssetSource _store;
         private readonly Shooter _shooter;
-        private readonly i32 _code = CodeVersion.Current;
+        private readonly i32 _code = HotReload.Version;
 
         private Session(IHost host, StoreAssetSource store)
         {
@@ -251,7 +251,7 @@ internal static class ShotCommand
         }
 
         /// <summary>Not after a change to the code either: what ran at the start, like the setup of a pipeline, ran in its old version.</summary>
-        public bool IsUpToDate => _store.IsUpToDate && _code == CodeVersion.Current;
+        public bool IsUpToDate => _store.IsUpToDate && _code == HotReload.Version;
 
         public async Task<bool> ShootAsync(IReadOnlyList<(string Name, ShotFile Shot)> shots, Options options,
             Microsoft.Extensions.Logging.ILogger logger)

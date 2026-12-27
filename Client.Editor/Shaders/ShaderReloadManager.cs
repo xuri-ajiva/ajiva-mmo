@@ -110,12 +110,14 @@ public sealed class ShaderReloadManager : IHostedService, IShaderManager, IDispo
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        _watcher = new FileSystemWatcher(_folder) { NotifyFilter = NotifyFilters.LastWrite, Filter = Files };
+        _watcher = new FileSystemWatcher(_folder) { NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName, Filter = Files };
         _watcher.Changed += (_, _) => _changes.Writer.TryWrite(Stopwatch.GetTimestamp());
+        _watcher.Renamed += (_, _) => _changes.Writer.TryWrite(Stopwatch.GetTimestamp()); // Many programs save by replacing the file.
         _watcher.Error += (_, e) => _logger.LogError(e.GetException(), "Watching {Folder} failed", _folder);
         _watcher.EnableRaisingEvents = true;
         _logger.LogInformation("Watching the shaders in {Folder}", _folder);
 
+        HotReload.Listen(_changes.Writer);
         _changes.Writer.TryWrite(Stopwatch.GetTimestamp()); // They may have changed since the build.
         _run = Task.Run(() => RunAsync(_stopping.Token), cancellationToken);
         return Task.CompletedTask;
@@ -123,6 +125,7 @@ public sealed class ShaderReloadManager : IHostedService, IShaderManager, IDispo
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        HotReload.Leave(_changes.Writer);
         _watcher?.Dispose();
         await _stopping.CancelAsync();
         try
@@ -142,10 +145,17 @@ public sealed class ShaderReloadManager : IHostedService, IShaderManager, IDispo
 
     private async Task RunAsync(CancellationToken token)
     {
+        var code = HotReload.Version;
         await foreach (var changedAt in _changes.Reader.ReadAllAsync(token))
         {
             try
             {
+                if (HotReload.Version is var current && current != code)
+                {
+                    code = current;
+                    RenewShaders();
+                }
+
                 await ReloadChangedAsync(changedAt, token);
             }
             catch (IOException e)
@@ -158,6 +168,14 @@ public sealed class ShaderReloadManager : IHostedService, IShaderManager, IDispo
                 _logger.LogError(e, "Reloading shaders failed");
             }
         }
+    }
+
+    /// <summary>Whatever was set up with a shader is set up again when it meets another object, now with the changed code.</summary>
+    private void RenewShaders()
+    {
+        foreach (var shader in CurrentShaders)
+            _shaders[shader.GetType().Name] = (IWgslShader)Activator.CreateInstance(shader.GetType())!;
+        _logger.LogInformation("The code has changed; pipelines are set up again");
     }
 
     /// <summary>

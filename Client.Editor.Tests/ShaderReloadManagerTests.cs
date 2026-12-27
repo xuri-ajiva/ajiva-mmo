@@ -68,6 +68,43 @@ public sealed class ShaderReloadManagerTests : IDisposable
         Assert.Contains("roughness + 3.0f", manager.GetCurrentShader<IFogIntegrateShader>().ShaderSource);
     }
 
+    [Fact]
+    public async Task Service_SeesAFileThatIsSavedByReplacingIt()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        using var manager = Create(gpu);
+        await manager.StartAsync(TestContext.Current.CancellationToken);
+
+        var path = Path.Combine(_folder.Path, Shader);
+        File.WriteAllText(path + ".new", File.ReadAllText(path) + "// Changed");
+        File.Move(path + ".new", path, overwrite: true);
+
+        await UntilAsync(() => _listener.Reloads == 1);
+        await manager.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Service_HandsOutNewObjectsAfterHotReload()
+    {
+        await using var gpu = await TestGpu.StartAsync();
+        using var manager = Create(gpu);
+        await manager.StartAsync(TestContext.Current.CancellationToken);
+        var before = manager.GetCurrentShader<INearestDepthShader>();
+
+        HotReload.UpdateApplication([typeof(NearestDepthShader)]);
+        HotReload.UpdateApplication([typeof(ShaderReloadManager)]);
+
+        await UntilAsync(() => manager.GetCurrentShader<INearestDepthShader>() != before);
+        await manager.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static async Task UntilAsync(Func<bool> condition)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        while (!condition()) await Task.Delay(20, timeout.Token);
+    }
+
     private ShaderReloadManager Create(TestGpu gpu)
     {
         _folder.Copy(ShaderCompilerTests.RepositoryRoot, Shader, Import, Shaders + "FogUniforms.wgsl.cs", OtherShader, NotImported,
