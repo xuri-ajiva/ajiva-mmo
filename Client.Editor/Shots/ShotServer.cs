@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text;
+using Client.Editor.Workspace;
 using Serilog.Core;
 using Serilog.Events;
 
@@ -19,11 +20,11 @@ internal static class ShotServer
 
     /// <summary>
     /// A call finds only a server of its own build, since the build can't change while that runs, and of the same
-    /// working directory, so that paths and shader sources are the same.
+    /// checkout, so that the shader sources are the same.
     /// </summary>
     private static string PipeName(string store)
     {
-        var identity = string.Join('|', AppContext.BaseDirectory, Environment.CurrentDirectory, Path.GetFullPath(store));
+        var identity = string.Join('|', AppContext.BaseDirectory, EditorPaths.FindResourcesRoot(), Path.GetFullPath(store));
         return $"ajiva-shot-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity.ToLowerInvariant())), 0, 8)}";
     }
 
@@ -43,6 +44,7 @@ internal static class ShotServer
         }
 
         var (reader, writer) = (new BinaryReader(pipe), new BinaryWriter(pipe));
+        writer.Write(Environment.CurrentDirectory);
         writer.Write(args.Length);
         foreach (var arg in args) writer.Write(arg);
         writer.Flush();
@@ -74,6 +76,7 @@ internal static class ShotServer
             try
             {
                 var (reader, writer) = (new BinaryReader(pipe), new BinaryWriter(pipe));
+                Environment.CurrentDirectory = reader.ReadString(); // What the paths in the arguments are relative to.
                 var args = new string[reader.ReadInt32()];
                 for (var i = 0; i < args.Length; i++) args[i] = reader.ReadString();
 

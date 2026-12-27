@@ -128,13 +128,13 @@ internal static class ShotCommand
         if (session is null) return 1;
         try
         {
-            logger.LogInformation("Ready for shot calls from {Folder}", Environment.CurrentDirectory);
+            logger.LogInformation("Ready for shot calls");
             await ShotServer.RunAsync(store, RunCallAsync, relay);
             return 0;
         }
         catch (Exception e) when (session is not null && e is IOException or UnauthorizedAccessException)
         {
-            logger.LogError("There is a server for this store and folder already: {Error}", e.Message);
+            logger.LogError("There is a server for this store already: {Error}", e.Message);
             return 1;
         }
         finally
@@ -224,6 +224,7 @@ internal static class ShotCommand
         private readonly IHost _host;
         private readonly StoreAssetSource _store;
         private readonly Shooter _shooter;
+        private readonly i32 _code = CodeVersion.Current;
 
         private Session(IHost host, StoreAssetSource store)
         {
@@ -249,7 +250,8 @@ internal static class ShotCommand
             }
         }
 
-        public bool IsUpToDate => _store.IsUpToDate;
+        /// <summary>Not after a change to the code either: what ran at the start, like the setup of a pipeline, ran in its old version.</summary>
+        public bool IsUpToDate => _store.IsUpToDate && _code == CodeVersion.Current;
 
         public async Task<bool> ShootAsync(IReadOnlyList<(string Name, ShotFile Shot)> shots, Options options,
             Microsoft.Extensions.Logging.ILogger logger)
@@ -330,7 +332,7 @@ internal static class ShotCommand
             switch (args[i])
             {
                 case "--store" when i + 1 < args.Length:
-                    store = args[++i];
+                    store = Path.GetFullPath(args[++i]);
                     break;
                 case "--out" when i + 1 < args.Length:
                     output = args[++i];
