@@ -112,7 +112,7 @@ public sealed class LinkSendBatchTests : IAsyncLifetime
 
         client.Wire.Allow(4);
         Assert.Equal([3], await client.Calls.TakeAsync(1, Token));
-        Assert.Equal([1], client.Bulk.Seen);
+        Assert.Equal([1], await client.Bulk.TakeAsync(1, Token)); // of another system, so it may be dispatched after 3
 
         bulk.Seq(4);
         client.Wire.Resume();
